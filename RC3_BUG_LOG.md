@@ -108,3 +108,13 @@ user has accepted it.
 - **Fix:** One integer rank for all four.
 - **Evidence:** `left: 8 right: 7` before; exact after, and 33 cases' metrics are the same
   bytes.
+
+## 10. A constraint over an emit's percentile passed a value over its limit
+
+- **Where:** `clock.rs`, `Emitted::results`; REFERENCE, `schema/README.md`.
+- **Found by:** Recomputing the report of a run with one 110 ms duration.
+- **Defect:** The percentile was its bucket's lower edge, up to 20 % under: `p99 <= 105 ms`
+  passed for 110.6 ms.
+- **Fix:** The upper edge, at most the maximum; both documents say which edge each histogram
+  reports.
+- **Evidence:** `pass` before; FAIL, exit 3, after.

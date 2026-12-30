@@ -38,6 +38,18 @@ fn run(tag: &str, doc: &Value, cons: Value, more: &[&str]) -> (i32, String, Valu
     (o.status.code().unwrap(), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)), res.json())
 }
 
+/// An emit's percentile, of a histogram, is never under the true one: the one value of 110 ms
+/// does not pass a limit of 105 ms.
+#[test]
+fn an_emits_percentile_is_not_under_the_value() {
+    let doc = kv("0.41", json!([{"let": {"name": "t0", "value": {"clock": {}}}}, {"compute": {"ns": 110_000_000}}, stat(json!(1)), {"let": {"name": "t1", "value": {"clock": {}}}},
+        {"emit": {"name": "h", "value": {"sub": [{"ref": "t1"}, {"ref": "t0"}]}, "reduce": "hist"}}]));
+    let (code, out, rep) = run("emit", &doc, json!([c("emit.h.p99", "le", json!(105_000_000))]), &[]);
+    assert_eq!(code, 3, "{out}");
+    let r = &rep["result"]["results"];
+    assert_eq!(r["emit.h.p50"], r["emit.h.max"], "one value: {r}");
+}
+
 /// A quantile's rank is ceil(p x n / 100), exact for every whole percentile: as floats 0.28 x 25
 /// is above 7, whose rank was 8.
 #[test]

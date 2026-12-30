@@ -563,20 +563,42 @@ impl LatHist {
         self.max = self.max.max(o.max);
     }
 
-    /// The lower bound of the bucket holding quantile `q` (0..1).
+    /// The greatest value bucket `i` holds.
+    fn upper(i: usize) -> u64 {
+        match i {
+            0..=3 => 1,
+            4..=7 => 3,
+            255.. => u64::MAX,
+            _ => Self::lower(i + 1) - 1,
+        }
+    }
+
+    /// The lower bound of the bucket holding quantile `q` (0..1): what the latencies are
+    /// reported by, never over the true quantile.
     pub fn quantile(&self, q: f64) -> u64 {
+        self.bucket(q).map_or(0, Self::lower)
+    }
+
+    /// The upper edge of the bucket holding quantile `q`, at most the greatest value: never under
+    /// the true quantile, so what a constraint judges (an `emit`'s) never passes for the bucket.
+    pub fn quantile_at_most(&self, q: f64) -> u64 {
+        self.bucket(q).map_or(0, |i| Self::upper(i).min(self.max))
+    }
+
+    /// The bucket holding quantile `q`; `None` when empty.
+    fn bucket(&self, q: f64) -> Option<usize> {
         if self.count == 0 {
-            return 0;
+            return None;
         }
         let target = crate::exec::rank(self.count, q);
         let mut acc = 0;
         for (i, b) in self.buckets.iter().enumerate() {
             acc += b;
             if acc >= target {
-                return Self::lower(i);
+                return Some(i);
             }
         }
-        self.max
+        None
     }
 
     pub fn mean(&self) -> u64 {

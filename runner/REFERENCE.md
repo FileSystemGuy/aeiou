@@ -2821,7 +2821,8 @@ instances [{template, actor, elapsed_ns, takes, stall_ns, compute_ns, take_recor
   Python reads them exactly, `jq` before 1.7 and JavaScript round above 2^53.
 - **Histograms in full.** `buckets` lists the non-empty buckets as `[lower bound, count]`,
   four per octave; a bucket ends where the next bound of that scale begins (`LatHist` in
-  `run.rs`). The quantiles are bucket lower bounds, as in the text report, so a tool that wants
+  `run.rs`). The quantiles are bucket lower bounds, as in the text report (an `emit`'s, which a
+  constraint may judge, are the upper: §17), so a tool that wants
   other quantiles or merges runs uses the buckets.
 - **Nothing per file.** ~~Created objects are a count; the namespace manifest has the list
   when the namespace records one.~~ *Since 2026-12-14 (2026-12-14, brief item 88's A4, `DESIGN_REVIEW.md` §3.100 "Stage A4, the created paths") a run
@@ -3725,7 +3726,7 @@ defined once here; a change of a definition is a recorded decision:
 | `result.group.MEASURE.sum_s`, `.p50_s`, `.p90_s`, `.p99_s`, `.max_s` | after | their D, from launch to last completion, summed, nearest-rank median, 90th (since 2026-12-04, stage 6 of brief item 83 (i)) and 99th percentile, and largest, in seconds |
 | `result.group.MEASURE.added_p50_s`, `.added_p90_s`, `.added_p99_s`, `.added_max_s` | after | stage 6 of brief item 83 (i), P7 (h): in a timeline, what each instance took past its D on its lane's demand clock (its `compute`s' demand parts; §2), the latency the storage and the run's order added to it, nearest-rank, in seconds; absent outside a timeline |
 | `result.group.MEASURE.open` | after | contract 0.39 (V43): a keyed measured group's judged instances that nothing closed (a turn the cut at W + M left open), counted in none of the other statistics |
-| `result.emit.NAME`, `.raw`, and for `hist` `.count`, `.mean`, `.p50`, `.p90`, `.p99`, `.max` | after | contract 0.41 (V46): an `emit`'s value reduced over every instance and host, in its own unit; an instant's on rank 0's clock, `.raw` the hosts' own (§4, "Hooks, the run's clock, emits, and content") |
+| `result.emit.NAME`, `.raw`, and for `hist` `.count`, `.mean`, `.p50`, `.p90`, `.p99`, `.max` | after | contract 0.41 (V46): an `emit`'s value reduced over every instance and host, in its own unit; an instant's on rank 0's clock, `.raw` the hosts' own (§4, "Hooks, the run's clock, emits, and content"); a percentile is of a histogram of four buckets per octave, and since 2026-12-29 (RC3) it is its bucket's **upper** edge, at most `.max`: never under the true one, over it by less than a quarter (from 4 up), so a constraint never passes for the bucket (it was the lower edge, as the latencies' of §12 still are, which no constraint reads) |
 | `result.phase.NAME.start_s`, `.end_s`, `.wall_s` | after | contract 0.41: a phase outside a timeline, its first op's issue and its last op's completion over every instance and host, seconds from the run's start on rank 0's clock, and between them |
 | `result.count.NAME`, `result.count.NAME.judged` | after | contract 0.39 (V44): a `count`'s sum from time zero on, and its part where the lane's demand clock was in the judged window (every instant without a window); NAME must be a `count` of the abstract, checked when the lock is read |
 | `result.group.MEASURE.late_share` | after | P7 (h): the host's time summed over the instances (as `late_pPP_s` counts it) as a fraction of their D summed; 0 outside a timeline |

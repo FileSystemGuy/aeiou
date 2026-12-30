@@ -126,7 +126,8 @@ impl Emitted {
     /// What the run reports of it, by the name's suffix (`""` for the value itself), in the
     /// emit's own unit: an instant's value on rank 0's clock (each rank's least or greatest less
     /// its offset, nanoseconds, from `offsets`; a rank not there 0) and `raw`, the hosts' own
-    /// clocks taken as one; a `hist` its count, mean, quantiles, and greatest.
+    /// clocks taken as one; a `hist` its count, mean, quantiles (each its bucket's upper edge, for a
+    /// constraint judges it: `LatHist::quantile_at_most`), and greatest.
     pub fn results(&self, offsets: &BTreeMap<i64, i64>) -> Vec<(&'static str, f64)> {
         if self.n == 0 {
             return Vec::new();
@@ -146,7 +147,7 @@ impl Emitted {
             Reduce::Sum => vec![("", self.sum as f64)],
             Reduce::Hist => {
                 let h = self.hist.as_ref().expect("a hist's");
-                vec![("count", h.count as f64), ("mean", h.mean() as f64), ("p50", h.quantile(0.5) as f64), ("p90", h.quantile(0.9) as f64), ("p99", h.quantile(0.99) as f64), ("max", h.max as f64)]
+                vec![("count", h.count as f64), ("mean", h.mean() as f64), ("p50", h.quantile_at_most(0.5) as f64), ("p90", h.quantile_at_most(0.9) as f64), ("p99", h.quantile_at_most(0.99) as f64), ("max", h.max as f64)]
             }
         }
     }
