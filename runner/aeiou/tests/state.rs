@@ -847,12 +847,34 @@ fn two_after(ms: u64, cmd: &str, args: &[&str], extra: &dyn Fn(i64) -> Vec<Strin
 
 /// `n` ranks, all but the first started `ms` milliseconds after it.
 fn ranks_after(n: i64, ms: u64, cmd: &str, args: &[&str], extra: &dyn Fn(i64) -> Vec<String>) -> Vec<(bool, String)> {
+    ranks_with(n, ms, cmd, args, extra, &|c| c)
+}
+
+/// No file `c` writes grows past 1 MiB: its writes there fail with `EFBIG` (`SIGXFSZ` ignored). For
+/// a command that is to be refused for a size no disk holds: should the refusal be lost, the test
+/// fails at the first file and the disk is not filled (it was, 2026-12-29: 26 GB).
+fn capped(c: &mut std::process::Command) -> &mut std::process::Command {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: both calls are async-signal-safe and touch nothing of the parent's
+    unsafe {
+        c.pre_exec(|| {
+            let l = libc::rlimit { rlim_cur: 1 << 20, rlim_max: 1 << 20 };
+            if libc::signal(libc::SIGXFSZ, libc::SIG_IGN) == libc::SIG_ERR || libc::setrlimit(libc::RLIMIT_FSIZE, &l) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        })
+    }
+}
+
+/// `ranks_after`, each rank's command first given to `with`.
+fn ranks_with(n: i64, ms: u64, cmd: &str, args: &[&str], extra: &dyn Fn(i64) -> Vec<String>, with: &dyn Fn(&mut std::process::Command) -> &mut std::process::Command) -> Vec<(bool, String)> {
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let mut kids = Vec::new();
     for rank in 0..n {
         let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou"));
         c.arg(cmd).args(args).args(extra(rank)).args(["--ranks", &n.to_string(), "--rank", &rank.to_string(), "--coordinator", &format!("127.0.0.1:{port}")]).env_remove("AEIOU_CONFIG");
-        kids.push(c.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap());
+        kids.push(with(&mut c).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap());
         if rank == 0 {
             std::thread::sleep(std::time::Duration::from_millis(ms));
         }
@@ -1006,16 +1028,18 @@ fn a_state_that_does_not_fit_is_refused_before_a_byte() {
     let ast = dir.join("toy.ast.json");
     std::fs::write(&ast, doc().to_string()).unwrap();
     let (a, root) = (ast.to_str().unwrap(), dir.join("root"));
-    // three files of 4 PB each
+    // three files of 4 PB each, `capped` should they be written
     let args = [a, "--root", root.to_str().unwrap(), "--replicas", "1", "--param", "bias=1000000000000"];
-    let o = aeiou(&[&["datagen"], &args[..]].concat());
+    let o = capped(std::process::Command::new(env!("CARGO_BIN_EXE_aeiou")).arg("datagen").args(args).env_remove("AEIOU_CONFIG")).output().unwrap();
     let err = String::from_utf8_lossy(&o.stderr).to_string();
+    let wrote: u64 = if root.exists() { snapshot_sizes(&root).values().map(|n| *n as u64).sum() } else { 0 };
+    assert_eq!(wrote, 0, "bytes written: {err}");
     assert!(!o.status.success() && err.contains("space: state(s) `kv/`: ") && err.contains("the state does not fit (--ignore-space"), "{err}");
     assert!(!root.exists());
     // two hosts of one root (every rank refused, no probe left), and one with a root of its own there
     let own = format!("kv={}", dir.join("own/kv").display());
     for extra in [vec![], vec!["--endpoint".to_string(), own]] {
-        let got = two("datagen", &args, &|rank| if rank == 1 { extra.clone() } else { vec![] });
+        let got = ranks_with(2, 150, "datagen", &args, &|rank| if rank == 1 { extra.clone() } else { vec![] }, &|c| capped(c));
         assert!(got.iter().all(|(ok, out)| !ok && out.contains("space: state(s)")), "{got:?}");
         assert!(!root.exists() && !dir.join("own").exists());
     }
