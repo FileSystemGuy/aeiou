@@ -262,7 +262,7 @@ pub fn probe_apart(results: &Path, roots: &[(String, Option<PathBuf>)], host: &s
         };
         // a root not made yet is made on its nearest existing ancestor's file system, which is
         // probed in its place
-        let at = dir.ancestors().find(|a| a.exists()).unwrap_or(Path::new("/"));
+        let at = dir.ancestors().find(|a| a.try_exists().unwrap_or(true)).unwrap_or(Path::new("/"));
         let real = std::fs::canonicalize(at).with_context(|| format!("--results: the root {what}, {}", dir.display()))?;
         let dev_root = std::fs::metadata(&real)?.dev();
         let src = real_results.join(format!("{SENTINEL}{nonce}"));

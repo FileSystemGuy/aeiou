@@ -478,3 +478,20 @@ number is not here until the user has accepted it.
   of 25 tried gave an error about a results file and a failing syncfs gave exit 0. After: pass.
   The answers file and the capture's converters use the same function but have no failure test
   of their own.
+
+## 38. One failed stat of a dataset's root made datagen write over a complete corpus
+
+- **Where:** runner/aeiou/src/datagen.rs (datagen, free_space), state.rs (Probes::place,
+  Work::act, plan), results.rs (probe_apart)
+- **Found by:** Round 4 review of what aeiou does when the storage fails: a FUSE passthrough
+  that fails chosen calls, strace's inject, and LD_PRELOAD, against the real binary. strace
+  injected EIO into one statx: exit 0 and the corpus overwritten.
+- **Defect:** Path::exists() is false for any error, so a root answered EIO or ESTALE was taken
+  as not made yet and the check that it is empty was skipped.
+- **Fix:** The root is read, and only NotFound means there is none. Sibling uses that decide
+  where free space is asked, which directories a refused datagen removes, whether a host shares
+  a state root, and which file system --results is compared with now use try_exists.
+- **Evidence:** faults::a_root_that_cannot_be_looked_at_is_not_empty fails each of the first
+  five statx and openat calls on the root in turn. After: exit 1 naming the root, corpus
+  unchanged. The overwriting itself was shown in the review; the test's run before the fix
+  stopped earlier, at an error message without a path, which is fixed too.

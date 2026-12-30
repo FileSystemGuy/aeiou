@@ -1813,14 +1813,15 @@ pub fn check_space(loaded: &crate::Loaded, model: &Model<'_>, opts: &DatagenOpts
 pub(crate) fn free_space(path: &Path) -> Result<(u64, u64)> {
     use std::os::unix::fs::MetadataExt;
     let mut p = path;
-    while !p.exists() {
+    // one that cannot be asked about is not one that is not there
+    while !p.try_exists().with_context(|| p.display().to_string())? {
         p = p.parent().ok_or_else(|| anyhow::anyhow!("{}: no existing directory above it", path.display()))?;
         // the parent of a bare relative name (`dg1`) is the empty path: the current directory
         if p.as_os_str().is_empty() {
             p = Path::new(".");
         }
     }
-    let dev = std::fs::metadata(p)?.dev();
+    let dev = std::fs::metadata(p).with_context(|| p.display().to_string())?.dev();
     let c = std::ffi::CString::new(p.as_os_str().as_encoded_bytes())?;
     let mut v: libc::statvfs = unsafe { std::mem::zeroed() };
     if unsafe { libc::statvfs(c.as_ptr(), &mut v) } != 0 {
@@ -1949,9 +1950,16 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
                 unfinished_corpus(name, &shown, Manifest::read_object(store, rest).ok())?;
                 bail!("dataset `{name}`: {shown} is not empty; datasets are read-only, remove it first");
             }
-        } else if resume.is_none() && root.exists() {
-            let n = std::fs::read_dir(&root)?
-                .filter(|e| rank == 0 || !e.as_ref().is_ok_and(|e| e.file_name().to_string_lossy().starts_with(payload::MANIFEST_NAME)))
+        } else if resume.is_none() {
+            // empty, or not made yet: a root that cannot be read is neither (RC4 review)
+            let entries = match std::fs::read_dir(&root) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+                r => r.and_then(|d| d.collect::<std::io::Result<Vec<_>>>()),
+            };
+            let n = entries
+                .with_context(|| format!("dataset `{name}`: reading its root {}", root.display()))?
+                .iter()
+                .filter(|e| rank == 0 || !e.file_name().to_string_lossy().starts_with(payload::MANIFEST_NAME))
                 .count();
             if n > 0 {
                 unfinished_corpus(name, &root.display().to_string(), Manifest::read(&root).ok())?;
@@ -2107,7 +2115,7 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
         if p.object.is_none() {
             // the topmost directory this creates, so a root that cannot be made takes back the
             // ones made before it (each only while empty)
-            let top = p.root.ancestors().take_while(|a| !a.exists()).last().map(Path::to_path_buf);
+            let top = p.root.ancestors().take_while(|a| a.try_exists().is_ok_and(|e| !e)).last().map(Path::to_path_buf);
             if let Some(top) = top {
                 made.push((&p.root, top));
             }

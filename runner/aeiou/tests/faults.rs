@@ -257,3 +257,25 @@ fn a_run_whose_results_are_lost_fails() {
         assert!(failed, "no {call} that fails is said to be of {what}");
     }
 }
+
+/// A root whose state cannot be asked (a `stat` or a directory's open answered EIO once) is not
+/// an empty one: whichever call is refused, the datagen ends and the corpus there stays (it was
+/// taken for a root not made yet, and a complete corpus written over).
+#[test]
+fn a_root_that_cannot_be_looked_at_is_not_empty() {
+    let dir = tmpdir("faults", "look");
+    let ast = dataset(&dir, 20);
+    let root = dir.join("root");
+    assert!(plain().arg("datagen").arg(&ast).arg("--root").arg(&root).output().unwrap().status.success());
+    let before = corpus(&root.join("d"));
+    std::fs::write(&ast, std::fs::read_to_string(&ast).unwrap().replace("5000", "70")).unwrap();
+    for call in ["statx", "openat"] {
+        for k in 1..6 {
+            let inject = format!("{call}:error=EIO:when={k}");
+            let o = faulty(&[&inject], Some(&root.join("d"))).arg("datagen").arg(&ast).arg("--root").arg(&root).output().unwrap();
+            assert_eq!(o.status.code(), Some(1), "{inject}: {}{}", String::from_utf8_lossy(&o.stdout), err(&o));
+            assert!(err(&o).contains(root.join("d").to_str().unwrap()), "{inject}: {}", err(&o));
+            assert!(corpus(&root.join("d")) == before, "{inject}: the corpus was written over");
+        }
+    }
+}

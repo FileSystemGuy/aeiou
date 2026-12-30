@@ -790,7 +790,7 @@ impl<'a> Work<'a> {
             Act::Write(p, e) | Act::Times(p, e) => {
                 let full = self.place.endpoints.path(self.place.root, p);
                 // believed there, and gone (a run whose log ended before it removed it): written
-                if matches!(a, Act::Times(..)) && full.exists() {
+                if matches!(a, Act::Times(..)) && full.try_exists().with_context(|| full.display().to_string())? {
                     d.retimed = 1;
                 } else {
                     let seed = crate::payload::object_seed(e.seed, p);
@@ -952,7 +952,7 @@ impl Probes {
     fn place(dirs: &[PathBuf], name: &str) -> Result<Probes> {
         let mut p = Probes { files: Vec::new(), made: Vec::new() };
         for dir in dirs {
-            if let Some(top) = dir.ancestors().take_while(|a| !a.as_os_str().is_empty() && !a.exists()).last() {
+            if let Some(top) = dir.ancestors().take_while(|a| !a.as_os_str().is_empty() && a.try_exists().is_ok_and(|e| !e)).last() {
                 p.made.push((dir.clone(), top.to_path_buf()));
             }
             std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
@@ -1084,7 +1084,8 @@ pub fn plan(loaded: &crate::Loaded, cfg: &Config, model: &Model<'_>, place: &Pla
     };
     let Some(docs) = round(talk, watch, ranks, json!({"fill": fill}))? else { return Ok(None) };
     fill = docs[&0]["fill"].clone();
-    let saw: serde_json::Map<String, Value> = roots.iter().zip(&dirs).map(|(r, dir)| (r.clone(), json!(fill["probe"].as_str().is_some_and(|p| dir.join(p).exists())))).collect();
+    let sees = |dir: &PathBuf| fill["probe"].as_str().map_or(Ok(false), |p| dir.join(p).try_exists().with_context(|| format!("state root {}", dir.display())));
+    let saw: serde_json::Map<String, Value> = roots.iter().zip(&dirs).map(|(r, dir)| Ok((r.clone(), json!(sees(dir)?)))).collect::<Result<_>>()?;
     let Some(docs) = round(talk, watch, ranks, json!({"saw": saw}))? else { return Ok(None) };
     probes.looked();
     let shared = shared_roots(&roots, &docs)?;
