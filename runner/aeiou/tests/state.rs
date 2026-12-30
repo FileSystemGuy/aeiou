@@ -1512,3 +1512,29 @@ fn a_marking_that_fails_is_taken_back() {
     state::mark(&roots, 0, None).unwrap().started();
     assert!(checked().is_err());
 }
+/// A timeline of run order that has no op, or none at all in it, leaves no order log, and the run is
+/// replayed as it was, with the ops its actor has around the timeline (RC3 review: `--order` was
+/// refused, "No such file or directory").
+#[test]
+fn a_run_whose_timeline_is_empty_is_replayed() {
+    let fp = |out: &str| out.lines().find(|l| l.starts_with("fingerprint ")).map(str::to_string).unwrap_or_else(|| panic!("{out}"));
+    let f = json!({"ref": "f"});
+    let write = [json!({"let": {"name": "f", "value": {"object": {"namespace": "o", "fields": {"k": {"actor": "id"}}}}}}), json!({"open": {"file": f, "flags": ["WRONLY", "CREAT"]}}), json!({"close": {"file": f}}), json!({"stat": {"file": f}})];
+    for (what, around, body) in [("empty", &write[..0], json!([])), ("empty, with ops before it", &write[..], json!([])), ("only computing", &write[..], json!([{"compute": {"ns": 5}}]))] {
+        let dir = common_tmp("empty");
+        let ast = dir.join("t.ast.json");
+        let mut all = around.to_vec();
+        all.push(json!({"timeline": {"name": "tl", "order": "run", "body": body}}));
+        let d = json!({"ast": "0.36", "name": "t", "namespaces": {"o": {"pattern": "o/{k}", "fields": {"k": "int"}, "size": "as_written", "seed": 2}}, "actors": {"a": {"body": all}}});
+        std::fs::write(&ast, d.to_string()).unwrap();
+        let (a, root) = (ast.to_str().unwrap(), dir.join("root"));
+        for posix in ["sync", "io_uring"] {
+            let res = crate::common::results("state", "empty");
+            let ran = ok(&aeiou(&["run", a, "--root", root.to_str().unwrap(), "--replicas", "2", "--posix", posix, "--clean-namespaces", "--results", res.prefix().to_str().unwrap()]));
+            assert!(!aeiou::order::path(&res.run().join("order"), "a", 0).exists(), "{what}: an op was fed");
+            let again = ok(&aeiou(&["dry-run", a, "--replicas", "2", "--order", res.run().to_str().unwrap()]));
+            assert_eq!(fp(&again), fp(&ran), "{what}, {posix}: {again}\n{ran}");
+        }
+    }
+}
+
