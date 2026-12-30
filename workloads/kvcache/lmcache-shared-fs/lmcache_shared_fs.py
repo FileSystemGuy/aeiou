@@ -96,14 +96,20 @@ def shape(name, reader, doc):
 
     token_bytes = P.chunk_bytes // P.chunk_tokens
     fsize = P.meta_bytes + P.chunk_bytes                               # a chunk file
+
+    def stored_size(tokens):
+        """The bytes a prefix of `tokens` takes in the store, each whole chunk with its header, so that `// fsize` counts
+        its whole chunks (2026-12-30; without the headers a prefix of k whole chunks had k - 1)."""
+        return tokens * token_bytes + tokens // P.chunk_tokens * P.meta_bytes
+
     sysp = w.dataset("sysp", pattern="kv/sys/{id:04}/blk_{k:04}", layout="chunked", access="indexed", count=P.sys_prompts,
-                     size=lognormal(median=P.sys_tokens * token_bytes, sigma=0.3,
-                                    min=P.sys_tokens_min * token_bytes, max=P.sys_tokens_max * token_bytes),
+                     size=lognormal(median=stored_size(P.sys_tokens), sigma=0.3,
+                                    min=stored_size(P.sys_tokens_min), max=stored_size(P.sys_tokens_max)),
                      chunk=fsize,                                      # ceil(size / chunk) block objects {k}; the last, partial one is never read
                      seed=0x5eed_da80)
     subp = w.dataset("subp", pattern="kv/sub/{id:04}/blk_{k:04}", layout="chunked", access="indexed", count=P.sub_prompts,
-                     size=lognormal(median=P.sub_tokens * token_bytes, sigma=0.3,
-                                    min=P.sub_tokens_min * token_bytes, max=P.sub_tokens_max * token_bytes),
+                     size=lognormal(median=stored_size(P.sub_tokens), sigma=0.3,
+                                    min=stored_size(P.sub_tokens_min), max=stored_size(P.sub_tokens_max)),
                      chunk=fsize,                                      # ceil(size / chunk) block objects {k}; the last, partial one is never read
                      seed=0x5eed_da84)
     kv = w.namespace("kv", pattern="kv/{conv:016x}-{k:04}.{ext}", fields={"conv": int, "k": int, "ext": str},

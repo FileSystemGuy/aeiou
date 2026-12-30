@@ -220,17 +220,38 @@
       "size": {
         "lognormal": {
           "median": {
-            "mul": [
+            "add": [
               {
-                "param": "sys_tokens"
-              },
-              {
-                "div": [
+                "mul": [
                   {
-                    "param": "chunk_bytes"
+                    "param": "sys_tokens"
                   },
                   {
-                    "param": "chunk_tokens"
+                    "div": [
+                      {
+                        "param": "chunk_bytes"
+                      },
+                      {
+                        "param": "chunk_tokens"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "mul": [
+                  {
+                    "div": [
+                      {
+                        "param": "sys_tokens"
+                      },
+                      {
+                        "param": "chunk_tokens"
+                      }
+                    ]
+                  },
+                  {
+                    "param": "meta_bytes"
                   }
                 ]
               }
@@ -238,34 +259,76 @@
           },
           "sigma": 0.3,
           "min": {
-            "mul": [
+            "add": [
               {
-                "param": "sys_tokens_min"
-              },
-              {
-                "div": [
+                "mul": [
                   {
-                    "param": "chunk_bytes"
+                    "param": "sys_tokens_min"
                   },
                   {
-                    "param": "chunk_tokens"
+                    "div": [
+                      {
+                        "param": "chunk_bytes"
+                      },
+                      {
+                        "param": "chunk_tokens"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "mul": [
+                  {
+                    "div": [
+                      {
+                        "param": "sys_tokens_min"
+                      },
+                      {
+                        "param": "chunk_tokens"
+                      }
+                    ]
+                  },
+                  {
+                    "param": "meta_bytes"
                   }
                 ]
               }
             ]
           },
           "max": {
-            "mul": [
+            "add": [
               {
-                "param": "sys_tokens_max"
-              },
-              {
-                "div": [
+                "mul": [
                   {
-                    "param": "chunk_bytes"
+                    "param": "sys_tokens_max"
                   },
                   {
-                    "param": "chunk_tokens"
+                    "div": [
+                      {
+                        "param": "chunk_bytes"
+                      },
+                      {
+                        "param": "chunk_tokens"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "mul": [
+                  {
+                    "div": [
+                      {
+                        "param": "sys_tokens_max"
+                      },
+                      {
+                        "param": "chunk_tokens"
+                      }
+                    ]
+                  },
+                  {
+                    "param": "meta_bytes"
                   }
                 ]
               }
@@ -295,17 +358,38 @@
       "size": {
         "lognormal": {
           "median": {
-            "mul": [
+            "add": [
               {
-                "param": "sub_tokens"
-              },
-              {
-                "div": [
+                "mul": [
                   {
-                    "param": "chunk_bytes"
+                    "param": "sub_tokens"
                   },
                   {
-                    "param": "chunk_tokens"
+                    "div": [
+                      {
+                        "param": "chunk_bytes"
+                      },
+                      {
+                        "param": "chunk_tokens"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "mul": [
+                  {
+                    "div": [
+                      {
+                        "param": "sub_tokens"
+                      },
+                      {
+                        "param": "chunk_tokens"
+                      }
+                    ]
+                  },
+                  {
+                    "param": "meta_bytes"
                   }
                 ]
               }
@@ -313,34 +397,76 @@
           },
           "sigma": 0.3,
           "min": {
-            "mul": [
+            "add": [
               {
-                "param": "sub_tokens_min"
-              },
-              {
-                "div": [
+                "mul": [
                   {
-                    "param": "chunk_bytes"
+                    "param": "sub_tokens_min"
                   },
                   {
-                    "param": "chunk_tokens"
+                    "div": [
+                      {
+                        "param": "chunk_bytes"
+                      },
+                      {
+                        "param": "chunk_tokens"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "mul": [
+                  {
+                    "div": [
+                      {
+                        "param": "sub_tokens_min"
+                      },
+                      {
+                        "param": "chunk_tokens"
+                      }
+                    ]
+                  },
+                  {
+                    "param": "meta_bytes"
                   }
                 ]
               }
             ]
           },
           "max": {
-            "mul": [
+            "add": [
               {
-                "param": "sub_tokens_max"
-              },
-              {
-                "div": [
+                "mul": [
                   {
-                    "param": "chunk_bytes"
+                    "param": "sub_tokens_max"
                   },
                   {
-                    "param": "chunk_tokens"
+                    "div": [
+                      {
+                        "param": "chunk_bytes"
+                      },
+                      {
+                        "param": "chunk_tokens"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "mul": [
+                  {
+                    "div": [
+                      {
+                        "param": "sub_tokens_max"
+                      },
+                      {
+                        "param": "chunk_tokens"
+                      }
+                    ]
+                  },
+                  {
+                    "param": "meta_bytes"
                   }
                 ]
               }
@@ -2299,11 +2425,11 @@
   "provenance": {
     "generator": {
       "script": "lmcache_shared_fs.py",
-      "sha256": "b63ac1d904b2841a20344a2000de6f05d95a79826a1a4a1560976ae87a823e28",
-      "builder_version": "0.7.0",
-      "git": "66798330987a-dirty"
+      "sha256": "e6740c823d3a9a5f1ffc8a45735808ea98ee8416362263e50a591a4f4795c9bf",
+      "builder_version": "0.10.1",
+      "git": "6cde19d7005c-dirty"
     },
     "python": "3.12.13",
-    "ast_sha256": "95ea780449904586b1d17ad9034119e5062f27e342e2bab742aca707923be741"
+    "ast_sha256": "32bbc22552a4d274c703e3f11a4b5b31cfed3f122c8a4f171b3fac478b5b315d"
   }
 }

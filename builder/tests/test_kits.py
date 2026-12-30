@@ -2841,6 +2841,30 @@ def test_safetensors_load_reads_every_byte_whether_or_not_tp_divides_it(tmp_path
         assert {b: seen[b] for b in range(72, 299)} == {b: 1 if b < 292 else tp for b in range(72, 299)}, tp
 
 
+SHARED_FS = {"concurrency": 1, "warm": 0, "requests": 1, "chunk_bytes": 262144, "keep": {"const": 0}, "retain": 100, "context": 100000,
+             "reuse": {"const": 1}, "turn_in": {"const": 300}, "turn_out": {"const": 1}, "sys_prompts": 1,
+             "sys_tokens": 1024, "sys_pop": {"zipf": {"s": 1.1}}, "prefill_per_token": 1000, "decode_per_token": 0, "prefill_step": 8192}
+
+
+def _dry(ast, tmp_path, values, *opts):
+    """The text of a dry run of `ast` (a path under workloads/) with these values."""
+    p = tmp_path / "values.params.json"
+    p.write_text(json.dumps({"params_version": 2, "abstract": ast.rsplit("/", 1)[1][:-len(".ast.json")], "params": {k: {"default": v} for k, v in values.items()}}))
+    return subprocess.run([str(RUNNER_BIN), "dry-run", str(WL / ast), "--params-file", str(p), "--replicas", "1", *opts], capture_output=True, text=True)
+
+
+@pytest.mark.skipif(not RUNNER_BIN.exists(), reason="runner binary not built")
+def test_a_shared_prefix_has_every_whole_chunk_of_its_tokens_in_the_store(tmp_path):
+    """A chunk file is the chunk and a header, and a prefix was sized without the headers: one of 1,024 tokens had
+    three chunks of 256 where it has four, and one of 256 none. A partial last chunk is looked up by neither."""
+    for ast in ("lmcache_shared_fs", "lmcache_shared_fs_reader"):
+        for tokens, want in ((255, 0), (256, 1), (1024, 4), (1025, 4), (2560, 10)):
+            r = _dry(f"kvcache/lmcache-shared-fs/{ast}.ast.json", tmp_path,
+                     {**SHARED_FS, "sys_tokens": tokens, "sys_tokens_min": tokens, "sys_tokens_max": tokens}, "--gpu", "0")
+            assert r.returncode == 0, r.stderr
+            assert len(re.findall(r"\bstat \S*kv/sys/0000/blk_", r.stdout)) == want, (ast, tokens)
+
+
 def _contest():
     spec = importlib.util.spec_from_file_location("contest", CONTEST)
     m = importlib.util.module_from_spec(spec)

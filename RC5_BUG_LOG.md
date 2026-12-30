@@ -1960,3 +1960,13 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** The handle is moved.
 - **Evidence:** ior-hard, 40 runs in turn, least time: v0.10.1 0.489 s, before 0.527 s, now
   0.504 s; no test, a time being the machine's.
+
+## 168. A shared prefix of whole chunks lacked its last in lmcache-shared-fs.
+
+- **Where:** workloads/kvcache/lmcache-shared-fs/lmcache_shared_fs.py
+- **Found by:** The chunks looked up counted in dry runs at prefixes of 255 to 4,096 tokens.
+- **Defect:** A prefix's bytes were counted without its chunks' 28-byte headers and divided by
+  the file's size with one: 1,024 tokens gave three chunks of 256, 256 tokens none.
+- **Fix:** A prefix is sized with the headers of its whole chunks.
+- **Evidence:** The new test failed (0 chunks for 256 tokens) and passes at five lengths for
+  both abstracts; every case's plan is the one recorded; dataset ids of sysp and subp move.

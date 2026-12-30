@@ -103,9 +103,10 @@ fn hashes_match_check_py() {
         // derived (the traced example sift1m-ivf1024-pq32), DESIGN_REVIEW §3.78
         ("faiss_ivf_ondisk", "2aa3820e7b5fb2363e7fe58e9f7273ac0aa17ab7b389c5eb985b977294fd7c9c"),
         // the shared store and its cold reader, 2026-10-02 (DESIGN_REVIEW §3.52); 2026-10-23 as lmcache_local_disk,
-        // and `buf` the st_blksize of the store (contract 0.12)
-        ("lmcache_shared_fs", "95ea780449904586b1d17ad9034119e5062f27e342e2bab742aca707923be741"),
-        ("lmcache_shared_fs_reader", "6f9d8813eac29a81591da0f700af25f8b61bd54500466659f48a2ef3dad45827"),
+        // and `buf` the st_blksize of the store (contract 0.12); 2026-12-30: a prefix sized with its chunks' headers, no
+        // fingerprint here changed
+        ("lmcache_shared_fs", "32bbc22552a4d274c703e3f11a4b5b31cfed3f122c8a4f171b3fac478b5b315d"),
+        ("lmcache_shared_fs_reader", "e7c5e747eda7bf14933d003413ea4676f2da20da689ad6d4720656004a423d4d"),
     ];
     for (name, sha) in want {
         let loaded = aeiou::load(&crate::common::workload_ast(name)).unwrap();

@@ -22,7 +22,9 @@ cold engine reading the store the first left (an `input` namespace, `same_run`).
 - *Files.* One flat directory; a chunk is a file of a 28-byte header and `chunk_bytes` (3 MiB at
   Qwen2.5-0.5B, 32 MiB at an 8B model), named by its conversation and its index in it. The system
   prompts' and sub-agent prefixes' chunk files are datasets of their own (`sysp`, `subp`, written
-  by `aeiou datagen`, looked up by id, read-only).
+  by `aeiou datagen`, looked up by id, read-only), sized so that every whole chunk of a prefix's
+  tokens is a file of theirs (2026-12-30; sized without the headers, a prefix of a whole number of
+  chunks lacked its last).
 - *Calls.* A lookup: a `stat` of each whole chunk of the prompt from the first until one is
   missing (`ENOENT`). A store: the header and the chunk written under a temporary name (two
   `write`s), then `rename`. A load: Python's `open` (`open`, `fstat`, `ioctl`, `lseek`), one
