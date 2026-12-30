@@ -475,7 +475,9 @@ def test_a_phase_runs_once_and_one_past_the_budget_is_skipped(node):
     out = tmp / "out"
     out.mkdir()
     (out / "started").write_text(str(int(time.time()) - 3 * 3600))
-    env.update(DRY="1", BUDGET_H="4")
+    env.update(BUDGET_H="4")
+    r = _sh(dict(env, DRY="1"), "compute")              # a dry run marks nothing done
+    assert r.returncode == 0 and "compute: done" in r.stderr and not (out / "compute").exists(), r.stderr
     r = _sh(env, "compute")
     assert r.returncode == 0 and (out / "compute" / "DONE").exists(), r.stderr
     assert "done before" in _sh(env, "compute").stderr

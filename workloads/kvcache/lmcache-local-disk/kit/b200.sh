@@ -542,12 +542,17 @@ status() {
 
 cmd=${1:-}
 [ $# -gt 0 ] && shift
+[ "$cmd" != plan ] || DRY=1
+if [ "$DRY" = 1 ]; then                             # nothing run, so nothing marked done in the real OUT
+    OUT=$(mktemp -d) || exit 1
+    trap 'rm -rf "$OUT"' EXIT
+fi
 case "$cmd" in
     _stack) stack "$@" ;;
     check) begin; check ;;
     all) begin; all ;;
     plan) [ -n "$G3_DIR" ] && [ -n "$G4_DIR" ] || { echo "b200.sh plan: G3_DIR and G4_DIR are not both set (b200.env)" >&2; exit 1; }
-        DRY=1; OUT=$(mktemp -d); all; rm -rf "$OUT" ;;
+        all ;;
     status) status ;;
     pack) pack_results; r=$?; pack_traces && exit $r ;;
     stop) stop ;;

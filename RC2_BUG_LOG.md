@@ -1246,3 +1246,11 @@ from the tag. A fix that moves a published number is not here until the user has
   did not look.
 - **Fix:** The check does.
 - **Evidence:** `check` passed before; refused, with the reason, after.
+
+## 116. `DRY=1 b200.sh` marked phases done that never ran, so the real run skipped them
+
+- **Where:** `kit/b200.sh`.
+- **Found by:** Walking the kit.
+- **Defect:** The dry run wrote its marks in the real OUT.
+- **Fix:** It writes none there.
+- **Evidence:** `out/compute` existed after a dry run before; not after.
