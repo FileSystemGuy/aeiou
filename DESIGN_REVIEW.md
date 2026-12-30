@@ -19549,6 +19549,17 @@ get the full eBPF trace(s) of the run(s) for later reference and fitting"). Buil
 Not built, waiting for the colleague's answers: several engines at once on one G4 (each node runs
 alone today), and the phases' lengths fitted to the time they can give.
 
+**The kit after the RC2 review (2026-12-29; run only against stand-ins, still never on a GPU node).**
+What the review changed that a reader of the above would not expect: `check` and a phase no longer
+share a capture directory; a failed or interrupted phase can be run again, its first try kept as
+`OUT/try-N-PHASE`; the environment wins over `b200.env`; every phase takes the checks first (the
+model's access and the free space among them), and the tiers are emptied between phases, so the suite
+has its 6.4 TB; an interrupt ends the load, the engine, and the capture in that order, and only
+processes the script started (known by their start time); an engine that dies is noticed at once.
+`OUT` must be on another file system than `G3_DIR`, as `aeiou run` requires of its results. The load
+client runs its sessions in eight processes, whose own CPU had been in the time to first token.
+`SUITE=0` leaves the suite out, for the short try. The phases' own estimates add to about 17 hours.
+
 **Brief item 101: the Scout case end to end under `aeiou run` (2026-12-29; GitHub issues 1 to 4 by
 russfellows, and two found while fixing them).** The case `QUICKSTART.md` walks through had been
 planned thousands of times and never run whole, and each fix uncovered the next failure. What was
