@@ -263,3 +263,15 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Evidence:** Before: the new tests fail (no lmcache_mp_ line; the check passes on a taken
   port). After: they pass, and the kit's floor against the installed `lmcache server` 0.5.5
   takes 11 samples of it, and 12 of the stand-in vLLM.
+
+## 23. A reply the engine broke off after its first token was counted as a whole one
+
+- **Where:** kit/b200_load.py (stream, told)
+- **Found by:** Review: a stand-in engine ending replies as vLLM's code does
+- **Defect:** VLLM answers 200 and ends a failed reply with an `error` event and [DONE]; a
+  closed connection just stops. After the first token neither was noticed: errors 0, the floor
+  done.
+- **Fix:** Both are errors with the engine's own message; the time to first token is kept; the
+  event is no token of a decode.
+- **Evidence:** The event's bytes come from the installed vLLM 0.30.0's own function. Before: 3
+  tests fail (no error at all, or `no token streamed`). After: 3 pass.

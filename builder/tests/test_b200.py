@@ -184,6 +184,43 @@ def test_a_failed_request_is_recorded_and_the_run_says_so(load, engine, monkeypa
     assert "earlier" not in (tmp_path / "run.jsonl.metrics").read_text()
 
 
+@pytest.mark.parametrize("how, why", [("told", "the engine: EngineCore encountered an issue"), ("cut", "cut short"), ("first", "the engine: EngineCore encountered an issue")])
+def test_a_reply_the_engine_breaks_off_is_an_error_with_its_reason(load, monkeypatch, tmp_path, how, why):
+    """vLLM 0.30.0 answers 200 and ends a reply that fails with an event `error` and then `[DONE]`; one whose connection
+    closes just stops. Past the first token neither was noticed: a whole reply, `errors` 0, the floor done."""
+    event = b'data: {"error": {"message": "EngineCore encountered an issue", "type": "InternalServerError", "param": null, "code": 500}}\n\n'
+
+    class Breaks(_Stream):
+        protocol_version = "HTTP/1.1"
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(200)
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            said = [] if how == "first" else [b'data: {"choices": [{"text": " \\"error\\""}]}\n\n'] * 2
+            said += [] if how == "cut" else [event, b"data: [DONE]\n\n", b""]
+            for x in said:
+                self.wfile.write(b"%x\r\n%s\r\n" % (len(x), x))
+            self.close_connection = True
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Breaks)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = "http://127.0.0.1:%d" % srv.server_address[1]
+    _session(monkeypatch, load)
+    fit, out = tmp_path / "fit.json", tmp_path / "run.jsonl"
+    fit.write_text(json.dumps({"trees": [0]}))
+    try:
+        rc = load.main(["run", "--params", str(_params(tmp_path)), "--seed", "1", "--fit", str(fit), "--url", url, "--vocab", "5000",
+                        "--metrics-every", "0", "-o", str(out)])
+        points = []
+        assert why in load.stream(url, "m", "[1]", 5, points=points)[3] and len(points) == (0 if how == "first" else 2)
+    finally:
+        srv.shutdown()
+    head, *rows, summ = [json.loads(x) for x in out.read_text().splitlines()]
+    assert rc == 1 and summ["summary"]["errors"] == len(rows) == 2 and all(why in r["err"] for r in rows), rows
+    assert all((r["ttft"] is None) == (how == "first") for r in rows)
+
+
 def test_a_request_the_run_no_longer_waits_for_has_one_row_and_it_says_unfinished(load, monkeypatch):
     """The run is over between a request's last token and its row: the run has written the row, with the first token
     that had come, so another would count it twice, and the file may be closed already."""

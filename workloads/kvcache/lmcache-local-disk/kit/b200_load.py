@@ -105,19 +105,26 @@ COUNT = re.compile(rb'"completion_tokens":\s*(\d+)')
 NO_CHOICE = re.compile(rb'"choices":\s*\[\s*\]')
 
 
+def told(line):
+    """What a stream's line without a choice says went wrong: vLLM answers 200, and then an event `{"error": {...}}`."""
+    e = json.loads(line[6:]).get('error')
+    return None if e is None else 'the engine: %s' % (e.get('message') if isinstance(e, dict) else e)
+
+
 TIMED_OUT = 'TimeoutError: '                        # how `stream`'s error begins when the engine is silent for `timeout`
 
 
 def stream(url, model, prompt, max_tokens, timeout=3600.0, began=None, points=None):
     """One streamed completion: (seconds to the first token, seconds to the end, usage, error), timed from the send;
     `began` is called with the first as it comes. `points`, a list, is given (`time.monotonic()`, the tokens so far)
-    for each event that brings any, as the server counts them, else one an event."""
+    for each event that brings any, as the server counts them, else one an event. A reply the engine ends with an error,
+    or that stops before its `[DONE]`, has an error, its first token's time kept."""
     u = urllib.parse.urlsplit(url)
     body = '{"model":%s,"prompt":%s,"max_tokens":%d,"ignore_eos":true,"temperature":0,"stream":true,' \
            '"stream_options":{"include_usage":true%s}}' % (json.dumps(model), prompt, max(1, max_tokens),
                                                              '' if points is None else ',"continuous_usage_stats":true')
     t0 = time.monotonic()
-    first, usage = None, None
+    first, usage, err, done = None, None, None, False
     try:
         c = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=timeout)
         c.request('POST', '/v1/completions', body.encode(), {'Content-Type': 'application/json'})
@@ -127,6 +134,10 @@ def stream(url, model, prompt, max_tokens, timeout=3600.0, began=None, points=No
         for line in r:
             if not line.startswith(b'data: '):
                 continue
+            if b'"error"' in line and b'"choices"' not in line:
+                err = told(line)
+                if err:
+                    break
             if points is not None and b'[DONE]' not in line:
                 m, last = COUNT.search(line), points[-1][1] if points else 0
                 n = int(m.group(1)) if m else last + 1
@@ -138,6 +149,7 @@ def stream(url, model, prompt, max_tokens, timeout=3600.0, began=None, points=No
                 continue                                # a later token: neither the first nor the usage, so not parsed
             data = line[6:].strip()
             if data == b'[DONE]':
+                done = True
                 break
             j = json.loads(data)
             if first is None and j.get('choices'):
@@ -149,7 +161,11 @@ def stream(url, model, prompt, max_tokens, timeout=3600.0, began=None, points=No
         c.close()
     except (OSError, http.client.HTTPException, ValueError) as e:
         return first, time.monotonic() - t0, usage, '%s: %s' % (type(e).__name__, e)
-    return first, time.monotonic() - t0, usage, None if first is not None else 'no token streamed'
+    if not err and first is None:
+        err = 'no token streamed'
+    elif not err and not done:                      # http.client ends a body cut short as it ends a whole one
+        err = 'the reply was cut short, the connection closed before its end'
+    return first, time.monotonic() - t0, usage, err
 
 
 def stats(values, sla=None, alpha=None, missing=0):
