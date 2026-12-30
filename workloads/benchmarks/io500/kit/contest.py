@@ -23,7 +23,9 @@ every arm; aeiou's report adds each phase's. Writes OUT/contest.json and OUT/con
 
 Every invocation checks first, and asks nothing: ssh to each host in batch mode, the binaries on
 each, the data directory empty and the same directory on every host, OUT apart from it and, on
-several hosts, shared. Python's standard library only.
+several hosts, shared; and, with the aeiou arm in the contest, every setting of the configuration
+that arm cannot follow (an `API` with options, a shared ior-easy file, ...), which is refused: a
+comparison of different work is worse than none (2026-12-29). Python's standard library only.
 """
 import argparse
 import configparser
@@ -293,8 +295,49 @@ def same_file_system(out, datadir):
         src.unlink()
 
 
-def preflight(args, hosts, datadir, out):
-    problems = []
+def unfollowed(cfg, extended, ranks):
+    """The configuration's settings that change IO500's work and not the suite's, each in a line: what the aeiou
+    arm does is the abstract's (its script's docstring and `IO500_REGISTER.md`), so with one of these the arms do
+    different work. Only the sections of the phases this mode runs count; the counts, `transferSize`, the data
+    directory, and the caches' drop are followed, and a setting that changes only how pfind balances its walk is let be
+    (the finds' rates differ by design, D2). The names and the defaults are IO500 81c4196's (`phase_*.c`)."""
+    phases = [p for p, _, optional in PHASES if extended or not optional]
+    parents = [p for p in ("ior-easy", "ior-hard", "mdtest-easy", "mdtest-hard", "mdworkbench") if any(x.startswith(p) for x in phases)]
+    out = []
+
+    def check(section, key, follows, does):
+        v = cfg.get(section, key, fallback=None)
+        try:
+            followed = v is None or follows(v)
+        except ValueError:                        # no number where IO500 wants one: it stops at it
+            followed = False
+        if not followed:
+            out.append(f"[{section}] {key} = {v}: the aeiou arm cannot follow it: {does}")
+
+    def off(v):
+        return not truthy(v)
+
+    for s in ["global", *parents, *phases]:
+        check(s, "api" if s == "global" else "API", lambda v: v.upper() == "POSIX",
+              "it runs POSIX with none of its options, buffered, under the API the suite declares (`sync`)")
+    check("global", "io-buffers-on-gpu", off, "its buffers are the host's memory")
+    check("global", "dataPacketType", lambda v: v == "timestamp", "it writes IOR's `timestamp` words")
+    check("ior-easy", "filePerProc", truthy, "it writes a file a rank")
+    check("ior-easy", "uniqueDir", off, "it writes every rank's file in one directory")
+    for s in ("ior-hard", "ior-hard-read"):
+        check(s, "collective", off, "each rank issues its own transfers")
+    check("mdtest-hard", "files-per-dir", lambda v: int(v) == 0, "it makes every item in one directory")
+    if "mdworkbench" in parents:
+        check("mdworkbench", "waitingTime", lambda v: float(v) == 0, "it never waits between operations")
+    for s in (p for p in phases if p in FIND):
+        check(s, "nproc", lambda v: int(v) == ranks, f"every one of its ranks walks, {ranks} here")
+        check(s, "pfind-parallelize-single-dir-access-using-hashing", off, "one rank reads a directory")
+    return out
+
+
+def preflight(args, hosts, datadir, out, problems=()):
+    """Every check before an arm starts, over `problems` already found; all of them in one refusal."""
+    problems = list(problems)
     for h in hosts:
         if not is_local(h):
             r = subprocess.run(on(h, ["true"]), capture_output=True, text=True)
@@ -486,7 +529,11 @@ def main(argv=None):
         datadir = datadir if datadir.is_absolute() else (a.workdir / datadir)
         a.out.mkdir(parents=True, exist_ok=True)
         a.out = a.out.resolve()
-        preflight(a, hosts, datadir.resolve(), a.out)
+        cannot = unfollowed(cfg, extended, len(hosts) * a.ranks_per_host) if "aeiou" in arms else []
+        if cannot:
+            cannot.append(f"{a.config}: with the settings above the arms would do different work, a comparison of nothing: "
+                          "take them out, or leave the aeiou arm out (--arms io500,io500-unverified)")
+        preflight(a, hosts, datadir.resolve(), a.out, cannot)
         binaries = {"io500": a.io500 / "io500"}
         if "io500-unverified" in arms:
             binaries["io500-unverified"] = patch_io500(a.io500, a.out / "io500-unverified", a.make)

@@ -2910,7 +2910,7 @@ def test_contest_takes_its_paths_relative_to_where_it_is_called(tmp_path, monkey
     c = _contest()
     (tmp_path / "x.ini").write_text("[global]\ndatadir = /data\n")
     seen = []
-    monkeypatch.setattr(c, "preflight", lambda a, hosts, data, out: (seen.append(a), (_ for _ in ()).throw(c.Refused("stop"))))
+    monkeypatch.setattr(c, "preflight", lambda a, hosts, data, out, problems: (seen.append(a), (_ for _ in ()).throw(c.Refused("stop"))))
     monkeypatch.chdir(tmp_path)
     base = ["--io500", "io500", "--config", "x.ini", "--ranks-per-host", "1", "-o", "out"]
     assert c.main(base + ["--aeiou", "bin/aeiou", "--suite", "suite", "--make", "./mk", "--mpirun", "mpi/mpirun"]) == 1
@@ -2977,6 +2977,90 @@ def test_contest_reads_the_configuration_as_io500s_parser_does(tmp_path):
             read(text)
     assert c.main(["--io500", "x", "--config", str(tmp_path / "none.ini"), "--aeiou", "x", "--ranks-per-host", "1",
                    "-o", str(tmp_path / "o")]) == 1
+
+
+def _contest_main(tmp_path, monkeypatch, config, *extra, results=None):
+    """`main` on a configuration with no arm really run: (exit code, the arms started, with their counts). The checks of
+    hosts and directories pass; each IO500 arm leaves `results`, IO500's result files by name."""
+    c = _contest()
+    ini = tmp_path / "x.ini"
+    ini.write_text(config)
+    ran = []
+
+    def arm(args, name, hosts, rdir, cfg, extended, counts, datadir, binaries):
+        ran.append((name, counts))
+        (rdir / "results").mkdir(parents=True, exist_ok=True)
+        for f, text in (results or {}).items():
+            (rdir / "results" / f).write_text(text)
+        return {"phases": {}, "formula": {}, "cpu_s": {"h": {"user": 1.0, "system": 1.0}}, "wall_s": 1.0}
+
+    (tmp_path / "io500").write_text("#!/bin/sh\n")
+    (tmp_path / "io500").chmod(0o755)
+    monkeypatch.setattr(c, "same_file_system", lambda out, datadir: None)
+    monkeypatch.setattr(c, "run_arm", arm)
+    monkeypatch.setattr(c, "patch_io500", lambda *a: tmp_path / "io500")
+    rc = c.main(["--io500", str(tmp_path), "--config", str(ini), "--aeiou", str(tmp_path / "io500"), "--ranks-per-host", "2",
+                 "--rounds", "1", "-o", str(tmp_path / "out"), *extra])
+    return rc, ran
+
+
+# a standard run's result files the counts are read from, two ranks
+RESULTS = {"ior-easy-write.txt": "tasks               : 2\nxfersize            : 4096 bytes\nstonewalling pairs accessed min: 2 max: 2 --\n",
+           "ior-hard-write.txt": "tasks               : 2\nstonewalling pairs accessed min: 3 max: 3 --\n",
+           "mdtest-easy-write.txt": "2 tasks, 4 files\n", "mdtest-easy-write.csv": _csv(4),
+           "mdtest-hard-write.txt": "2 tasks, 4 files\n", "mdtest-hard-write.csv": _csv(5), "find.csv": "runtime: 1 rate: 1\n",
+           "ior-rnd4K-easy-read.txt": "tasks               : 2\nstonewalling pairs accessed min: 6 max: 6 --\n"}
+COUNTS = {"transfers": 2, "xfer": 4096, "segments": 3, "easy_items": 4, "hard_items": 5, "reads": 6}
+
+
+# settings of an IO500 configuration `suite` does not model, each by its source line in IO500 81c4196
+UNFOLLOWED = """[global]
+api = MPIIO
+io-buffers-on-gpu = TRUE
+dataPacketType = random
+[ior-easy]
+API = POSIX --posix.odirect
+filePerProc = FALSE
+uniqueDir = TRUE
+[ior-hard-read]
+collective = TRUE
+[mdtest-hard]
+files-per-dir = many
+[find]
+nproc = 1
+pfind-parallelize-single-dir-access-using-hashing = TRUE
+"""
+
+
+def test_contest_refuses_the_settings_aeious_arm_cannot_follow_before_any_arm(tmp_path, monkeypatch, capsys):
+    """With the aeiou arm in the contest, a setting that changes IO500's work and not the suite's is refused, every one
+    named at once and no arm started; without it nothing is refused, and the values the suite models pass."""
+    data = f"datadir = {tmp_path / 'data'}\n"
+    config = UNFOLLOWED.replace("[global]\n", "[global]\n" + data)
+    rc, ran = _contest_main(tmp_path, monkeypatch, config)
+    err = capsys.readouterr().err
+    assert (rc, ran) == (1, [])
+    for setting in ("[global] api = MPIIO", "[global] io-buffers-on-gpu = TRUE", "[global] dataPacketType = random",
+                    "[ior-easy] API = POSIX --posix.odirect", "[ior-easy] filePerProc = FALSE", "[ior-easy] uniqueDir = TRUE",
+                    "[ior-hard-read] collective = TRUE", "[mdtest-hard] files-per-dir = many", "[find] nproc = 1",
+                    "[find] pfind-parallelize-single-dir-access-using-hashing = TRUE"):
+        assert f"{setting}: the aeiou arm" in err, (setting, err)
+    assert "--arms" in err
+    rc, ran = _contest_main(tmp_path, monkeypatch, config, "--arms", "io500", results=RESULTS)
+    assert (rc, ran) == (0, [("io500", None)]), capsys.readouterr().err
+    # md-workbench's and find-hard's settings bind in the mode that runs them
+    extended = f"[global]\n{data}[mdworkbench]\nwaitingTime = 0.5\n[find-hard]\nnproc = 1\n"
+    c = _contest()
+    (tmp_path / "x.ini").write_text(extended)
+    cfg = c.read_ini(tmp_path / "x.ini")
+    assert c.unfollowed(cfg, False, 2) == []
+    assert [x.split(": ")[0] for x in c.unfollowed(cfg, True, 2)] == ["[mdworkbench] waitingTime = 0.5", "[find-hard] nproc = 1"]
+    # what the suite does is what these say
+    (tmp_path / "x.ini").write_text("[global]\napi = posix\ndataPacketType = timestamp\nio-buffers-on-gpu = FALSE\n[ior-easy]\nAPI = POSIX\n"
+                                    "filePerProc = true\nuniqueDir = 0\ntransferSize = 1m\n[ior-hard]\ncollective = FALSE\n"
+                                    "[mdtest-hard]\nfiles-per-dir = 0\nn = 5\n[mdworkbench]\nwaitingTime = 0.0\n"
+                                    "[find]\nnproc = 2\npfind-steal-next = TRUE\npfind-queue-length = 5\n")
+    assert c.unfollowed(c.read_ini(tmp_path / "x.ini"), True, 2) == []
 
 
 def test_contest_refuses_arms_it_does_not_know_and_a_contest_without_io500(capsys):

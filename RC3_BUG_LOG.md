@@ -241,3 +241,13 @@ user has accepted it.
   caches for the IO500 arms alone, and `DataDir` sent the aeiou arm to another directory.
 - **Fix:** One reader for both scripts, written from IO500's.
 - **Evidence:** A new test gave `./datafiles` for `/mnt/sut/d` before, right after.
+
+## 24. `contest.py` compared different work when the configuration set what aeiou's suite does not do
+
+- **Where:** `workloads/benchmarks/io500/kit/` `contest.py`, `unfollowed`; QUICKSTART.
+- **Found by:** The same reading: `--posix.odirect`, `filePerProc`, `uniqueDir`,
+  `files-per-dir`.
+- **Defect:** Such a setting was ignored for the aeiou arm, so O_DIRECT IO500 could be compared
+  with buffered aeiou, though the guide says that all do the same work.
+- **Fix:** Each is named and refused before any arm starts, when the aeiou arm is one of them.
+- **Evidence:** IO500's arm had started in the new test before; nothing starts after.

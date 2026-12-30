@@ -238,7 +238,7 @@ configuration file; **aeiou-abstract**(7), the abstract language.
 run as an abstract) on the same clients and storage, in turn and repeated, and reports each
 phase with its spread. It needs only Python's standard library, a built IO500 (its
 `prepare.sh` run), and the `mpirun` IO500 was built with. It runs on the first client, with
-the IO500 configuration you would submit:
+the IO500 configuration you would submit (the checks below say which settings aeiou follows):
 
 ```
 python3 workloads/benchmarks/io500/kit/contest.py --io500 ~/io500 --config io500.ini \
@@ -262,9 +262,13 @@ Before anything runs, the script checks:
 
 - ssh reaches every host without a prompt;
 - both binaries are on every host;
-- on several hosts, the data and output directories are the same on every one.
+- on several hosts, the data and output directories are the same on every one;
 - the output directory is on another file system than the data directory (the link probe
-  aeiou's own check of its results makes), so the aeiou arm is not refused after the others ran.
+  aeiou's own check of its results makes), so the aeiou arm is not refused after the others ran;
+- when the aeiou arm runs, the configuration holds no setting that arm cannot follow. It runs the
+  suite's own calls, IO500's defaults: POSIX with no options, a file a rank in ior-easy, and so on.
+  An `API` with options (`POSIX --posix.odirect`) or `filePerProc = FALSE` would have the arms do
+  different work, so each such setting is named and refused. Without the aeiou arm nothing is.
 
 It reports every problem at once and asks nothing. The output directory gets `contest.md` and
 `contest.json`. They give each phase's score, IO500's way (GiB/s or kIOPS), as its median and
