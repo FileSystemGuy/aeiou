@@ -1269,3 +1269,19 @@ number is not here until the user has accepted it.
 - **Evidence:** Three cases added to
   test_a_prompt_trace_that_breaks_the_format_is_refused_with_its_line, all failing before;
   test_session_trees.py 37 passed.
+
+## 101. aeiou-build judged each abstract three times and more
+
+- **Where:** builder/aeiou/validate.py validate, op_counts; builder/aeiou/params.py load;
+  schema/check.py Check.kind (elem)
+- **Found by:** A profile of aeiou-build on the KV generator (RC4 performance review)
+- **Defect:** A build checked an abstract as it was made, again for the op counts it prints, and
+  again for each case it locked; every use of an element of a parameter array read the whole
+  array for its elements' kind; every parameter file built its schema's validator anew.
+- **Fix:** A document found valid is remembered by the hash of its JSON for the process's life
+  (a refused one is judged each time); an array's kind is read once a check; the parameter
+  files' validator is made once.
+- **Evidence:** test_a_document_is_checked_once failed (1241 elements read of a 60-element
+  array) and passes. aeiou-build of lmcache_local_disk_tiered.py, user CPU, two runs each: 67.4
+  and 53.7 s before, 38.2 and 34.5 s after; the two trees of outputs identical by diff -r.
+  Python area tests: 582 passed, then 418 passed after the params.py part.

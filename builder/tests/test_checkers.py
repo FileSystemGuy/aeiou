@@ -319,3 +319,32 @@ def test_the_schemas_default_of_an_actors_count_is_the_runners(tmp_path):
         tp.write_text(json.dumps({"params_version": 2, "abstract": doc["name"], "params": {"tp": {"default": 4}}}))
         r = subprocess.run([str(RUNNER), "dry-run", str(f), "--params-file", str(tp), "--replicas", "3"], capture_output=True, text=True)
         assert r.returncode == 0 and "actor a: 3 instance(s)" in r.stdout and "gpus 12" in r.stdout, r.stdout + r.stderr
+
+
+def test_a_document_is_checked_once(monkeypatch):
+    """RC4: `aeiou-build` checked each abstract as it was built, again for the op counts it prints,
+    and again for each case it locked; and each use of an element of a parameter array read the
+    whole array for its elements' kind. The same document is judged once a process, a changed one
+    (an integer made the float of its value among them) anew, and a refusal is never kept."""
+    from aeiou import validate as v
+    _, check = v._load()
+    n, runs, kinds = 60, [], []
+    ast = {"ast": "0.36", "name": "once", "doc": "t", "params": {"a": {"default": [7] * n}}, "datasets": {"d": BASE["datasets"]["d"]},
+           "actors": {"app": {"body": [{"let": {"name": f"x{i}", "value": {"add": [1, {"elem": {"array": "a", "index": 0}}]}}}
+                                       for i in range(20)] + [{"stat": {"file": PICK}}, {"compute": {"ns": 5}}]}}}
+    run, pkind = check.Check.run, check.Check.pkind
+    monkeypatch.setattr(check.Check, "run", lambda self: runs.append(1) or run(self))
+    monkeypatch.setattr(check.Check, "pkind", staticmethod(lambda x: kinds.append(1) or pkind(x)))
+    v.validate(ast)
+    assert len(kinds) < 3 * n
+    v.validate(json.loads(json.dumps(ast)), "once.ast.json")
+    assert v.op_counts(ast) == {"stat": 1}
+    assert len(runs) == 1
+    ast["actors"]["app"]["body"][-1]["compute"]["ns"] = 5.0
+    v.validate(ast)
+    assert len(runs) == 2
+    ast["actors"]["app"]["body"][-2]["stat"]["file"]["pick"]["dataset"] = "none"
+    for name in ("one", "two"):
+        with pytest.raises(v.BuildError, match=f"{name}: actors/app"):
+            v.validate(ast, name)
+    assert len(runs) == 4

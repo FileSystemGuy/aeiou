@@ -24,6 +24,7 @@ judged again on the distributions given and a pattern's divisor must bind to a p
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import json
 import pathlib
@@ -134,9 +135,21 @@ def default_value(decl: dict):
     return d
 
 
+@functools.lru_cache(maxsize=1)
+def _validator(d: pathlib.Path):
+    """The parameter files' JSON Schema, read once; None under a jsonschema without `referencing`."""
+    import jsonschema
+    try:
+        from referencing import Registry, Resource
+    except ImportError:  # old jsonschema: skip the cross-file refs
+        return None
+    ast_schema, schema = (json.loads((d / n).read_text(encoding="utf-8")) for n in ("abstract-ast.schema.json", "params.schema.json"))
+    registry = Registry().with_resource("abstract-ast.schema.json", Resource.from_contents(ast_schema))
+    return jsonschema.Draft202012Validator(schema, registry=registry)
+
+
 def load(path) -> dict:
     """Read and structurally validate a parameter file (the published JSON Schema)."""
-    import jsonschema
     from .validate import schema_dir
     from .emit import loads
     path = pathlib.Path(path)
@@ -146,17 +159,8 @@ def load(path) -> dict:
         raise BuildError(f"{path}: {e.strerror} (os error {e.errno})") from None
     except ValueError as e:
         raise BuildError(f"{path}: {e}") from None
-    d = schema_dir()
-    registry = None
-    try:
-        from referencing import Registry, Resource
-        ast_schema = json.loads((d / "abstract-ast.schema.json").read_text(encoding="utf-8"))
-        registry = Registry().with_resource("abstract-ast.schema.json", Resource.from_contents(ast_schema))
-    except ImportError:  # old jsonschema without `referencing`: skip the cross-file refs
-        pass
-    schema = json.loads((d / "params.schema.json").read_text(encoding="utf-8"))
-    if registry is not None:
-        v = jsonschema.Draft202012Validator(schema, registry=registry)
+    v = _validator(schema_dir())
+    if v is not None:
         errors = [f"{path.name}: {'/'.join(map(str, e.absolute_path))}: {e.message[:300]}"
                   for e in sorted(v.iter_errors(doc), key=lambda e: list(e.absolute_path))]
         if errors:

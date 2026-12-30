@@ -1063,6 +1063,8 @@ class Check:
         self.consumes = {}
         # V6: a `consume` under a loop whose count varies, by path: the innermost such loop's path
         self.consume_varying = {}
+        # V27: the one kind of a parameter array's elements, once read (None: several)
+        self.elem_kinds = {}
         # V27: the parameters whose distributions `drawkind` is following
         self.drawing = set()
         # V30: the enclosing timeline's name and the keys its `publish`es give
@@ -1641,11 +1643,14 @@ class Check:
                 return self.ast["params"][a].get("kind")       # required, no value yet (contract 0.11)
             return self.pkind(self.param_value(a)) if a in self.params else ("int" if a in RESERVED else None)
         if k == "elem":
+            if a["array"] in self.elem_kinds:
+                return self.elem_kinds[a["array"]]
             v = self.param_value(a["array"]) if a["array"] in self.params else None
             if v is None and a["array"] in self.params and "default" not in self.ast["params"][a["array"]]:
                 return self.ast["params"][a["array"]].get("items")
             kinds = {self.pkind(x) for x in v} if isinstance(v, list) else set()
-            return kinds.pop() if len(kinds) == 1 else None
+            self.elem_kinds[a["array"]] = kinds.pop() if len(kinds) == 1 else None
+            return self.elem_kinds[a["array"]]
         if k in ("index", "actor", "count", "dirs", "len", "run", "below", "published", "size", "offset", "unit_index", "units", "chunks",
                  "seq_len", "chunk_key", "permute", "now", "demand_now", "cached", "used", "entries", "victim", "member", "clock", "word", "field"):
             return "int"
