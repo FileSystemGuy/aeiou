@@ -967,3 +967,11 @@ user has accepted it.
 - **Defect:** The rule was the runner's alone.
 - **Fix:** Added, in the runner's words.
 - **Evidence:** Ok before, refused after.
+
+## 101. `check.py` ended in a KeyError on `until_eof` of an object of an undeclared namespace
+
+- **Where:** `schema/check.py`.
+- **Found by:** The same.
+- **Defect:** A traceback in place of the refusal.
+- **Fix:** Passed by there; the handle's own refusal stands.
+- **Evidence:** KeyError before, the refusal after.

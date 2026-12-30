@@ -193,6 +193,8 @@ CASES = {
                                               "and computes, one at a time (V30)"),
     "DIRECT under mmap": (lambda doc: (body({"open": {"file": obj("o"), "flags": ["WRONLY", "CREAT", "DIRECT"]}})(doc), doc.__setitem__("posix", "mmap")),
                           f"{A}/open/flags: open with DIRECT under `mmap`: its reads are page faults on a mapping, through the page cache"),
+    "until_eof of an object of an unknown namespace": (body({"let": {"name": "f", "value": obj("zz")}}, {"read": {"file": {"ref": "f"}, "len": 4, "repeat": "until_eof"}}),
+                                                       f"{A}/let/value: unknown namespace `zz`"),
     # V38 (contract 0.33): one namespace, a name bound by one statement in the document
     "a let shadowing an outer let": (body({"let": {"name": "x", "value": 1}}, loop({"let": {"name": "x", "value": 2}})),
                                      "actors/a/body/1/loop/body/0/let/name: `x` is bound already, at actors/a/body/0/let: a name is bound once in a document (V38)"),

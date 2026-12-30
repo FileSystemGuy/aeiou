@@ -2658,7 +2658,8 @@ class Check:
 
     def check_until_eof(self, h, p, scope):
         ns = self.object_namespace(h, scope)
-        if ns and self.namespaces[ns]["size"] == "as_written":
+        # a namespace not declared is refused where the handle is
+        if ns and self.namespaces.get(ns, {}).get("size") == "as_written":
             if not ("ref" in h and h["ref"] in scope.written):
                 self.err(p, "until_eof on an as_written object needs the handle binding the "
                             "creating writes used (same position)")
