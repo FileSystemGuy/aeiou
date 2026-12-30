@@ -3241,9 +3241,17 @@ class Scope:
         return None
 
 
+def validator():
+    """The schema's validator, an `integer` one written as an integer: jsonschema takes `1.0` for
+    one, which the runner refuses (2026-12-29)."""
+    base = jsonschema.Draft202012Validator
+    ints = base.TYPE_CHECKER.redefine("integer", lambda _, x: isinstance(x, int) and not isinstance(x, bool))
+    return jsonschema.validators.extend(base, type_checker=ints)(SCHEMA)
+
+
 def main(argv):
     files = [pathlib.Path(a) for a in argv] or sorted((HERE.parent / "workloads").rglob("*.ast.json"))
-    validator = jsonschema.Draft202012Validator(SCHEMA)
+    judge = validator()
     failed = 0
     for f in files:
         try:
@@ -3254,7 +3262,7 @@ def main(argv):
             # the integer range first, as the runner reads it: a seed past 2^64-1 has the same message in both
             errors = [f"{f.name}: {'/'.join(map(str, p))}: {m}" for p, m in int_range(ast)]
         if not errors:
-            schema_errors = sorted(validator.iter_errors(ast), key=lambda e: list(e.absolute_path))
+            schema_errors = sorted(judge.iter_errors(ast), key=lambda e: list(e.absolute_path))
             errors = [f"{f.name}: {'/'.join(map(str, e.absolute_path))}: {e.message[:200]}" for e in schema_errors]
         if not errors:
             chk = Check(ast, f.name)

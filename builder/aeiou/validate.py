@@ -39,14 +39,12 @@ def _load():
 
 def validate(ast: dict, name: str | None = None) -> None:
     """Raise BuildError listing every schema and semantic error."""
-    import jsonschema
-    schema, check = _load()
+    _, check = _load()
     name = name or ast.get("name", "ast")
-    validator = jsonschema.Draft202012Validator(schema)
     # the integer range first, as check.py and the runner judge it
     errors = [f"{name}: {'/'.join(map(str, p))}: {m}" for p, m in check.int_range(ast)]
     errors = errors or [f"{name}: {'/'.join(map(str, e.absolute_path))}: {e.message[:300]}"
-                        for e in sorted(validator.iter_errors(ast), key=lambda e: list(e.absolute_path))]
+                        for e in sorted(check.validator().iter_errors(ast), key=lambda e: list(e.absolute_path))]
     if not errors:
         errors = check.Check(ast, name).run()
     if errors:

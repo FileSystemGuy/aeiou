@@ -463,3 +463,11 @@ user has accepted it.
 - **Defect:** The parts were merged without a look at `halted`; not reproduced in 19 tries.
 - **Fix:** Such a part ends the datagen.
 - **Evidence:** A unit test of the judgement.
+
+## 47. `check.py` passed an integer written `1.0`, which the runner refuses
+
+- **Where:** `schema/check.py`, `builder/aeiou/validate.py`.
+- **Found by:** Random documents given to both checkers.
+- **Defect:** JSON Schema takes 1.0 as an integer.
+- **Fix:** Refused where the contract has an integer.
+- **Evidence:** `ok` before, refused by both after.

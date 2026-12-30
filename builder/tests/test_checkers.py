@@ -182,6 +182,24 @@ def test_both_checkers_accept(edit, tmp_path):
         assert r.returncode == 0 and "ok   t.ast.json" in r.stdout, r.stdout + r.stderr
 
 
+@pytest.mark.parametrize("edit,at", [
+    (lambda d: d["namespaces"]["o"].update(seed=1.0), "namespaces/o/seed"),
+    (body({"open": {"file": obj("o"), "flags": ["WRONLY", "CREAT"], "mode": 420.0}}), f"{A}/open/mode"),
+], ids=["a seed", "a mode"])
+def test_an_integer_written_as_a_float_is_refused(edit, at, tmp_path, capsys):
+    """RC3: `1.0` where the contract has an integer is refused by the runner's parser, and passed
+    check.py, whose JSON schema library takes it for one."""
+    doc = copy.deepcopy(BASE)
+    edit(doc)
+    f = tmp_path / "t.ast.json"
+    f.write_text(json.dumps(doc))
+    assert check.main([str(f)]) == 1
+    assert f"t.ast.json: {at}: " in capsys.readouterr().out
+    if RUNNER.exists():
+        r = subprocess.run([str(RUNNER), "check", str(f)], capture_output=True, text=True)
+        assert r.returncode == 1 and "invalid type: floating point" in r.stdout + r.stderr, r.stdout + r.stderr
+
+
 def test_a_kind_no_schema_has_is_named_by_check():
     """An expression of a kind the schema does not define (the schema refuses it before `Check`
     in check.py, and the runner's parser before its rules) is named, never a crash."""
