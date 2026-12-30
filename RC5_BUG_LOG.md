@@ -580,3 +580,18 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** One function gives both.
 - **Evidence:** The tests in trace.rs and report.rs failed before (an empty list) and pass;
   cold.rs has a new one.
+
+## 51. The event loops' first buffers were faulted in inside a phase's time
+
+- **Where:** runner/aeiou/src/uring.rs, aio.rs, run.rs; runner/REFERENCE.md
+- **Found by:** A search for siblings of the bugs in the three earlier logs (RC4 3)
+- **Defect:** Under io_uring, libaio, and --s3 async the first ops each took and touched a new
+  buffer inside the first phase's wall time and the elapsed time, where a thread backend's are
+  ready before.
+- **Fix:** Each loop fills its pool, no further than --buffer-mib, with the sizes its instances'
+  first ops have, and the run's time begins once every loop has. A timeline's ops are not looked
+  at.
+- **Evidence:** 64 cached reads, median of 9, before and after: io_uring 3.36 and 0.53 ms at 8
+  MiB, 9.01 and 1.34 at 256; libaio 4.69 and 0.45, 6.21 and 1.30; sync, the control, 1.07 and
+  1.26. uring::a_loop_takes_its_buffers_before_its_time_begins failed with its fix taken out and
+  passes..

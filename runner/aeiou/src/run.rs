@@ -1504,22 +1504,22 @@ pub(crate) fn no_thread(sh: &Shared, what: &str, e: std::io::Error) -> anyhow::E
     refused_thread(what, e)
 }
 
-/// Where the instances' threads and the one that starts them wait until each has its buffers. It
+/// Where the instances' threads and the one that starts them, or the event loops, wait until each has its buffers. It
 /// opens for nobody when a thread could not be started: those waiting go, and run nothing (RC4:
 /// `std::sync::Barrier` would hold them for the one that never comes).
-struct StartGate {
+pub(crate) struct StartGate {
     /// How many are still to come, and whether one never will.
     m: Mutex<(usize, bool)>,
     cv: Condvar,
 }
 
 impl StartGate {
-    fn new(n: usize) -> Self {
+    pub(crate) fn new(n: usize) -> Self {
         StartGate { m: Mutex::new((n, false)), cv: Condvar::new() }
     }
 
     /// Wait for the others; false when the run is not to begin.
-    fn wait(&self) -> bool {
+    pub(crate) fn wait(&self) -> bool {
         let mut g = self.m.lock().unwrap();
         g.0 -= 1;
         self.cv.notify_all();
@@ -1529,7 +1529,7 @@ impl StartGate {
         !g.1
     }
 
-    fn call_off(&self) {
+    pub(crate) fn call_off(&self) {
         self.m.lock().unwrap().1 = true;
         self.cv.notify_all();
     }
@@ -2772,6 +2772,86 @@ impl Sink<'static, 'static> for Look<'_> {
     fn trace(&mut self, _: &Arc<crate::trace::TraceFile>, _: &OpCtx) -> Result<()> {
         Ok(()) // its lanes have threads of their own
     }
+}
+
+/// The look of an event loop at an instance: what its ops take of the loop's pools, in their order.
+struct LoopLook<'r> {
+    opts: &'r RunOpts,
+    /// The sizes of the reads and writes of POSIX names, and of the object engine's reads.
+    sizes: &'r mut (Vec<usize>, Vec<usize>),
+    /// What they add up to, up to a pool's target each.
+    sums: &'r mut (usize, usize),
+    left: &'r mut usize,
+}
+
+impl LoopLook<'_> {
+    fn met(&mut self, op: &Op) -> Result<()> {
+        let (read, write) = ring_need(self.opts, op);
+        let object = self.opts.endpoints.object(op.path).is_some();
+        let (sizes, sum) = if object { (&mut self.sizes.1, &mut self.sums.1) } else { (&mut self.sizes.0, &mut self.sums.0) };
+        if read + write > 0 && *sum < self.opts.buffer_bytes {
+            *sum += read + write;
+            sizes.push(read + write);
+        }
+        *self.left -= 1;
+        let full = self.opts.buffer_bytes;
+        if self.sums.0 >= full || (self.sums.0 == 0 && self.sums.1 >= full) {
+            *self.left = 0;
+        }
+        if *self.left == 0 {
+            bail!("looked far enough");
+        }
+        Ok(())
+    }
+}
+
+impl Sink<'static, 'static> for LoopLook<'_> {
+    fn op(&mut self, op: &Op, _: &OpCtx) -> Result<()> {
+        self.met(op)
+    }
+
+    /// The first of a fork's sub-actors, or of a loader's batches: all are the loop's.
+    fn fork(&mut self, kind: &ForkKind<'static>, snapshot: &dyn Fn() -> Snapshot<'static, 'static>) -> Result<bool> {
+        if let ForkKind::Parallel { width: 1.., .. } | ForkKind::Loader { batches: 1.., .. } = kind {
+            let mut vm = Vm::resume(snapshot());
+            vm.first_iterations();
+            vm.start_sub(0);
+            drive(&mut vm, self)?;
+        }
+        Ok(true)
+    }
+
+    fn trace(&mut self, t: &Arc<crate::trace::TraceFile>, _: &OpCtx) -> Result<()> {
+        for line in &t.lines {
+            match &line.op {
+                crate::trace::LineOp::Submit { ops } => ops.iter().try_for_each(|op| self.met(&t.build(op, |_| 0).op))?,
+                op => self.met(&t.build(op, |_| 0).op)?,
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The sizes of the buffers the first ops of a loop's instances take, of POSIX names and of the
+/// object engine's reads, each up to `--buffer-mib`: what the loop takes before the run's time
+/// begins (`uring::Loop::warm`), as an instance's own thread does (`Runner::ready`). A timeline's
+/// ops, planned as the run goes, are not looked at.
+pub(crate) fn loop_buffers(sh: &Shared, model: &'static Model<'static>, insts: &[(&'static str, i64, i64)]) -> (Vec<usize>, Vec<usize>) {
+    let (mut sizes, mut sums, mut left) = (Default::default(), (0, 0), LOOK_OPS);
+    for &(template, actor, count) in insts {
+        let body = &model.ast.actors[template].body;
+        if left == 0 {
+            break;
+        }
+        if crate::ast::body_has_timeline(body) {
+            continue;
+        }
+        let mut vm = Vm::new(model, template, actor, count);
+        vm.first_iterations();
+        vm.start(body);
+        let _ = drive(&mut vm, &mut LoopLook { opts: &sh.opts, sizes: &mut sizes, sums: &mut sums, left: &mut left });
+    }
+    sizes
 }
 
 impl Runner {
@@ -4039,27 +4119,23 @@ pub fn run_with(model: &'static Model<'static>, opts: RunOpts, coord: Arc<dyn Co
     let sampler = Sampler::start(&sh.opts.root);
     let t0 = Instant::now();
     if sh.opts.event_loop() {
-        // the run ends when its work does: a loop that says when its work ended (before a
-        // teardown that is the backend's, not the workload's) sets the end
-        let mut end: Option<Instant> = None;
+        // the run's time is from the first loop ready to the last one's work done
+        let mut ran = crate::uring::Ran::default();
         let loops = if sh.opts.backend.uring() {
-            crate::uring::run(model, &sh, &counts, &ranges).map(|(u, sqpoll)| (u.loops, Some(u), None, sqpoll))
+            crate::uring::run(model, &sh, &counts, &ranges, &mut ran).map(|(u, sqpoll)| (u.loops, Some(u), None, sqpoll))
         } else if sh.opts.backend.libaio() {
-            crate::aio::run(model, &sh, &counts, &ranges).map(|(a, last)| {
-                end = last;
-                (a.loops, None, Some(a), 0)
-            })
+            crate::aio::run(model, &sh, &counts, &ranges, &mut ran).map(|a| (a.loops, None, Some(a), 0))
         } else {
             // S3 names alone under `--s3 async`: loops that wait on their eventfd, no ring
-            crate::uring::run_s3(model, &sh, &counts, &ranges).map(|n| (n as _, None, None, 0))
+            crate::uring::run_s3(model, &sh, &counts, &ranges, &mut ran).map(|n| (n as _, None, None, 0))
         };
-        let elapsed = end.map_or_else(|| t0.elapsed(), |e| e.saturating_duration_since(t0));
+        let (lead, elapsed) = ran.0.map_or_else(|| (Duration::ZERO, t0.elapsed()), |(began, ended)| (began.saturating_duration_since(t0), ended.saturating_duration_since(began)));
         let mut counters = sampler.finish();
         return match loops {
             Ok((n, uring, aio, sqpoll)) => {
                 counters.sqpoll_threads = sqpoll;
                 sh.stats.lock().unwrap().threads += n;
-                assemble(model.ast, sh, counts, rank_record, Duration::ZERO, elapsed, counters, uring, aio)
+                assemble(model.ast, sh, counts, rank_record, lead, elapsed, counters, uring, aio)
             }
             Err(e) => {
                 sh.coord.stop(&format!("{e:#}"));

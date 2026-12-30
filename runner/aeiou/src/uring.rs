@@ -157,9 +157,21 @@ fn sq_thread(ring: RawFd, expected: bool) -> Option<i64> {
     None
 }
 
+/// When the first loop, its buffers taken, began its instances, and when the last one's had ended:
+/// the run's time, before any teardown that is the backend's.
+#[derive(Default)]
+pub(crate) struct Ran(pub(crate) Option<(Instant, Instant)>);
+
+impl Ran {
+    pub(crate) fn add(&mut self, (began, ended): (Instant, Instant)) {
+        let (b, e) = self.0.unwrap_or((began, ended));
+        self.0 = Some((b.min(began), e.max(ended)));
+    }
+}
+
 /// Run this host's instances over the event loops; returns how many loop threads ran and
 /// what the rings were set up with, and the distinct `SQPOLL` threads the rings stated.
-pub(crate) fn run(model: &'static Model<'static>, sh: &Arc<Shared>, counts: &[(&'static str, i64)], ranges: &[(i64, i64)]) -> Result<(UringReport, u64)> {
+pub(crate) fn run(model: &'static Model<'static>, sh: &Arc<Shared>, counts: &[(&'static str, i64)], ranges: &[(i64, i64)], ran: &mut Ran) -> Result<(UringReport, u64)> {
     sh.opts.uring.check()?;
     let per = spread(sh, counts, ranges);
     if per.is_empty() {
@@ -168,7 +180,11 @@ pub(crate) fn run(model: &'static Model<'static>, sh: &Arc<Shared>, counts: &[(&
     let threads = per.len();
     let shared = sh.opts.uring.sqpoll_shared;
     let gate = Gate::default();
-    let refused = |e| crate::run::no_thread(sh, "an event loop", e);
+    let start = crate::run::StartGate::new(threads);
+    let refused = |e| {
+        start.call_off();
+        crate::run::no_thread(sh, "an event loop", e)
+    };
     std::thread::scope(|s| {
         let mut first: Option<anyhow::Error> = None;
         let handles: Vec<_> = per
@@ -176,7 +192,7 @@ pub(crate) fn run(model: &'static Model<'static>, sh: &Arc<Shared>, counts: &[(&
             .enumerate()
             .map_while(|(i, insts)| {
                 let sh = sh.clone();
-                let gate = &gate;
+                let (gate, start) = (&gate, &start);
                 std::thread::Builder::new()
                     .name(format!("io_uring loop {i}"))
                     .spawn_scoped(s, move || {
@@ -188,6 +204,7 @@ pub(crate) fn run(model: &'static Model<'static>, sh: &Arc<Shared>, counts: &[(&
                                 Ok(fd) => Some(fd),
                                 Err(e) => {
                                     sh.aborted.store(true, Ordering::Relaxed);
+                                    start.call_off();
                                     return Err(anyhow!("io_uring loop 0: {e}"));
                                 }
                             }
@@ -199,12 +216,15 @@ pub(crate) fn run(model: &'static Model<'static>, sh: &Arc<Shared>, counts: &[(&
                             gate.publish(built.as_ref().map(|(l, _)| l.io.ring.as_raw_fd()).map_err(|e| format!("{e:#}")));
                         }
                         let r = built.and_then(|(mut l, defaults)| {
+                            let began = l.warm(model, &insts, start)?;
                             l.run(model, insts)?;
+                            let span = (began, Instant::now());
                             let sq = sq_thread(l.io.ring.as_raw_fd(), sh.opts.uring.sqpoll_idle_ms.is_some());
-                            Ok((defaults, l.io.in_flight_peak as u64, sq))
+                            Ok((defaults, l.io.in_flight_peak as u64, sq, span))
                         });
                         if r.is_err() {
                             sh.aborted.store(true, Ordering::Relaxed);
+                            start.call_off();
                         }
                         r
                     })
@@ -218,7 +238,8 @@ pub(crate) fn run(model: &'static Model<'static>, sh: &Arc<Shared>, counts: &[(&
         let mut sq_threads = std::collections::BTreeSet::new();
         for (i, h) in handles.into_iter().enumerate() {
             match h.join() {
-                Ok(Ok((d, peak, sq))) => {
+                Ok(Ok((d, peak, sq, span))) => {
+                    ran.add(span);
                     sq_threads.extend(sq);
                     if i == 0 {
                         defaults = d;
@@ -341,6 +362,19 @@ impl<B: Buffer> Pool<B> {
 
     pub(crate) fn put(&mut self, c: B) {
         self.free.entry(c.size()).or_default().push_back(c);
+    }
+
+    /// Takes buffers up to the target ahead of the ops, of the sizes `sizes` has in turn, as the
+    /// first ops would: their page faults are then in no phase's wall time (RC5).
+    pub(crate) fn fill(&mut self, sizes: &[usize]) -> std::io::Result<()> {
+        for &len in sizes.iter().filter(|n| **n > 0).cycle() {
+            if self.total >= self.target {
+                break;
+            }
+            let c = self.get(len)?;
+            self.put(c);
+        }
+        Ok(())
     }
 
     /// `size` bytes this pool handed out are gone, and do not come back by `put`.
@@ -627,6 +661,10 @@ pub(crate) enum Issued {
 pub(crate) trait Engine {
     /// Queue the op for the kernel, or do it inline.
     fn issue(&mut self, sh: &Shared, t: &mut TaskIo, op: &Op) -> Result<Issued>;
+    /// Take the buffers of ops of these sizes, before the run's time begins (`Pool::fill`).
+    fn fill(&mut self, _sizes: &[usize]) -> std::io::Result<()> {
+        Ok(())
+    }
     /// Interpret a completion the way the blocking path interprets a return value.
     fn complete(&mut self, sh: &Shared, t: &mut TaskIo, op: &Op, res: i32) -> std::io::Result<i64>;
     /// Ops queued or in the kernel.
@@ -727,6 +765,10 @@ impl LoopIo {
 }
 
 impl Engine for LoopIo {
+    fn fill(&mut self, sizes: &[usize]) -> std::io::Result<()> {
+        self.pool.fill(sizes)
+    }
+
     fn in_flight(&self) -> usize {
         self.in_flight
     }
@@ -1186,23 +1228,32 @@ impl Engine for WaitIo {
 }
 
 /// Run this host's instances over loops of `WaitIo`; returns how many loop threads ran.
-pub(crate) fn run_s3(model: &'static Model<'static>, sh: &Arc<Shared>, counts: &[(&'static str, i64)], ranges: &[(i64, i64)]) -> Result<usize> {
+pub(crate) fn run_s3(model: &'static Model<'static>, sh: &Arc<Shared>, counts: &[(&'static str, i64)], ranges: &[(i64, i64)], ran: &mut Ran) -> Result<usize> {
     let per = spread(sh, counts, ranges);
     let loops = per.len();
-    let refused = |e| crate::run::no_thread(sh, "an event loop", e);
+    let start = crate::run::StartGate::new(loops);
+    let refused = |e| {
+        start.call_off();
+        crate::run::no_thread(sh, "an event loop", e)
+    };
     std::thread::scope(|s| {
         let mut first: Option<anyhow::Error> = None;
         let handles: Vec<_> = per
             .into_iter()
             .enumerate()
             .map_while(|(i, insts)| {
-                let sh = sh.clone();
+                let (sh, start) = (sh.clone(), &start);
                 std::thread::Builder::new()
                     .name(format!("s3 loop {i}"))
                     .spawn_scoped(s, move || {
-                        let r = Loop::with(sh.clone(), i, WaitIo { efd: None }).and_then(|mut l| l.run(model, insts));
+                        let r = Loop::with(sh.clone(), i, WaitIo { efd: None }).and_then(|mut l| {
+                            let began = l.warm(model, &insts, start)?;
+                            l.run(model, insts)?;
+                            Ok((began, Instant::now()))
+                        });
                         if r.is_err() {
                             sh.aborted.store(true, Ordering::Relaxed);
+                            start.call_off();
                         }
                         r
                     })
@@ -1213,7 +1264,7 @@ pub(crate) fn run_s3(model: &'static Model<'static>, sh: &Arc<Shared>, counts: &
             .collect();
         for h in handles {
             match h.join() {
-                Ok(Ok(())) => {}
+                Ok(Ok(span)) => ran.add(span),
                 Ok(Err(e)) => {
                     crate::run::keep_cause(&mut first, e);
                 }
@@ -1492,6 +1543,21 @@ impl<E: Engine> Loop<E> {
         let mut vm = Vm::new(model, template, actor, count);
         vm.start(body);
         self.add_task(Prog::Vm(vm), a, None, Role::Main, true)
+    }
+
+    /// Takes the buffers the first ops of these instances need, then waits at `start` for the
+    /// other loops, and says when the run's time began for this one. Whatever goes wrong in the
+    /// look at them is the run's to meet and say where it stands, as on a thread (`Runner::ready`).
+    pub(crate) fn warm(&mut self, model: &'static Model<'static>, insts: &[(&'static str, i64, i64)], start: &crate::run::StartGate) -> Result<Instant> {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let (posix, object) = crate::run::loop_buffers(&self.sh, model, insts);
+            let _ = self.io.fill(&posix);
+            let _ = self.objects.pool.fill(&object);
+        }));
+        if !start.wait() {
+            return Err(self.sh.abort_error());
+        }
+        Ok(Instant::now())
     }
 
     pub(crate) fn run(&mut self, model: &'static Model<'static>, insts: Vec<(&'static str, i64, i64)>) -> Result<()> {
@@ -2985,6 +3051,31 @@ mod tests {
         }
         assert_eq!(seen[..4], seen[4..], "rotated");
         assert_eq!(seen[..4].iter().collect::<std::collections::BTreeSet<_>>().len(), 4, "through four chunks");
+    }
+
+    /// A loop has its buffers before the run's time begins, of the sizes of its first ops, a
+    /// loader's batch and a fork's sub-actor among them, and none where nothing is read (RC5: each
+    /// was faulted in at the op that took it, inside its phase's wall time).
+    #[test]
+    fn a_loop_takes_its_buffers_before_its_time_begins() {
+        let sh = crate::testing::shared(std::path::Path::new("/nonexistent"), crate::backend::BackendKind::Uring);
+        let read = |len: usize| format!(r#"{{"read":{{"file":{FILE},"len":{len},"offset":0}}}}"#);
+        let open = format!(r#"{{"open":{{"file":{FILE},"flags":["RDONLY"]}}}}"#);
+        let full = sh.opts.buffer_bytes;
+        let fork = |head: &str, len: usize| format!(r#"[{{{head},"body":[{open},{}]}}}}]"#, read(len));
+        for (body, sizes) in [
+            (format!(r#"[{open},{},{{"loop":{{"index":"i","to":1000000,"body":[{}]}}}}]"#, read(5000), read(65536)), vec![8192, 65536]),
+            (fork(r#""parallel":{"index":"p","width":4"#, 131072), vec![131072]),
+            (fork(r#""loader":{"name":"q","index":"b","workers":2,"prefetch":1,"batches":9"#, 32768), vec![32768]),
+            (format!(r#"[{{"stat":{{"file":{FILE}}}}}]"#), vec![]),
+        ] {
+            let m = crate::testing::model(&doc(2, &body), 1);
+            let mut l = super::Loop::new(sh.clone(), 0, None).unwrap().0;
+            l.warm(m, &[("a", 0, 2), ("a", 1, 2)], &crate::run::StartGate::new(1)).unwrap();
+            assert_eq!(l.io.pool.free.keys().copied().collect::<Vec<_>>(), sizes, "{body}");
+            let held = l.io.pool.total;
+            assert!(if sizes.is_empty() { held == 0 } else { held >= full && held < full + 131072 }, "{held} bytes for a target of {full}: {body}");
+        }
     }
 
     /// A timeline's clock starts once its first horizon is planned, and every timeline's of the

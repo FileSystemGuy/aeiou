@@ -30,7 +30,7 @@ use anyhow::{anyhow, Context, Result};
 use crate::backend::{Backend, ALIGN};
 use crate::eval::Model;
 use crate::run::{fill, issue_timed, round_out, AioReport, Ring, Shared};
-use crate::uring::{spread, Engine, Issued, Loop, Pool, Stamps, TaskIo, EFD};
+use crate::uring::{spread, Engine, Issued, Loop, Pool, Ran, Stamps, TaskIo, EFD};
 use crate::vm::{Op, OpKind};
 
 /// `nr_events` of a loop's context unless `--aio-depth` says otherwise.
@@ -77,32 +77,38 @@ struct IoEvent {
 /// context: `io_destroy` waits out an RCU grace period (tens of ms) after the last op, which
 /// is the backend's housekeeping and not the workload's time, so the run's elapsed time ends
 /// at the work's end and the teardown is reported on its own (`AioReport::teardown_ns`).
-pub(crate) fn run(model: &'static Model<'static>, sh: &Arc<Shared>, counts: &[(&'static str, i64)], ranges: &[(i64, i64)]) -> Result<(AioReport, Option<Instant>)> {
+pub(crate) fn run(model: &'static Model<'static>, sh: &Arc<Shared>, counts: &[(&'static str, i64)], ranges: &[(i64, i64)], ran: &mut Ran) -> Result<AioReport> {
     let per = spread(sh, counts, ranges);
     if per.is_empty() {
-        return Ok((AioReport::default(), None));
+        return Ok(AioReport::default());
     }
-    let refused = |e| crate::run::no_thread(sh, "an event loop", e);
+    let start = crate::run::StartGate::new(per.len());
+    let refused = |e| {
+        start.call_off();
+        crate::run::no_thread(sh, "an event loop", e)
+    };
     std::thread::scope(|s| {
         let mut first: Option<anyhow::Error> = None;
         let handles: Vec<_> = per
             .into_iter()
             .enumerate()
             .map_while(|(i, insts)| {
-                let sh = sh.clone();
+                let (sh, start) = (sh.clone(), &start);
                 std::thread::Builder::new()
                     .name(format!("libaio loop {i}"))
                     .spawn_scoped(s, move || {
                         let r = AioIo::new(&sh).and_then(|io| Loop::with(sh.clone(), i, io)).and_then(|mut l| {
+                            let began = l.warm(model, &insts, start)?;
                             l.run(model, insts)?;
                             let end = Instant::now();
                             let mut report = l.io.report.clone();
                             drop(l);
                             report.teardown_ns = end.elapsed().as_nanos() as u64;
-                            Ok((report, end))
+                            Ok((report, (began, end)))
                         });
                         if r.is_err() {
                             sh.aborted.store(true, Ordering::Relaxed);
+                            start.call_off();
                         }
                         r
                     })
@@ -112,12 +118,11 @@ pub(crate) fn run(model: &'static Model<'static>, sh: &Arc<Shared>, counts: &[(&
             })
             .collect();
         let mut total = AioReport::default();
-        let mut last: Option<Instant> = None;
         for h in handles {
             match h.join() {
-                Ok(Ok((r, end))) => {
+                Ok(Ok((r, span))) => {
                     total.merge(&r);
-                    last = last.max(Some(end));
+                    ran.add(span);
                 }
                 Ok(Err(e)) => {
                     crate::run::keep_cause(&mut first, e);
@@ -129,7 +134,7 @@ pub(crate) fn run(model: &'static Model<'static>, sh: &Arc<Shared>, counts: &[(&
         }
         match first {
             Some(e) => Err(e),
-            None => Ok((total, last)),
+            None => Ok(total),
         }
     })
 }
@@ -277,6 +282,10 @@ impl Drop for AioIo {
 }
 
 impl Engine for AioIo {
+    fn fill(&mut self, sizes: &[usize]) -> std::io::Result<()> {
+        self.pool.fill(sizes)
+    }
+
     fn in_flight(&self) -> usize {
         self.in_flight
     }

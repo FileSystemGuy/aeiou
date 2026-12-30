@@ -2227,7 +2227,13 @@ and the kernel behaviour found on the way, is `DESIGN_REVIEW.md` §3.29.
 - **Buffers** are a pool of 4 KiB-aligned chunks per loop, one per op in flight, returned to
   the back of a FIFO and reused only once the pool holds `--buffer-mib`, so successive
   copies land in different memory (`NAPKIN_MATH.md` §2.2); a new chunk is faulted in when it
-  is allocated, and the op's clock starts once it has its chunk. Memory is `--buffer-mib` a
+  is allocated, and the op's clock starts once it has its chunk. A loop takes chunks up to
+  `--buffer-mib` before the run's time begins (`elapsed`, from the first loop ready), of the sizes
+  the first 4,096 ops of its instances have in turn, each loop of the body at its first
+  iteration, a fork's first sub-actor, a loader's first batch (2026-12-30, RC5: each of the first
+  ops of a run faulted its chunk in inside its phase's wall time, 25 ms for 256 MiB, where a
+  thread backend's was taken before, §4). What the ops in flight take past `--buffer-mib`, sizes
+  the look did not meet, and a timeline's are still taken as they come. Memory is `--buffer-mib` a
   loop and (ops in flight) × (op size), what any `io_uring` loader needs: a chunk serves any op
   it holds, and where no free one does, free ones are given back until the pool is under
   `--buffer-mib` again (2026-12-29, RC2: a chunk served its own size alone and was never given
@@ -2402,7 +2408,8 @@ the event loop of §8. The choices and what they leave open are `DESIGN_REVIEW.m
   full context returns `EAGAIN`, and the loop then reaps a completion and submits again.
   The interface is asynchronous only with `O_DIRECT`: a buffered read is carried out
   inside `io_submit`. The report's `libaio:` line says how long the loops spent there.
-  A loop takes its end instant before it destroys its context, and the run's `elapsed`
+  A loop takes its end instant before it destroys its context (under every event loop since
+  2026-12-30), and the run's `elapsed`
   ends at the latest of them: `io_destroy` waits out an RCU grace period (about 50 ms
   per context, whatever the run did) after the last op, which is housekeeping and not the
   workload's time; the `libaio:` line shows it as `teardown` (RC1 review, 2026-10-15).
