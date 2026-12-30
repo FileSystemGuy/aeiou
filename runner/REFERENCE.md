@@ -606,7 +606,7 @@ each is a recorded decision and the golden tests pin them.
   for the next planned op. Under a blocking backend (`sync`, `posix-aio`, `mmap`; step 4,
   `run.rs`, `Runner::timeline`) the actor's thread holds the planner and the executor, and each
   live executor lane holds a thread: a lane takes a free thread, or a new one, 250 ms before its
-  first record is planned and gives it back when it ends, its open files checked and dropped, so
+  first record is planned (its buffers and their bound in §11) and gives it back when it ends, its open files checked and dropped, so
   a blocking call holds its own lane alone and the threads are the most lanes live, or about to
   be, at once. A new thread allocates and faults in its buffers before it takes work, and planned
   time 0 starts once the threads of the first lanes have (step 5: a lane's first write and first
@@ -2511,7 +2511,10 @@ host: tasks peak 36  open files peak 31  io-wq workers peak 0  …
   expects to fail (counted as open).
 - **Threads.** Under the thread-per-actor backends a context is a thread (sub-actor 0 of
   a `parallel` runs on the forking thread, §4), so the same walk gives the thread count.
-  Under the event-loop backends it is the loop count. io-wq workers and the `posix-aio`
+  Under the event-loop backends it is the loop count. A `timeline`'s contexts are its executor
+  lanes, a thread each from 250 ms before its first op to its end (2026-12-29, RC2: the whole
+  timeline was one context, and the line said 5 threads where the run used 1,041), as planned:
+  storage or a host behind the plan keeps lanes, and so threads, longer. io-wq workers and the `posix-aio`
   helper threads are not estimated; `tasks peak` reports them.
 - **Soft limits are raised to the hard ones**, for `RLIMIT_NOFILE` and `RLIMIT_NPROC`,
   always, and the line shows `raised from` when it changed anything. Raising a soft limit
@@ -2523,6 +2526,13 @@ host: tasks peak 36  open files peak 31  io-wq workers peak 0  …
   Mappings (two per thread for its stack and guard, one per open file under `mmap`)
   against `vm.max_map_count`, which at its usual 65,530 is the first limit 16,000 threads
   would meet.
+- **Timeline lanes' memory** (2026-12-29, RC2). A lane's thread allocates and faults in its
+  buffers before its first op, `--buffer-mib` for reads and as much for writes, each only where
+  the timeline has such an op (until then both, always). Their estimate is a line of its own,
+  held against `MemAvailable` and the cgroup's `memory.max`; and while the run goes, a thread
+  whose buffers would take the lanes' past what was available when it began is that run's error,
+  whether or not `--ignore-limits` was given: 40,000 short lanes had ended in the kernel's OOM
+  killer.
 - **Refusal, and the override.** Anything that does not fit refuses the run with the
   limit and the way to raise it. `--ignore-limits` starts anyway and prints the problem as
   `limits: IGNORED:`; the estimate can be high (the slack; opens expected to fail). An

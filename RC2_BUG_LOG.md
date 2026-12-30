@@ -1516,3 +1516,14 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** It is.
 - **Evidence:** The next op was planned 100 units late in the test before; on time after. The KV
   abstracts' lanes had no such lag, so their times did not hold it.
+
+## 145. A timeline of many short lanes ran out of memory under a thread backend, and the limits line counted none
+
+- **Where:** `runner/aeiou/src/limits.rs`, `Walk::timeline`; `run.rs`, `lane_buffers`.
+- **Found by:** Review of the estimate, then 40,000 lanes.
+- **Defect:** A timeline was taken for one thread, and each lane's thread took a read and a
+  write buffer whatever its ops.
+- **Fix:** The lanes are counted as planned and their buffers held against the memory available;
+  a buffer is made only for a kind of op the timeline has.
+- **Evidence:** The kernel ended the run for memory before; it ends well in 176 MiB after. A
+  walk cut short in a timeline's history still sees no lanes, and says how far it came.

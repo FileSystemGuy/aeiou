@@ -76,7 +76,7 @@ fn the_estimate_matches_the_counted_peak() {
     run::prepare_namespaces(&loaded.ast, &root, false).unwrap();
     let o = opts(&root, BackendKind::Sync);
     let need = limits::estimate(model, &o).unwrap();
-    assert_eq!(need, Need { open_files: 3 * 3, contexts: 3 * (1 + 3), truncated: false });
+    assert_eq!(need, Need { open_files: 3 * 3, contexts: 3 * (1 + 3), truncated: false, ..Default::default() });
     let l = limits::check(model, &o, 0, false).unwrap();
     assert!(l.fds_needed > need.open_files && l.nofile_soft == l.nofile_hard, "{l:?}");
     assert_eq!(l.lines().len(), 2);
@@ -99,7 +99,7 @@ fn the_estimate_matches_the_counted_peak() {
 fn a_truncated_walk_scales_by_the_fork_width() {
     let (_, _, model) = leaked_model("diskann_search", config(2, 1, &crate::common::DISKANN_SEARCH));
     let need = limits::estimate(model, &opts(&PathBuf::from("/nonexistent"), BackendKind::Sync)).unwrap();
-    assert_eq!(need, Need { open_files: 2, contexts: 2 * 32 * 4, truncated: true });
+    assert_eq!(need, Need { open_files: 2, contexts: 2 * 32 * 4, truncated: true, ..Default::default() });
     // host 1 of 2 runs one of the two instances
     let mut o = opts(&PathBuf::from("/nonexistent"), BackendKind::Sync);
     (o.ranks, o.rank) = (2, 1);
@@ -115,4 +115,45 @@ fn what_does_not_fit_names_its_limit() {
     assert!(p.iter().any(|s| s.contains("RLIMIT_NOFILE is 1024")), "{p:?}");
     assert!(p.iter().any(|s| s.contains("kernel.threads-max is 1000")), "{p:?}");
     assert!(p.iter().any(|s| s.contains("vm.max_map_count is 65530")), "{p:?}");
+    // timeline lanes' buffers against memory, and a line of their own
+    let l = Limits { need: Need { lane_buffers: 16 << 30, ..Default::default() }, memory: Some(8 << 30), ..fits.clone() };
+    assert!(l.problems().iter().any(|s| s.contains("16.00 GiB of buffers") && s.contains("8.00 GiB of memory available")), "{:?}", l.problems());
+    assert_eq!(l.lines().len(), 3);
+}
+
+/// A timeline's lanes are what the estimate counts: under a backend that gives each live lane a
+/// thread, the most of them planned at once with the lead a thread is taken ahead (RC2 review:
+/// the walk took a timeline for one context, so the line before the gate said 5 threads where
+/// the run used 1,041), and their buffers, of the kinds of op the timeline has: a lane of a
+/// timeline that neither reads nor writes holds none (16 MiB a lane, which ended a run of many
+/// short lanes in the kernel's OOM killer). 48 lanes, one each 10 ms, each living 100 ms.
+#[test]
+fn a_timelines_lanes_and_their_buffers_are_estimated() {
+    let body = |op: &str| format!(r#"[{{"timeline":{{"name":"tl","body":[{{"parallel":{{"index":"s","width":48,"body":[
+        {{"compute":{{"ns":{{"mul":[{{"index":"s"}},10000000]}}}}}},{op},{{"compute":{{"ns":100000000}}}},{op}]}}}}]}}}}]"#);
+    let file = r#"{"file":{"dataset":"d","id":0}}"#;
+    let doc = |op: &str| format!(r#"{{"ast":"0.36","name":"lanes","datasets":{{"d":{{"pattern":"d/f{{id}}","layout":"whole","access":"indexed","count":1,"size":{{"const":4096}},"seed":7}}}},"actors":{{"gpu":{{"count":1,"body":{}}}}}}}"#, body(op));
+    let dir = tmpdir("lanes");
+    let stat = dir.join("stat.ast.json");
+    std::fs::write(&stat, doc(&format!(r#"{{"stat":{{"file":{file}}}}}"#))).unwrap();
+    let aeiou = env!("CARGO_BIN_EXE_aeiou");
+    let go = |args: &[&str]| std::process::Command::new(aeiou).args(args).output().unwrap();
+    let root = dir.join("root");
+    let r = go(&["datagen", stat.to_str().unwrap(), "--replicas", "1", "--root", root.to_str().unwrap()]);
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    let res = common::results("limits", "lanes");
+    let r = go(&["run", stat.to_str().unwrap(), "--replicas", "1", "--root", root.to_str().unwrap(), "--posix", "sync", "--buffer-mib", "8", "--results", res.prefix().to_str().unwrap()]);
+    let doc: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(res.report()).unwrap()).unwrap();
+    // the lead is 250 ms: the lanes due within it, those living, and the actor's own thread
+    let need = doc["limits"]["checked"]["need"].clone();
+    let est = need["contexts"].as_u64().unwrap_or_else(|| panic!("{}", String::from_utf8_lossy(&r.stderr)));
+    assert_eq!(est, 36 + 1, "lanes whose first op is planned in [t, t + 250 ms] or that end no earlier than t: {need}");
+    let used = doc["result"]["threads"].as_u64().unwrap();
+    // a lane gives its thread back when it ends, and a late host's lanes live longer: at least
+    // the lanes due in the lead before anything has ended
+    assert!((26..=48 + 1).contains(&used), "{used} threads, {est} estimated");
+    assert_eq!(need["lane_buffers"], 0, "{need}");
+    // 26 threads of 2 × 8 MiB at the least, were they allocated
+    let rss = doc["result"]["counters"]["maxrss_bytes"].as_u64().unwrap_or_else(|| panic!("{}", doc["result"]["counters"]));
+    assert!(rss < 26 * 8 << 20, "{rss} bytes resident: a lane that neither reads nor writes holds buffers");
 }

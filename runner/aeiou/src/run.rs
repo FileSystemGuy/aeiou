@@ -424,6 +424,13 @@ fn cgroup_memory_max() -> Option<u64> {
     best
 }
 
+/// The memory there is to take now, bytes: `MemAvailable`, and no more than the cgroup allows.
+pub(crate) fn memory_available() -> Option<u64> {
+    let text = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let kib: u64 = text.lines().find_map(|l| l.strip_prefix("MemAvailable:"))?.trim().trim_end_matches("kB").trim().parse().ok()?;
+    Some((kib * 1024).min(cgroup_memory_max().unwrap_or(u64::MAX)))
+}
+
 /// The wall clock itself, seconds, stepped as the host's is: a capture's (its times are matched
 /// with other tools' logs). A run reads `clock::wall_s`.
 pub fn unix_now() -> f64 {
@@ -1328,6 +1335,11 @@ pub(crate) struct Shared {
     /// When this host's run state was made: what a span outside a timeline counts its start
     /// from, for its five-minute windows (contract 0.24).
     pub(crate) origin: Instant,
+    /// The memory there was to take when the run began, and what the threads of timelines'
+    /// lanes have taken for their buffers: a thread that would pass it is an error, not the
+    /// kernel's OOM killer (`Runner::timeline_loop`).
+    pub(crate) memory: Option<u64>,
+    pub(crate) lane_buffers: AtomicU64,
 }
 
 impl Shared {
@@ -1552,7 +1564,7 @@ impl Ring {
     }
 
     fn ensure(&mut self, len: usize) -> std::io::Result<()> {
-        let want = if self.cap == 0 { self.target.max(len) } else { len };
+        let want = if self.cap == 0 && len > 0 { self.target.max(len) } else { len };
         if want > self.cap {
             let cap = ((want + ALIGN - 1) / ALIGN) * ALIGN;
             let layout = std::alloc::Layout::from_size_align(cap, ALIGN).map_err(|_| alloc_failed(cap))?;
@@ -3497,6 +3509,8 @@ pub fn run_with(model: &'static Model<'static>, opts: RunOpts, coord: Arc<dyn Co
             None => None,
         },
         origin: Instant::now(),
+        memory: memory_available(),
+        lane_buffers: AtomicU64::new(0),
     });
 
     crate::backend::open_files_reset();
@@ -4302,7 +4316,20 @@ impl Runner {
 /// How long before its first op is planned a timeline's lane takes a thread under a blocking
 /// backend: time for a new thread to allocate and fault in its buffers (4 ms for the default two
 /// of 8 MiB, measured 2026-11-14) before the op, so that is never in the lane's L.
-const BIND_LEAD_NS: i64 = 250_000_000;
+pub(crate) const BIND_LEAD_NS: i64 = 250_000_000;
+
+/// The buffers a timeline lane's thread allocates before its first op: a read's, a write's,
+/// each only where the body has such an op.
+fn lane_moves(body: &[crate::ast::Node]) -> (bool, bool) {
+    use crate::ast::{any_node, Node};
+    (any_node(body, &|n| matches!(n, Node::Read { .. })), any_node(body, &|n| matches!(n, Node::Write { .. })))
+}
+
+/// Their bytes a thread.
+pub(crate) fn lane_buffer_bytes(body: &[crate::ast::Node], buffer: usize) -> u64 {
+    let (reads, writes) = lane_moves(body);
+    (reads as u64 + writes as u64) * buffer as u64
+}
 
 /// What a timeline's driver hands a lane thread (`Runner::timeline`).
 enum LaneJob {
@@ -4330,12 +4357,12 @@ enum LaneMsg {
 /// A thread an executor lane holds while it lives, under a blocking backend: its ops issued one
 /// at a time, as the lane's task issues them on the event loops (`uring.rs`, `Prog::XLane`), on
 /// an actor state of its own that a new lane starts afresh.
-fn lane_thread(mut sink: Runner, jobs: mpsc::Receiver<LaneJob>, tx: mpsc::Sender<LaneMsg>) -> Stats {
+fn lane_thread(mut sink: Runner, (reads, writes): (bool, bool), jobs: mpsc::Receiver<LaneJob>, tx: mpsc::Sender<LaneMsg>) -> Stats {
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         // the buffers allocated and faulted in now, ahead of the lane's first op (a thread is
         // taken a horizon ahead of it), not by that op inside its lane's L and its span's D
         // (2 ms for the default 8 MiB each, measured 2026-11-14)
-        if let Err(e) = sink.rbuf.ensure(1).and_then(|_| sink.wbuf.ensure(1)) {
+        if let Err(e) = sink.rbuf.ensure(reads as usize).and_then(|_| sink.wbuf.ensure(writes as usize)) {
             let _ = tx.send(LaneMsg::Failed(anyhow!(e).context("a timeline lane's buffers")));
             return;
         }
@@ -4451,6 +4478,8 @@ impl Runner {
         // at a certain failure (unless told to keep going): nothing more issues, what is in
         // flight completes
         let topts = self.sh.opts.timeline.clone();
+        let body = &model.ast.actors[template].body;
+        let (moves, lane_bytes) = (lane_moves(body), lane_buffer_bytes(body, self.sh.opts.buffer_bytes));
         let mut stopping = false;
         let label = format!("{template}#{actor}");
         loop {
@@ -4510,10 +4539,15 @@ impl Runner {
                 let w = match free.pop() {
                     Some(w) => w,
                     None => {
+                        let held = self.sh.lane_buffers.fetch_add(lane_bytes, Ordering::Relaxed) + lane_bytes;
+                        if let Some(m) = self.sh.memory.filter(|m| lane_bytes > 0 && held > *m) {
+                            let hb = crate::dryrun::human_bytes;
+                            bail!("a timeline lane needs a thread, this actor's {}th, and with its buffers of {} the lanes' would hold {}, past the {} of memory available when the run began: the storage or the host is behind the plan and lanes that should have ended live on. Lower --buffer-mib, or use an event-loop backend (io_uring, libaio)", threads.len() + 1, hb(lane_bytes), hb(held), hb(m));
+                        }
                         let (jobs, rx_jobs) = mpsc::channel();
                         let sink = Runner::new(self.sh.clone(), self.inst.clone(), template, actor, false, None);
                         let tx = tx.clone();
-                        let h = std::thread::Builder::new().name(format!("{template}#{actor} timeline lane")).spawn(move || lane_thread(sink, rx_jobs, tx)).expect("spawn");
+                        let h = std::thread::Builder::new().name(format!("{template}#{actor} timeline lane")).spawn(move || lane_thread(sink, moves, rx_jobs, tx)).with_context(|| format!("a thread for a timeline lane, this actor's {}th", threads.len() + 1))?;
                         threads.push((jobs, h));
                         threads.len() - 1
                     }
@@ -4683,5 +4717,22 @@ mod tests {
         let c = p.get(16 << 20).unwrap();
         assert_eq!(resident(c.ptr, 16 << 20), 4096, "a pool chunk");
         p.put(c);
+    }
+
+    /// A timeline whose lanes take more threads than the host has memory for their buffers
+    /// fails, saying so, before the thread that would pass it (RC2 review: 40,000 short lanes
+    /// under `sync` ended in the kernel's OOM killer, four times).
+    #[test]
+    fn lanes_past_the_hosts_memory_fail_the_run() {
+        let ast = r#"{"ast":"0.36","name":"t","datasets":{"d":{"pattern":"d/f{id}","layout":"whole","access":"indexed","count":1,"size":{"const":4096},"seed":7}},
+            "actors":{"a":{"count":1,"body":[{"timeline":{"name":"tl","body":[{"parallel":{"index":"s","width":8,"body":[
+                {"open":{"file":{"file":{"dataset":"d","id":0}},"flags":["RDONLY"]}},{"read":{"file":{"file":{"dataset":"d","id":0}},"len":4096}},{"close":{"file":{"file":{"dataset":"d","id":0}}}}]}}]}}]}}}"#;
+        let m = crate::testing::model(ast, 1);
+        let mut sh = crate::testing::shared(std::path::Path::new("/nonexistent"), crate::backend::BackendKind::Sync);
+        // reads of 1 MiB a lane: room for four of the eight
+        Arc::get_mut(&mut sh).unwrap().memory = Some(4 << 20);
+        let inst = Arc::new(Instance { channels: Mutex::new(HashMap::new()), fork: AtomicU64::new(0), loaders: Mutex::new(Vec::new()), watch: Arc::new(Watch::new("a#0".into())) });
+        let e = format!("{:#}", Runner::new(sh, inst, "a", 0, true, None).timeline(m, "a", 0, 1).unwrap_err());
+        assert!(e.contains("this actor's 5th") && e.contains("5.00 MiB, past the 4.00 MiB of memory available"), "{e}");
     }
 }

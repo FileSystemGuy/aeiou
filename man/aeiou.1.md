@@ -793,9 +793,9 @@ turns it off, and the last one on the line wins.
   creates, instead of refusing. On several hosts only rank 0 does it.
 - **--[no-]ignore-limits**
 
-  Start even when the estimated open files, threads, or mappings exceed this host's limits
-  (`RLIMIT_NOFILE`, `RLIMIT_NPROC`, `kernel.threads-max`, `vm.max_map_count`); the problem
-  is printed as `limits: IGNORED:`.
+  Start even when the estimated open files, threads, mappings, or timeline lanes' buffers
+  exceed this host's limits (`RLIMIT_NOFILE`, `RLIMIT_NPROC`, `kernel.threads-max`,
+  `vm.max_map_count`, the memory available); the problem is printed as `limits: IGNORED:`.
 - **--[no-]ignore-space**
 
   Before the start gate every host walks the plan of its own instances, for 10 seconds at most,

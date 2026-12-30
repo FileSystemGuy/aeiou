@@ -8,12 +8,15 @@
 //! without I/O for at most `BUDGET` ops, its concurrent contexts are counted (the
 //! sub-actors of a `parallel` are all live at once, a `loader`'s workers live beside the
 //! line that forked them), and the result is multiplied by the instances this host runs.
+//! A `timeline`'s contexts are its executor lanes, each from a lead before its first op to its
+//! end (`Walk::timeline`), and what their buffers take is held against the host's memory.
 //! Opens that come later than the budget, or that differ between instances, are not seen;
 //! the measured peak is in the report (`HostCounters::open_files_peak`).
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::dryrun::human_bytes as hb;
 use crate::eval::Model;
 use crate::run::{gpu_range, RunOpts};
 use crate::vm::{actor_counts, Event, ForkKind, OpKind, Snapshot, Vm};
@@ -108,6 +111,62 @@ impl Walk {
         Ok(peak)
     }
 
+    /// Walk an instance whose body is a timeline. A lane holds a thread from
+    /// `run::BIND_LEAD_NS` before its first op to its end, a worker or eviction lane to the
+    /// timeline's; the threads are the most held at one planned time, beside the actor's own.
+    /// Lanes that end late, the storage or the host behind the plan, hold more. The history's
+    /// ops, before time zero, spend the budget and hold nothing.
+    fn timeline<'m, 'a: 'm>(&mut self, vm: &mut Vm<'m, 'a>) -> Result<Peak> {
+        let notes = crate::vm::Notes::default();
+        vm.note_lanes(notes.clone());
+        let (mut own, mut files) = (0u64, 0u64);
+        let mut lanes: std::collections::HashMap<(u8, i64, i64), (i64, i64)> = Default::default();
+        loop {
+            let ev = vm.next_at()?;
+            for n in std::mem::take(&mut *notes.lock().unwrap()) {
+                if let crate::vm::TlNote::End { lane, plan } = n {
+                    if let Some(l) = lanes.get_mut(&lane) {
+                        l.1 = plan;
+                    }
+                }
+            }
+            let (kind, at) = match ev {
+                None => break,
+                Some((Event::Op(op, _), at)) => (op.kind, at),
+                Some((Event::Fork(_), _)) => {
+                    vm.inline_fork();
+                    continue;
+                }
+                Some(_) => continue,
+            };
+            if self.left == 0 {
+                self.truncated = true;
+                break;
+            }
+            self.left -= 1;
+            // one around the timeline is issued by the actor itself
+            let at = at.filter(|a| a.plan >= 0);
+            if let Some(a) = &at {
+                lanes.entry(a.exec).or_insert((a.plan.saturating_sub(crate::run::BIND_LEAD_NS).max(0), i64::MAX));
+            }
+            match kind {
+                OpKind::Open => own += 1,
+                OpKind::Close => own = own.saturating_sub(1),
+                _ => {}
+            }
+            files = files.max(own);
+        }
+        // a thread given back at an instant is not yet another's then
+        let mut marks: Vec<(i64, i64)> = lanes.values().flat_map(|&(from, to)| [(from, 1), (to.saturating_add(1), -1)]).collect();
+        marks.sort_unstable();
+        let (mut held, mut most) = (0i64, 0i64);
+        for (_, d) in marks {
+            held += d;
+            most = most.max(held);
+        }
+        Ok(Peak { files, threads: 1 + most as u64 })
+    }
+
     /// The sum over the sub-actors at `indices`, scaled to `width` when the budget ends first.
     fn subs<'m, 'a: 'm>(&mut self, snap: &Snapshot<'m, 'a>, indices: Vec<i64>, width: u64) -> Result<Peak> {
         let mut sum = Peak::default();
@@ -142,6 +201,10 @@ pub struct Need {
     pub open_files: u64,
     /// Sequential contexts live at once: the threads of a thread-per-actor backend.
     pub contexts: u64,
+    /// Bytes the threads of timelines' lanes allocate for their buffers (0 on event loops, whose
+    /// lanes hold none).
+    #[serde(default)]
+    pub lane_buffers: u64,
     /// The budget ended before a walked instance did.
     pub truncated: bool,
 }
@@ -155,10 +218,20 @@ pub fn estimate(model: &Model<'_>, opts: &RunOpts) -> Result<Need> {
             continue;
         }
         let mut w = Walk { left: BUDGET, truncated: false };
-        let mut vm = Vm::new(model, name, lo, count);
-        vm.start(&model.ast.actors[name].body);
-        let p = w.context(&mut vm).with_context(|| format!("actor `{name}` instance {lo}"))?;
+        let body = &model.ast.actors[name].body;
         let n = (hi - lo) as u64;
+        let mut vm = Vm::new(model, name, lo, count);
+        vm.start(body);
+        let p = if crate::ast::body_has_timeline(body) {
+            let p = w.timeline(&mut vm);
+            if let (Ok(p), false) = (&p, opts.event_loop()) {
+                need.lane_buffers += (p.threads - 1) * n * crate::run::lane_buffer_bytes(body, opts.buffer_bytes);
+            }
+            p
+        } else {
+            w.context(&mut vm)
+        };
+        let p = p.with_context(|| format!("actor `{name}` instance {lo}"))?;
         need.open_files += p.files * n;
         need.contexts += p.threads * n;
         need.truncated |= w.truncated;
@@ -209,12 +282,15 @@ pub struct Limits {
     pub threads_max: Option<u64>,
     pub maps_needed: u64,
     pub max_map_count: Option<u64>,
+    /// The memory there is to take, bytes (`run::memory_available`).
+    #[serde(default)]
+    pub memory: Option<u64>,
 }
 
 impl Limits {
     pub fn lines(&self) -> Vec<String> {
         let raised = |before: u64, now: u64| if before != now { format!(" (raised from {})", show(before)) } else { String::new() };
-        vec![
+        let mut v = vec![
             format!(
                 "limits: open files ~{} (+{} of the process){}; RLIMIT_NOFILE soft {}{} hard {}",
                 self.need.open_files,
@@ -234,7 +310,11 @@ impl Limits {
                 self.maps_needed,
                 self.max_map_count.map_or("?".into(), |v| v.to_string())
             ),
-        ]
+        ];
+        if self.need.lane_buffers > 0 {
+            v.push(format!("limits: timeline lanes' buffers ~{}; memory available {}", hb(self.need.lane_buffers), self.memory.map_or("?".into(), hb)));
+        }
+        v
     }
 
     /// What does not fit, each with the limit and how to raise it.
@@ -270,6 +350,9 @@ impl Limits {
                 ));
             }
         }
+        if let Some(m) = self.memory.filter(|m| self.need.lane_buffers > *m) {
+            out.push(format!("about {} of buffers needed for timeline lanes, a thread each, {} of memory available: lower `--buffer-mib`, or use an event-loop backend (`io_uring`, `libaio`)", hb(self.need.lane_buffers), hb(m)));
+        }
         out
     }
 }
@@ -303,6 +386,7 @@ pub fn measure(model: &Model<'_>, opts: &RunOpts, loops: u64) -> Result<Limits> 
         threads_max: sysctl("/proc/sys/kernel/threads-max"),
         maps_needed,
         max_map_count: sysctl("/proc/sys/vm/max_map_count"),
+        memory: crate::run::memory_available(),
     })
 }
 
