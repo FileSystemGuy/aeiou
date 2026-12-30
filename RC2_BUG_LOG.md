@@ -1527,3 +1527,12 @@ from the tag. A fix that moves a published number is not here until the user has
   a buffer is made only for a kind of op the timeline has.
 - **Evidence:** The kernel ended the run for memory before; it ends well in 176 MiB after. A
   walk cut short in a timeline's history still sees no lanes, and says how far it came.
+
+## 146. Under run order a thread backend started a lane's thread as its first op was due
+
+- **Where:** `runner/aeiou/src/run.rs`, `SPARE_LANES`.
+- **Found by:** Five tests failed for lateness once an op's whole lateness was counted.
+- **Defect:** Such a timeline is planned no further than its clock, so a lane's thread, and its
+  buffers' first touch, came with its first op: 10 to 30 ms on a busy host.
+- **Fix:** Four threads are kept ready.
+- **Evidence:** Five tests of `sync` failed before; they pass eight times over after.

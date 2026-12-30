@@ -606,7 +606,10 @@ each is a recorded decision and the golden tests pin them.
   for the next planned op. Under a blocking backend (`sync`, `posix-aio`, `mmap`; step 4,
   `run.rs`, `Runner::timeline`) the actor's thread holds the planner and the executor, and each
   live executor lane holds a thread: a lane takes a free thread, or a new one, 250 ms before its
-  first record is planned (its buffers and their bound in §11) and gives it back when it ends, its open files checked and dropped, so
+  first record is planned (its buffers and their bound in §11) and gives it back when it ends,
+  or, under run order, whose lanes are known only as their first ops are due, one of four kept
+  ready beyond those in use (2026-12-29, RC2: it was started then, and its buffers' faults were
+  in the first op's D, and once lateness was counted to an op's issue, in that), its open files checked and dropped, so
   a blocking call holds its own lane alone and the threads are the most lanes live, or about to
   be, at once. A new thread allocates and faults in its buffers before it takes work, and planned
   time 0 starts once the threads of the first lanes have (step 5: a lane's first write and first

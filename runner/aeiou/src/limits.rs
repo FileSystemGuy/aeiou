@@ -223,7 +223,10 @@ pub fn estimate(model: &Model<'_>, opts: &RunOpts) -> Result<Need> {
         let mut vm = Vm::new(model, name, lo, count);
         vm.start(body);
         let p = if crate::ast::body_has_timeline(body) {
-            let p = w.timeline(&mut vm);
+            let mut p = w.timeline(&mut vm);
+            if let (Ok(p), true) = (&mut p, crate::ast::body_has_run_order(body)) {
+                p.threads += crate::run::SPARE_LANES as u64;
+            }
             if let (Ok(p), false) = (&p, opts.event_loop()) {
                 need.lane_buffers += (p.threads - 1) * n * crate::run::lane_buffer_bytes(body, opts.buffer_bytes);
             }

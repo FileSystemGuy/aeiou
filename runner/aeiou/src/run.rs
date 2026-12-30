@@ -4331,6 +4331,10 @@ pub(crate) fn lane_buffer_bytes(body: &[crate::ast::Node], buffer: usize) -> u64
     (reads as u64 + writes as u64) * buffer as u64
 }
 
+/// The lane threads a timeline of run order keeps ready beyond those its lanes hold: its lanes
+/// are known only as their first ops are due, with no lead to start a thread in.
+pub(crate) const SPARE_LANES: usize = 4;
+
 /// What a timeline's driver hands a lane thread (`Runner::timeline`).
 enum LaneJob {
     Op(crate::plan::Record),
@@ -4456,6 +4460,27 @@ impl Runner {
         r
     }
 
+    /// Start a thread for a timeline's lanes; its place in `threads`.
+    fn lane_spawn(&self, template: &'static str, actor: i64, moves: (bool, bool), lane_bytes: u64, tx: &mpsc::Sender<LaneMsg>, threads: &mut Vec<(mpsc::Sender<LaneJob>, JoinHandle<Stats>)>) -> Result<usize> {
+        self.sh.lane_buffers.fetch_add(lane_bytes, Ordering::Relaxed);
+        let (jobs, rx_jobs) = mpsc::channel();
+        let sink = Runner::new(self.sh.clone(), self.inst.clone(), template, actor, false, None);
+        let tx = tx.clone();
+        let h = std::thread::Builder::new().name(format!("{template}#{actor} timeline lane")).spawn(move || lane_thread(sink, moves, rx_jobs, tx)).with_context(|| format!("a thread for a timeline lane, this actor's {}th", threads.len() + 1))?;
+        threads.push((jobs, h));
+        Ok(threads.len() - 1)
+    }
+
+    /// Keep `SPARE_LANES` threads ready, as far as the memory for their buffers goes; a new one
+    /// goes behind the others in `free`, so the longest ready is taken first.
+    #[allow(clippy::too_many_arguments)]
+    fn spare_lanes(&self, template: &'static str, actor: i64, moves: (bool, bool), lane_bytes: u64, tx: &mpsc::Sender<LaneMsg>, threads: &mut Vec<(mpsc::Sender<LaneJob>, JoinHandle<Stats>)>, free: &mut Vec<usize>) -> Result<()> {
+        while free.len() < SPARE_LANES && self.sh.memory.is_none_or(|m| self.sh.lane_buffers.load(Ordering::Relaxed) + lane_bytes <= m) {
+            free.insert(0, self.lane_spawn(template, actor, moves, lane_bytes, tx, threads)?);
+        }
+        Ok(())
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn timeline_loop(&mut self, model: &'static Model<'static>, template: &'static str, actor: i64, count: i64, tx: &mpsc::Sender<LaneMsg>, rx: &mpsc::Receiver<LaneMsg>, threads: &mut Vec<(mpsc::Sender<LaneJob>, JoinHandle<Stats>)>, ex: &mut crate::exec::Exec) -> Result<()> {
         use crate::exec::{due_at, HORIZON_NS, RETIRE_FLOOR};
@@ -4479,6 +4504,7 @@ impl Runner {
         // flight completes
         let topts = self.sh.opts.timeline.clone();
         let body = &model.ast.actors[template].body;
+        let fed = crate::ast::body_has_run_order(body);
         let (moves, lane_bytes) = (lane_moves(body), lane_buffer_bytes(body, self.sh.opts.buffer_bytes));
         let mut stopping = false;
         let label = format!("{template}#{actor}");
@@ -4539,20 +4565,20 @@ impl Runner {
                 let w = match free.pop() {
                     Some(w) => w,
                     None => {
-                        let held = self.sh.lane_buffers.fetch_add(lane_bytes, Ordering::Relaxed) + lane_bytes;
+                        let held = self.sh.lane_buffers.load(Ordering::Relaxed) + lane_bytes;
                         if let Some(m) = self.sh.memory.filter(|m| lane_bytes > 0 && held > *m) {
                             let hb = crate::dryrun::human_bytes;
                             bail!("a timeline lane needs a thread, this actor's {}th, and with its buffers of {} the lanes' would hold {}, past the {} of memory available when the run began: the storage or the host is behind the plan and lanes that should have ended live on. Lower --buffer-mib, or use an event-loop backend (io_uring, libaio)", threads.len() + 1, hb(lane_bytes), hb(held), hb(m));
                         }
-                        let (jobs, rx_jobs) = mpsc::channel();
-                        let sink = Runner::new(self.sh.clone(), self.inst.clone(), template, actor, false, None);
-                        let tx = tx.clone();
-                        let h = std::thread::Builder::new().name(format!("{template}#{actor} timeline lane")).spawn(move || lane_thread(sink, moves, rx_jobs, tx)).with_context(|| format!("a thread for a timeline lane, this actor's {}th", threads.len() + 1))?;
-                        threads.push((jobs, h));
-                        threads.len() - 1
+                        self.lane_spawn(template, actor, moves, lane_bytes, tx, threads)?
                     }
                 };
                 held[lane] = Some(w);
+            }
+            // under run order a lane is known only as its first op is due: its thread is one
+            // kept ready, the first of them before the clock starts
+            if fed && start.is_none() {
+                self.spare_lanes(template, actor, moves, lane_bytes, tx, threads, &mut free)?;
             }
             let Some(t0) = start else {
                 let mut ready = 0;
@@ -4622,6 +4648,10 @@ impl Runner {
             let wake = [ex.next_wake(), walk, ahead.as_ref().and_then(due_at).map(|at| at.saturating_sub(HORIZON_NS)), pending.first().map(|(at, _)| at.saturating_sub(BIND_LEAD_NS))].into_iter().flatten().min();
             if wake.is_none() && ex.in_flight() == 0 {
                 bail!("timeline stopped: {}", ex.stuck().unwrap_or_else(|| "no lane able to go on".into()));
+            }
+            // one kept ready and taken is replaced, now that what was due has been handed over
+            if fed && !ended {
+                self.spare_lanes(template, actor, moves, lane_bytes, tx, threads, &mut free)?;
             }
             // a completion, or the next wake; the abort is looked at every 100 ms
             let cap = Duration::from_millis(100);
