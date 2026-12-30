@@ -2019,6 +2019,9 @@ impl<W: Write> Text<W> {
         };
         let joined = crate::strace::normpath(&if base.is_empty() { path.to_string() } else { format!("{base}/{path}") });
         let joined = proc_self(&joined, pid, tid);
+        if let Some(p) = self.behind_proc(task, pid, tid, &joined) {
+            return Some(p);
+        }
         if joined == "/proc" || joined.starts_with("/proc/") {
             return Some(joined);
         }
@@ -2029,6 +2032,26 @@ impl<W: Write> Text<W> {
         };
         let real = self.real_dir(&dir);
         Some(if name.is_empty() { real } else if real == "/" { format!("/{name}") } else { format!("{real}/{name}") })
+    }
+
+    /// The file a name under `/proc/PID/fd/N` or `/proc/PID/cwd` leads to: the traced process's
+    /// descriptor's, or its directory, and what follows it (RC5). `None` for any other name.
+    fn behind_proc(&self, task: &Task, pid: u32, tid: u32, path: &str) -> Option<String> {
+        let (of, rest) = path.strip_prefix("/proc/")?.split_once('/')?;
+        let of: u32 = of.parse().ok()?;
+        let (of, rest) = match rest.strip_prefix("task/").and_then(|r| r.split_once('/')) {
+            Some((t, r)) => (t.parse().ok()?, r),
+            None => (of, rest),
+        };
+        let task = if of == pid || of == tid { task } else { self.tasks.get(&of)? };
+        let (at, below) = if let Some(n) = rest.strip_prefix("fd/") {
+            let (n, below) = n.split_once('/').unwrap_or((n, ""));
+            (task.files.borrow().get(&n.parse().ok()?)?.path.clone()?, below)
+        } else {
+            let below = rest.strip_prefix("cwd")?;
+            (task.cwd.borrow().clone(), if below.is_empty() { "" } else { below.strip_prefix('/')? })
+        };
+        Some(if below.is_empty() { at } else { crate::strace::normpath(&format!("{at}/{below}")) })
     }
 
     /// A directory with its symbolic links resolved, as they are now.
@@ -2172,9 +2195,9 @@ fn annotation(p: &str) -> String {
     s
 }
 
-/// `/proc/self` and `/proc/thread-self` as the traced thread's own.
+/// `/proc/self` and `/proc/thread-self` as the traced thread's own, and `/dev/fd`, a link there.
 fn proc_self(path: &str, pid: u32, tid: u32) -> String {
-    for (link, real) in [("/proc/thread-self", format!("/proc/{pid}/task/{tid}")), ("/proc/self", format!("/proc/{pid}"))] {
+    for (link, real) in [("/proc/thread-self", format!("/proc/{pid}/task/{tid}")), ("/proc/self", format!("/proc/{pid}")), ("/dev/fd", format!("/proc/{pid}/fd"))] {
         if path == link {
             return real;
         }
@@ -3018,6 +3041,27 @@ mod tests {
         assert!(l.ends_with(&format!(" --- aeiou: faults: a first touch of a page may not fault ({FAULT_AROUND_CHANGED}) ---")) && l.contains("changed during the capture"), "{t}");
         // after the header's line, before the first call
         assert!(t.lines().nth(1) == Some(l.as_str()), "{t}");
+    }
+
+    /// A descriptor opened again by its name under `/proc/self/fd` or `/dev/fd` is of the
+    /// descriptor's file, as `-yy` prints it (RC5: it was `/proc/10/fd/7`, under no root, and
+    /// `/dev/fd` the converter's own).
+    #[test]
+    fn a_file_opened_through_proc_self_fd_has_its_own_name() {
+        const FDCWD: u64 = AT_FDCWD as u64;
+        let mut r = exec(S);
+        let names: [(&[u8], i64); 9] = [
+            (b"/w/d/a", 7), (b"/proc/self/fd/7", 8), (b"/dev/fd/7", 8), (b"/proc/thread-self/fd/7", 8), (b"/proc/10/fd/7", 8), (b"/w/d", 9),
+            (b"/proc/self/fd/9/b", 8), (b"/proc/self/cwd/c", 8), (b"/proc/self/fd/99", 8),
+        ];
+        for (i, (n, fd)) in names.into_iter().enumerate() {
+            let t = S + 1000 * (i as u64 + 1);
+            r.push(enter(t, 10, 10, "openat", [FDCWD, 1, 0, 0, 0, 0], &[(1, STR, n)]));
+            r.push(exit(t + 1, 10, 10, "openat", fd, &[]));
+        }
+        let (t, _) = text(&r);
+        let got: Vec<&str> = t.lines().filter_map(|l| l.split_once(", O_RDONLY) = ")).map(|(_, r)| r.split(" <").next().unwrap()).collect();
+        assert_eq!(got, ["7</w/d/a>", "8</w/d/a>", "8</w/d/a>", "8</w/d/a>", "8</w/d/a>", "9</w/d>", "8</w/d/b>", "8</w/c>", "8</proc/10/fd/99>"], "{t}");
     }
 
     /// A close and an open of one submission: the open is given the closed descriptor, and its

@@ -1292,3 +1292,14 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** A close in flight is of the file before; the number given again clears it.
 - **Evidence:** a_descriptor_reopened_before_its_closes_completion_keeps_its_new_name failed
   before for that reason, passes after (area run 636 passed, 0 failed; capture_ebpf 24 passed).
+
+## 110. eBPF: a file opened through /proc/self/fd or /dev/fd was under no root.
+
+- **Where:** ebpf_text.rs, behind_proc
+- **Found by:** Strace and eBPF captures of one program making every call both readers know,
+  compared with each other and with the kernel's answers
+- **Defect:** A file opened through /proc/self/fd/N, /dev/fd/N, or /proc/self/cwd was named
+  /proc/PID/fd/N, under no root, and its reads were lost from the metrics.
+- **Fix:** The name is resolved by the descriptor table, as strace -yy prints it.
+- **Evidence:** a_file_opened_through_proc_self_fd_has_its_own_name failed before for that
+  reason, passes after (area run 636 passed, 0 failed; capture_ebpf 24 passed).
