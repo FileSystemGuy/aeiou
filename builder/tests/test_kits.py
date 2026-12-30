@@ -1639,6 +1639,10 @@ def test_faiss_params_fit_list_sizes_popularity_and_the_index_reads(monkeypatch,
     assert values_of(fp.params(argparse.Namespace(doc="d", threads=1, calls=20, batch=1, nprobe=16, set=[]), size, probes, 32, [], 1))["list_pop"] == {"zipf": {"s": 2.0}}
     split = [x for k, line in enumerate(trace) for x in _split(line, k).splitlines(keepends=True)]     # each cut by another thread's call
     assert values_of(fp.params(a, size, probes, 32, split, 680212))["index_reads"] == [8192, 516096]
+    # a list of the more probed half never probed has no logarithm: NaN was written as the exponent (RC5)
+    with pytest.raises(SystemExit, match="3 of the 8 lists were probed .* more queries"):
+        fp.params(argparse.Namespace(doc="d", threads=1, calls=20, batch=1, nprobe=16, set=[]), size, np.array([[0], [1], [2]]), 32, trace, 1)
+    assert values_of(fp.params(a, size, np.array([[0], [1], [2]]), 32, trace, 1))["list_pop"] == {"zipf": {"s": 0.5}}      # given: nothing to fit
     v = np.array([[3, 0, 0, 0], [3, 0, 0, 0]], dtype="int32")
     v[:, 1:] = np.array([[1.5, 2, 3], [4, 5, 6.25]], dtype="float32").view("int32")
     v.tofile(tmp_path / "q.fvecs")
@@ -1940,7 +1944,7 @@ def test_faiss_kit_builds_searches_fits_and_faults_the_case_s_index(tmp_path):
     (tmp_path / "sift").mkdir()
     _fvecs(tmp_path / "sift/sift_learn.fvecs", rng.random((50, 128)))
     _fvecs(tmp_path / "sift/sift_base.fvecs", rng.random((101, 128)))
-    _fvecs(tmp_path / "sift/sift_query.fvecs", rng.random((30, 128)))
+    _fvecs(tmp_path / "sift/sift_query.fvecs", rng.random((400, 128)))        # enough to probe half of the lists (RC5)
     kit = WL / "vector-search/faiss-ivf-ondisk/kit"
     r, calls = _standin_run(tmp_path, kit / "mkindex.py", "sift", "out", cwd=tmp_path)
     assert r.returncode == 0, r.stderr
@@ -1974,7 +1978,7 @@ def test_faiss_kit_builds_searches_fits_and_faults_the_case_s_index(tmp_path):
     assert {k: p[k] for k in same} == {k: case[k] for k in same}
     assert p["index_bytes"] == (tmp_path / "out/populated.index").stat().st_size and p["index_reads"] == [8192, 516096]
     assert (p["list_bytes"]["lognormal"]["min"], p["list_bytes"]["lognormal"]["max"]) == (0, case["code_size"] + 8)
-    assert [(c["n"], c["k"]) for c in _calls(calls, "quantizer.search")] == [(30, case["nprobe"])]
+    assert [(c["n"], c["k"]) for c in _calls(calls, "quantizer.search")] == [(400, case["nprobe"])]
 
     r, calls = _standin_run(tmp_path, kit / "faults.py", "out", "sift/sift_query.fvecs", "--queries", 1, "--threads", 1, cwd=tmp_path)
     assert r.returncode == 0, r.stderr

@@ -36,7 +36,10 @@ def params(a, size, probes, code_size, trace, index_bytes):
     count = np.sort(np.bincount(probes.ravel(), minlength=nlist))[::-1].astype(float)
     rank = np.arange(1, nlist + 1)
     top = slice(0, nlist // 2)                       # the tail of rarely probed lists falls off faster than any Zipf
-    s = -np.polyfit(np.log(rank[top]), np.log(count[top]), 1)[0]
+    if not count[top].all() and not any(kv.startswith("list_pop=") for kv in a.set):
+        raise SystemExit(f"params.py: {np.count_nonzero(count)} of the {nlist} lists were probed by these {len(probes)} queries: the popularity "
+                         "of the more probed half cannot be fitted; give more queries, or --set list_pop")
+    s = -np.polyfit(np.log(rank[top]), np.log(np.maximum(count[top], 1)), 1)[0]
     reads = [int(m.group(1)) for m in map(READ.search, whole(trace)) if m]
     values = {
         "threads": a.threads, "calls": a.calls, "batch": a.batch, "nprobe": a.nprobe,

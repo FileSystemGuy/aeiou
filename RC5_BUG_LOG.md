@@ -925,3 +925,13 @@ A fix that moves a published number is not here until the user has accepted it.
   written when no file was delayed
 - **Fix:** A root's trailing slashes are dropped, and the log line is written with 0 files too
 - **Evidence:** The test failed before (0.0 s where 0.2 s was due), passes after
+
+## 78. FAISS's params.py wrote NaN as the lists' popularity when the queries were few
+
+- **Where:** workloads/vector-search/faiss-ivf-ondisk/kit/params.py (`params`)
+- **Found by:** 20 queries over 256 lists: `s` NaN, exit 0
+- **Defect:** The fit took the logarithm of lists never probed
+- **Fix:** Refused, saying how many lists were probed and to give more queries, unless `--set
+  list_pop=` gives the value
+- **Evidence:** The test failed before, passes after; an existing test used 30 queries and so
+  held the NaN: it now uses 400
