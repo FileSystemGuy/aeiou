@@ -35,13 +35,15 @@
 #   PORT, SPORT, PROM        vLLM's port, LMCache's, and its HTTP server's, where its metrics are (defaults 8000, 5555, 9400)
 #   TRACE_GB  the room a floor run's trace needs on OUT, in GB (default 75: about 1.5 h of engine at 50 GB an hour)
 #   READY_S   seconds to wait for the engine to load (default 3600)
+#   STEP_S    seconds any one other command of a phase may take, a datagen or an `aeiou run` the longest, before it is taken
+#             for hung and ended (default 21600; the load ends by itself)
 set -u
 KIT=$(cd "$(dirname "$0")" && pwd)
 ENVF=${B200_ENV:-./b200.env}
 case "$ENVF" in */*) ;; *) ENVF=./$ENVF ;; esac     # `.` looks for a bare name on PATH
 # the file's settings exported (HF_HOME and HF_TOKEN are vLLM's to read), one already in the environment kept as it is
 SETTINGS="G3_DIR G4_DIR OUT AEIOU PY MODEL HF_HOME HF_TOKEN G2_GB G3_GB G4_GB SEEDS BUDGET_H CORPUS SUITE CORPUS_URL HOSTS RESULTS_SHARED BUDGET_FROM
-    VLLM_ARGS SERVER_ARGS COMPUTE_ARGS LOAD_ARGS PORT SPORT PROM TRACE_GB READY_S POLL_S ROOM_S DRY"
+    VLLM_ARGS SERVER_ARGS COMPUTE_ARGS LOAD_ARGS PORT SPORT PROM TRACE_GB READY_S STEP_S POLL_S ROOM_S DRY"
 env_bad=
 if [ -f "$ENVF" ]; then
     # a line that runs a command that is not there: `HOSTS=n1 n2` sets HOSTS for a command `n2` alone, and is lost
@@ -74,6 +76,7 @@ HOSTS=${HOSTS:-}
 VLLM_ARGS=${VLLM_ARGS:-}; SERVER_ARGS=${SERVER_ARGS:-}; COMPUTE_ARGS=${COMPUTE_ARGS:-}; LOAD_ARGS=${LOAD_ARGS:-}
 PORT=${PORT:-8000}; SPORT=${SPORT:-5555}; PROM=${PROM:-9400}
 READY_S=${READY_S:-3600}
+STEP_S=${STEP_S:-21600}
 TRACE_GB=${TRACE_GB:-75}
 DRY=${DRY:-0}
 CASE=$AEIOU/workloads/kvcache/lmcache-local-disk/cases/agentx-scout-b200
@@ -92,7 +95,38 @@ export AEIOU_RSH="${AEIOU_RSH:-ssh -o BatchMode=yes -o ConnectTimeout=10 -o Serv
 case "$(ulimit -Sn)" in ?|??|???|????|?????) ulimit -Sn 65536 2>/dev/null || ulimit -Sn "$(ulimit -Hn)" ;; esac
 
 say() { mkdir -p "$OUT"; printf '%s b200: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" | tee -a "$OUT/b200.log" >&2; }
-x() { say "run: $*"; [ "$DRY" = 1 ] || "$@"; }
+x() { say "run: $*"; [ "$DRY" = 1 ] || bound "$STEP_S" "$@"; }
+
+# COMMAND, ended when it has not after SECONDS: a file system that no longer answers, or a driver, holds a `df` or an
+# `nvidia-smi` for ever, and a day's phases behind it. Its exit status, or 124 when ended: asked first (TERM, to it
+# alone: aeiou-launch ends its hosts' processes then), all under it after 20 s, and not waited for when even that does not
+# end it. With GROWS, a file, the time begins again whenever that file has grown
+HUNG=; GROWS=
+bound() { # SECONDS COMMAND...
+    lim=${HANG_S:-$1}; shift
+    "$@" &
+    HUNG=$!; be=$(born $HUNG); t1=$(date +%s); size=; nap=0.02
+    while [ -n "$be" ] && [ "$(born $HUNG)" = "$be" ]; do
+        if [ -n "$GROWS" ]; then
+            now=$(ls -ln "$GROWS" 2>/dev/null); [ "$now" = "$size" ] || { size=$now; t1=$(date +%s); }
+        fi
+        if [ $(($(date +%s) - t1)) -ge "$lim" ]; then
+            say "$1 has not ended${GROWS:+, nor written,} in $lim s: it is taken for hung, and ended ($*)"
+            under1=$(tree $HUNG); kill $HUNG 2>/dev/null
+            n1=0; while [ "$(born $HUNG)" = "$be" ] && [ $n1 -lt 20 ]; do sleep 1; n1=$((n1 + 1)); done
+            [ "$(born $HUNG)" != "$be" ] || end_all $HUNG
+            # shellcheck disable=SC2086
+            signal KILL $under1                     # what it left, ending itself
+            n1=0; while [ "$(born $HUNG)" = "$be" ] && [ $n1 -lt 5 ]; do sleep 1; n1=$((n1 + 1)); done
+            [ "$(born $HUNG)" != "$be" ] || say "process $HUNG does not end even when killed (it waits in the kernel): left behind"
+            HUNG=; return 124
+        fi
+        sleep $nap; case $nap in 0.02) nap=0.1 ;; 0.1) nap=0.3 ;; *) nap=1 ;; esac
+    done
+    wait $HUNG; r1=$?; HUNG=
+    return $r1
+}
+is_dir() { bound 60 env test -d "$1"; }                      # DIR: there, and its file system answers
 die() { say "error: $*"; exit 1; }
 fail() { say "check: $*"; bad=1; }
 
@@ -111,7 +145,7 @@ kinds() {
     }
     for v in G2_GB G3_GB G4_GB; do number $v "GiB above 0"; done
     number BUDGET_H "hours, 0 for no limit"
-    count_of TRACE_GB 0 999999999; count_of READY_S 1 999999999
+    count_of TRACE_GB 0 999999999; count_of READY_S 1 999999999; count_of STEP_S 1 999999999
     for v in PORT SPORT PROM; do count_of $v 1 65535; done
     [ "$PORT" != "$SPORT" ] && [ "$PORT" != "$PROM" ] && [ "$SPORT" != "$PROM" ] || fail "PORT, SPORT, and PROM ($PORT, $SPORT, $PROM) are not three ports"
     case "$BUDGET_FROM" in now|first) ;; *) fail "BUDGET_FROM is '$BUDGET_FROM': give now or first" ;; esac
@@ -127,12 +161,13 @@ drop() {
     case "$1" in "$G3_DIR"/aeiou-b200-*|"$G4_DIR"/aeiou-b200-*) ;; *) die "refusing to empty $1" ;; esac
     [ "$DRY" = 1 ] && return 0
     tries=0
-    until rm -rf "$1"; do                           # NFS keeps a file that was open for a while after
+    until bound 7200 rm -rf "$1"; do                # NFS keeps a file that was open for a while after
+        [ $r1 != 124 ] || { say "cannot empty $1: its file system does not answer"; return 1; }
         tries=$((tries + 1)); [ $tries -lt 3 ] || { say "cannot empty $1"; return 1; }
         sleep "${POLL_S:-10}"
     done
 }
-fresh() { drop "$1" || return 1; say "run: empty $1"; [ "$DRY" = 1 ] || mkdir -p "$1"; }   # and made anew
+fresh() { drop "$1" || return 1; say "run: empty $1"; [ "$DRY" = 1 ] || bound 60 mkdir -p "$1"; }   # and made anew
 
 # A process this script started, kept in a file with the time it began (its 22nd field in /proc/PID/stat): a process id
 # is given again, to anyone, after its process has ended or the node restarted. `pid_in` prints it while it still runs
@@ -286,7 +321,7 @@ stop_in() {
 # whether DIR, a capture's, holds a whole trace, by its own record; why not, said
 whole() { # DIR
     [ "$DRY" = 1 ] && return 0
-    why=$("$PY" -c 'import json, os, sys
+    why=$(bound 600 "$PY" -c 'import json, os, sys
 r = json.load(open(sys.argv[1] + "/capture.json"))
 if r.get("complete") is not True: sys.exit("; ".join(r.get("incomplete_because") or ["its record says it is not complete"]))
 if not os.path.getsize(sys.argv[1] + "/trace.txt"): sys.exit("trace.txt is empty")' "$1" 2>&1) && return 0
@@ -297,6 +332,7 @@ if not os.path.getsize(sys.argv[1] + "/trace.txt"): sys.exit("trace.txt is empty
 # signal is acted on at once. Interrupted, it stops its phase and the engine; one killed outright left them to `stop`,
 # or to the next b200.sh, which stops them before it starts
 halt() {
+    [ -z "$HUNG" ] || end_all "$HUNG"               # a command of this process's own, not of the phase's
     w=$(pid_in "$OUT/work.pid") && {
         # held first, or a command it starts after the list below is made would be on no list, and run on without it
         kill -STOP "$w"
@@ -437,7 +473,7 @@ answer() { # NODE...
     return $off
 }
 
-free_gb() { df -P -B1000000000 "$1" | awk 'NR==2{print $4}'; }        # GB of 10^9 free where DIR is
+free_gb() { bound 60 df -P -B1000000000 "$1" | awk 'NR==2{f=$4} END {print f + 0}'; }        # GB of 10^9 free where DIR is
 
 # What a phase needs, in GB of 10^9. LMCache's max_capacity_gb is in 2^30 bytes and it evicts from 0.8 of it, checked
 # each second while a floor stores about 4 GB a second: 0.83 of it. The suite's G3 is the case's own whatever G3_GB is:
@@ -448,16 +484,16 @@ tier_gb() { awk -v g="$1" 'BEGIN{printf "%d", g * 1.073741824 * 0.83 + 1}'; }
 room() { # DIR GB OWN...
     have=$(free_gb "$1"); need=$2; shift 2
     if [ "${have:-0}" -lt "$need" ]; then
-        for o in "$@"; do [ -d "$o" ] && have=$((have + $(du -s -B1000000000 "$o" 2>/dev/null | awk '{print $1 + 0}'))); done
+        for o in "$@"; do is_dir "$o" && have=$((have + $(bound 600 du -s -B1000000000 "$o" 2>/dev/null | awk '{n = $1} END {print n + 0}'))); done
     fi
     echo "$have"
 }
 # whether RESULTS is on DIR's file system, where `aeiou run` refuses to write its report: a hard link, as it tries
 one_fs() { # RESULTS DIR
     [ "$DRY" != 1 ] || return 1
-    probe=.probe$$; : > "$1/$probe" || return 1
-    ln "$1/$probe" "$2/aeiou-b200-probe$$" 2>/dev/null; same=$?
-    rm -f "$1/$probe" "$2/aeiou-b200-probe$$"
+    probe=.probe$$; bound 60 touch "$1/$probe" || return 1
+    bound 60 ln "$1/$probe" "$2/aeiou-b200-probe$$" 2>/dev/null; same=$?
+    bound 60 rm -f "$1/$probe" "$2/aeiou-b200-probe$$"
     return $same
 }
 # why phase NAME has not the room it needs, or nothing
@@ -478,12 +514,12 @@ lacks() { # NAME
         [ "$f" -ge "$TRACE_GB" ] || echo "OUT has $f GB free, a floor run's trace needs $TRACE_GB (TRACE_GB)" ;; esac
 }
 # this script's directories on G3 and G4 removed, before a phase and after it: no two phases' files fit side by side
-clear_tiers() { for g in "$G3" "$S3" "$G4" "$S4"; do [ ! -d "$g" ] || drop "$g"; done; }
+clear_tiers() { for g in "$G3" "$S3" "$G4" "$S4"; do ! is_dir "$g" || drop "$g"; done; }
 # of those phase NAME starts from, the ones that could not be emptied
 unclean() { # NAME
     [ "$DRY" = 1 ] && return 0
     case "$1" in floor-g4-*) set -- "$G3" "$S3" "$G4" "$S4" ;; floor-*|suite) set -- "$G3" "$S3" ;; *) return 0 ;; esac
-    for g in "$@"; do [ ! -d "$g" ] || printf '%s ' "$g"; done
+    for g in "$@"; do is_dir "$g"; case $? in 1) ;; *) printf '%s ' "$g" ;; esac; done
 }
 
 # the floor runs of `all`, by phase name, and the GB their traces still need on OUT
@@ -605,7 +641,7 @@ ph_suite() { # DIR: the case run by aeiou on this node's G3 directory, and acros
         x "$BIN/aeiou-launch" $on -- "$BIN/aeiou" run --workloads "$AEIOU/workloads" --case "$C" --replicas "$n" --seed 1 \
             --root "$s4" --results "$to"; r2=$?
         [ $r2 = 3 ] && r2=0
-        if ! ls -d "$to"-* > /dev/null 2>&1; then [ "$DRY" = 1 ] || say "the run across $n nodes left no report in $RESULTS_SHARED"; [ "$DRY" = 1 ] || [ $r2 != 0 ] || r2=1
+        if ! bound 60 sh -c 'ls -d "$1"-*' ls "$to" > /dev/null 2>&1; then [ "$DRY" = 1 ] || say "the run across $n nodes left no report in $RESULTS_SHARED"; [ "$DRY" = 1 ] || [ $r2 != 0 ] || r2=1
         elif ! x cp -r "$to"-* "$d/"; then say "its report could not be copied into $d (is OUT full?): it is in $RESULTS_SHARED, $(basename "$to")-*"; [ $r2 != 0 ] || r2=1; fi
         [ $rc = 0 ] && rc=$r2
     fi
@@ -642,8 +678,10 @@ pack_results() {
     part=$OUT/pack/b200-results-$HOST.tar.gz.part$$
     redact
     stamp=$(date -u +%Y%m%dT%H%M%SZ)
-    ( cd "$OUT/.." && packed tar czf "$part" --exclude=pack --exclude='*/cap/trace.txt' \
-        --exclude='*/cap/syscalls.bin' --exclude='*/cap/requests.bin' --exclude='traces.jsonl' --exclude='trace.jsonl' "$(basename "$OUT")" ) &&
+    tar_results() { cd "$OUT/.." && packed tar czf "$part" --exclude=pack --exclude='*/cap/trace.txt' \
+        --exclude='*/cap/syscalls.bin' --exclude='*/cap/requests.bin' --exclude='traces.jsonl' --exclude='trace.jsonl' "$(basename "$OUT")"; }
+    GROWS=$part; bound 1800 tar_results; r2=$?; GROWS=
+    [ $r2 = 0 ] &&
         mv "$part" "$OUT/pack/b200-results-$HOST.tar.gz" && sum "b200-results-$HOST.tar.gz" &&
         { say "results packed: $OUT/pack/b200-results-$HOST.tar.gz ($stamp)"; return 0; }
     rm -f "$part"; say "packing the results failed: is OUT full? They are whole under $OUT"; return 1
@@ -656,7 +694,9 @@ pack_traces() {
     if command -v zstd > /dev/null; then z="zstd -T0 -10"; ext=zst; else z="gzip"; ext=gz; fi
     part=$OUT/pack/b200-traces-$HOST.tar.$ext.part$$
     # shellcheck disable=SC2086
-    ( cd "$OUT" && { packed tar cf - $caps || echo failed > "$part.bad"; } | $z > "$part" && [ ! -f "$part.bad" ] ) && \
+    tar_traces() { cd "$OUT" && { packed tar cf - $caps || echo failed > "$part.bad"; } | $z > "$part" && [ ! -f "$part.bad" ]; }
+    GROWS=$part; bound 1800 tar_traces; r2=$?; GROWS=
+    [ $r2 = 0 ] && \
         mv "$part" "$OUT/pack/b200-traces-$HOST.tar.$ext" && \
         sum "b200-traces-$HOST.tar.$ext" && \
         { say "traces packed: $OUT/pack/b200-traces-$HOST.tar.$ext, $(du -h "$OUT/pack/b200-traces-$HOST.tar.$ext" | cut -f1)"; return 0; }
@@ -674,12 +714,12 @@ checks() {
         done
     fi
     [ "$(id -u)" = 0 ] || fail "run as root (eBPF captures and aeiou run's dropping of caches need it), with this PATH and b200.env's directory as they are: sudo -E env PATH=\"\$PATH\" sh $KIT/b200.sh $cmd"
-    [ -n "$G3_DIR" ] && [ -d "$G3_DIR" ] || fail "G3_DIR is not a directory: give one on the node's local NVMe"
-    [ -n "$G4_DIR" ] && [ -d "$G4_DIR" ] || fail "G4_DIR is not a directory: give one on the shared file system"
+    tiers=1; [ -n "$G3_DIR" ] && is_dir "$G3_DIR" || { tiers=0; fail "G3_DIR is not a directory, or does not answer: give one on the node's local NVMe"; }
+    [ -n "$G4_DIR" ] && is_dir "$G4_DIR" || { tiers=0; fail "G4_DIR is not a directory, or does not answer: give one on the shared file system"; }
     for g in "$G3_DIR" "$G4_DIR"; do
         [ -n "$g" ] && case "$OUT/" in "$g"/*) fail "OUT is under $g: the capture would trace its own writes" ;; esac
     done
-    [ -z "$HOSTS" ] || [ -z "$RESULTS_SHARED" ] || [ -d "$RESULTS_SHARED" ] || fail "RESULTS_SHARED is not a directory: $RESULTS_SHARED"
+    [ -z "$HOSTS" ] || [ -z "$RESULTS_SHARED" ] || is_dir "$RESULTS_SHARED" || fail "RESULTS_SHARED is not a directory, or does not answer: $RESULTS_SHARED"
     case "$G3_DIR$G4_DIR$OUT$AEIOU$RESULTS_SHARED${HF_HOME:-$HOME}$MODEL" in *[[:space:]]*) fail "white space in G3_DIR, G4_DIR, OUT, AEIOU, RESULTS_SHARED, HF_HOME, or MODEL: use paths without" ;; esac
     for t in curl tar awk timeout; do command -v $t > /dev/null || fail "$t is not on PATH"; done
     for t in aeiou aeiou-trace aeiou-launch; do [ -x "$BIN/$t" ] || fail "$BIN/$t not found: set AEIOU to the unpacked release"; done
@@ -698,7 +738,7 @@ checks() {
                 fail "HOSTS has nodes the suite cannot run on: ssh from here, as root, must reach each without a password, the same release at $AEIOU"
         else fail "HOSTS ($HOSTS): $(nodes 2>&1 | head -1)"; fi
     fi
-    "$PY" -c 'import vllm, lmcache, aeiou' 2>/dev/null || fail "$PY cannot import vllm, lmcache, and aeiou (the release's wheel)"
+    why=$(bound 900 "$PY" -c 'import vllm, lmcache, aeiou' 2>&1) || fail "$PY cannot import vllm, lmcache, and aeiou (the release's wheel): $(echo "$why" | tail -1)"
     command -v vllm > /dev/null && command -v lmcache > /dev/null || fail "vllm and lmcache are not on PATH (activate their environment)"
     hf=${HF_HOME:-$HOME/.cache/huggingface}
     if [ ! -d "$MODEL" ] && ! ls -d "$hf/hub/models--$(echo "$MODEL" | sed 's,/,--,g')/snapshots"/* > /dev/null 2>&1; then
@@ -723,9 +763,10 @@ checks() {
         done
     fi
     if command -v nvidia-smi > /dev/null; then
-        n=$(nvidia-smi --query-gpu=name --format=csv,noheader | grep -c .)
-        [ "$n" -ge 8 ] || fail "$n GPUs, the case needs 8"
-        nvidia-smi --query-gpu=name --format=csv,noheader | grep -q B200 || say "check: warning: the GPUs are not B200s: $(nvidia-smi --query-gpu=name --format=csv,noheader | head -1)"
+        gpus=$(bound 300 nvidia-smi --query-gpu=name --format=csv,noheader)
+        n=$(echo "$gpus" | grep -c .)
+        [ "$n" -ge 8 ] || fail "$n GPUs (nvidia-smi), the case needs 8"
+        echo "$gpus" | grep -q B200 || say "check: warning: the GPUs are not B200s: $(echo "$gpus" | head -1)"
     else fail "nvidia-smi is not on PATH"; fi
     return $bad
 }
@@ -734,12 +775,12 @@ checks() {
 check() {
     checks
     [ $numbers = 0 ] || return 1                    # what follows counts with them
-    if [ "$(stat -c %d "$G3_DIR" 2>/dev/null)" = "$(stat -c %d "$G4_DIR" 2>/dev/null)" ] && [ ! -f "$OUT/floor-g4-${SEEDS%% *}/DONE" ]; then
+    if [ $tiers = 1 ] && [ "$(bound 60 stat -c %d "$G3_DIR" 2>/dev/null)" = "$(bound 60 stat -c %d "$G4_DIR" 2>/dev/null)" ] && [ ! -f "$OUT/floor-g4-${SEEDS%% *}/DONE" ]; then
         say "check: warning: G3_DIR and G4_DIR are on one file system: floor-g4-${SEEDS%% *} would take one disk for both, and needs the room of both on it"
     fi
     # G3's room while a floor is to come, G4's while floor-g4 is: what only a done phase needs stops no other
     next=; for f in $(floors); do [ -f "$OUT/$f/DONE" ] || case "$f" in floor-g4-*) next=$f; break ;; *) next=${next:-$f} ;; esac; done
-    if [ -n "$next" ] && [ -d "$G3_DIR" ] && [ -d "$G4_DIR" ]; then
+    if [ -n "$next" ] && [ $tiers = 1 ]; then
         why=$(TRACE_GB=0; lacks "$next"); [ -z "$why" ] || fail "$why"
     fi
     engines=; [ -f "$OUT/compute/DONE" ] || engines=$PORT
@@ -761,18 +802,19 @@ check() {
     rm -rf "$OUT/check/DONE" "$OUT/check/cap"       # an earlier check's: a capture directory is new or empty
     {
         echo "host $HOST"; uname -a; date -u
-        "$PY" -c 'import vllm, lmcache, aeiou; print("vllm", vllm.__version__); print("lmcache", getattr(lmcache, "__version__", "?")); print("aeiou", getattr(aeiou, "__version__", "?"))'
+        bound 900 "$PY" -c 'import vllm, lmcache, aeiou; print("vllm", vllm.__version__); print("lmcache", getattr(lmcache, "__version__", "?")); print("aeiou", getattr(aeiou, "__version__", "?"))'
         "$BIN/aeiou" --version; "$BIN/aeiou-trace" --version
-        nvidia-smi; df -h "$G3_DIR" "$G4_DIR" "$OUT"; findmnt -T "$G3_DIR"; findmnt -T "$G4_DIR"
-        timedatectl 2>/dev/null; free -g; echo "memory that may be used: $mem GB of 2^30"; nproc
+        bound 300 nvidia-smi; bound 60 df -h "$G3_DIR" "$G4_DIR" "$OUT"; bound 60 findmnt -T "$G3_DIR"; bound 60 findmnt -T "$G4_DIR"
+        bound 60 timedatectl 2>/dev/null; free -g; echo "memory that may be used: $mem GB of 2^30"; nproc
     } > "$OUT/check/node.txt" 2>&1
     grep -q '^vllm 0.30.0' "$OUT/check/node.txt" || say "check: warning: vLLM is not 0.30.0, the version the kit was written against"
     grep -q '^lmcache 0.5.5' "$OUT/check/node.txt" || say "check: warning: LMCache is not 0.5.5, the version the kit was written against"
     [ "$(free_gb "$OUT")" -ge "$(traces_need)" ] ||
         say "check: warning: OUT has $(free_gb "$OUT") GB free, the traces still to come need about $(traces_need): the floor runs past it will be skipped"
     why=; [ "$SUITE" = 0 ] || why=$(lacks suite | tr '\n' ' '); [ -z "$why" ] || say "check: warning: $why: the suite will be skipped"
-    mkdir -p "$G3"
-    x "$BIN/aeiou-trace" capture --source ebpf --root "$G3" -o "$OUT/check/cap" -- true || { say "check: an eBPF capture of true failed"; return 1; }
+    bound 60 mkdir -p "$G3"
+    say "run: $BIN/aeiou-trace capture --source ebpf --root $G3 -o $OUT/check/cap -- true"
+    bound 600 "$BIN/aeiou-trace" capture --source ebpf --root "$G3" -o "$OUT/check/cap" -- true || { say "check: an eBPF capture of true failed"; return 1; }
     date -u +%Y-%m-%dT%H:%M:%SZ > "$OUT/check/DONE"
     say "check: passed; the node's facts in $OUT/check/node.txt"
 }

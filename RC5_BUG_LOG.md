@@ -411,3 +411,18 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** Handled as TERM, INT, and HUP are.
 - **Evidence:** Before: the shell dies of signal 3 and the engine runs on. After: exit 143 and
   nothing left. HUP to the whole group passes with and without.
+
+## 37. One command that never ended held b200.sh for ever
+
+- **Where:** kit/b200.sh (bound, is_dir, and every command that waits on a file system, a
+  driver, or a tool), kit/B200.md
+- **Found by:** Fixing pass: every external command looked at for an end
+- **Defect:** Only a mute engine had a limit. An nvidia-smi of a wedged driver, a df or test -d
+  of a shared file system that no longer answers, a datagen, or a tar had none.
+- **Fix:** Each is given a time, is ended past it with all it started, and is named; the packing
+  for as long as it writes; STEP_S (6 h, a new setting) for a phase's long commands. A dead G4
+  costs floor-g4 and not the floors on G3 after it.
+- **Evidence:** Before: a hung nvidia-smi still held the check after 40 s. After: ended and
+  named at a limit of 3 s in 4 s. Tests: 4 commands that hang, G4 gone in the middle of `all`, a
+  slow packing that is waited for. This commit also mends the short try's test, which 6d26cf5a
+  had broken.

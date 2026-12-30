@@ -1112,6 +1112,51 @@ def test_g4_filled_since_its_phase_was_done_stops_no_other(node):
     assert r.returncode == 1 and "G3_DIR has 5 GB free, floor-3 needs" in r.stderr, r.stderr
 
 
+@pytest.mark.parametrize("tool, when, phase, says", [
+    ("nvidia-smi", "*", "check", "0 GPUs"),
+    ("df", "*/g3*", "check", "G3_DIR has 0 GB free"),
+    ("aeiou", "datagen*", "suite", "FAILED (1)"),
+    ("tar", "*b200-results*", "compute", "packing the results failed")])
+def test_a_command_that_never_ends_is_ended_and_named(node, tool, when, phase, says):
+    """Only the engine's silence had an end: a `df` of a file system that no longer answers, or an `nvidia-smi` of a
+    wedged driver, held the check, or `all` in the middle of its night, for ever."""
+    tmp, env = node
+    where = tmp / "aeiou" / "bin" / tool if tool == "aeiou" else tmp / "path" / tool
+    was = where.read_text() if where.exists() else '#!/bin/sh\nexec /usr/bin/%s "$@"\n' % tool
+    head, _, rest = was.partition("\n")
+    where.write_text("%s\ncase \"$*\" in %s) [ ${0##*/} != df ] || trap '' TERM; sleep 100; sleep 100 ;; esac\n%s" % (head, when, rest) if head == "#!/bin/sh" else was)
+    where.chmod(0o755)
+    assert where.read_text() != was
+    r = _sh(dict(env, HANG_S="3", SEEDS="1", CORPUS="0"), phase)
+    log = r.stderr + "".join(f.read_text() for f in (tmp / "out").glob("*/phase.log"))
+    assert r.returncode == 1 and says in log and re.search(r"%s\S* has not ended.* in 3 s: it is taken for hung" % tool, log), log
+    assert not _left(tmp), _left(tmp)
+
+
+def test_a_shared_file_system_that_stops_answering_costs_its_own_phase_alone(node):
+    """G4 gone in the night: the phases on G3 that come after it do not need it."""
+    tmp, env = node
+    env.update(SEEDS="1 2", CORPUS="0", SUITE="0", HANG_S="4", FAKE_DF_G4="")
+    p = tmp / "path" / "test"
+    p.write_text('#!/bin/sh\ncase "$*" in *aeiou-b200-g4*) [ ! -d %s/out/floor-1 ] || sleep 100 ;; esac\nexec /usr/bin/test "$@"\n' % tmp)
+    p.chmod(0o755)
+    r = _sh(env, "all")
+    assert "taken for hung, and ended (env test -d" in r.stderr
+    assert "floor-g4-1: FAILED: not emptied" in r.stderr and "floor-2: done" in r.stderr and r.returncode == 1, r.stderr
+
+
+def test_a_slow_command_that_still_writes_is_waited_for(node):
+    """The traces' packing takes hours: it is ended for writing nothing, not for its length."""
+    tmp, env = node
+    (tmp / "out" / "floor-1" / "cap").mkdir(parents=True)
+    (tmp / "out" / "floor-1" / "cap" / "trace.txt").write_text("x")
+    for z in ("zstd", "gzip"):
+        (tmp / "path" / z).write_text("#!/bin/sh\ncat > /dev/null; for i in 1 2 3 4 5 6 7; do echo $i; sleep 1; done\n")
+        (tmp / "path" / z).chmod(0o755)
+    r = _sh(dict(env, HANG_S="4"), "pack")
+    assert "traces packed" in r.stderr, r.stderr
+
+
 def test_the_check_holds_the_host_s_memory_to_g2(node, tmp_path):
     """LMCache is first started with its G2 over an hour in: a node without it, or a container that may not have it, is said
     before anything runs. A limit is a cgroup's own or one above it, v2's or v1's."""
@@ -1375,8 +1420,8 @@ def test_the_short_try_of_b200_md_is_short_and_its_hours_are_the_script_s(node):
     the whole are the phases' own."""
     tmp, env = node
     text = (KV / "B200.md").read_text()
-    line = re.search(r"^(OUT=\S+-try .*?) sh b200\.sh all", text, re.M | re.S).group(1).replace("\\\n", " ")
-    said = subprocess.run(["sh", "-c", line + ' env'], capture_output=True, text=True, env={"PATH": os.environ["PATH"]}).stdout
+    line = re.search(r"^sudo -E (env [^\n]*? OUT=\S+-try .*?) sh /opt/\S+/b200\.sh all", text, re.M | re.S).group(1).replace("\\\n", " ")
+    said = subprocess.run(["sh", "-c", line], capture_output=True, text=True, env={"PATH": os.environ["PATH"]}).stdout
     short = dict(x.split("=", 1) for x in said.splitlines() if x.split("=")[0] in ("LOAD_ARGS", "SEEDS", "CORPUS", "SUITE", "TRACE_GB"))
     for k in ("COMPUTE_ARGS", "LOAD_ARGS"):
         env.pop(k)
