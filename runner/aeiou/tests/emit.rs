@@ -224,3 +224,33 @@ fn an_append_is_emitted_where_the_walk_put_it() {
         .map(|l| serde_json::from_str::<Value>(l).unwrap()["offset"].as_i64()).collect();
     assert_eq!(offsets, [None, Some(1000), Some(1700)]);
 }
+
+/// A file its lanes write and close, and the lane that opened it uses after: each lane's close is
+/// its own use's end, a close line, and the open lives to its opener's (RC5: the second lane's
+/// close ended the emission, "no open of it").
+#[test]
+fn a_file_closed_by_each_lane_and_by_its_opener_is_emitted() {
+    let f = serde_json::json!({"ref": "f"});
+    let text = serde_json::json!({"ast": "0.36", "name": "t",
+        "namespaces": {"o": {"pattern": "o{k}", "fields": {"k": "int"}, "size": "as_written", "seed": 1}},
+        "actors": {"a": {"count": 1, "body": [
+            {"let": {"name": "f", "value": {"object": {"namespace": "o", "fields": {"k": 0}}}}},
+            {"open": {"file": f, "flags": ["RDWR", "CREAT", "TRUNC"]}},
+            {"parallel": {"index": "p", "width": 2, "body": [{"write": {"file": f, "len": 4096, "offset": {"mul": [{"index": "p"}, 4096]}}}, {"close": {"file": f}}]}},
+            {"fsync": {"file": f}}, {"close": {"file": f}}]}}}).to_string();
+    let d = crate::common::tmpdir("emit", "lanes-close");
+    let (ast, out) = (d.join("t.ast.json"), d.join("t.jsonl"));
+    std::fs::write(&ast, text).unwrap();
+    aeiou(&["dry-run", s(&ast), "--replicas", "1", "--emit-trace", s(&out)]);
+    let text = std::fs::read_to_string(&out).unwrap();
+    let ops: Vec<Value> = text.lines().skip(1).map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert_eq!(ops.iter().filter(|o| o["op"] == "close" && o["fd"] == 0).count(), 3, "{text}");
+    // and it runs as a trace node
+    let sha: String = <sha2::Sha256 as sha2::Digest>::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+    let node = serde_json::json!({"ast": "0.36", "name": "n", "actors": {"app": {"count": 1, "body": [{"trace": {"file": "t.jsonl", "sha256": sha}}]}}}).to_string();
+    let (nast, root) = (d.join("n.ast.json"), d.join("root"));
+    std::fs::write(&nast, node).unwrap();
+    std::fs::create_dir_all(&root).unwrap();
+    aeiou(&["run", s(&nast), "--replicas", "1", "--root", s(&root), "--posix", "sync", "--cache", "per-open"]);
+    assert_eq!(std::fs::metadata(root.join("o0")).unwrap().len(), 8192);
+}

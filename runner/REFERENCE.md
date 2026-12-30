@@ -3384,7 +3384,8 @@ of a `parallel` closes in the walk and the next fork continues on its lane (`fai
 one of 2,561); checked 2026-11-01 on every example and unsettled case at its first GPU count
 but three full-scale LMCache ones (gigabytes of lines), and loaded as a `trace` node whose dry
 run measures the same (`tests/emit.rs`). At more instances the order differs from the walk's
-and so does the reuse distance, as the trace of instances at once would.
+and so does the reuse distance, as the trace of instances at once would. A lane's `close` of a file it inherited is a close line of its opener's id, which stays open to
+the opener's own (2026-12-30, RC5: the second such close ended the emission).
 
 **Not built.** ~~Traces under the event-loop backends;~~ (built 2026-10-03) a recorded wait
 time per lane; a cap on the file (a million lines is about 64 MiB of parsed ops, held in

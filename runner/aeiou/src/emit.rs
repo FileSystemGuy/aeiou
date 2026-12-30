@@ -94,12 +94,14 @@ impl Emitter {
     }
 
     /// The open an op on `path` names: its own lane's latest, else its instance's latest; a close
-    /// lets it go. With it, whether it appends.
+    /// by the lane that opened it lets it go. A sub-actor's of a file it inherited ends its own use
+    /// of it, and the lane that opened it holds it still: a close line of the one open, of which a
+    /// trace may have several (`runner/REFERENCE.md` §13). With it, whether it appends.
     fn open_of(&mut self, inst: usize, w: &Walked) -> Result<(usize, bool)> {
         let held = self.held.get_mut(&(inst, w.path.clone())).filter(|h| !h.is_empty()).ok_or_else(|| anyhow!("{} of `{}` with no open of it", w.kind.name(), w.path))?;
-        let at = held.iter().rposition(|(l, ..)| *l == w.lane).unwrap_or(held.len() - 1);
-        let (_, id, append) = held[at];
-        if w.kind == OpKind::Close {
+        let own = held.iter().rposition(|(l, ..)| *l == w.lane);
+        let (_, id, append) = held[own.unwrap_or(held.len() - 1)];
+        if let Some(at) = own.filter(|_| w.kind == OpKind::Close) {
             held.remove(at);
         }
         Ok((id, append))

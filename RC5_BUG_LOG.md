@@ -1184,3 +1184,13 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** A size that is not known is asked before any mapping is used
 - **Evidence:** backend::tests::mmap_asks_a_shortened_file_its_size: signal 7 before, passes
   after
+
+## 100. --emit-trace failed on a file that its lanes and its opener each close
+
+- **Where:** runner/aeiou/src/emit.rs, open_of
+- **Found by:** Backends review, B4
+- **Defect:** A lane's close of an inherited file ended the opener's open in the emission; the
+  next op on it was refused with 'no open of it' and no trace was written
+- **Fix:** Such a close is a close line of the opener's id, which stays open until its own close
+- **Evidence:** emit::a_file_closed_by_each_lane_and_by_its_opener_is_emitted: 'close of `o0`
+  with no open of it' before; after, the trace is written and its replay runs
