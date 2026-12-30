@@ -565,6 +565,17 @@ impl TraceFile {
         self.lanes.len()
     }
 
+    /// The paths of `creates` the run needs absent and `--clean-namespaces` removes: none that is
+    /// an input or holds one (an export before 2026-12-30 listed a file the trace read and then
+    /// renamed another over).
+    fn made(&self) -> impl DoubleEndedIterator<Item = &String> {
+        let inputs: BTreeSet<&str> = self.inputs.iter().map(String::as_str).collect();
+        self.header.creates.iter().filter(move |p| {
+            let below = format!("{p}/");
+            !inputs.contains(p.as_str()) && !inputs.range(below.as_str()..).next().is_some_and(|i| i.starts_with(&below))
+        })
+    }
+
     /// The opens written to after their last close line, or never closed: the application's exit
     /// closed them.
     pub fn left_open(&self) -> impl Iterator<Item = &OpenInfo> {
@@ -993,19 +1004,19 @@ pub fn check_root(tf: &TraceFile, place: &(impl Place + ?Sized), creates: bool) 
             bail!("trace `{}`: {} ({at}) is written and left open to the application's exit, with no close after its last op, and an object is sent by its close: replay it under a directory", tf.name, o.path);
         }
     }
-    for p in tf.header.creates.iter().filter(|_| creates) {
+    for p in tf.made().filter(|_| creates) {
         if let (at, Ok(Some(_))) = found(place, p) {
             bail!("trace `{}`: {} ({at}) exists, and the trace creates it: remove it or pass --clean-namespaces", tf.name, p);
         }
     }
-    Ok(RootCheck { file: tf.name.clone(), inputs: tf.inputs.len(), creates: tf.header.creates.len() })
+    Ok(RootCheck { file: tf.name.clone(), inputs: tf.inputs.len(), creates: tf.made().count() })
 }
 
 /// `--clean-namespaces` for a trace: remove what the trace creates, last first, nothing else,
 /// where the run issues it (`place`, as for `check_root`).
 pub fn clean(tf: &TraceFile, place: &(impl Place + ?Sized)) -> Result<usize> {
     let mut removed = 0;
-    for p in tf.header.creates.iter().rev() {
+    for p in tf.made().rev() {
         if let Some((store, rest)) = place.object(p) {
             if let (_, Ok(None)) = found(place, p) {
                 continue;

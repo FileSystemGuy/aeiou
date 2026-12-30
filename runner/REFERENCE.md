@@ -3084,7 +3084,10 @@ Lines: a header, then one op per line in the order the calls returned.
   naming them, and go on (2026-11-02, `DESIGN_REVIEW.md` §3.92; until then the calls on such a
   descriptor were left out of the export silently).
 - **`creates`** lists the paths the trace brings into being under the root (an open with
-  `CREAT` of a path no call before showed to exist, a `mkdir`, a `rename` destination). Until
+  `CREAT` of a path no call before showed to exist, and the same of a `mkdir`'s path and a
+  `rename`'s destination: since 2026-12-30 a file read and then renamed over, an atomic
+  replace, is an input and not among them, and the run neither refuses nor removes one an older
+  file lists). Until
   2026-12-29 an open that failed, with `ENOENT` too, kept the path out.
 
 **Loading.** `aeiou load` reads the node's `file` relative to the document's directory and

@@ -601,3 +601,16 @@ number is not here until the user has accepted it.
   first pass over an exported file, says which opens are used after a close.
 - **Evidence:** Passes after (a_digest_counts_the_calls_after_a_first_close); before: ops {close
   3, open 3} for {close 3, fsync 3, open 3, write 3}.
+
+## 46. A file read and then renamed over was listed as created, and --clean-namespaces removed it
+
+- **Where:** export.rs (learn, create), trace.rs (made, check_root, clean); REFERENCE 13
+- **Found by:** A replay of an atomic replace: the run asked for the input's removal, then
+  failed with ENOENT.
+- **Defect:** Create() took every rename's destination and every mkdir's path, whatever an
+  earlier call had shown there.
+- **Fix:** A path seen before is not a create, an rmdir counts as seeing it, and the run skips a
+  listed path that is an input or holds one. Item 60's CREAT opens are as they were.
+- **Evidence:** Passes after (an_input_listed_in_creates_is_neither_refused_nor_removed,
+  a_path_the_trace_found_there_is_no_create); before: creates held latest and old; the run
+  refused the input as one it creates.

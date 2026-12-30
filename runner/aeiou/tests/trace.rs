@@ -1164,3 +1164,30 @@ fn an_object_left_open_to_the_exit_is_refused_before_the_gate() {
         assert_eq!(loaded.traces["t.jsonl"].left_open().next().is_some(), refused);
     }
 }
+
+/// A rename over a file the trace had read (an atomic replace: read, write a temporary, rename)
+/// leaves an input, whatever an older export's `creates` lists: the run neither asks for its
+/// removal nor removes it under `--clean-namespaces` (2026-12-30, RC4), nor a directory of one.
+#[test]
+fn an_input_listed_in_creates_is_neither_refused_nor_removed() {
+    let lines = r#"
+{"aeiou_trace":1,"lanes":1,"creates":["d/latest.tmp","d/latest","d"]}
+{"lane":0,"op":"open","fd":0,"path":"d/latest","flags":["RDONLY"]}
+{"lane":0,"op":"read","fd":0,"len":5,"ret":5}
+{"lane":0,"op":"close","fd":0}
+{"lane":0,"op":"open","fd":1,"path":"d/latest.tmp","flags":["WRONLY","CREAT","TRUNC"]}
+{"lane":0,"op":"write","fd":1,"len":7,"ret":7}
+{"lane":0,"op":"close","fd":1}
+{"lane":0,"op":"rename","path":"d/latest.tmp","to":"d/latest"}
+"#;
+    let make = |r: &Path| {
+        std::fs::create_dir(r.join("d")).unwrap();
+        std::fs::write(r.join("d/latest"), b"12345").unwrap();
+    };
+    for extra in [&[][..], &["--clean-namespaces"][..]] {
+        for (posix, code, out, d) in runs("replace", lines, make, extra) {
+            assert_eq!(code, Some(0), "{posix} {extra:?}: {out}");
+            assert_eq!(std::fs::metadata(d.join("root/d/latest")).unwrap().len(), 7, "{posix}");
+        }
+    }
+}

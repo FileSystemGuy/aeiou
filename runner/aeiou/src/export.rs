@@ -466,7 +466,7 @@ impl Exporter {
                 self.seen.insert(e.path.clone().unwrap_or_default());
                 self.create(e.to.clone().unwrap_or_default());
             }
-            "stat" | "access" | "unlink" | "truncate" if ok => {
+            "stat" | "access" | "unlink" | "truncate" | "rmdir" if ok => {
                 self.seen.insert(e.path.clone().unwrap_or_default());
             }
             "read" | "write" if e.offset.is_none() && e.at.is_some() => self.opens[e.fd.unwrap()].sequential += 1,
@@ -474,8 +474,10 @@ impl Exporter {
         }
     }
 
+    /// `p` made by a `mkdir` or a rename: the trace's own unless an earlier call found it there (an
+    /// atomic replace of a file the application had read), which `--clean-namespaces` must not remove.
     fn create(&mut self, p: String) {
-        if self.created.insert(p.clone()) {
+        if !self.seen.contains(&p) && self.created.insert(p.clone()) {
             self.creates.push(p);
         }
     }

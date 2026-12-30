@@ -1839,3 +1839,18 @@ fn a_digest_counts_the_calls_after_a_first_close() {
         assert!(doc["notes"].as_object().unwrap().keys().all(|k| !k.contains("unknown_open")), "{}", doc["notes"]);
     }
 }
+
+/// A rename over a file the trace had read is not among what the trace creates, nor is a
+/// directory it removed and made again (2026-12-30, RC4).
+#[test]
+fn a_path_the_trace_found_there_is_no_create() {
+    let t = r#"10 1.000000 openat(AT_FDCWD</d>, "latest", O_RDONLY) = 3</d/latest> <0.000010>
+10 1.100000 openat(AT_FDCWD</d>, "latest.tmp", O_WRONLY|O_CREAT|O_TRUNC, 0666) = 4</d/latest.tmp> <0.000010>
+10 1.200000 rename("/d/latest.tmp", "/d/latest") = 0 <0.000010>
+10 1.300000 rmdir("/d/old") = 0 <0.000010>
+10 1.400000 mkdir("/d/old", 0777) = 0 <0.000010>
+10 1.500000 mkdir("/d/new", 0777) = 0 <0.000010>
+"#;
+    let (x, _) = exported("creates", t.as_bytes(), "/d");
+    assert_eq!(x[0]["creates"], json!(["latest.tmp", "new"]));
+}
