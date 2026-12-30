@@ -1377,3 +1377,15 @@ number is not here until the user has accepted it.
 - **Evidence:** test_each_script_sees_its_own_class_s_shared_modules: before, all three
   abstracts had the first class's value; after, each its own; 23 area tests pass and 7 committed
   abstracts still check as generated.
+
+## 108. A script that called sys.exit ended aeiou-build, with status 0 for sys.exit(0)
+
+- **Where:** builder/aeiou/cli.py, _run_script and the child of --hermetic and --twice
+- **Found by:** Running scripts that end early in each mode
+- **Defect:** SystemExit went through the tool: plain mode ended with the script's status and
+  never built or named the later scripts; the hermetic mode failed to read an empty output, with
+  a JSON traceback.
+- **Fix:** A script that exits is an error with its line, the later scripts are still built, and
+  a child that ends without an answer is said to have.
+- **Evidence:** test_a_script_that_exits_is_a_failure_and_the_others_are_built in three modes,
+  and two more: before, status 0 and no output, or a JSONDecodeError; after, 67 area tests pass.

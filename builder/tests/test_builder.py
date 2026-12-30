@@ -621,6 +621,28 @@ def test_each_script_sees_its_own_class_s_shared_modules(tmp_path):
         assert r.returncode == 1 and "FAIL s_c.py: ModuleNotFoundError" in r.stderr and "common" in r.stderr, r.stderr
 
 
+@pytest.mark.parametrize("flags", [(), ("--hermetic",), ("--check",)])
+def test_a_script_that_exits_is_a_failure_and_the_others_are_built(tmp_path, flags):
+    """`sys.exit(0)` in a script ended the whole command with status 0, the scripts after it unbuilt and
+    `--check` as good as passed (RC4)."""
+    exits = {"none": "sys.exit()", "zero": "sys.exit(0)", "text": "sys.exit('my own check failed')"}
+    for name, how in exits.items():
+        (tmp_path / f"{name}.py").write_text(f"import sys\n{how}\n")
+    good = tmp_path / "good.py"
+    good.write_text("from aeiou import Workload, const\nw = Workload('good')\n"
+                    "ds = w.dataset('d', pattern='d/{id}', layout='whole', access='map', count=1, size=const(1), seed=1)\n"
+                    "with w.actor('a') as a:\n    a.stat(a.let('f', ds.pick()))\n")
+    if "--check" in flags:
+        assert _run_cli([good]).returncode == 0
+    r = _run_cli([*flags, *(tmp_path / f"{n}.py" for n in exits), good])
+    assert r.returncode == 1, (r.stdout, r.stderr)
+    assert "good.ast.json" in r.stdout, r.stderr
+    said = [line for line in r.stderr.splitlines() if line.startswith("FAIL ")]
+    assert said == ["FAIL none.py: line 2: the script exited (sys.exit), so nothing it made is written",
+                    "FAIL zero.py: line 2: the script exited (sys.exit: 0), so nothing it made is written",
+                    "FAIL text.py: line 2: the script exited (sys.exit: my own check failed), so nothing it made is written"], r.stderr
+
+
 def test_a_class_s_shared_module_is_imported_by_its_scripts(tmp_path):
     # A5 (G16, decided 2026-12-14): a class's `lib/`, beside its mechanisms, is on the script's
     # import path and readable under --hermetic; nothing else outside the script's directory is

@@ -21,6 +21,7 @@ import pathlib
 import runpy
 import subprocess
 import sys
+import traceback
 
 from . import __version__, checkout, usage
 from .nodes import BuildError
@@ -38,8 +39,12 @@ def _run_script(script: pathlib.Path) -> list:
     if bad:
         raise BuildError("its names:\n  " + "\n  ".join(bad))
     before = len(Workload._registry)
-    with _importing_from(lib):
-        runpy.run_path(str(script), run_name="__abstract__")
+    try:
+        with _importing_from(lib):
+            runpy.run_path(str(script), run_name="__abstract__")
+    except SystemExit as e:   # never the tool's own: the scripts after this one are still to build
+        code = "" if e.code is None else f": {e.code}"
+        raise BuildError(_at_line(e, script) + f"the script exited (sys.exit{code}), so nothing it made is written") from None
     made = Workload._registry[before:]
     if not made:
         raise BuildError(f"{script}: no Workload was constructed")
@@ -50,6 +55,25 @@ def _run_script(script: pathlib.Path) -> list:
                              f"{wl.name}.ast.json, so every Workload a script constructs needs its own name")
         seen.add(wl.name)
     return made
+
+
+def _authors_line(e: BaseException, script: pathlib.Path) -> str:
+    """The author's line `e` came from: `line N` of the script, `line N of MODULE, called from line M`
+    in its class's shared modules, or nothing when it passed through neither."""
+    lib = class_lib(script)
+    own, last = 0, ""
+    for frame, n in traceback.walk_tb(e.__traceback__):
+        f = pathlib.Path(frame.f_code.co_filename)
+        if f == script:
+            own, last = n, f"line {n}"
+        elif lib and lib in f.parents:
+            last = f"line {n} of {f.name}, called from line {own}"
+    return last
+
+
+def _at_line(e: BaseException, script: pathlib.Path) -> str:
+    at = _authors_line(e, script)
+    return f"{at}: " if at else ""
 
 
 @contextlib.contextmanager
@@ -78,7 +102,8 @@ def class_lib(script) -> pathlib.Path | None:
 
 
 def _child_main(argv=None):
-    """Entry point of the isolated child: build, validate, print JSON."""
+    """Entry point of the isolated child: build, validate, print JSON, or with status 1 why not, as
+    `{"error": REASON}`; standard error is the script's own."""
     ap = argparse.ArgumentParser()
     ap.add_argument("script")
     ap.add_argument("--hermetic", action="store_true")
@@ -103,8 +128,9 @@ def _child_main(argv=None):
                 out[wl.name] = wl.build()
         finally:
             sys.stdout.flush()
-    except BuildError as e:   # the parent shows the last lines of stderr: make the last one the reason
-        print(f"BuildError: {e}", file=sys.stderr)
+    except BuildError as e:
+        to_parent.write(json.dumps({"error": str(e)}))
+        to_parent.close()
         sys.exit(1)
     to_parent.write(json.dumps(out, allow_nan=False))   # insertion order kept for the on-disk rendering
     to_parent.close()
@@ -121,10 +147,16 @@ def _spawn_child(script: pathlib.Path, hermetic: bool, hashseed: int) -> dict:
     if hermetic:
         cmd.append("--hermetic")
     r = subprocess.run(cmd, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=str(script.parent))
+    if r.returncode and r.stdout.startswith('{"error"'):
+        sys.stderr.write(r.stderr)   # what the script printed, which may say why
+        again = "" if hashseed == 1 else f" (in the second of two builds, PYTHONHASHSEED={hashseed})"
+        raise BuildError(json.loads(r.stdout)["error"] + again)
     if r.returncode:
         tail = r.stderr.strip().splitlines()[-12:]
         raise BuildError(f"child build failed (PYTHONHASHSEED={hashseed}):\n  "
                          + "\n  ".join(tail))
+    if not r.stdout:
+        raise BuildError("the script ended the process it is built in, and nothing it made is written")
     from .emit import loads
     return loads(r.stdout)
 

@@ -188,7 +188,7 @@ def test_a_failed_child_names_its_script_once(tmp_path):
     script = _script(tmp_path, "Workload('w')", name="w")
     r = _cli(["--hermetic", "-o", tmp_path, script], cwd=tmp_path)
     assert r.returncode == 1
-    assert "FAIL w.py: child build failed (PYTHONHASHSEED=1):" in r.stderr, r.stderr
+    assert r.stderr.startswith("FAIL w.py: ") and len(r.stderr.splitlines()) == 1, r.stderr
     assert "w.py: w.py:" not in r.stderr
     assert "two Workloads named 'w'" in r.stderr
 
@@ -257,8 +257,8 @@ def test_without_numpy_the_stdlib_stubs_still_go_in(monkeypatch):
 
 def _child(tmp_path, script, *flags):
     """The child's protocol, run with this environment (the parent scrubs it, which would keep
-    coverage out): the script's ASTs as one JSON object on stdout, or exit 1 with the reason on
-    the last line of stderr."""
+    coverage out): the script's ASTs as one JSON object on stdout, or exit 1 with the reason as
+    its `error`."""
     boot = "from aeiou.cli import _child_main; _child_main()"
     env = {**os.environ, "PYTHONPATH": str(BUILDER)}
     return subprocess.run([sys.executable, "-c", boot, str(script), "--schema-dir", str(BUILDER.parent / "schema"),
@@ -278,12 +278,24 @@ def test_the_child_prints_every_ast_of_its_script(tmp_path, flags):
 
 
 @pytest.mark.parametrize("body, reason", [
-    ("x = 1\n", "BuildError: {script}: no Workload was constructed"),
-    ("from aeiou import Workload\nWorkload('w')\nWorkload('w')\n", "BuildError: two Workloads named 'w'"),
+    ("x = 1\n", "{script}: no Workload was constructed"),
+    ("from aeiou import Workload\nWorkload('w')\nWorkload('w')\n", "two Workloads named 'w'"),
 ])
-def test_a_child_that_fails_ends_its_stderr_with_the_reason(tmp_path, body, reason):
+def test_a_child_that_fails_says_why_on_its_stdout(tmp_path, body, reason):
     script = tmp_path / "s.py"
     script.write_text(body)
-    r = _child(tmp_path, script)   # unsandboxed: under coverage, the hermetic child cannot save its data, and says so last
-    assert r.returncode == 1 and r.stdout == ""
-    assert r.stderr.strip().splitlines()[-1].startswith(reason.format(script=script)), r.stderr
+    r = _child(tmp_path, script)   # unsandboxed: under coverage, the hermetic child cannot save its data
+    assert r.returncode == 1 and json.loads(r.stdout)["error"].startswith(reason.format(script=script)), (r.stdout, r.stderr)
+
+
+def test_a_script_that_ends_its_process_is_said_to(tmp_path):
+    """`os._exit(0)` leaves the child no word to give: the parent said `JSONDecodeError` of its own pipe (RC4)."""
+    script = _script(tmp_path, "os._exit(0)")
+    r = _cli(["--hermetic", "-o", tmp_path, script], cwd=tmp_path)
+    assert (r.returncode, r.stderr) == (1, "FAIL w.py: the script ended the process it is built in, and nothing it made is written\n")
+
+
+def test_what_a_failed_script_printed_is_shown(tmp_path):
+    script = _script(tmp_path, "print('n is 3'); Workload('w')")
+    r = _cli(["--hermetic", "-o", tmp_path, script], cwd=tmp_path)
+    assert r.returncode == 1 and r.stderr.startswith("n is 3\nFAIL w.py: ") and len(r.stderr.splitlines()) == 2, r.stderr

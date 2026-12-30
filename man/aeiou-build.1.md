@@ -121,7 +121,7 @@ and `ns` are units).
   committed file. Each failure to build is one line on standard error,
   `FAIL <script>: <reason>`, and the other scripts are still built: the reason is the builder's error, the validator's rule and JSON pointer, or, for
   an exception the script raised, its type, the script's line it came from, and its
-  message (no traceback); a script that does not exist is `no such file`.
+  message (no traceback); a script that exits (`sys.exit`, whatever its status) has failed too, and a script that does not exist is `no such file`.
 - **2**
 
   A usage error, in the frame every tool of the suite shares.

@@ -484,7 +484,8 @@ force-include; 2026-12-29: before that a release's `aeiou-build` refused every s
   `resource.getrusage`, `datetime.now`), entropy (`os.urandom`, `uuid`),
   and the unseeded `random` / `numpy.random` entry points (every module-level draw, and a
   generator made without a seed) are replaced with functions that raise `HermeticViolation`. The child returns the AST on stdout; the parent validates it again
-  and writes the file.
+  and writes the file. A script that exits (`sys.exit`, at any status) has failed, with or
+  without this option, and the scripts after it are still built (2026-12-30).
 - **A class's shared module (2026-12-14, brief item 88's A5, `IO500_REGISTER.md` G16).** A
   script at `CLASS/MECHANISM/SCRIPT.py` may import from `CLASS/lib/`, when there is one: the
   directory is on its import path, readable under `--hermetic`, and every module in it held to
