@@ -23,3 +23,18 @@ A fix that moves a published number is not here until the user has accepted it.
   authentication. The Python coordinator too.
 - **Evidence:** Before: listening on 127.0.1.1, both ranks exit 1 at 120 s. After: both exit 0
   in 1.7 s, rank 1 through 172.19.32.200. New unit tests in coord.rs and test_coord.py pass.
+
+## 2. The hosts' clock offsets were given with no bound, and measured once
+
+- **Where:** coord.rs, gate.rs (Clocks), run.rs (Report.clocks), main.rs (run_connected),
+  report.rs
+- **Found by:** Review: a relay delaying one way by 200 ms, and a clock shim drifting 1e-3
+- **Defect:** An offset 100 ms wrong was printed as true; with drift, 39 of 40 releases of a
+  barrier fell under 0 and were shown as 0.
+- **Fix:** Rank 0 measures again after every run of several hosts, once each has ended its
+  share; clock_bounds_ns in the report, a 'clocks:' line in the text, and releases that came out
+  under 0 counted (barrier_release_early). The bound is stated, nothing is corrected for drift,
+  and nothing is sent in the timed part.
+- **Evidence:** Before: the new test finds an offset of 50.08 ms and no clock_bounds_ns. After:
+  it passes, the late trip before the gate or after it; at drift 1e-3 over 4 s the bound is 4.09
+  ms and 35 of 120 releases are counted as under 0.

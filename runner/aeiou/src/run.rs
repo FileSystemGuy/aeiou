@@ -3811,15 +3811,19 @@ pub struct Report {
     /// The object engine's requests sent again, when a name is placed in an object store.
     #[serde(default)]
     pub object: Option<ObjectReport>,
-    /// Each rank's clock less rank 0's, nanoseconds, as measured before the run (contract 0.41):
-    /// what puts every host's instants and phase marks on rank 0's clock: every rank's in the merged
-    /// report, a host's own in its own.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub clock_offsets: BTreeMap<i64, i64>,
+    /// Each rank's clock less rank 0's as measured before the run (contract 0.41), and the bound on
+    /// it: what puts every host's instants and phase marks on rank 0's clock. Every rank's in the
+    /// merged report, the bound over the run, by a second measure after it (RC5); a host's own in
+    /// its own, the bound the first measure's.
+    #[serde(default)]
+    pub clocks: crate::gate::Clocks,
     /// Every release of a barrier across hosts, from rank 0's sending to a host's receipt on
     /// rank 0's clock (A4; none on one host).
     #[serde(default)]
     pub barrier_release: Option<LatHist>,
+    /// How many of those came out under 0, taken as 0: the clocks' error, not the network's (RC5).
+    #[serde(default)]
+    pub barrier_early: u64,
 }
 
 /// What the run reports of its `emit`s and its phases' marks (contract 0.41), by name under
@@ -3828,12 +3832,12 @@ pub struct Report {
 pub fn emitted(report: &Report) -> BTreeMap<String, f64> {
     let mut out = BTreeMap::new();
     for (name, e) in &report.stats.emits {
-        for (stat, v) in e.results(&report.clock_offsets) {
+        for (stat, v) in e.results(&report.clocks.offset) {
             out.insert(if stat.is_empty() { format!("emit.{name}") } else { format!("emit.{name}.{stat}") }, v);
         }
     }
     for (name, p) in &report.stats.phases {
-        if let Some((a, b)) = p.marks.span(&report.clock_offsets) {
+        if let Some((a, b)) = p.marks.span(&report.clocks.offset) {
             out.insert(format!("phase.{name}.start_s"), a as f64 / 1e9);
             out.insert(format!("phase.{name}.end_s"), b as f64 / 1e9);
             out.insert(format!("phase.{name}.wall_s"), (b - a) as f64 / 1e9);
@@ -3885,7 +3889,7 @@ impl Report {
     pub fn merge_all(reports: Vec<Report>) -> Report {
         let mut it = reports.into_iter();
         let Some(mut m) = it.next() else {
-            return Report { elapsed: Duration::ZERO, lead: Duration::ZERO, stats: Stats::default(), templates: vec![], ranks: vec![], actors: vec![], departure_releases: vec![], threads_peak: 0, counters: HostCounters::default(), uring: None, aio: None, mmap: None, cold: vec![], host: String::new(), time_scale: 1.0, object: None, clock_offsets: BTreeMap::new(), barrier_release: None };
+            return Report { elapsed: Duration::ZERO, lead: Duration::ZERO, stats: Stats::default(), templates: vec![], ranks: vec![], actors: vec![], departure_releases: vec![], threads_peak: 0, counters: HostCounters::default(), uring: None, aio: None, mmap: None, cold: vec![], host: String::new(), time_scale: 1.0, object: None, clocks: Default::default(), barrier_early: 0, barrier_release: None };
         };
         let mut hosts = vec![m.host.clone()];
         let mut departures: BTreeMap<String, u64> = m.departure_releases.drain(..).collect();
@@ -3902,6 +3906,7 @@ impl Report {
             }
             m.threads_peak += r.threads_peak;
             m.counters.merge(&r.counters);
+            m.barrier_early += r.barrier_early;
             match (&mut m.barrier_release, &r.barrier_release) {
                 (Some(a), Some(b)) => a.merge(b),
                 (None, Some(b)) => m.barrier_release = Some(b.clone()),
@@ -4137,6 +4142,7 @@ fn assemble(ast: &Ast, sh: Arc<Shared>, counts: Vec<(&'static str, i64)>, rank_r
     for p in stats.phases.values_mut() {
         p.marks.seal(sh.opts.rank);
     }
+    let release = sh.coord.release_latency();
     let mut actors = std::mem::take(&mut *sh.actors.lock().unwrap());
     actors.sort_by(|a, b| a.template.cmp(&b.template).then(a.actor.cmp(&b.actor)));
     Ok(Report {
@@ -4149,7 +4155,8 @@ fn assemble(ast: &Ast, sh: Arc<Shared>, counts: Vec<(&'static str, i64)>, rank_r
         ranks: vec![rank_record],
         actors,
         departure_releases: sh.coord.departure_releases(),
-        barrier_release: sh.coord.release_latency(),
+        barrier_early: release.as_ref().map_or(0, |r| r.1),
+        barrier_release: release.map(|r| r.0),
         counters,
         uring,
         aio,
@@ -4170,7 +4177,7 @@ fn assemble(ast: &Ast, sh: Arc<Shared>, counts: Vec<(&'static str, i64)>, rank_r
         host: sh.host.clone(),
         time_scale: sh.opts.time_scale,
         object: sh.opts.endpoints.any_object().then(|| ObjectReport { retries: crate::object::retries() }),
-        clock_offsets: BTreeMap::new(),
+        clocks: Default::default(),
     })
 }
 
@@ -4453,7 +4460,11 @@ pub fn write_report(out: &mut impl Write, r: &Report) -> std::io::Result<()> {
     if let Some(h) = &r.barrier_release {
         // A4: what carrying a barrier across hosts costs, rank 0's sending of a release to a
         // host's receipt, on rank 0's clock
-        writeln!(out, "barrier releases {}: p50 {}  p99 {}  max {} (rank 0's send to a host's receipt)", h.count, us(h.quantile(0.5)), us(h.quantile(0.99)), us(h.max))?;
+        writeln!(out, "barrier releases {}: p50 {}  p99 {}  max {} (rank 0's send to a host's receipt){}", h.count, us(h.quantile(0.5)), us(h.quantile(0.99)), us(h.max),
+            if r.barrier_early > 0 { format!("; {} came out under 0, by the clocks' error, and are taken as 0", r.barrier_early) } else { String::new() })?;
+    }
+    if let Some(line) = r.clocks.line() {
+        writeln!(out, "{line}")?;
     }
     if let Some(o) = &r.object {
         let n = o.total();

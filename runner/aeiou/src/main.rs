@@ -2861,7 +2861,7 @@ fn run_connected(
     // a host of several has its clock's offset from rank 0's since the gate: its own report's
     // instants and phase marks are on rank 0's clock, as the merged one's
     if let Some(t) = tcp {
-        report.clock_offsets = t.clock_offset();
+        report.clocks = t.clock();
     }
     if let Some(roots) = STATE_ROOTS.get() {
         aeiou::state::less_gone(roots, &mut report.stats.mutations);
@@ -3010,9 +3010,11 @@ fn run_connected(
             t.report(&report)?;
             out.flush()?;
             let mut merged = s.merged()?;
-            // contract 0.41: every rank's clock against rank 0's, as measured before the gate
+            // contract 0.41: every rank's clock against rank 0's, as measured before the gate; and
+            // again now that every host has ended its run, for the bound over it (RC5: the bound was
+            // dropped, and only the gate after the run measured again)
             if let Some(start) = clocks_start.as_ref() {
-                merged.clock_offsets = start.iter().map(|(r, (o, _))| (*r, (o * 1e9).round() as i64)).collect();
+                merged.clocks = aeiou::gate::Clocks::from_rounds(start, &s.clocks(aeiou::capture::CLOCK_ROUNDS)?);
             }
             doc.merged = Some(aeiou::report::result(&merged, doc.full_takes)?);
             doc.fingerprint = Some(merged.stats.fingerprint);
@@ -3028,8 +3030,8 @@ fn run_connected(
             run::write_report(out, &merged)?;
             memory(out, doc, s.facts().into_values().collect())?;
             let judged = match clocks_start.as_ref().filter(|_| gated) {
-                Some(start) => (|| -> Result<()> {
-                    let clocks = aeiou::gate::Clocks::from_rounds(start, &s.clocks(aeiou::capture::CLOCK_ROUNDS)?);
+                Some(_) => (|| -> Result<()> {
+                    let clocks = merged.clocks.clone();
                     let given = serde_json::json!({"clocks": clocks, "window_ns": opts.stale_window_ns, "origin": (started * 1e9) as i64});
                     // this host takes its pieces as they are sent, as every other does
                     let mine = std::thread::scope(|x| -> Result<_> {

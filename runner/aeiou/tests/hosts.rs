@@ -314,3 +314,81 @@ fn a_datagen_that_cannot_start_a_thread_fails_on_every_host() {
         assert!(code == Some(1) && err.contains("starting a thread for a writer"), "rank {r}: {code:?}: {err}");
     }
 }
+
+/// A relay between one host and rank 0 at `to`, `edit` given each frame on its way: what it returns
+/// is passed on, after its delay. Its port.
+fn relay(to: u16, edit: impl Fn(bool, &str) -> Option<Duration> + Send + Sync + 'static) -> u16 {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    let edit = Arc::new(edit);
+    std::thread::spawn(move || {
+        let (host, _) = l.accept().unwrap();
+        let t = Instant::now();
+        let rank0 = loop {
+            match TcpStream::connect(("127.0.0.1", to)) {
+                Ok(s) => break s,
+                Err(e) => assert!(t.elapsed() < Duration::from_secs(60), "{e}"),
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        for (up, mut from, mut into) in [(true, host.try_clone().unwrap(), rank0.try_clone().unwrap()), (false, rank0, host)] {
+            let edit = edit.clone();
+            into.set_nodelay(true).unwrap();
+            std::thread::spawn(move || {
+                let mut pass = || -> std::io::Result<()> {
+                    loop {
+                        let mut hdr = [0u8; 4];
+                        from.read_exact(&mut hdr)?;
+                        let mut body = vec![0u8; u32::from_be_bytes(hdr) as usize];
+                        from.read_exact(&mut body)?;
+                        if let Some(wait) = edit(up, std::str::from_utf8(&body).unwrap()) {
+                            std::thread::sleep(wait);
+                            into.write_all(&[&hdr[..], &body].concat())?;
+                        }
+                    }
+                };
+                let _ = pass();
+                let _ = into.shutdown(std::net::Shutdown::Both);
+            });
+        }
+    });
+    port
+}
+
+/// The merged report gives the bound on each host's clock, and it holds over the run: rank 1's
+/// clock is rank 0's here, and what rank 0 sends it is 100 ms late, before the gate in one run and
+/// after it in the other, which moves the offset measured by 50 ms (RC5: the bound was dropped, and
+/// the clocks measured once).
+#[test]
+fn an_offset_between_hosts_is_given_with_its_bound_over_the_run() {
+    let ast = r#"{"ast": "0.41", "name": "t", "params": {}, "actors": {"gpu": {"body": [{"barrier": {"scope": "global"}},
+        {"let": {"name": "t0", "value": {"clock": {}}}}, {"emit": {"name": "first", "value": {"ref": "t0"}, "reduce": "min"}}]}}}"#;
+    for after in [false, true] {
+        let dir = crate::common::tmpdir("hosts", &format!("bound{after}"));
+        let (file, root, res, port) = (dir.join("t.ast.json"), dir.join("root"), crate::common::results("hosts", &format!("bound{after}")), free_port());
+        std::fs::write(&file, ast).unwrap();
+        std::fs::create_dir(&root).unwrap();
+        let started = AtomicBool::new(false);
+        let via = relay(port, move |up, m| {
+            use std::sync::atomic::Ordering::SeqCst;
+            let late = started.load(SeqCst) == after;
+            if m.starts_with("{\"Start\"") {
+                started.store(true, SeqCst);
+            }
+            Some(Duration::from_millis(if !up && late && m.starts_with("{\"Clock\"") { 100 } else { 0 }))
+        });
+        let prefix = res.prefix().display().to_string();
+        let args = ["--replicas", "2", "--no-drop-caches", "--results", &prefix];
+        let hosts = [start("run", &file, &root, &args, 0, 2, port), start("run", &file, &root, &args, 1, 2, via)];
+        let outs = hosts.map(|c| c.wait_with_output().unwrap());
+        for o in &outs {
+            assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        }
+        let r: serde_json::Value = serde_json::from_slice(&std::fs::read(res.report()).unwrap()).unwrap();
+        let ns = |k: &str| r["result"][k]["1"].as_i64().unwrap_or_else(|| panic!("no {k}: {}", r["result"]));
+        let (offset, bound) = (ns("clock_offsets_ns"), ns("clock_bounds_ns"));
+        assert!(bound >= offset.abs() && bound >= 50_000_000, "after {after}: {offset} within {bound}");
+        let text = String::from_utf8_lossy(&outs[0].stdout);
+        assert!(text.contains("clocks: the hosts' clocks are within "), "{text}");
+    }
+}

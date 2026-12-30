@@ -336,9 +336,11 @@ pub fn result(r: &Report, full_takes: bool) -> anyhow::Result<Value> {
     let emitted = crate::run::emitted(r);
     if !emitted.is_empty() {
         m.insert("results".into(), json!(emitted));
-        if !r.clock_offsets.is_empty() {
-            m.insert("clock_offsets_ns".into(), json!(r.clock_offsets));
-        }
+    }
+    // of several hosts: what puts a host's time on rank 0's clock, and how true that is (RC5)
+    if !r.clocks.offset.is_empty() {
+        m.insert("clock_offsets_ns".into(), json!(r.clocks.offset));
+        m.insert("clock_bounds_ns".into(), json!(r.clocks.bound));
     }
     if !r.stats.hooks.is_empty() {
         m.insert("hooks".into(), json!(r.stats.hooks));
@@ -347,6 +349,9 @@ pub fn result(r: &Report, full_takes: bool) -> anyhow::Result<Value> {
     m.insert("counters".into(), serde_json::to_value(&r.counters)?);
     // every barrier release across hosts, rank 0's sending to a host's receipt (A4)
     m.insert("barrier_release".into(), r.barrier_release.as_ref().map_or(Value::Null, hist));
+    if r.barrier_early > 0 {
+        m.insert("barrier_release_early".into(), json!(r.barrier_early));
+    }
     m.insert("io_uring".into(), serde_json::to_value(&r.uring)?);
     m.insert("libaio".into(), serde_json::to_value(&r.aio)?);
     m.insert("mmap".into(), serde_json::to_value(&r.mmap)?);

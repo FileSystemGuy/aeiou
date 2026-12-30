@@ -53,8 +53,9 @@ pub trait Coordinator: Send + Sync {
     fn abort_reason(&self) -> Option<String> {
         None
     }
-    /// The releases this host received from rank 0 and how late (A4); none on one host.
-    fn release_latency(&self) -> Option<crate::run::LatHist> {
+    /// The releases this host received from rank 0 and how late (A4), and how many of them came
+    /// out under 0, which only the clocks' error makes; none on one host.
+    fn release_latency(&self) -> Option<(crate::run::LatHist, u64)> {
         None
     }
 }
@@ -229,10 +230,10 @@ enum Msg {
         #[serde(default, skip_serializing_if = "Value::is_null")]
         share: Value,
         /// Each rank's wall clock less rank 0's, seconds, as rank 0 measured them before the
-        /// gate (`Server::clocks`): what a host puts its receipt of a release on rank 0's clock
-        /// by (A4).
+        /// gate (`Server::clocks`), and the bound on it: what a host puts its receipt of a release
+        /// on rank 0's clock by (A4).
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-        offsets: BTreeMap<i64, f64>,
+        offsets: BTreeMap<i64, (f64, f64)>,
     },
     Arrive { scope: String },
     Leave { scope: String },
@@ -608,12 +609,12 @@ struct ClientState {
     grants: Mutex<Grants>,
     /// The server said `Halt`.
     halted: AtomicBool,
-    /// This host's rank, and its clock less rank 0's (seconds, from `Start`).
+    /// This host's rank, and its clock less rank 0's and the bound on it (seconds, from `Start`).
     rank: i64,
-    offset: Mutex<f64>,
+    offset: Mutex<(f64, f64)>,
     /// Each release received, from rank 0's sending to this host's receipt on rank 0's clock
-    /// (A4: what carrying a barrier across hosts costs).
-    release: Mutex<crate::run::LatHist>,
+    /// (A4: what carrying a barrier across hosts costs), and how many came out under 0.
+    release: Mutex<(crate::run::LatHist, u64)>,
 }
 
 impl ClientState {
@@ -694,8 +695,8 @@ impl Tcp {
             grants: Mutex::new(Grants::default()),
             halted: AtomicBool::new(false),
             rank,
-            offset: Mutex::new(0.0),
-            release: Mutex::new(crate::run::LatHist::default()),
+            offset: Mutex::new((0.0, 0.0)),
+            release: Mutex::new(Default::default()),
         });
         send(&writer, &Msg::Hello { rank, ranks, host: host.to_string(), identity: identity.clone(), layers: layers.clone(), participants: participants.to_vec(), facts: crate::run::host_facts() })?;
         let reader = {
@@ -720,10 +721,11 @@ impl Tcp {
         Ok(Tcp { st, rank, ranks, addr: sock, welcome, _reader: reader })
     }
 
-    /// This host's clock less rank 0's, nanoseconds, by its rank (`Report::clock_offsets`), as rank
-    /// 0 measured it before the gate and `Start` brought it: known once `ready` has returned.
-    pub fn clock_offset(&self) -> BTreeMap<i64, i64> {
-        BTreeMap::from([(self.rank, (*self.st.offset.lock().unwrap() * 1e9).round() as i64)])
+    /// This host's clock less rank 0's and the bound on it, by its rank (`Report::clocks`), as rank
+    /// 0 measured them before the gate and `Start` brought them: known once `ready` has returned.
+    pub fn clock(&self) -> crate::gate::Clocks {
+        let at = BTreeMap::from([(self.rank, *self.st.offset.lock().unwrap())]);
+        crate::gate::Clocks::from_rounds(&at, &at)
     }
 
     /// Waits until rank 0 asks this host's clock, which a run's does once every host is connected
@@ -855,14 +857,16 @@ fn client_loop(st: &ClientState, stream: &mut TcpStream, live: &mut Liveness) ->
                 st.ecv.notify_all();
             }
             Msg::Start { t0, hosts, share, offsets } => {
-                *st.offset.lock().unwrap() = offsets.get(&st.rank).copied().unwrap_or(0.0);
+                *st.offset.lock().unwrap() = offsets.get(&st.rank).copied().unwrap_or((0.0, 0.0));
                 st.events.lock().unwrap().started = Some((t0, hosts, share));
                 st.ecv.notify_all();
             }
             Msg::Release { scope, generation, sent } => {
                 if sent > 0.0 {
-                    let got = unix_now() - *st.offset.lock().unwrap();
-                    st.release.lock().unwrap().add(((got - sent).max(0.0) * 1e9) as u64);
+                    let late = unix_now() - st.offset.lock().unwrap().0 - sent;
+                    let mut r = st.release.lock().unwrap();
+                    r.0.add((late.max(0.0) * 1e9) as u64);
+                    r.1 += (late < 0.0) as u64;
                 }
                 if let Some(b) = st.bars.lock().unwrap().get_mut(&scope) {
                     b.generation = generation;
@@ -917,9 +921,9 @@ fn client_loop(st: &ClientState, stream: &mut TcpStream, live: &mut Liveness) ->
 }
 
 impl Coordinator for Tcp {
-    fn release_latency(&self) -> Option<crate::run::LatHist> {
-        let h = self.st.release.lock().unwrap();
-        (h.count > 0).then(|| h.clone())
+    fn release_latency(&self) -> Option<(crate::run::LatHist, u64)> {
+        let r = self.st.release.lock().unwrap();
+        (r.0.count > 0).then(|| r.clone())
     }
 
     fn barrier(&self, scope: &str, aborted: &AtomicBool) -> Result<Duration> {
@@ -1130,8 +1134,9 @@ struct SState {
     /// Each rank's last `ClockReply`: its round, its clock, and this side's when it arrived.
     clock: BTreeMap<i64, (u64, f64, f64)>,
     clock_seq: u64,
-    /// The offsets of the last clock rounds before the gate, which `Start` carries (A4).
-    offsets: BTreeMap<i64, f64>,
+    /// The offsets of the last clock rounds before the gate and their bounds, which `Start`
+    /// carries (A4).
+    offsets: BTreeMap<i64, (f64, f64)>,
     /// With --results, every host's verdict on the run's directory, read from its ready file
     /// before the gate opened (`results.rs`).
     results_ready: Vec<Value>,
@@ -1412,7 +1417,7 @@ impl Server {
         }
         let mut s = self.st.m.lock().unwrap();
         if s.started.is_none() {
-            s.offsets = out.iter().map(|(r, (o, _))| (*r, *o)).collect();
+            s.offsets = out.clone();
         }
         Ok(out)
     }
@@ -1895,7 +1900,7 @@ mod tests {
             assert!(matches!(recv(&mut s, &mut idle).unwrap(), Msg::Hello { rank: 1, .. }));
             s.write_all(&frame(&Msg::Welcome { doc: Value::Null }).unwrap()).unwrap();
             while !matches!(recv(&mut s, &mut idle).unwrap(), Msg::Ready) {}
-            s.write_all(&frame(&Msg::Start { t0: 0.0, hosts: vec![], share: Value::Null, offsets: BTreeMap::from([(0, 0.0), (1, 0.25)]) }).unwrap()).unwrap();
+            s.write_all(&frame(&Msg::Start { t0: 0.0, hosts: vec![], share: Value::Null, offsets: BTreeMap::from([(0, (0.0, 0.0)), (1, (0.25, 0.001))]) }).unwrap()).unwrap();
             s
         });
         let t = Tcp::connect(&addr, 1, 2, "h", &Value::Null, &Value::Null, &[], Arc::new(AtomicBool::new(false))).unwrap();
@@ -1909,8 +1914,8 @@ mod tests {
         p.marks.add(500_000_000, 1_500_000_000);
         p.marks.seal(1);
         r.stats.phases.insert("p".into(), p);
-        r.clock_offsets = t.clock_offset();
-        assert_eq!(r.clock_offsets, BTreeMap::from([(1, 250_000_000)]));
+        r.clocks = t.clock();
+        assert_eq!((&r.clocks.offset, &r.clocks.bound), (&BTreeMap::from([(1, 250_000_000)]), &BTreeMap::from([(1, 1_000_000)])));
         let got = crate::run::emitted(&r);
         assert_eq!((got["emit.first"], got["emit.first.raw"]), (750_000_000.0, 1_000_000_000.0));
         assert_eq!((got["phase.p.start_s"], got["phase.p.end_s"], got["phase.p.wall_s"]), (0.25, 1.25, 1.0));

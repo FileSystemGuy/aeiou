@@ -1370,7 +1370,7 @@ Brief item 88, stage A1 (`DESIGN_REVIEW.md` §3.100, "Contract 0.41 proposed" an
   start). 0 under `aeiou dry-run` and before the gate. A run of several hosts whose abstract
   has an instant emit or a phase measures every rank's clock against rank 0's before the gate
   (`Server::clocks`, as a run-ordered timeline's gate does), and the merged report carries the
-  offsets, `clock_offsets_ns`. Each host's own report carries its own, which the start gate
+  offsets, `clock_offsets_ns`, and the bound on each, `clock_bounds_ns` (§6). Each host's own report carries its own, which the start gate
   brings it, and its instants and phase marks are on rank 0's clock too (2026-12-29, RC3: they
   were on the host's, and nothing said so).
 - **An `emit`** is a `Control::Emit` with its value; the actor's `Stats.emits` keep, by name,
@@ -1975,7 +1975,16 @@ building it is `DESIGN_REVIEW.md` §3.25.
   gate (`Server::clocks`, as the gate after the run and contract 0.41's instants do), and
   `Start` gives each host its own; `Release` carries rank 0's wall clock when it sent it, and a
   host records its receipt less its offset less that, into `barrier_release`, a latency
-  histogram of every release every host received, merged over the hosts. The coordinator's own
+  histogram of every release every host received, merged over the hosts. *How true that is
+  (2026-12-30, RC5):* an offset is true to within half the round trip it was measured by, and a
+  clock drifts while the run lasts, so rank 0 measures again once every host has ended its run
+  (nothing is sent for it in the timed part), and the bound on a rank's offset is the larger
+  half trip plus what the offset moved between the two, as the gate after the run takes it. The
+  merged report gives it as `clock_bounds_ns`, and the text as `clocks: the hosts' clocks are
+  within X ms of rank 0's`: every instant, phase's wall, and release across hosts is true to
+  that, and none is corrected for the drift. A host's own report has the first measure's. A release that comes out
+  under 0, which only that error makes, is taken as 0 and counted (`barrier_release_early`).
+  Before, no bound was given, and in a long run the releases could be mostly drift. The coordinator's own
   threads' on-CPU time over the run is each host's `counters.coord_cpu_ns`
   (`/proc/self/task/*/schedstat` of the threads named `coord-*`, and, since 2026-12-29, RC2, the
   time of those that have ended, each adding its own as it ends, `counters::CountedThread`: one
@@ -2946,7 +2955,7 @@ until contract 0.7); a tool that compares runs compares only those where every o
 
 ```
 host, ranks [{rank, host, gpus}], templates {name: instances}, elapsed_ns, fingerprint,
-demand, demand_statements (a run with `demand` statements that was not stopped), results {emit.NAME, phase.NAME.start_s …: number} and clock_offsets_ns {rank: ns} (contract 0.41, §17), hooks (those called),
+demand, demand_statements (a run with `demand` statements that was not stopped), results {emit.NAME, phase.NAME.start_s …: number} (contract 0.41, §17), clock_offsets_ns and clock_bounds_ns {rank: ns} (several hosts, §6), hooks (those called),
 ops, bytes_read, bytes_written, rates {ops_per_s, read_bytes_per_s, written_bytes_per_s},
 by_kind {open: n, …}, phases {name: {ops, bytes_read, bytes_written, io_ns, cpu_user_ns, cpu_sys_ns}},
 latency {kind: {count, sum_ns, mean_ns, p50_ns, p90_ns, p99_ns, p999_ns, max_ns, buckets [[lower_ns, count], …]}},

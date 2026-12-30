@@ -223,6 +223,15 @@ impl Clocks {
         }
     }
 
+    /// The line that says how true a time across hosts is; none of one host, whose times are its own.
+    pub fn line(&self) -> Option<String> {
+        let ranks = self.offset.keys().filter(|r| **r != 0).count();
+        (ranks > 0).then(|| {
+            let whose = if self.offset.contains_key(&0) { "the hosts' clocks are".to_string() } else { "this host's clock was, before the run,".to_string() };
+            format!("clocks: {whose} within {:.3} ms of rank 0's: an instant, a phase's wall, and a barrier release across hosts are true to that", self.worst() as f64 / 1e6)
+        })
+    }
+
     /// The largest bound on any rank's clock.
     pub fn worst(&self) -> i64 {
         self.bound.values().copied().max().unwrap_or(0)

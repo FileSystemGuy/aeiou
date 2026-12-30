@@ -1163,6 +1163,10 @@ report, and rank 0 the sum of all under `--- all N hosts`, whose fingerprint is 
 - **barrier releases** *N*
 
   Several hosts: the time a barrier's release takes from rank 0 to a host.
+- **clocks:** … within *T* of rank 0's
+
+  Several hosts: how far a host's clock may be from where the run put it on rank 0's, over the whole run;
+  an instant, a phase's wall, and a barrier's release are true to that.
 - **object retries** *N*
 
   Requests to an object store that were sent again.
