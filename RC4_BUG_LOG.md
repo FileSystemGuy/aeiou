@@ -397,3 +397,15 @@ number is not here until the user has accepted it.
   this host's name; a live process's is kept.
 - **Evidence:** test_a_pack_cut_short_leaves_no_part_of_a_tarball: three parts left before, the
   live one's alone after.
+
+## 33. an HF_HOME with a blank passed b200.sh's check and failed every traced phase
+
+- **Where:** workloads/kvcache/lmcache-local-disk/kit/b200.sh, checks and start
+- **Found by:** HF_HOME with a blank.
+- **Defect:** It passed the check and failed every traced phase: the capture's roots are split
+  at blanks. By reading: a MODEL given as a directory was not among the traced roots, which
+  B200.md says it is.
+- **Fix:** A blank in HF_HOME or MODEL is refused by the check; a MODEL directory is a root;
+  both are made absolute.
+- **Evidence:** test_a_model_s_directory_is_traced_and_one_with_a_blank_refused_by_the_check:
+  the check passed before, refuses now.

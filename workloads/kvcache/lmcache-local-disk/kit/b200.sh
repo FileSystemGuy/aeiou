@@ -57,6 +57,8 @@ for v in AEIOU OUT G3_DIR G4_DIR RESULTS_SHARED; do  # absolute, no slash at the
     eval "$v=\$a"
 done
 BIN=$AEIOU/bin
+if [ -d "$MODEL" ]; then MODEL=$(cd "$MODEL" && pwd); fi
+case "${HF_HOME:-/}" in /*) ;; *) HF_HOME=$PWD/$HF_HOME ;; esac
 G2_GB=${G2_GB:-490}; G3_GB=${G3_GB:-7152}; G4_GB=${G4_GB:-7152}
 SEEDS=${SEEDS:-1 2 3 4 5 6}; SEEDS=$(set -f; echo $SEEDS)   # one blank between, none before: the first is what the first blank ends
 BUDGET_H=${BUDGET_H:-0}
@@ -165,6 +167,7 @@ start() { # MODE DIR TRACED
         [ "$mode" = g4 ] && roots="$roots --root $G4"
         hub=${HF_HOME:-$HOME/.cache/huggingface}/hub
         [ -d "$hub" ] && roots="$roots --root $hub"
+        [ -d "$MODEL" ] && roots="$roots --root $MODEL"
         # shellcheck disable=SC2086
         set -- "$BIN/aeiou-trace" capture --source ebpf $roots -o "$d/cap" -- sh "$KIT/b200.sh" _stack "$mode" "$d"
     else
@@ -591,7 +594,7 @@ checks() {
     [ -n "$SEEDS" ] || fail "SEEDS names no seed: give whole numbers with spaces between, as \"1 2 3\""
     for s in $SEEDS; do is_seed "$s" || fail "SEEDS has $s: give whole numbers with spaces between, as \"1 2 3\""; done
     [ -z "$HOSTS" ] || [ -z "$RESULTS_SHARED" ] || [ -d "$RESULTS_SHARED" ] || fail "RESULTS_SHARED is not a directory: $RESULTS_SHARED"
-    case "$G3_DIR$G4_DIR$OUT$AEIOU$RESULTS_SHARED" in *[[:space:]]*) fail "white space in G3_DIR, G4_DIR, OUT, AEIOU, or RESULTS_SHARED: use paths without" ;; esac
+    case "$G3_DIR$G4_DIR$OUT$AEIOU$RESULTS_SHARED${HF_HOME:-$HOME}$MODEL" in *[[:space:]]*) fail "white space in G3_DIR, G4_DIR, OUT, AEIOU, RESULTS_SHARED, HF_HOME, or MODEL: use paths without" ;; esac
     for t in curl tar awk timeout; do command -v $t > /dev/null || fail "$t is not on PATH"; done
     for t in aeiou aeiou-trace aeiou-launch; do [ -x "$BIN/$t" ] || fail "$BIN/$t not found: set AEIOU to the unpacked release"; done
     if [ -n "$HOSTS" ] && [ -x "$BIN/aeiou-launch" ]; then

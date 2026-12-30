@@ -1469,3 +1469,19 @@ def test_a_pack_cut_short_leaves_no_part_of_a_tarball(node):
         time.sleep(0.1)
     assert _sh(env, "stop").returncode == 0 and p.wait(timeout=60) == 143
     assert [x.name for x in pack.glob("*.part*")] == [other.name]
+
+
+def test_a_model_s_directory_is_traced_and_one_with_a_blank_refused_by_the_check(node):
+    """HF_HOME with a blank passed the check and failed every traced phase; a MODEL given as a directory was no root."""
+    tmp, env = node
+    (tmp / "my hf" / "hub").mkdir(parents=True)
+    r = _sh(dict(env, HF_HOME=str(tmp / "my hf")), "check")
+    assert r.returncode == 1 and "white space in" in r.stderr and "HF_HOME" in r.stderr, r.stderr
+    (tmp / "a model").mkdir()
+    r = _sh(dict(env, MODEL=str(tmp / "a model")), "check")
+    assert r.returncode == 1 and "white space in" in r.stderr, r.stderr
+    (tmp / "scout").mkdir()
+    (tmp / "hf" / "hub").mkdir(parents=True)
+    r = _sh(dict(env, MODEL="scout", HF_HOME="hf"), "floor-1", cwd=tmp)
+    log = (tmp / "out" / "floor-1" / "phase.log").read_text()
+    assert "floor-1: done" in r.stderr and "--root %s/scout " % tmp in log and "--root %s/hf/hub " % tmp in log, r.stderr + log
