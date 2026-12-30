@@ -303,3 +303,33 @@ fn a_phase_s_cpu_is_its_instances_thread_time() {
         }
     }
 }
+
+/// RC3 review: `--write-compress` was refused of an abstract whose every namespace declares its
+/// content, and taken in silence, as another workload, of one whose other namespace is written
+/// no file, as one of directories (IO500's mdtest). What counts is what a `write` names: refused where every
+/// one is declared content, from the command line and from a lock; taken where one is not.
+#[test]
+fn a_ratio_that_changes_no_byte_is_refused_wherever_the_namespaces_hold_none() {
+    let t = crate::common::tmpdir("callouts", "ratio");
+    let root = t.join("root");
+    std::fs::create_dir_all(&root).unwrap();
+    let mut d = doc(&[]);
+    d["namespaces"]["w"]["pattern"] = json!("w/f.{k}");
+    d["namespaces"]["dirs"] = json!({"pattern": "d/x{k}", "fields": {"k": "int"}, "size": 0, "seed": 4});
+    d["actors"]["gpu"]["body"].as_array_mut().unwrap().insert(0, json!({"stat": {"file": {"object": {"namespace": "dirs", "fields": {"k": 0}}}, "expect": ["ENOENT"]}}));
+    let run = |d: &Value, args: &[&str], env: &[(&str, &str)]| {
+        let ast = write(&t, d);
+        let o = aeiou().arg("run").arg(&ast).args(["--replicas", "1", "--clean-namespaces", "--no-drop-caches", "--root"]).arg(&root).args(args).envs(env.iter().copied()).output().unwrap();
+        (o.status.code(), out(&o))
+    };
+    let (code, text) = run(&d, &["--write-compress", "2"], &[]);
+    assert!(code == Some(2) && text.contains("--write-compress 2: every namespace this abstract writes declares its content"), "{text}");
+    let (code, text) = run(&d, &[], &[("AEIOU_WRITE_COMPRESS", "2")]);
+    assert!(code == Some(0) && text.contains("--write-compress from env AEIOU_WRITE_COMPRESS is not used"), "{text}");
+    // a handle chosen by a `cond`, one arm of it of made-up bytes: the ratio is that arm's
+    d["namespaces"]["plain"] = json!({"pattern": "plain/p.{k}", "fields": {"k": "int"}, "size": "as_written", "seed": 5});
+    let f = &mut d["actors"]["gpu"]["body"][2]["phase"]["body"][0]["let"]["value"];
+    *f = json!({"cond": {"if": {"lt": [{"actor": "id"}, 1]}, "then": {"object": {"namespace": "plain", "fields": {"k": {"actor": "id"}}}}, "else": f.clone()}});
+    let (code, text) = run(&d, &["--write-compress", "2"], &[]);
+    assert_eq!(code, Some(0), "{text}");
+}

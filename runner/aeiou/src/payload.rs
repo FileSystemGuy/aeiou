@@ -772,6 +772,78 @@ pub fn params_json(doc: &Value, cfg: &Config, _params: &Params) -> Result<Value>
     Ok(Value::Object(param_values(doc, cfg)?.into_iter().collect()))
 }
 
+/// Why `aeiou run --write-compress` would change no byte of this abstract, or none when it would:
+/// the ratio shapes the bytes the runner makes up, and a namespace's declared content (contract
+/// 0.41) is its words. What counts is a namespace some `write` names, not one that holds
+/// directories alone; a write whose handle is not read off the document counts, and so does a
+/// `state`, whose files must be those datagen wrote at the ratio.
+pub fn no_ratio(loaded: &crate::Loaded) -> Option<&'static str> {
+    use crate::ast::{Expr, ExprLike, ExprNode, Handle, Node};
+    use crate::trace::LineOp;
+    /// The namespaces `v` may name, `None` among them where the document does not say.
+    fn value<'a>(v: &'a ExprLike, lets: &'a BTreeMap<String, ExprLike>, seen: &mut Vec<&'a str>, out: &mut Vec<Option<&'a str>>) {
+        match v {
+            ExprLike::Handle(h) => handle(h, lets, seen, out),
+            ExprLike::Expr(Expr::Node(n)) => match n.as_ref() {
+                ExprNode::Ref(name) | ExprNode::At { name, .. } => binding(name, lets, seen, out),
+                ExprNode::Cond(c) => [&c.then, &c.otherwise].into_iter().for_each(|a| value(a, lets, seen, out)),
+                ExprNode::Table(t) => t.arms().for_each(|a| value(a, lets, seen, out)),
+                _ => out.push(None),
+            },
+            _ => out.push(None),
+        }
+    }
+    fn handle<'a>(h: &'a Handle, lets: &'a BTreeMap<String, ExprLike>, seen: &mut Vec<&'a str>, out: &mut Vec<Option<&'a str>>) {
+        match h {
+            Handle::Object { namespace, .. } => out.push(Some(namespace)),
+            Handle::Ref(name) => binding(name, lets, seen, out),
+            _ => out.push(None),
+        }
+    }
+    fn binding<'a>(name: &'a str, lets: &'a BTreeMap<String, ExprLike>, seen: &mut Vec<&'a str>, out: &mut Vec<Option<&'a str>>) {
+        if !seen.contains(&name) {
+            seen.push(name);
+            match lets.get(name) {
+                Some(v) => value(v, lets, seen, out),
+                None => out.push(None),
+            }
+        }
+    }
+    fn traced(op: &LineOp) -> bool {
+        match op {
+            LineOp::Write { .. } => true,
+            LineOp::Submit { ops } => ops.iter().any(traced),
+            _ => false,
+        }
+    }
+    let ast = &loaded.ast;
+    if ast.namespaces.values().any(|n| n.state == Some(true)) || loaded.traces.values().any(|t| t.lines.iter().any(|l| traced(&l.op))) {
+        return None;
+    }
+    // names are bound once in a document (V38), so a handle's is found wherever it is bound
+    let found = std::cell::RefCell::new((BTreeMap::new(), Vec::new()));
+    ast.any_node(&|n| {
+        match n {
+            Node::Let { name, value } => {
+                found.borrow_mut().0.insert(name.clone(), value.clone());
+            }
+            Node::Write { file, .. } => found.borrow_mut().1.push(file.clone()),
+            _ => {}
+        }
+        false
+    });
+    let (lets, writes) = found.into_inner();
+    if writes.is_empty() {
+        return Some("the abstract writes no file, so there is no byte to compress");
+    }
+    let mut named = Vec::new();
+    for h in &writes {
+        handle(h, &lets, &mut Vec::new(), &mut named);
+    }
+    let declared = |n: &str| ast.namespaces.get(n).is_some_and(|n| n.content.is_some());
+    named.iter().all(|n| n.is_some_and(declared)).then_some("every namespace this abstract writes declares its content, whose bytes no compression ratio changes")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

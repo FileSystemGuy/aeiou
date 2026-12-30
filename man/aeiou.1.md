@@ -675,7 +675,10 @@ turns it off, and the last one on the line wins.
   The per-thread read and write buffer rings, in MiB. Default 8. *Layered.*
 - **--write-compress** *C*
 
-  Compression ratio of the bytes written to namespaces, at most 4096. Default 1. *Layered.*
+  Compression ratio of the bytes written to namespaces, at most 4096. Default 1. For an abstract
+  whose every written file has a declared content, or that writes none, a ratio above 1 is
+  refused on the command line and passed over (with a
+  warning) from the environment or a config file. *Layered.*
 - **--time-scale** *X*
 
   Multiply every `compute` sleep by *X*; 0 runs the I/O back to back. Default 1.

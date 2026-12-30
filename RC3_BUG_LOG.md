@@ -1019,3 +1019,12 @@ user has accepted it.
 - **Fix:** The longest phase declared is read, a name the abstract cannot give is refused at the
   lock and before the run, and one file of cases holds both programs.
 - **Evidence:** Refused, and taken, before; the reverse after.
+
+## 107. `--write-compress` was taken, as another workload, where it changes no byte
+
+- **Where:** `main.rs`, `payload.rs` `no_ratio`.
+- **Found by:** Options given where they do nothing.
+- **Defect:** For an abstract that writes nothing, or declares its content, it moved the
+  workload id alone.
+- **Fix:** Refused, or passed over from the environment or a file. No committed lock has it.
+- **Evidence:** Exit 0 before, 2 after.

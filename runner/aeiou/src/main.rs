@@ -1844,10 +1844,15 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
     // the run is the process: the abstract and the model live for the threads' lifetime
     let loaded: &'static aeiou::Loaded = Box::leak(Box::new(aeiou::load(&a.abstract_path)?));
     warn_incomplete(loaded);
-    // contract 0.41: a declared content's bytes are its words, which no compression ratio changes
-    let written: Vec<&aeiou::ast::Namespace> = loaded.ast.namespaces.values().filter(|n| !n.input.unwrap_or(false)).collect();
-    if a.write_compress != 1 && !written.is_empty() && written.iter().all(|n| n.content.is_some()) {
-        aeiou::usage!("--write-compress {}: every namespace this abstract writes declares its content, whose bytes no compression ratio changes", a.write_compress);
+    // a ratio that changes no byte would only change the workload id: from the environment or
+    // the config file, passed over; from the command line or the lock, refused
+    if let Some(why) = (a.write_compress != 1).then(|| aeiou::payload::no_ratio(loaded)).flatten() {
+        if layers.pass_over("write-compress", why) {
+            a.write_compress = case_option(a.case.as_ref(), "write_compress", None, Some(1))?.unwrap_or(1);
+        }
+        if a.write_compress != 1 {
+            aeiou::usage!("--write-compress {}: {why}{}", a.write_compress, layers.from(&["write-compress"]));
+        }
     }
     for name in a.hooks.keys() {
         if !loaded.ast.any_node(&|n| matches!(n, aeiou::ast::Node::Hook { name: h, .. } if h == name)) {
@@ -3165,6 +3170,9 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
             stale_window: case_option(Some(c), "stale_window", None, Some(60.0))?.unwrap_or(60.0),
         };
         check_identity(id.write_compress, id.time_scale, id.stale_window, &l).with_context(|| format!("lock {}", c.lock.name))?;
+        if let Some(why) = (id.write_compress != 1).then(|| aeiou::payload::no_ratio(&loaded)).flatten() {
+            aeiou::usage!("lock {}: --write-compress {}: {why}", c.lock.name, id.write_compress);
+        }
         let view = case_view(c, &loaded.ast, &cfg, &payload::params_json(&loaded.doc, &cfg, &params)?, id.json(&loaded.ast, used, &c.run));
         expect_id(&a.run.shape, &view)?;
         aeiou::case::check_span_names(&c.lock, &loaded.ast.span_names())?;
