@@ -287,9 +287,11 @@ pub fn integral(f: f64) -> Option<i64> {
 /// A value keeps its default's kind down to the number (`schema/README.md` §8): where the
 /// default is an integer (an array's elements are), an integral float is that integer, so
 /// `samples=3e3` resolves, and makes the dataset id, as `samples=3000` does, and a fractional
-/// one is refused, never rounded. A required parameter's declared `int` is held the same way.
+/// one is refused, never rounded; where it is a float, an integer is that float (`1` is `1.0`,
+/// one workload id and one dataset id; 2026-12-30, RC4). A required parameter's declared `int` or
+/// `float` is held the same way.
 /// `payload::param_values` judges the JSON the same way.
-fn keep_int(name: &str, param: &Param, v: &mut PValue, source: &str) -> Result<()> {
+fn keep_number(name: &str, param: &Param, v: &mut PValue, source: &str) -> Result<()> {
     let what = if param.required() { "the kind" } else { "the default" };
     let int = |name: &str, l: &mut Literal| -> Result<()> {
         if let Literal::Float(f) = *l {
@@ -297,7 +299,20 @@ fn keep_int(name: &str, param: &Param, v: &mut PValue, source: &str) -> Result<(
         }
         Ok(())
     };
+    let float = |l: &mut Literal| {
+        if let Literal::Int(n) = *l {
+            *l = Literal::Float(n as f64);
+        }
+    };
     match (param.kind, param.items, v) {
+        (Kind::Float, _, PValue::Scalar(l)) => float(l),
+        (Kind::Array, Some(Kind::Float), PValue::Array(a)) => {
+            for x in a {
+                if let PValue::Scalar(l) = x {
+                    float(l);
+                }
+            }
+        }
         (Kind::Int, _, PValue::Scalar(l)) => int(name, l)?,
         (Kind::Array, Some(Kind::Int), PValue::Array(a)) => {
             for (i, x) in a.iter_mut().enumerate() {
@@ -311,15 +326,16 @@ fn keep_int(name: &str, param: &Param, v: &mut PValue, source: &str) -> Result<(
     Ok(())
 }
 
-/// `keep_int` on JSON: `v` given for a parameter whose default is `default`.
-pub fn keep_int_json(name: &str, default: &serde_json::Value, v: serde_json::Value) -> Result<serde_json::Value> {
+/// `keep_number` on JSON: `v` given for a parameter whose default is `default`.
+pub fn keep_number_json(name: &str, default: &serde_json::Value, v: serde_json::Value) -> Result<serde_json::Value> {
     use serde_json::Value as J;
     Ok(match (default, v) {
         (d, J::Number(n)) if (d.is_i64() || d.is_u64()) && n.is_f64() => {
             let f = n.as_f64().unwrap_or(f64::NAN);
             J::from(integral(f).ok_or_else(|| anyhow!("{name}: the default is an integer, the value {f} is not"))?)
         }
-        (J::Array(d), J::Array(a)) if !d.is_empty() => J::Array(a.into_iter().enumerate().map(|(i, x)| keep_int_json(&format!("{name}[{i}]"), &d[0], x)).collect::<Result<_>>()?),
+        (d, J::Number(n)) if d.is_f64() && !n.is_f64() => J::from(n.as_f64().unwrap_or(f64::NAN)),
+        (J::Array(d), J::Array(a)) if !d.is_empty() => J::Array(a.into_iter().enumerate().map(|(i, x)| keep_number_json(&format!("{name}[{i}]"), &d[0], x)).collect::<Result<_>>()?),
         (_, v) => v,
     })
 }
@@ -353,7 +369,7 @@ impl Params {
                     Some(v) => {
                         let mut pv: PValue = serde_json::from_value(v.clone()).map_err(|e| anyhow!("{source} {name}: not a parameter value (a scalar, a distribution, or an array of these): {e}"))?;
                         check_kind(name, param, &pv, &source)?;
-                        keep_int(name, param, &mut pv, &source)?;
+                        keep_number(name, param, &mut pv, &source)?;
                         values.insert(name.clone(), pv);
                     }
                     None => {
@@ -386,7 +402,7 @@ impl Params {
                 Err(_) => PValue::Scalar(Literal::Str(text.clone())),
             };
             check_kind(name, param, &v, "--param")?;
-            keep_int(name, param, &mut v, "--param")?;
+            keep_number(name, param, &mut v, "--param")?;
             values.insert(name.clone(), v);
         }
         // a required parameter (contract 0.11) has no value until a later layer gives one

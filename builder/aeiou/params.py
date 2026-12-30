@@ -84,13 +84,19 @@ def declared_kind(decl: dict) -> tuple[str, bool, bool]:
     return kind_of(d), _is_int(d), isinstance(d, list) and bool(d) and _is_int(d[0])
 
 
-def keep_int(pname: str, decl: dict, v):
+def keep_number(pname: str, decl: dict, v):
     """A value keeps its parameter's kind down to the number, as the runner has it
-    (`eval::keep_int`): where the kind is an integer (an array's elements are), an integral
+    (`eval::keep_number`): where the kind is an integer (an array's elements are), an integral
     float is that integer (`3e3`, `3000.0`), so the dataset id is the integer's, and a
-    fractional one is refused, never rounded. Returns (value, errors)."""
+    fractional one is refused, never rounded; where it is a float, an integer is that float
+    (`1` is `1.0`; RC4). Returns (value, errors)."""
     _, is_int, ints = declared_kind(decl)
     what = "the default" if "default" in decl else "the kind"
+    d = decl.get("default")
+    if isinstance(d, float) or ("default" not in decl and decl.get("kind") == "float"):
+        return (float(v) if _is_int(v) else v), []
+    if isinstance(v, list) and (isinstance(d, list) and d and isinstance(d[0], float) or "default" not in decl and decl.get("items") == "float"):
+        return [float(x) if _is_int(x) else x for x in v], []
     if is_int and isinstance(v, float):
         if v.is_integer() and -2**63 <= v < 2**63:
             return int(v), []
@@ -198,7 +204,7 @@ def check(ast: dict, pset: dict, *, ast_sha256: str | None = None, name: str = "
                 if first is not None and kind_of(x) != first:
                     errors.append(f"{name}: {pname}[{i}]: {what}'s elements are {first}, this one is {kind_of(x)}")
                     break
-        v, x = keep_int(pname, decl, v)
+        v, x = keep_number(pname, decl, v)
         errors += [f"{name}: {m}" for m in x]
         given[pname] = v
     if not errors and alone:

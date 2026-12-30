@@ -120,6 +120,14 @@ def test_an_integral_float_is_the_integer_its_default_is(tmp_path):
         assert ok or "samples: the kind is an integer, the value 20.7 is not" in r.stderr, r.stderr
 
 
+def test_an_integer_given_for_a_float_is_that_float():
+    """As the runner has it (`eval::keep_number`): `1` and `1.0` are one value (RC4)."""
+    for decl, v, want in (({"default": 0.5}, 1, 1.0), ({"kind": "float"}, 2, 2.0), ({"default": [0.5]}, [1, 2.5], [1.0, 2.5]),
+                          ({"kind": "array", "items": "float"}, [3], [3.0]), ({"default": 0.5}, True, True), ({"default": 4}, 3.0, 3)):
+        got, errors = params.keep_number("x", decl, v)
+        assert (json.dumps(got), errors) == (json.dumps(want), []), decl
+
+
 def test_given_values_are_judged_as_the_runner_judges_them(tmp_path):
     """Past their kinds, the runner judges given values again (V3, `validate::check_given`; V23,
     `eval::bind_pattern`): `check` refuses what `aeiou dry-run --params-file` refuses."""

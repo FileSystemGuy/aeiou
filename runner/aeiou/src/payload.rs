@@ -636,7 +636,7 @@ pub fn param_values(doc: &Value, cfg: &Config) -> Result<BTreeMap<String, Value>
     let mut defaults = BTreeMap::new();
     if let Some(params) = doc.get("params").and_then(|p| p.as_object()) {
         for (k, p) in params {
-            // the value a given one is held to (`keep_int_json`), and the default, if any
+            // the value a given one is held to (`keep_number_json`), and the default, if any
             let (exemplar, value) = match p.get("default") {
                 // a storage-reported value (contract 0.11): the number the storage gave
                 Some(d) if d.get("from").is_some() => {
@@ -650,11 +650,18 @@ pub fn param_values(doc: &Value, cfg: &Config) -> Result<BTreeMap<String, Value>
                 None => (
                     match (p.get("kind").and_then(|v| v.as_str()), p.get("items").and_then(|v| v.as_str())) {
                         (Some("int"), _) => json!(0),
+                        (Some("float"), _) => json!(0.5),
                         (Some("array"), Some("int")) => json!([0]),
+                        (Some("array"), Some("float")) => json!([0.5]),
                         _ => Value::Null,
                     },
                     None,
                 ),
+            };
+            // an array's default holds its own kind too: `[0.5, 1]` is `[0.5, 1.0]`
+            let value = match value {
+                Some(v) if exemplar.is_array() => Some(crate::eval::keep_number_json(k, &exemplar, v)?),
+                v => v,
             };
             defaults.insert(k.as_str(), exemplar);
             if let Some(v) = value {
@@ -662,10 +669,10 @@ pub fn param_values(doc: &Value, cfg: &Config) -> Result<BTreeMap<String, Value>
             }
         }
     }
-    // an integral float where the default is an integer is that integer, as `Params::new`
+    // an integral float where the default is an integer is that integer, and the other way, as `Params::new`
     // has it: the resolved definition, and the dataset id, are those of the integer
     let keep = |name: &str, v: Value| match defaults.get(name) {
-        Some(d) => crate::eval::keep_int_json(name, d, v),
+        Some(d) => crate::eval::keep_number_json(name, d, v),
         None => Ok(v),
     };
     for set in &cfg.sets {

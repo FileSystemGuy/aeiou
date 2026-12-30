@@ -177,3 +177,16 @@ number is not here until the user has accepted it.
 - **Fix:** The block is brought to the report, and `started` is set when the gate opens.
 - **Evidence:** verdict::a_reports_keys_are_the_references holds the one to the other: passes
   after; it was written with the fix and not run without it.
+
+## 16. An integer given for a float parameter made another workload id than that float
+
+- **Where:** eval.rs, keep_number; payload.rs, param_values; params.py; schema/README 8
+- **Found by:** --param x=1 and x=1.0.
+- **Defect:** A value kept its parameter's kind only where the kind is an integer, so one plan
+  had two ids.
+- **Fix:** Where the kind is a float, an integer is that float, in the runner and in
+  aeiou-params (keep_int renamed keep_number). No committed abstract declares a float parameter,
+  so no committed lock or id moves.
+- **Evidence:** The two ids differed on the binary before and are one after. test_params.py's
+  test failed before and passes after; cases::an_integer_given_for_a_float_is_that_float passes
+  after, not run without the fix.

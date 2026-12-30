@@ -441,7 +441,7 @@ def resolve_run(ast: dict, ast_rel: str, ast_sha: str, fragments: list, workload
             for k, e in pset.get(table, {}).items():
                 state, v = P.entry(e)
                 if table == "params" and state != "required":
-                    v, _ = P.keep_int(k, ast["params"][k], v)
+                    v, _ = P.keep_number(k, ast["params"][k], v)
                 if k in into and not _same(into[k][:2], (state, v)):
                     raise BuildError(f"{table} `{k}`: {into[k][2]} sets {json.dumps(_entry(*into[k][:2]))}, {rel} sets "
                                      f"{json.dumps(_entry(state, v))}; fragments of one use case agree (DESIGN_REVIEW.md §3.78 point 5)")

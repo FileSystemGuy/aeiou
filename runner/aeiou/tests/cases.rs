@@ -530,6 +530,24 @@ fn a_lock_names_an_abstract_once() {
     assert!(code == 1 && err.contains("runs/1: a second run of `t`"), "{code} {err}");
 }
 
+/// Where a parameter's default is a float, an integer given for it is that float: `1` and `1.0`
+/// are one value, and one workload id (RC4).
+#[test]
+fn an_integer_given_for_a_float_is_that_float() {
+    let text = doc(json!({"b": {"default": 4}, "d": {"default": {"const": 1}}, "xs": {"default": [0.5, 1]}, "k": {"default": 2}, "x": {"default": 0.5}, "r": {"kind": "float"}}));
+    let loaded = aeiou::load_str(&text).unwrap();
+    let values = |given: &[(&str, &str)]| {
+        let cfg = aeiou::eval::Config { replicas: 1, overrides: given.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), ..Default::default() };
+        let p = aeiou::eval::Params::new(&loaded.ast, &cfg).unwrap();
+        assert!(matches!(p.values["x"], aeiou::ast::PValue::Scalar(aeiou::ast::Literal::Float(_))));
+        serde_json::to_string(&aeiou::payload::param_values(&loaded.doc, &cfg).unwrap()).unwrap()
+    };
+    let floats = values(&[("x", "1.0"), ("xs", "[0.5, 1.0]"), ("r", "2.0")]);
+    assert_eq!(values(&[("x", "1"), ("xs", "[0.5, 1]"), ("r", "2")]), floats);
+    assert_eq!(values(&[("x", "1"), ("r", "2")]), floats, "the array's default as written");
+    assert_ne!(values(&[("x", "1.5"), ("r", "2")]), floats);
+}
+
 /// A dry run's workload id is the run's, whatever kind of number the lock spells an identity
 /// option in, and what the run refuses of a lock's option the dry run refuses (RC2 review, C2).
 #[test]
