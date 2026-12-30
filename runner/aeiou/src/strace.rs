@@ -221,8 +221,23 @@ pub fn c_string(tok: &str) -> Option<String> {
     Some(unescape(&tok[1..end]))
 }
 
-/// strace's escapes (`\303\251`, `\n`, `\\`, `\"`, `\x41`) undone, the bytes read as UTF-8;
-/// what cannot be undone is left as it was.
+/// A name's bytes as text: read as UTF-8, and a byte that is no part of any as `\xff`, so names
+/// that differ only there stay apart (2026-12-30; Linux names are bytes, a trace file's text).
+pub(crate) fn name_text(b: &[u8]) -> String {
+    b.utf8_chunks().fold(String::with_capacity(b.len()), |mut s, c| {
+        s += c.valid();
+        c.invalid().iter().for_each(|b| s += &format!("\\x{b:02x}"));
+        s
+    })
+}
+
+/// Whether `name_text` had a byte to write so.
+fn not_utf8(name: &str) -> bool {
+    name.match_indices("\\x").any(|(i, _)| name.as_bytes().get(i + 2..i + 4).is_some_and(|h| h[0] >= b'8' && h.iter().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))))
+}
+
+/// strace's escapes (`\303\251`, `\n`, `\\`, `\"`, `\x41`) undone, the bytes read as UTF-8
+/// (`name_text`); what cannot be undone is left as it was.
 pub fn unescape(raw: &str) -> String {
     if !raw.contains('\\') {
         return raw.to_string();
@@ -302,7 +317,7 @@ pub fn unescape(raw: &str) -> String {
             }
         }
     }
-    String::from_utf8_lossy(&out).into_owned()
+    name_text(&out)
 }
 
 /// `os.path.normpath` as Linux resolves names: a leading `//` is `/`.
@@ -1287,6 +1302,10 @@ impl Tracer {
         }
         if self.under_cache.len() < UNDER_CACHE {
             self.under_cache.insert(path.to_string(), out.clone());
+            if out.as_deref().is_some_and(not_utf8) {
+                // such names, each once: under these the run makes and looks for its own
+                self.note("names_not_utf8", 1);
+            }
         }
         out
     }
@@ -3980,7 +3999,7 @@ mod tests {
         assert_eq!(unescape(r"end\"), r"end\");
         assert_eq!(unescape(r"\777"), r"\777");
         assert_eq!(unescape(r"\xZZ"), r"\xZZ");
-        assert_eq!(unescape(r"\u00e9"), "\u{fffd}");
+        assert_eq!(unescape(r"\u00e9"), r"\xe9");
         assert_eq!(unescape(r"\N{x}"), r"\N{x}");
         assert_eq!(unescape("plain"), "plain");
         assert_eq!(unescape("\u{4e2d}\\n"), "\u{4e2d}\\n");

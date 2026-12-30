@@ -2057,3 +2057,12 @@ fn a_name_that_holds_a_return_value_keeps_its_open() {
     assert_eq!((&x[1]["path"], &x[2]["len"], &x[3]["path"], &x[3]["ret"]), (&json!("a) = 3"), &json!(10), &json!("x\") = 0"), &json!("ENOENT")));
     assert!(x[0]["notes"].as_object().unwrap().keys().all(|k| !k.contains("open")), "{}", x[0]);
 }
+
+/// Names that differ only in bytes that are no UTF-8 are different files, and are said.
+#[test]
+fn names_that_are_no_utf_8_stay_apart() {
+    let t = strace_of(&[r#"unlink("/d/a\377") = 0"#, r#"unlink("/d/a\376") = 0"#, r#"unlink("/d/\303\251") = 0"#, r#"unlink("/d/a\377") = 0"#]);
+    let (x, _) = exported("latin", t.as_bytes(), "/d");
+    assert_eq!(x[1..].iter().map(|l| l["path"].clone()).collect::<Vec<_>>(), [json!("a\\xff"), json!("a\\xfe"), json!("é"), json!("a\\xff")]);
+    assert_eq!(x[0]["notes"]["names_not_utf8"], json!(2), "{}", x[0]);
+}

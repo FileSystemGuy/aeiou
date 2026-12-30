@@ -100,7 +100,9 @@ and write) so a `trace` node replays them, the header lists each such open
 (`missing_opens`), and `export`, `digest`, and `metrics` print a warning on standard error
 naming them, and go on. A descriptor with no path to open (a trace without `-yy`) is left
 out, noted by name; after an `fchdir` to one, relative paths are left out too
-(`relative_paths_skipped`). The position of a sequential `read` or `write` is tracked per open file
+(`relative_paths_skipped`). A byte of a name that is no UTF-8 is written `\xff`, in its hex, so names that differ
+there stay apart; the names are counted (`names_not_utf8`), and a replay that reads such a file
+needs it under the name as written. The position of a sequential `read` or `write` is tracked per open file
 description from `open`, `lseek`, and the bytes each call moved, shared by `dup`ed
 descriptors, by threads, and across `fork`, and kept whatever the file's name does while it is
 open (a rename of it or of a directory above it, an unlink); a file renamed out of the root is

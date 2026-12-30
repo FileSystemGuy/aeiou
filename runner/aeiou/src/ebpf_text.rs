@@ -2213,7 +2213,7 @@ fn blob(blobs: &[(u8, u8, Vec<u8>)], arg: u8) -> Option<&[u8]> {
 }
 
 fn str_of(blobs: &[(u8, u8, Vec<u8>)], arg: u8) -> Option<String> {
-    blobs.iter().find(|b| b.0 == arg && (b.1 == STR || b.1 == STR_CUT)).map(|b| String::from_utf8_lossy(&b.2).into_owned())
+    blobs.iter().find(|b| b.0 == arg && (b.1 == STR || b.1 == STR_CUT)).map(|b| crate::strace::name_text(&b.2))
 }
 
 /// The flags a call that makes a task passes (`clone`, `clone3`, `fork`, `vfork`).

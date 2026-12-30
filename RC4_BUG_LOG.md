@@ -756,3 +756,13 @@ number is not here until the user has accepted it.
 - **Fix:** Of several, the one outside every string and annotation is the call's.
 - **Evidence:** Passes after (a_name_that_holds_a_return_value_keeps_its_open); before: an extra
   synthesized open.
+
+## 60. Names that are not UTF-8 were merged into one file
+
+- **Where:** strace.rs (name_text, under), ebpf_text.rs (str_of)
+- **Found by:** Files a\377 and a\376.
+- **Defect:** Each bad byte became the same replacement character.
+- **Fix:** A bad byte is written `\xff`, in its hex, and the names are counted
+  (`names_not_utf8`).
+- **Evidence:** Passes after (names_that_are_no_utf_8_stay_apart); before: both names a\ufffd,
+  no note.
