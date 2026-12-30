@@ -2597,7 +2597,7 @@ fn run_connected(
                 writeln!(out, "this host's {}", v.line(opts.stale_window_ns))?;
                 t.done(&serde_json::to_value(&v)?)?;
             }
-            let (ok, fp, err) = t.result_naming(|names| aeiou::gate::paths_of(&report.stats.mutations, names))?;
+            let aeiou::coord::End { ok, fingerprint: fp, error: err, stopped } = t.result_naming(|names| aeiou::gate::paths_of(&report.stats.mutations, names))?;
             doc.fingerprint = Some(fp);
             doc.whole_run = true;
             writeln!(out, "--- all {} hosts: fingerprint {fp:016x}", a.ranks)?;
@@ -2607,7 +2607,9 @@ fn run_connected(
             if let Some(why) = err {
                 writeln!(out, "rank 0: a valid run that {why}")?;
             }
-            if let Some(exp) = opts.expect_fingerprint {
+            if stopped {
+                writeln!(out, "the run stopped at a certain failure: its fingerprint is not judged")?;
+            } else if let Some(exp) = opts.expect_fingerprint {
                 if fp != exp {
                     bail!("fingerprint {fp:016x} does not match the expected {exp:016x}");
                 }
@@ -2661,16 +2663,17 @@ fn run_connected(
                 })(),
                 None => Ok(()),
             };
+            let end = |ok, error| s.end(aeiou::coord::End { ok, fingerprint: merged.stats.fingerprint, error, stopped: merged.stats.stopped });
             // the other hosts hear the verdict once the constraints known after the run are
             // judged too: one marked `invalid` makes the run invalid on every host (RC2)
             match judged.and_then(|()| verdict(out, &merged)).and_then(|()| after(out, doc, &merged)) {
                 Ok(()) => {
-                    s.finish(true, merged.stats.fingerprint, None);
+                    end(true, None);
                     Ok(())
                 }
                 // a run that did not pass is a valid run: the other hosts pass, and are told
                 Err(e) => {
-                    s.finish(e.downcast_ref::<run::DidNotPass>().is_some(), merged.stats.fingerprint, Some(format!("{e:#}")));
+                    end(e.downcast_ref::<run::DidNotPass>().is_some(), Some(format!("{e:#}")));
                     Err(e)
                 }
             }

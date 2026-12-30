@@ -615,3 +615,13 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** Rank 0 stays, up to 120 s, to tell every host why, says so, and ends at Ctrl-C.
 - **Evidence:** 122 s and no reason before; the reason at once after. Tested for a run; a
   datagen and a capture share the code.
+
+## 54. `--expect-fingerprint` failed a stopped run on every host but rank 0
+
+- **Where:** `runner/aeiou/src/coord.rs`, `Msg::Result`; `main.rs`.
+- **Found by:** The same review.
+- **Defect:** A run stopped by hand has part of the ops, and rank 0 does not judge its
+  fingerprint; the other hosts did.
+- **Fix:** They are told that it was stopped.
+- **Evidence:** "fingerprint fdef80654c3053d1 does not match the expected" on the other host
+  before, nothing after.

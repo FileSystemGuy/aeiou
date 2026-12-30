@@ -344,3 +344,19 @@ fn the_lag_ceiling_crossed_is_a_valid_run_on_every_host() {
         assert_eq!(doc["verdict"]["ok"], true, "{f}: {}", doc["verdict"]);
     }
 }
+
+/// A run stopped at a certain failure issued part of its plan: no host judges its fingerprint
+/// by `--expect-fingerprint`, as rank 0 does not.
+#[test]
+fn a_stopped_runs_fingerprint_is_judged_on_no_host() {
+    let dir = crate::common::tmpdir("gate", "stopped-fp");
+    let ast = dir.join("back.ast.json");
+    std::fs::write(&ast, back_to_back()).unwrap();
+    let dry = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou")).arg("dry-run").arg(&ast).args(["--replicas", "2"]).output().unwrap();
+    let text = String::from_utf8_lossy(&dry.stdout).into_owned();
+    let fp = text.lines().filter_map(|l| l.strip_prefix("fingerprint ")).last().unwrap().split_whitespace().next().unwrap().to_string();
+    let r = ranks_of(&dir, &crate::common::results("gate", "stopped-fp"), 2, &[], &[ast.to_str().unwrap(), "--lag-ceiling", "0.000001", "--expect-fingerprint", &fp]);
+    assert!(!r[1].1.contains(&format!("--- all 2 hosts: fingerprint {fp}")), "the run did not stop short: {}", r[1].1);
+    assert_eq!([r[0].0, r[1].0], [Some(3), Some(0)], "{}\n{}", r[0].1, r[1].1);
+    assert!(r[1].1.contains("the run stopped at a certain failure: its fingerprint is not judged"), "{}", r[1].1);
+}

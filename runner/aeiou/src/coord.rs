@@ -275,7 +275,14 @@ enum Msg {
     Named(BTreeMap<u64, String>),
     /// Server → all after the reduction: the verdict rank 0 reached on the merged report;
     /// `error`, why the run is invalid, or, with `ok`, why a valid one did not pass.
-    Result { ok: bool, fingerprint: u64, error: Option<String> },
+    /// `stopped`: the run stopped at a certain failure, so its fingerprint is not the plan's.
+    Result {
+        ok: bool,
+        fingerprint: u64,
+        error: Option<String>,
+        #[serde(default)]
+        stopped: bool,
+    },
     Stop { reason: String },
     Heartbeat,
     /// Server → one client: say what your wall clock reads (`Server::clocks`, a capture's clock
@@ -561,11 +568,20 @@ struct Grants {
     untaken: HashMap<u64, (String, Option<(i64, i64)>)>,
 }
 
+/// Rank 0's verdict on the merged report (`Msg::Result`).
+#[derive(Debug, Clone)]
+pub struct End {
+    pub ok: bool,
+    pub fingerprint: u64,
+    pub error: Option<String>,
+    pub stopped: bool,
+}
+
 #[derive(Default)]
 struct Events {
     welcome: Option<Value>,
     started: Option<(f64, Vec<String>, Value)>,
-    result: Option<(bool, u64, Option<String>)>,
+    result: Option<End>,
     judge: Option<Value>,
     /// The `Changes` received and not yet taken by `judge_wait`.
     changes: Vec<Vec<Change>>,
@@ -753,11 +769,11 @@ impl Tcp {
 
     /// Wait for rank 0's verdict on the merged report: `(ok, fingerprint, error)`.
     pub fn result(&self) -> Result<(bool, u64, Option<String>)> {
-        self.result_naming(|_| BTreeMap::new())
+        self.result_naming(|_| BTreeMap::new()).map(|e| (e.ok, e.fingerprint, e.error))
     }
 
     /// `result`, answering rank 0 meanwhile when it asks the paths of names (`Server::paths`).
-    pub fn result_naming(&self, paths: impl Fn(&[u64]) -> BTreeMap<u64, String>) -> Result<(bool, u64, Option<String>)> {
+    pub fn result_naming(&self, paths: impl Fn(&[u64]) -> BTreeMap<u64, String>) -> Result<End> {
         loop {
             let (names, end) = self.st.wait_event(|e| (e.names.is_some() || e.result.is_some()).then(|| (e.names.take(), e.result.clone())))?;
             if let Some(r) = end {
@@ -858,8 +874,8 @@ fn client_loop(st: &ClientState, stream: &mut TcpStream, live: &mut Liveness) ->
                 st.events.lock().unwrap().judge = Some(v);
                 st.ecv.notify_all();
             }
-            Msg::Result { ok, fingerprint, error } => {
-                st.events.lock().unwrap().result = Some((ok, fingerprint, error));
+            Msg::Result { ok, fingerprint, error, stopped } => {
+                st.events.lock().unwrap().result = Some(End { ok, fingerprint, error, stopped });
                 st.ecv.notify_all();
                 return Ok(());
             }
@@ -1355,9 +1371,15 @@ impl Server {
     /// (briefly) for the other hosts to close, so that rank 0 exiting with their heartbeats
     /// unread cannot reset a connection before its `Result` was read.
     pub fn finish(&self, ok: bool, fingerprint: u64, error: Option<String>) {
+        self.end(End { ok, fingerprint, error, stopped: false })
+    }
+
+    /// `finish`, of a run that may have stopped at a certain failure.
+    pub fn end(&self, e: End) {
+        let End { ok, fingerprint, error, stopped } = e;
         let mut s = self.st.m.lock().unwrap();
         s.finished = true;
-        self.st.broadcast(&mut s, &Msg::Result { ok, fingerprint, error });
+        self.st.broadcast(&mut s, &Msg::Result { ok, fingerprint, error, stopped });
         let deadline = Instant::now() + Duration::from_secs(5);
         while (s.closed as i64) < self.st.ranks - 1 && Instant::now() < deadline {
             s = self.st.cv.wait_timeout(s, Duration::from_millis(20)).unwrap().0;
