@@ -620,7 +620,9 @@ each is a recorded decision and the golden tests pin them.
   a blocking call holds its own lane alone and the threads are the most lanes live, or about to
   be, at once. A new thread allocates and faults in its buffers before it takes work, and planned
   time 0 starts once the threads of the first lanes have (step 5: a lane's first write and first
-  read had paid 2 ms each, the buffers' faults, inside its L and its span's D). A lane thread
+  read had paid 2 ms each, the buffers' faults, inside its L and its span's D); one of a run
+  stopped meanwhile takes none (2026-12-29, RC3: a signal before planned time 0 waited for every
+  lane's). A lane thread
   reports each completion's time, taken when the call returns, to the actor's thread, which
   waits for one or the next planned record. The report's `threads` counts them. Refused: an
   object namespace, and `--time-scale` other than 1 ~~, and an op outside the timeline~~.

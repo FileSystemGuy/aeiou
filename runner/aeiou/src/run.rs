@@ -4477,7 +4477,13 @@ fn lane_thread(mut sink: Runner, (reads, writes): (bool, bool), jobs: mpsc::Rece
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         // the buffers allocated and faulted in now, ahead of the lane's first op (a thread is
         // taken a horizon ahead of it), not by that op inside its lane's L and its span's D
-        // (2 ms for the default 8 MiB each, measured 2026-11-14)
+        // (2 ms for the default 8 MiB each, measured 2026-11-14); none for a run aborted
+        // meanwhile, whose lanes not yet begun would each fault theirs in first (RC3: 4.8 GiB and
+        // 3 to 4 s after the signal, of 600 lanes)
+        if sink.sh.aborted.load(Ordering::Relaxed) {
+            let _ = tx.send(LaneMsg::Failed(sink.sh.abort_error()));
+            return;
+        }
         if let Err(e) = sink.rbuf.ensure(reads as usize).and_then(|_| sink.wbuf.ensure(writes as usize)) {
             let _ = tx.send(LaneMsg::Failed(anyhow!(e).context("a timeline lane's buffers")));
             return;
@@ -4886,6 +4892,22 @@ mod tests {
         let inst = Arc::new(Instance { channels: Mutex::new(HashMap::new()), fork: AtomicU64::new(0), loaders: Mutex::new(Vec::new()), watch: Arc::new(Watch::new("a#0".into())) });
         let e = format!("{:#}", Runner::new(sh, inst, "a", 0, true, None).timeline(m, "a", 0, 1).unwrap_err());
         assert!(e.contains("this actor's 5th") && e.contains("5.00 MiB, past the 4.00 MiB of memory available"), "{e}");
+    }
+
+    /// A lane's thread started as the run is aborted takes no buffers: with hundreds of lanes a
+    /// signal before the first op was followed by gigabytes faulted in, then given back (RC3).
+    #[test]
+    fn a_lane_of_an_aborted_run_takes_no_buffers() {
+        let sh = crate::testing::shared(std::path::Path::new("/nonexistent"), crate::backend::BackendKind::Sync);
+        sh.aborted.store(true, Ordering::Relaxed);
+        let inst = Arc::new(Instance { channels: Mutex::new(HashMap::new()), fork: AtomicU64::new(0), loaders: Mutex::new(Vec::new()), watch: Arc::new(Watch::new("a#0".into())) });
+        let ((_jobs, rx_jobs), (tx, rx)) = (mpsc::channel(), mpsc::channel());
+        drop(_jobs);
+        lane_thread(Runner::new(sh, inst, "a", 0, false, None), (true, true), rx_jobs, tx);
+        match rx.recv().unwrap() {
+            LaneMsg::Failed(e) => assert!(echoes_abort(&format!("{e:#}")), "{e:#}"),
+            _ => panic!("the lane took its buffers and said it was ready"),
+        }
     }
 
     /// A phase's CPU is its actors' threads'; on event loops, `--s3 async`'s included, a thread

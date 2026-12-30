@@ -779,3 +779,12 @@ user has accepted it.
 - **Defect:** Where rank 0 listens on the second, every other host gave up.
 - **Fix:** All are tried in turn until the time is out, and a failure names them.
 - **Evidence:** A list whose first address refuses: fails before, connects after.
+
+## 82. A run ended while its lanes began waited for all their buffers to be made
+
+- **Where:** `run.rs`, `lane_thread`.
+- **Found by:** SIGTERM to a run of 5 hosts with 4.7 GiB of buffers each, still there 9 s later.
+- **Defect:** Every lane's thread faulted its buffers in though the run had been stopped.
+- **Fix:** A lane that finds the run stopped makes none.
+- **Evidence:** One process: 61 MiB at the signal, 4,888 at its end, 3.8 s before; 94 MiB and
+  0.6 s after. That this was all of the 9 s is inferred.
