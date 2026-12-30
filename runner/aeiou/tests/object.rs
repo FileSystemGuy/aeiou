@@ -1519,3 +1519,27 @@ fn a_writer_of_small_objects_holds_one_part_buffer_and_the_limits_say_so() {
     let rss = res.json()["result"]["counters"]["maxrss_bytes"].as_u64().unwrap();
     assert!(rss < 210 << 20, "{} MiB resident for 16 writers of 4 KiB", rss >> 20);
 }
+
+/// An endpoint of plain HTTP without `AWS_ALLOW_HTTP` is refused with the variable named; the
+/// first request failed as "HTTP error: builder error" (RC3 review).
+#[test]
+fn a_plain_http_endpoint_needs_aws_allow_http_and_says_so() {
+    let dir = tmpdir("http");
+    let ast = on_objects(&dir, "http", &put_object(4096));
+    let run = |allow: Option<&str>| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_aeiou"));
+        c.args(["run", ast.to_str().unwrap(), "--replicas", "1", "--root", dir.join("root").to_str().unwrap(), "--endpoint", "o=s3://bench/h"]);
+        // nothing listens there: a run that gets that far fails on the connection
+        c.env_remove("AEIOU_CONFIG").env("AWS_ENDPOINT_URL", "http://127.0.0.1:9").env("AWS_ACCESS_KEY_ID", USER).env("AWS_SECRET_ACCESS_KEY", "x").env("AWS_REGION", "us-east-1").env_remove("AWS_ALLOW_HTTP");
+        if let Some(v) = allow {
+            c.env("AWS_ALLOW_HTTP", v);
+        }
+        c.output().unwrap()
+    };
+    let what = "--endpoint o=s3://bench/h: AWS_ENDPOINT_URL is plain HTTP (http://127.0.0.1:9), which the engine uses only with AWS_ALLOW_HTTP=true";
+    for allow in [None, Some("false")] {
+        let o = run(allow);
+        refused(&o, what);
+        assert_eq!(o.status.code(), Some(2), "a usage error");
+    }
+}

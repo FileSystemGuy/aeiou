@@ -983,6 +983,20 @@ mod imp {
         o
     }
 
+    /// A boolean of the environment, as `object_store` reads one.
+    fn yes(v: &str) -> bool {
+        matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes" | "y")
+    }
+
+    /// A server's URL as a message or a report shows it: no user, password, or query, where a
+    /// URL may carry a secret.
+    fn bare_url(url: &str) -> String {
+        let (scheme, rest) = url.split_once("://").unwrap_or(("https", url));
+        // past the last `@`, whatever characters a password has before it
+        let rest = rest.rsplit_once('@').map_or(rest, |(_, r)| r);
+        format!("{scheme}://{}", rest.split(['?', '#']).next().unwrap_or("").trim_end_matches('/'))
+    }
+
     /// `object_store`'s retry policy, pinned here: a request the store answers 5xx, 429, or
     /// 408, or the connection fails, is sent again up to 10 times within 180 s of the first,
     /// after a backoff from 100 ms doubling to 15 s, as an S3 SDK does (the application's
@@ -1030,6 +1044,14 @@ mod imp {
             let mut b = AmazonS3Builder::from_env().with_bucket_name(bucket).with_http_connector(Ranged).with_client_options(client_options()).with_retry(retry_config());
             if std::env::var_os("AWS_VIRTUAL_HOSTED_STYLE_REQUEST").is_none() {
                 b = b.with_virtual_hosted_style_request(false);
+            }
+            if let Some(url) = b.get_config_value(&AmazonS3ConfigKey::S3Endpoint).or_else(|| b.get_config_value(&AmazonS3ConfigKey::Endpoint)) {
+                // the HTTP client refuses it at its first request, as a "builder error"
+                let allowed = client_options().get_config_value(&object_store::ClientConfigKey::AllowHttp).is_some_and(|v| yes(&v));
+                if url.to_ascii_lowercase().starts_with("http://") && !allowed {
+                    let var = if b.get_config_value(&AmazonS3ConfigKey::S3Endpoint).is_some() { "AWS_ENDPOINT_URL_S3" } else { "AWS_ENDPOINT_URL" };
+                    anyhow::bail!("{var} is plain HTTP ({}), which the engine uses only with AWS_ALLOW_HTTP=true", bare_url(&url));
+                }
             }
             let place = (b.get_config_value(&AmazonS3ConfigKey::Endpoint).unwrap_or_default(), bucket.to_string());
             // `object_store` deletes one object by a bulk `DeleteObjects` (`POST /BUCKET?delete`)
@@ -1452,6 +1474,18 @@ mod imp {
             let e = store.put_parts("k", super::super::MAX_OBJECT + 1, 5 << 20, &mut |_, _| panic!("no bytes made")).unwrap_err();
             assert_eq!(e.downcast_ref::<io::Error>().and_then(super::super::errno_of), Some(libc::EFBIG), "{e}");
             assert!(e.to_string().contains("over S3's largest object"), "{e}");
+        }
+
+        #[test]
+        fn a_servers_url_is_shown_without_what_it_may_hold_of_a_secret() {
+            for (url, want) in [
+                ("http://127.0.0.1:9000", "http://127.0.0.1:9000"),
+                ("https://me:pa/ss@s3.example.com/", "https://s3.example.com"),
+                ("https://me:pass@s3.example.com:9000/tenant/?token=x#y", "https://s3.example.com:9000/tenant"),
+                ("https://me:p@s?s@s3.example.com", "https://s3.example.com"),
+            ] {
+                assert_eq!(bare_url(url), want);
+            }
         }
 
         #[test]

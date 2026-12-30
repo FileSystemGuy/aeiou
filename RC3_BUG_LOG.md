@@ -360,3 +360,11 @@ user has accepted it.
 - **Fix:** One, and the limits check holds the parts against the memory available: a run can now
   be refused for it (`--ignore-limits`).
 - **Evidence:** 64 writers: 697 MiB before, 451 after, and a `limits:` line.
+
+## 36. An `http://` endpoint without `AWS_ALLOW_HTTP` failed as a `builder error`
+
+- **Where:** `runner/aeiou/src/object.rs`, `Store::open`.
+- **Found by:** Review of the object engine against a real MinIO, as a new user sets it up.
+- **Defect:** Nothing named the variable that was missing.
+- **Fix:** Refused before the run, naming it.
+- **Evidence:** `HTTP error: builder error` before; exit 2 and the variable after.
