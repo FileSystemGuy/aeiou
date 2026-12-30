@@ -899,3 +899,37 @@ fn a_traces_paths_are_checked_where_their_endpoints_place_them() {
     let (ok, o) = run(&["--clean-namespaces"]);
     assert!(!ok && o.contains(&format!("trace `t.jsonl`: d/f0 ({}): No such file or directory", data.join("f0").display())), "{o}");
 }
+
+/// A `submit` whose member waits on another lane when that lane's op fails gives up with the
+/// abort, which is not the run's cause (2026-12-29, RC3: the thread backends made it the errno
+/// EBADF, joined first and reported in place of the open that failed). A use of an open that
+/// failed is that open's consequence likewise.
+#[test]
+fn a_group_waiting_on_a_lane_that_failed_is_not_the_runs_cause() {
+    let head = r#"{"aeiou_trace":1,"source":"strace","root":"/d","lanes":2,"lines":4,"opens":2,"creates":[],"notes":{}}"#;
+    let use_of = |fd: i64| format!(r#"{{"lane":0,"t":1000,"dur":1000,"op":"submit","ops":[{{"op":"read","fd":{fd},"offset":0,"len":50,"ret":50}},{{"op":"read","fd":{fd},"offset":100,"len":50,"ret":50}}]}}"#);
+    let lines = |fd: i64| format!(r#"{head}
+{{"lane":1,"t":0,"dur":1000,"op":"open","fd":0,"path":"notdir","flags":["RDONLY","DIRECTORY"]}}
+{{"lane":1,"t":500,"dur":100,"op":"open","fd":1,"path":"shared","flags":["RDONLY"]}}
+{}
+{{"lane":1,"t":9000,"dur":100,"op":"close","fd":1}}"#, use_of(fd));
+    let single = lines(0).replace(&use_of(0), r#"{"lane":0,"t":1000,"dur":1000,"op":"read","fd":0,"offset":0,"len":50,"ret":50}"#);
+    let mut wrong = Vec::new();
+    for (what, text) in [("a group on the next open", lines(1)), ("a group on the failed open", lines(0)), ("a read of the failed open", single)] {
+        let d = tmpdir("groupcause");
+        let p = abstract_with(&d, &format!("{text}\n"), Some(1));
+        let (_, model) = leaked(&p, 1);
+        let root = d.join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        for f in ["notdir", "shared"] {
+            std::fs::write(root.join(f), vec![b'z'; 8192]).unwrap();
+        }
+        for be in [BackendKind::Sync, BackendKind::PosixAio, BackendKind::Uring] {
+            let e = format!("{:#}", run::run(model, opts(&root, be, false)).map(|_| ()).expect_err("the open fails"));
+            if !(e.contains("open notdir") && e.contains("(ENOTDIR)")) {
+                wrong.push(format!("{what}, {}: {e}", be.describe()));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

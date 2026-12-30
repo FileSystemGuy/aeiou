@@ -2425,7 +2425,7 @@ impl<E: Engine> Loop<E> {
                             // for the engine's `fd(path)`; given back at completion
                             let s = &inst.slots[oid];
                             if s.failed {
-                                bail!("{}: open #{oid} of {} failed in this run; its later uses cannot be issued", l.label(), b.op.path);
+                                bail!("{}: open #{oid} of {} {}", l.label(), b.op.path, crate::run::OPEN_FAILED);
                             }
                             let Some(fd) = s.fd.clone() else { return Ok(Advance::Blocked) };
                             t.io.a.fds.own.insert(Arc::from(b.op.path), fd);

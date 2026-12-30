@@ -1446,8 +1446,11 @@ pub(crate) fn panicked(p: Box<dyn std::any::Any + Send>) -> anyhow::Error {
 /// An error that only echoes the abort another thread raised ("run aborted: another actor
 /// failed", "producer failed: run aborted", a barrier left on the abort), not a cause.
 pub(crate) fn echoes_abort(e: &str) -> bool {
-    e.contains("run aborted")
+    e.contains("run aborted") || e.contains(OPEN_FAILED)
 }
+
+/// What a `trace`'s use of an open says when that open failed: the open's own error is the cause.
+pub(crate) const OPEN_FAILED: &str = "failed in this run; its later uses cannot be issued";
 
 /// Keep the run's root cause in `slot`: the first error that is not an echo of the abort, else
 /// the first. Threads end and are joined in any order, and a thread that only saw the abort
@@ -4042,7 +4045,7 @@ impl OpenTable {
                 return Ok(fd.clone());
             }
             if s[oid].failed {
-                bail!("open #{oid} of {path} failed in this run; its later uses cannot be issued");
+                bail!("open #{oid} of {path} {OPEN_FAILED}");
             }
             if aborted.load(Ordering::Relaxed) {
                 bail!("run aborted while waiting for open #{oid} of {path}");
@@ -4223,39 +4226,38 @@ impl Runner {
         }
         let sh = self.sh.clone();
         let (template, actor) = (self.a.template, self.a.actor);
-        let results: Vec<(std::io::Result<i64>, u64)> = std::thread::scope(|s| {
+        let results: Vec<Result<(std::io::Result<i64>, u64)>> = std::thread::scope(|s| {
             let handles: Vec<_> = built
                 .iter()
                 .enumerate()
                 .map(|(j, b)| {
                     let sh = sh.clone();
-                    s.spawn(move || -> (std::io::Result<i64>, u64) {
+                    s.spawn(move || -> Result<(std::io::Result<i64>, u64)> {
                         let mut be = sh.backend();
                         let mut a = ActorState::new(&sh, template, actor, false, None, 0);
                         let (mut rbuf, mut wbuf) = (Ring::new(ALIGN), Ring::new(ALIGN));
                         let o = &b.op;
-                        let Some(oid) = b.oid else { return (Err(std::io::Error::from_raw_os_error(libc::EINVAL)), 0) };
-                        if tables.before(tf, g0 + j, o.path, &sh.aborted).is_err() {
-                            return (Err(std::io::Error::from_raw_os_error(libc::ECANCELED)), 0);
-                        }
-                        let fd = match table.acquire(oid, o.path, &sh.aborted) {
-                            Ok(fd) => fd,
-                            Err(_) => return (Err(std::io::Error::from_raw_os_error(libc::EBADF)), 0),
-                        };
+                        let Some(oid) = b.oid else { return Ok((Err(std::io::Error::from_raw_os_error(libc::EINVAL)), 0)) };
+                        tables.before(tf, g0 + j, o.path, &sh.aborted)?;
+                        let fd = table.acquire(oid, o.path, &sh.aborted)?;
                         a.fds.own.insert(Arc::from(o.path), fd);
                         let (r, ns) = issue_timed(&mut *be, &sh, &mut a, &mut rbuf, &mut wbuf, o);
                         table.release(oid);
                         tables.after(tf, g0 + j);
-                        (r, ns)
+                        Ok((r, ns))
                     })
                 })
                 .collect();
-            handles.into_iter().map(|h| h.join().unwrap_or_else(|_| (Err(std::io::Error::from_raw_os_error(libc::EIO)), 0))).collect()
+            handles.into_iter().map(|h| h.join().unwrap_or_else(|p| Err(panicked(p)))).collect()
         });
-        for (b, (r, ns)) in built.iter().zip(results) {
-            self.a.settle_line(&b.op, ctx, r, ns)?;
+        // a member that gave up waiting is not the cause of another's error, nor of the run's
+        let mut cause = None;
+        for (b, r) in built.iter().zip(results) {
+            if let Err(e) = r.and_then(|(r, ns)| self.a.settle_line(&b.op, ctx, r, ns)) {
+                keep_cause(&mut cause, e);
+            }
         }
-        Ok(())
+        cause.map_or(Ok(()), Err)
     }
 
     /// One lane of a `trace`: its lines in order, the gap before each as `compute`.

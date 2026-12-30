@@ -45,3 +45,14 @@ user has accepted it.
   then holds.
 - **Evidence:** A new test over five backends: compute p50 201 ms before, under 100 ms after,
   the same on each.
+
+## 4. A trace's grouped read waiting on a failed lane was reported as the run's cause
+
+- **Where:** `run.rs`, `trace_group`, `echoes_abort`; `uring.rs`.
+- **Found by:** Reading, then a trace whose open fails, three runs of three.
+- **Defect:** The thread backends gave EBADF for the read that had no file, in place of the
+  open's EACCES or ENOTDIR.
+- **Fix:** Such a read is an echo of the failure, not one; the same for a plain read of an open
+  that failed.
+- **Evidence:** The message named the read and EBADF before; it names the open and its error
+  after.
