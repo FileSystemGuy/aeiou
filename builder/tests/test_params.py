@@ -259,8 +259,9 @@ def test_safetensors_table_matches_committed(tmp_path):
 
 
 def test_safetensors_refuses_a_tensor_the_tp_degree_does_not_divide(tmp_path):
-    """A slice is `bytes // tp`, so a dimension `tp` does not divide leaves bytes no rank reads, and starts a column's
-    slice inside a row: refused, each such tensor named with its dimension, and written at a degree that divides."""
+    """An engine gives every rank an equal part, so a table is not made at a degree that does not divide a split
+    dimension: refused, each such tensor named with its dimension, and written at a degree that divides. The reason is
+    the engine's, not bytes left unread: since RC3 the abstract's ranks read all of an uneven tensor between them."""
     def shard(tensors):
         header, off = {}, 0
         for name, shape in tensors:
@@ -285,6 +286,7 @@ def test_safetensors_refuses_a_tensor_the_tp_degree_does_not_divide(tmp_path):
     assert r.returncode == 1 and not out.exists(), r.stdout + r.stderr
     assert "model.embed_tokens.weight: 50257 rows" in r.stderr and "model.layers.0.self_attn.o_proj.weight: 25 columns" in r.stderr
     assert "--tp 8" in r.stderr and "model.norm" not in r.stderr           # a replicated tensor is read whole
+    assert "an engine gives every rank an equal part" in r.stderr and "no rank would read" not in r.stderr, r.stderr
     assert run(odd, "1").returncode == 0
     # rows that do not divide though their bytes do: 12 rows of 2 F32 at tp 8 are 12 bytes a slice, a row and a half
     assert run([("lm_head.weight", [12, 2])], "8").returncode == 1

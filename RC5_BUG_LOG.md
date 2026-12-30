@@ -437,3 +437,14 @@ A fix that moves a published number is not here until the user has accepted it.
   say what it is without.
 - **Evidence:** Before: exit 0. After: exit 3 and `done, but:` in the status. vLLM 0.30.0's log
   line is read in its source: the pattern matches it.
+
+## 39. aeiou-params safetensors refused an uneven --tp for a reason no longer true.
+
+- **Where:** builder/aeiou/params.py safetensors_table; man/aeiou-params.1.md
+- **Found by:** Reading the refusal against the abstract as RC3 119 left it.
+- **Defect:** The message and the manual page said the last bytes of such a tensor are ones no
+  rank would read; since RC3 119 the abstract's ranks read all of it between them.
+- **Fix:** The refusal stands, for its true reason: an engine gives every rank an equal part, so
+  it does not serve the model at that degree.
+- **Evidence:** test_safetensors_refuses_a_tensor_the_tp_degree_does_not_divide failed on the
+  old message and passes; test_params.py and test_man.py 99 passed.

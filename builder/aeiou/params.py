@@ -367,9 +367,9 @@ def safetensors_table(shards: list, *, tp: int = 8, column: str = COLUMN_RE, row
             table["row_bytes"].append(nbytes // rows if split == "row" else nbytes)
     if not table["shard"]:
         raise BuildError("no tensors found")
-    if uneven:                                  # a slice is bytes // tp: what tp does not divide, no rank would read
+    if uneven:                                  # an engine shards such a tensor into equal parts, so it does not serve the model at this tp
         more = f", and {len(uneven) - 5} more" if len(uneven) > 5 else ""
-        raise BuildError(f"--tp {tp} does not divide the split dimension of {len(uneven)} tensor(s), whose last bytes no rank would read: "
+        raise BuildError(f"--tp {tp} does not divide the split dimension of {len(uneven)} tensor(s), and an engine gives every rank an equal part: "
                          f"{'; '.join(uneven[:5])}{more} (another --tp, or --column and --row that leave them replicated)")
     return {"shards": len(shards), "shard_bytes": max(sizes), "hdr_len": hdr_len, "tp": tp, **table}
 
