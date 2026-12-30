@@ -318,14 +318,37 @@ fn io_threads() -> (u64, u64) {
     (wrk, sqp)
 }
 
-/// The on-CPU nanoseconds so far of this process's threads whose name begins with `prefix`
-/// (`schedstat`'s first field, the time the thread has run).
+/// The on-CPU nanoseconds of the threads that held a `CountedThread` and have ended, by name.
+static ENDED: std::sync::Mutex<BTreeMap<String, u64>> = std::sync::Mutex::new(BTreeMap::new());
+
+/// Held by a thread whose time `threads_cpu_ns` still counts once it has ended (RC2: a thread
+/// alive at a run's first reading and gone at its last took its time away, to a total of 0).
+pub struct CountedThread;
+
+impl Drop for CountedThread {
+    fn drop(&mut self) {
+        let mut ended = ENDED.lock().unwrap_or_else(|p| p.into_inner());
+        let mut t: libc::timespec = unsafe { std::mem::zeroed() };
+        unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut t) };
+        let name = std::thread::current().name().unwrap_or("").to_string();
+        *ended.entry(name).or_insert(0) += t.tv_sec as u64 * 1_000_000_000 + t.tv_nsec as u64;
+        // counted here from now on: no longer by its name, until it is gone
+        unsafe { libc::prctl(libc::PR_SET_NAME, c"ended".as_ptr()) };
+    }
+}
+
+/// The on-CPU nanoseconds so far of this process's threads whose name begins with `prefix`:
+/// those alive (`schedstat`'s first field, the time the thread has run), and those ended that
+/// held a `CountedThread`.
 pub fn threads_cpu_ns(prefix: &str) -> u64 {
-    let Ok(rd) = std::fs::read_dir("/proc/self/task") else { return 0 };
-    rd.filter_map(|e| e.ok())
+    // held over both, so a thread ending meanwhile is counted once
+    let ended = ENDED.lock().unwrap_or_else(|p| p.into_inner());
+    let gone: u64 = ended.iter().filter(|(n, _)| n.starts_with(prefix)).map(|(_, ns)| ns).sum();
+    let Ok(rd) = std::fs::read_dir("/proc/self/task") else { return gone };
+    gone + rd.filter_map(|e| e.ok())
         .filter(|e| std::fs::read_to_string(e.path().join("comm")).is_ok_and(|c| c.starts_with(prefix)))
         .filter_map(|e| std::fs::read_to_string(e.path().join("schedstat")).ok()?.split_whitespace().next()?.parse::<u64>().ok())
-        .sum()
+        .sum::<u64>()
 }
 
 /// Counters open around a run: `Sampler::start` before the actors are spawned, `finish`

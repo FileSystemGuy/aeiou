@@ -1714,7 +1714,9 @@ building it is `DESIGN_REVIEW.md` §3.25.
   host records its receipt less its offset less that, into `barrier_release`, a latency
   histogram of every release every host received, merged over the hosts. The coordinator's own
   threads' on-CPU time over the run is each host's `counters.coord_cpu_ns`
-  (`/proc/self/task/*/schedstat` of the threads named `coord-*`; on rank 0 the server's accept
+  (`/proc/self/task/*/schedstat` of the threads named `coord-*`, and, since 2026-12-29, RC2, the
+  time of those that have ended, each adding its own as it ends, `counters::CountedThread`: one
+  that ended during the run had taken its time away, to a total of 0 at the worst; on rank 0 the server's accept
   and connection threads and its client's reader).
 - **Reduction.** Each host sends its report (stats, histograms, per-take records, ~~created
   and removed objects,~~ its rank record) and prints its own; the server merges them

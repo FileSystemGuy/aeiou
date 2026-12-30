@@ -625,3 +625,15 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** They are told that it was stopped.
 - **Evidence:** "fingerprint fdef80654c3053d1 does not match the expected" on the other host
   before, nothing after.
+
+## 55. The coordinator's CPU time lost its ended threads, to 0 at the worst
+
+- **Where:** `runner/aeiou/src/counters.rs`, `threads_cpu_ns` and `CountedThread`; `coord.rs`.
+- **Found by:** A failure of
+  `two_hosts_call_out_a_run_hook_on_rank_0_and_put_instants_on_its_clock`, 1 in 20 on a loaded
+  machine, in this review's own runs.
+- **Defect:** The time was the sum over the threads alive, so a thread there at the start and
+  gone at the end took its time away, and a negative was printed as 0.
+- **Fix:** A thread adds its time as it ends.
+- **Evidence:** 4 zeros in 25 runs before, none in 40 after; printing the threads at both
+  readings showed `coord-accept` gone.

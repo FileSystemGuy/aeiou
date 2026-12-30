@@ -293,6 +293,12 @@ enum Msg {
     ClockReply { seq: u64, t: f64 },
 }
 
+/// Run a coordinator's thread, its CPU time counted once it has ended too.
+fn counted(f: impl FnOnce()) {
+    let _cpu = crate::counters::CountedThread;
+    f()
+}
+
 /// The most bytes `put_bulk` leaves waiting on one connection: what bounds a side's memory
 /// while a peer takes many pieces slowly.
 const WAITING: usize = 4 << 20;
@@ -365,7 +371,7 @@ impl Wire {
             w.bytes += f.len() - n;
             if idle {
                 let me = self.clone();
-                std::thread::Builder::new().name("coord-drain".into()).spawn(move || me.drain()).context("a coordinator connection's sending thread")?;
+                std::thread::Builder::new().name("coord-drain".into()).spawn(move || counted(|| me.drain())).context("a coordinator connection's sending thread")?;
             }
         }
         Ok(())
@@ -710,6 +716,7 @@ impl Tcp {
             std::thread::Builder::new()
                 .name("coord-client".into())
                 .spawn(move || {
+                    let _cpu = crate::counters::CountedThread;
                     if let Err(e) = client_loop(&st, &mut stream, &mut live) {
                         st.fail(st.writer.stall().map_or_else(|| format!("{e:#}"), |s| format!("{}: {s}", live.peer)));
                     }
@@ -1111,7 +1118,7 @@ impl Server {
             let st = st.clone();
             std::thread::Builder::new()
                 .name("coord-accept".into())
-                .spawn(move || accept_loop(st, listener, ranks))
+                .spawn(move || counted(|| accept_loop(st, listener, ranks)))
                 .expect("spawn coordinator accept thread");
         }
         Ok(Server { st, addr: bound, until: Instant::now() + CONNECT_WINDOW })
@@ -1450,7 +1457,7 @@ fn accept_loop(st: Arc<ServerState>, listener: TcpListener, ranks: i64) {
                 let st = st.clone();
                 std::thread::Builder::new()
                     .name(format!("coord-{peer}"))
-                    .spawn(move || serve(st, stream, peer))
+                    .spawn(move || counted(|| serve(st, stream, peer)))
                     .expect("spawn coordinator connection thread");
             }
             Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted) => {

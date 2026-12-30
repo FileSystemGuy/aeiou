@@ -1803,3 +1803,27 @@ fn a_host_that_connects_after_rank_0_failed_hears_why() {
     assert!(errs[0].contains("for 1 host(s) not yet connected, to tell them"), "{}", errs[0]);
     assert!(t.elapsed() < std::time::Duration::from_secs(30), "{:?}", t.elapsed());
 }
+
+/// The coordinator's CPU time counts its threads that have ended: here all of them (the accept
+/// thread ends once the last host is in, a connection's with the run), as in a run, where one
+/// alive at the first reading and gone at the last took its time with it.
+#[test]
+fn the_coordinators_cpu_time_keeps_its_ended_threads() {
+    let cpu = || aeiou::counters::threads_cpu_ns("coord-");
+    let before = cpu();
+    let server = Server::start("127.0.0.1:0", 1).unwrap();
+    let t = connect(&server, 0, 1, "cfg", &[]).unwrap();
+    t.ready().unwrap();
+    let during = cpu();
+    assert!(during > before, "{during} of the live threads, {before} before");
+    server.finish(true, 1, None);
+    t.result().unwrap();
+    drop((t, server));
+    let alive = || std::fs::read_dir("/proc/self/task").unwrap().filter_map(|e| std::fs::read_to_string(e.unwrap().path().join("comm")).ok()).any(|c| c.starts_with("coord-"));
+    let t0 = std::time::Instant::now();
+    while alive() && t0.elapsed() < std::time::Duration::from_secs(5) {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let after = cpu();
+    assert!(after >= during, "{after} once the threads ended, {during} while they ran");
+}
