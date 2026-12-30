@@ -983,7 +983,7 @@ def judge(tol, sides, boots=1000):
     mean per seed, divided by the demand it names (`per`: `prompt_chunks`, `new_chunks`, or none), within
     `band`, `sd` k (k standard deviations of the reference's seeds, brief item 74's reads) or `pct`
     (brief item 74's writes); beside it two standard errors of the difference and the bootstrap's 95 %
-    interval over sessions. A per-request distribution (`loads`, `stores`), pooled over the seeds,
+    interval over sessions, of that same number. A per-request distribution (`loads`, `stores`), pooled over the seeds,
     within `w1_rel` (the Wasserstein distance over the reference's mean) and `ks_d` (the KS statistic;
     p is reported, too eager at these sample sizes to judge by). Reported, not judged: the Hurst
     exponent of each side's chunk loads and stores a second in the window. A side holding a seed twice is
@@ -1026,8 +1026,10 @@ def judge(tol, sides, boots=1000):
                         for x in r['per']:
                             k = acc[r['seed'], x[0]]
                             k[0] += x[f]
-                            k[1] = k[1] + x[PER_FIELD[den]] if den else 1.0
-                    return list(map(tuple, acc.values()))
+                            k[1] += x[PER_FIELD[den]] if den else 0.0
+                    # a count by no demand is judged by its mean a seed, so each draw is divided by the seeds, not by
+                    # its sessions (until 2026-12-30: a side of more, smaller sessions read low)
+                    return [(u, v if den else len(rows) / len(acc)) for u, v in acc.values()]
                 ba, bb = _boot(pairs(A), boots, rng), _boot(pairs(B), boots, rng)
                 rr = sorted(x / y - 1 for x, y in zip(ba, rng.sample(bb, len(bb))))
                 c['boot'] = [rr[int(0.025 * (boots - 1))], rr[int(0.975 * (boots - 1))]]

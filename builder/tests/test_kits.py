@@ -1077,6 +1077,21 @@ def _point_rows(form, loads, stores, seeds=8, n=40):
     return rows
 
 
+def test_heldout_judge_bootstraps_the_number_it_judges(monkeypatch):
+    """A count that names no demand is judged by its mean a seed, and its interval was of the mean a session (RC5): two
+    sides equal a seed, one's sessions twice as many and half the size, read +0 % with an interval of -50 % to -50 %."""
+    ho = _kit(monkeypatch, "heldout")
+    side = lambda sessions, loads: [dict(form="x", seed=s, window=[300, 900], g3_loads=sessions * loads, prompt_chunks=10 * sessions,
+                                         per=[[i, loads, 10, 5, 1, 300 + i] for i in range(sessions)]) for s in range(1, 9)]
+    tol = {"aeiou_point_tolerances": 1, "case": "x", "claim": "c", "limit": "l", "seeds": 8,
+           "links": [{"name": "a on b", "a": "a", "b": "b", "counts": {"g3_loads": {"band": {"sd": 2}}}}]}
+    c = ho.judge(tol, dict(a=side(40, 10), b=side(20, 20)), boots=50)["links"][0]["counts"]["g3_loads"]
+    assert c["rel"] == 0 and c["boot"] == pytest.approx([0, 0])
+    tol["links"][0]["counts"]["g3_loads"]["per"] = "prompt_chunks"           # by a demand: the ratio of the sums, as before
+    c = ho.judge(tol, dict(a=side(40, 10), b=side(20, 20)), boots=50)["links"][0]["counts"]["g3_loads"]
+    assert c["rel"] == -0.5 and c["boot"] == pytest.approx([-0.5, -0.5])
+
+
 def test_heldout_judge_holds_each_link_to_its_bands(monkeypatch, tmp_path):
     """`heldout.judge` (brief item 74, step 3): the tolerance file's links, each side's rows at its
     seeds; a count judged by its mean per seed, by the demand it names, against two standard

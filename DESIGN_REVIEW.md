@@ -19587,6 +19587,14 @@ at seed 1 and one replica (`35a14d9b17515cea` at four), plan `ae2ed30a18e8ffd7`,
 1.30 s); planning 165 s and 0.6 GB at one engine, 219 s and 2.1 GB at four (measured with
 another job running).
 
+*Corrected 2026-12-30 (the fourth review, RC5): the intervals of link 2.* `judge` compares a count that names no
+demand by its mean a seed, but its bootstrap divided each draw by the sessions drawn, so its interval was of the mean a
+session. The twenty-four rows were made again (every mean, and both old intervals, came out as committed, digit for
+digit), and link 2's intervals at 175 are now loads −3.7 % to +7.8 % (was −4.2 % to +7.3 %) and stores −2.2 % to +11.2 %
+(was −2.7 % to +10.7 %). They are reported beside the verdict and not judged: both links hold as before, and link 1,
+whose counts are by a demand, did not move. The intervals of link 2 quoted for earlier fits are of the mean a session
+too, and were not made again; the two differ as the two sides' sessions with a judged request do.
+
 *Found: a run of four on ideal storage misses T about one time in ten.* By the pooled bound of
 each run's seeds against 4.0 s: at 175, 37 of 48 one-engine runs meet it, 90.6 % of runs of four,
 94.7 % of runs of six (20,000 combinations sampled for each); at 145, 41 of 48, 91.1 %, and

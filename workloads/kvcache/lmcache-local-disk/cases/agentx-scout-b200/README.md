@@ -84,7 +84,8 @@ stores alone, +8.3 % against 7 %, as it did before (`BENCHMARK_DESIGN.md` §3). 
 (2026-12-29, the 48-seed calibration; `point.verdict.json` rewritten, seeds 1 to 12, H 0) **both links
 hold on every measure**: the first requests −0.6 %, G3's loads +0.7 % and stores +1.5 %, each
 request's loads W1 1.2 % and D ~~0.011~~ 0.010; the second requests +2.6 %, loads +2.0 % and stores +4.4 %
-(bootstrap −2.7 % to +10.7 %), each request's loads W1 5.8 % and D 0.024, stores W1 5.4 % and D 0.021.
+(bootstrap ~~−2.7 % to +10.7 %~~ −2.2 % to +11.2 %, corrected 2026-12-30: this link's intervals had been of the
+mean a session, not a seed, and those quoted above for earlier fits still are), each request's loads W1 5.8 % and D 0.024, stores W1 5.4 % and D 0.021.
 
 **Matches.** The mechanism's; a chunk's 8 rank files, named by rank, is LMCache 0.5.5's keying
 read from its source; vLLM's startup check is a constraint judged at resolve.

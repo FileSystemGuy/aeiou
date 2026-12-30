@@ -2030,3 +2030,18 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Evidence:** The test failed before (1 preemption for 2), passes after; the model now agrees
   on all 4,000; nearer the measured engine in all four 2 GiB captures. The 500k replay and the
   generator grids were not rerun
+
+## 174. heldout.py judge's interval of a count by no demand was of its mean a session, not a seed
+
+- **Where:** workloads/kvcache/lmcache-local-disk/kit/heldout.py (`judge`), the Scout case's
+  point.verdict.json and README.md
+- **Found by:** 60 sessions a seed against 30: +110 % beside an interval of -12 % to +29 %
+- **Defect:** A resampled sum was divided by the sessions drawn, so how many sessions a side has
+  was left out of the number the interval is of
+- **Fix:** It is divided by the side's seeds. MOVES NUMBERS, reported and never judged: link 2's
+  intervals in point.verdict.json, G3 loads [-0.0421, 0.0727] to [-0.0374, 0.0779], stores
+  [-0.0269, 0.1068] to [-0.0222, 0.1122]; no verdict moves
+- **Evidence:** The test failed before (an interval of -0.5 to -0.5 for two equal sides), passes
+  after. The verdict's 24 rows were made again and the old code gave the committed means and
+  intervals digit for digit. Intervals quoted for earlier fits were not made again, and
+  DESIGN_REVIEW.md says so
