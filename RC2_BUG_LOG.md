@@ -1196,3 +1196,11 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Defect:** A size in GB was handed to a setting in GiB.
 - **Fix:** It is converted.
 - **Evidence:** 7680 before, 7152 after.
+
+## 110. `b200.sh` read a trace still being written when its conversion took over ten minutes
+
+- **Where:** `kit/b200.sh`.
+- **Found by:** Walking the kit.
+- **Defect:** It waited a fixed 600 s and then went on.
+- **Fix:** It waits for as long as the trace grows.
+- **Evidence:** The stand-in's slow conversion was cut before; whole after.

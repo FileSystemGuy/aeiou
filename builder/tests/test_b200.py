@@ -200,7 +200,9 @@ def test_the_sessions_in_several_processes_send_the_same_requests_and_write_the_
     waits = {(s, q["id"]): q["after"] for s, _, fl, _, _ in load.heldout.point_sessions(D, 3, head["sessions"], hwm, match=True) for _, q in fl}
     (one, sent1), (many, sent3) = got
     for a, b in ((one, many), (many, one)):
-        assert len(a) > 10 and {k for k, q in a.items() if q["issue"] < hwm - 1.5} <= set(b)      # but for the window's last requests
+        assert len(a) > 10
+        for k in set(a) - set(b):                                                                 # only one not due in b's window
+            assert waits[k] and (any((k[0], j) not in b for j, _ in waits[k]) or max(b[k[0], j]["end"] + d for j, d in waits[k]) > hwm - 0.5), k
         for k, q in a.items():
             assert all(q["issue"] >= a[k[0], j]["end"] + d - 0.01 for j, d in waits[k])           # after what it waits for
             assert k not in b or [q[x] for x in ("g", "prompt", "out", "sent_prompt")] == [b[k][x] for x in ("g", "prompt", "out", "sent_prompt")]
@@ -327,7 +329,7 @@ if what == "metrics":
     if not os.path.isfile(args[-1]):
         refuse("%s: No such file or directory" % args[-1])
     open(os.path.join(here, "calls"), "a").write("%s %s\n" % (what, out))
-    open(out, "w").write("{}\n"); sys.exit(0)
+    open(out, "w").write(open(args[-1]).read().splitlines()[-1] + "\n"); sys.exit(0)     # the trace's last line
 if os.path.isdir(out) and os.listdir(out):
     refuse("%s: is not empty: a capture directory is new or empty" % out)
 for r in roots:
@@ -653,6 +655,19 @@ def test_stop_ends_no_process_but_its_own(node):
     finally:
         other.kill()
         other.wait()
+
+
+def test_a_capture_is_waited_for_while_it_writes_its_trace_and_ended_when_it_hangs(node):
+    """The trace is written after the engine has ended, tens of gigabytes: no fixed time, only one without progress."""
+    tmp, env = node
+    r = _sh(dict(env, FAKE_CONVERT_S="8", STALL_S="3"), "floor-1")
+    log = (tmp / "out" / "floor-1" / "phase.log").read_text()
+    assert "floor-1: done" in r.stderr and (tmp / "out" / "floor-1" / "metrics.json").read_text() == "trace\n", log
+    hung = (tmp / "aeiou" / "bin" / "aeiou-trace").read_text().replace('f.write("a line\\n"); f.flush(); ', "")
+    (tmp / "aeiou" / "bin" / "aeiou-trace").write_text(hung)
+    r = _sh(dict(env, FAKE_CONVERT_S="60", STALL_S="3"), "floor-2")
+    log = (tmp / "out" / "floor-2" / "phase.log").read_text()
+    assert "floor-2: FAILED" in r.stderr and "its raw record kept" in log and not _left(tmp), log
 
 
 @pytest.mark.parametrize("which", ["vllm", "lmcache"])

@@ -146,7 +146,9 @@ start() { # MODE DIR TRACED
     say "the engine answers after $waited s"
 }
 
-stop_in() { # DIR: vLLM first, then the server, then the capture (or the stack) ends by itself
+# DIR: vLLM first, then the server, then the capture (or the stack) ends by itself. A capture writes its trace then,
+# tens of GB, so it is waited for as long as its directory changes, and ended (1 returned) after STALL_S without
+stop_in() {
     d=$1
     [ "$DRY" = 1 ] && { say "run: stop the engine in $d"; return 0; }
     for q in vllm server; do
@@ -155,8 +157,18 @@ stop_in() { # DIR: vLLM first, then the server, then the capture (or the stack) 
         pid=$(pid_in "$d/$q.pid") && kill -9 "$pid" 2>/dev/null
         rm -f "$d/$q.pid"
     done
-    n=0; while pid_in "$d/stack.pid" > /dev/null && [ $n -lt 600 ]; do sleep 1; n=$((n + 1)); done
+    n=0; was=; stuck=0
+    while pid_in "$d/stack.pid" > /dev/null; do
+        is=$(ls -ln "$d/cap" 2>/dev/null)
+        [ "$is" = "$was" ] || { was=$is; n=0; }
+        if [ $n -ge "${STALL_S:-600}" ]; then
+            say "the capture has written nothing for $n s: ended, its raw record kept in $d/cap"
+            kill -9 "$(pid_in "$d/stack.pid")" 2>/dev/null; stuck=1; break
+        fi
+        sleep 1; n=$((n + 1))
+    done
     rm -f "$d/stack.pid"
+    return $stuck
 }
 
 hours_used() { [ -f "$OUT/started" ] && awk -v s="$(cat "$OUT/started")" -v n="$(date +%s)" 'BEGIN{printf "%.2f", (n-s)/3600}' || echo 0; }
@@ -265,11 +277,11 @@ ph_floor() { # SEED SOURCE MODE DIR: a run of the case's sessions on an engine w
     # shellcheck disable=SC2086
     x "$PY" "$KIT/b200_load.py" run --params $PARAMS --seed "$seed" $trace --url "http://127.0.0.1:$PORT" --model "$MODEL" \
         --metrics-url "http://127.0.0.1:$PROM/metrics" $LOAD_ARGS -o "$d/run.jsonl"; rc=$?
-    stop_in "$d"
+    stop_in "$d" || return 1
     x "$PY" "$KIT/b200_load.py" g1 "$d/vllm.log" --params $PARAMS > "$d/g1.json"
     roots="--root $G3"; [ "$mode" = g4 ] && roots="$roots --root $G4"
     # shellcheck disable=SC2086
-    x "$BIN/aeiou-trace" metrics $roots -o "$d/metrics.json" "$d/cap/trace.txt"
+    x "$BIN/aeiou-trace" metrics $roots -o "$d/metrics.json" "$d/cap/trace.txt" || say "the metrics failed; the trace is kept"
     return $rc
 }
 
