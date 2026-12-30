@@ -794,6 +794,25 @@ turns it off, and the last one on the line wins.
   Start even when the estimated open files, threads, or mappings exceed this host's limits
   (`RLIMIT_NOFILE`, `RLIMIT_NPROC`, `kernel.threads-max`, `vm.max_map_count`); the problem
   is printed as `limits: IGNORED:`.
+- **--[no-]ignore-space**
+
+  Before the start gate every host walks the plan of its own instances, for 10 seconds at most,
+  and adds up what they write; the shares of a root the hosts share are summed, by rank 0, and the
+  run is refused when a file system they are on reports less free (`statvfs`). A line `space:` gives
+  each sum, the free space, and how the number was made, and warns above 90% of it or for an
+  object root, which reports none. The number is made to be too large rather than too small: every
+  write counts, one over another too, and what an `unlink` frees is taken off only in a timeline,
+  where the need is the most its plan holds at once. A timeline whose order follows the run
+  (`order: run`) writes what the storage under test makes it write, so there the number is the
+  plan's, and the line says so.
+
+  A plan too long to walk in that time (the KV cases') is counted as far as the walk came, and
+  the line says `at least`, how far, and that the rest is not counted: too much already, the run is
+  refused; else it goes on under a warning, the space not checked further. **dry-run** gives the
+  whole plan's bytes written. This flag counts and checks nothing and starts the run (for a system
+  that stores less than it is sent, by deduplicating or compressing), the line then
+  `space: IGNORED:`. File-system metadata and the `--results` directory are not counted. A file
+  system that fills during the run is named in the failure, with what is free.
 
 **Timeline**
 

@@ -182,6 +182,10 @@ pub trait Sink<'m, 'a>: Sized {
     fn groups(&mut self, _groups: BTreeMap<String, Vec<(i64, i64)>>) {}
     /// What the walk's timelines tallied (`Tally`), once it has ended.
     fn tally(&mut self, _t: Tally) {}
+    /// A timeline's walk has reached planned time `plan` (its next op's).
+    fn reached(&mut self, _plan: i64) -> Result<()> {
+        Ok(())
+    }
     /// A timeline's op planned before time zero, in its window's history (contract 0.37): never
     /// issued by a run, so neither in the fingerprint nor in what is counted.
     /// `plan`, its planned time (negative): `aeiou datagen` makes a state's files from these.
@@ -4867,6 +4871,7 @@ pub fn drive<'m, 'a: 'm, S: Sink<'m, 'a>>(vm: &mut Vm<'m, 'a>, sink: &mut S) -> 
                 if p.paths() >= DRY_PATHS {
                     p.retire(|_| true);
                 }
+                sink.reached(at.plan)?;
                 if at.plan < 0 {
                     sink.history(&rec.op(), at.plan)?
                 } else {

@@ -1702,7 +1702,7 @@ pub fn check_space(loaded: &crate::Loaded, model: &Model<'_>, opts: &DatagenOpts
 
 /// The device and the bytes `statvfs` reports available to an unprivileged writer at `path`,
 /// or at its nearest existing ancestor (a dataset root datagen has yet to create).
-fn free_space(path: &Path) -> Result<(u64, u64)> {
+pub(crate) fn free_space(path: &Path) -> Result<(u64, u64)> {
     use std::os::unix::fs::MetadataExt;
     let mut p = path;
     while !p.exists() {

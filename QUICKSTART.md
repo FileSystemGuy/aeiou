@@ -167,6 +167,10 @@ aeiou run --case $C --replicas 4 --seed 1 --root /mnt/sut/aeiou-kv \
     --expect-demand 35a14d9b17515cea --results /mnt/results/scout
 ```
 
+- Before its gate the run walks its plan for what it will write, for 10 s at most, and refuses a run
+  that does not fit. This case's plan is longer than that, so the `space:` line says `at least` and
+  that the space was checked only so far: take what the run writes from step 1's `written`, and
+  leave room above it, since the storage's answers change it.
 - `--expect-demand` refuses a run whose demand differs from the published one. The value is
   the `demand` line of step 1's dry run, and it depends on `--replicas` and `--seed`:
   `5b3806ddaa4308e9` at one replica and seed 1, `35a14d9b17515cea` at four.

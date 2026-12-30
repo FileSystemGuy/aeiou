@@ -87,7 +87,7 @@ pub fn roots(ast: &crate::ast::Ast) -> Result<Vec<String>> {
 }
 
 /// The state root a relative path lies in: the longest that holds it.
-fn root_of<'r>(roots: &'r [String], path: &str) -> Option<&'r str> {
+pub(crate) fn root_of<'r>(roots: &'r [String], path: &str) -> Option<&'r str> {
     roots
         .iter()
         .filter(|r| r.is_empty() || path == r.as_str() || path.strip_prefix(r.as_str()).is_some_and(|rest| rest.starts_with('/')))
@@ -303,7 +303,7 @@ impl<'m, 'a> Sink<'m, 'a> for Walk<'_> {
 }
 
 /// This host's instances, as the run splits them: (template, instance, count).
-fn instances<'a>(model: &'a Model<'a>, ranks: i64, rank: i64, rotate: i64) -> Result<Vec<(&'a str, i64, i64)>> {
+pub(crate) fn instances<'a>(model: &'a Model<'a>, ranks: i64, rank: i64, rotate: i64) -> Result<Vec<(&'a str, i64, i64)>> {
     let mut out = Vec::new();
     for (template, count) in actor_counts(model)? {
         let (lo, hi) = crate::run::gpu_range(count, ranks.max(1), rank, rotate);

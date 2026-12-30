@@ -14,6 +14,11 @@ use serde_json::{json, Value};
 
 const S: i64 = 1_000_000_000;
 
+/// `two`, for `tests/space.rs`.
+pub fn on_two_hosts(cmd: &str, args: &[&str], extra: &dyn Fn(i64) -> Vec<String>) -> Vec<(bool, String)> {
+    two(cmd, args, extra)
+}
+
 /// The toy: parameters `width` (lanes an instance), `hist` and `meas` (seconds), one actor a
 /// replica; a step every 100 s writes `kv/{1000 actor + 100 s + i mod 5}`, of 4 KiB times
 /// `bias` + key mod 3 (`bias` 1 unless given), and stores its key.

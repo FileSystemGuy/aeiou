@@ -1295,3 +1295,18 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Defect:** Its pattern `OUT/floor-*` matched them all.
 - **Fix:** The pattern names the floors, and a failed try is kept as `OUT/try-N-PHASE`.
 - **Evidence:** The test was written with the fix and not seen to fail first.
+
+## 122. A run never said what it would write, and called a full disk a bad corpus
+
+- **Where:** `runner/aeiou/src/space.rs` (new), `main.rs`, the error of a short write.
+- **Found by:** Review of what `aeiou run` checks before the gate, against `aeiou datagen`; a 3
+  MiB file system.
+- **Defect:** Nothing compared what a run writes with the free space, and a short write was told
+  as a corpus that does not match its definition.
+- **Fix:** Each host adds up what its instances write by the plan before the gate, for at most
+  10 s (`space::WALK`); a run that does not fit is refused on every host, one counted in part is
+  told so, and `--ignore-space` skips it. A full file system is called one.
+- **Evidence:** "No space left on device" after three writes before; "4.00 MiB to write, 3.00
+  MiB free: the run does not fit", nothing written, after. The estimate was 730 MiB for a
+  checkpoint of 731. The Scout case reaches its gate in 16 s, 6 s before this check. A cut count
+  cannot promise that the run fits, and says so.

@@ -1842,8 +1842,11 @@ impl ActorState {
                     OpKind::Read | OpKind::Write => {
                         // a write is checked as its length, a trace's short one included
                         let want = if op.kind == OpKind::Write { op.len } else { op.bytes };
+                        if n != want && op.kind == OpKind::Write {
+                            bail!("{}: off={} len={}: a {}, {n} of {want} bytes taken", where_(), op.offset, op.len, crate::space::SHORT_WRITE);
+                        }
                         if n != want {
-                            bail!("{}: off={} len={} expected {} bytes, got {}: the corpus does not match the dataset definition (or a short write)", where_(), op.offset, op.len, want, n);
+                            bail!("{}: off={} len={} expected {} bytes, got {}: the corpus does not match the dataset definition", where_(), op.offset, op.len, want, n);
                         }
                         n as u64
                     }

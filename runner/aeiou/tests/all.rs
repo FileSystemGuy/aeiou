@@ -46,6 +46,7 @@ mod window;
 mod state;
 mod gate;
 mod results_dir;
+mod space;
 mod plan;
 mod workers;
 mod indexed;

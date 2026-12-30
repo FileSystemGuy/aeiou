@@ -708,6 +708,14 @@ struct RunCmd {
     ignore_limits: bool,
     #[arg(long = "no-ignore-limits", hide = true, overrides_with_all = ["no_ignore_limits", "ignore_limits"])]
     no_ignore_limits: bool,
+    /// Start even when the bytes the run is to write exceed the free space statvfs reports where
+    /// it writes them (for a system that stores less than it is sent, by deduplicating or
+    /// compressing). Every host adds up its share before the start gate; the `space:` lines say
+    /// how the number was made.
+    #[arg(long = "[no-]ignore-space", alias = "ignore-space", overrides_with_all = ["ignore_space", "no_ignore_space"], help_heading = "Checks")]
+    ignore_space: bool,
+    #[arg(long = "no-ignore-space", hide = true, overrides_with_all = ["no_ignore_space", "ignore_space"])]
+    no_ignore_space: bool,
     /// What a timeline's run does at a certain failure (a would-be drop, the lag ceiling crossed,
     /// or a case's window constraint already lost): stop there, what is in flight completing, or
     /// continue to the end. Default stop.
@@ -796,6 +804,7 @@ struct RunOptions {
     drop_caches: bool,
     clean_namespaces: bool,
     ignore_limits: bool,
+    ignore_space: bool,
     results: Option<PathBuf>,
     report_takes: bool,
     on_certain_failure: String,
@@ -844,6 +853,7 @@ fn resolve_run(mut a: RunCmd, config: Option<&Path>) -> Result<(RunOptions, Laye
     l.fixed("expect-dataset-id", &a.expect_dataset_ids, !a.expect_dataset_ids.is_empty())?;
     l.fixed("clean-namespaces", &a.clean_namespaces, a.clean_namespaces || a.no_clean_namespaces)?;
     l.fixed("ignore-limits", &a.ignore_limits, a.ignore_limits || a.no_ignore_limits)?;
+    l.fixed("ignore-space", &a.ignore_space, a.ignore_space || a.no_ignore_space)?;
     l.fixed("hook", &a.hooks, !a.hooks.is_empty())?;
     let r = usage::root("run");
     let root = miss.want(l.layered::<PathBuf>("root", a.root, None)?, r.0, r.1, Some(&r.2));
@@ -902,6 +912,7 @@ fn resolve_run(mut a: RunCmd, config: Option<&Path>) -> Result<(RunOptions, Laye
         expect_dataset_ids: a.expect_dataset_ids,
         clean_namespaces: a.clean_namespaces,
         ignore_limits: a.ignore_limits,
+        ignore_space: a.ignore_space,
         hooks: aeiou::hook::parse(&a.hooks).map_err(|e| usage::err(format!("{e:#}")))?,
         case,
     };
@@ -2179,6 +2190,7 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
             "require_cold": a.require_cold,
             "drop_caches": a.drop_caches,
             "ignore_limits": a.ignore_limits,
+            "ignore_space": a.ignore_space,
         }),
     );
     doc.set("gpu_ids", serde_json::json!([lo, hi]));
@@ -2310,6 +2322,68 @@ fn sut_roots(opts: &RunOpts) -> Vec<(String, Option<PathBuf>)> {
     v
 }
 
+/// The gate's check of the space the run needs (`aeiou::space`): every host adds up what its own
+/// instances write and checks the roots that are its alone (a state's, made so); rank 0 checks the
+/// rest, which every host shares, over them all.
+#[allow(clippy::too_many_arguments)]
+fn space_gate(a: &RunOptions, ast: &aeiou::ast::Ast, model: &aeiou::eval::Model<'_>, opts: &RunOpts, stop: &AtomicBool, tcp: Option<&Tcp>, server: Option<&Server>, out: &mut impl Write, doc: &mut aeiou::report::Doc) -> Result<()> {
+    use aeiou::space::{self, Root};
+    let roots = space::roots(ast)?;
+    if roots.is_empty() {
+        return Ok(());
+    }
+    let rels: Vec<String> = roots.keys().cloned().collect();
+    let t0 = std::time::Instant::now();
+    // under --ignore-space nothing is walked, a budget spent before it begins; what this host
+    // would have written is then what a host that does check knows it lacks
+    let mine = if a.ignore_space {
+        space::needs(model, &rels, a.ranks, a.rank, a.rank_rotate, stop, &|| true)?
+    } else {
+        writeln!(out, "space: walking the plan of this host's instances for what they write, {} s at most", space::WALK.as_secs())?;
+        out.flush()?;
+        space::needs(model, &rels, a.ranks, a.rank, a.rank_rotate, stop, &|| t0.elapsed() >= space::WALK)?
+    };
+    // every host sends and rank 0 gathers whatever each was told to ignore: one round, always
+    if let Some(t) = tcp {
+        t.done(&serde_json::to_value(&mine)?)?;
+    }
+    let mut hosts = vec![mine.clone()];
+    if let Some(s) = server {
+        for (_, d) in s.gathered()?.into_iter().filter(|(rank, _)| *rank != a.rank) {
+            hosts.push(serde_json::from_value(d).context("what a host said it writes")?);
+        }
+    }
+    if a.ignore_space {
+        let (line, rows) = space::ignored(&roots);
+        writeln!(out, "{line}")?;
+        doc.set("space", serde_json::json!(rows));
+        return Ok(());
+    }
+    let own = |rel: &str| STATE_ROOTS.get().is_some_and(|v| v.iter().any(|x| x.shared == Some(false) && x.dir == opts.path(rel)));
+    let judged: Vec<Root> = roots
+        .into_iter()
+        .enumerate()
+        .filter(|(_, (rel, _))| a.rank == 0 || own(rel))
+        .map(|(i, (rel, names))| {
+            let (need, extent) = space::over(&hosts[..if own(&rel) { 1 } else { hosts.len() }], i);
+            Root { names, rel, need, extent }
+        })
+        .collect();
+    let (lines, rows) = space::check(&judged, opts, ast.has_run_order())?;
+    for line in lines {
+        writeln!(out, "{line}")?;
+    }
+    let written = dryrun::human_bytes(mine.needs.iter().map(|n| n.written).sum());
+    let took = t0.elapsed();
+    if mine.extent.all() {
+        writeln!(out, "space: this host's instances write {written} (the walk took {took:.2?})")?;
+    } else {
+        writeln!(out, "space: this host's instances write at least {written}: {} of {} walked whole when the walk's {} s were up", mine.extent.whole, mine.extent.of, space::WALK.as_secs())?;
+    }
+    doc.set("space", serde_json::json!(rows));
+    Ok(())
+}
+
 /// The gate's check of the run's directory on this host (`aeiou::results`): apart from every
 /// root of the storage under test, and, with several hosts, this host's verdict in its ready
 /// file for rank 0 to read before the gate opens.
@@ -2403,6 +2477,8 @@ fn run_connected(
             writeln!(out, "trace {}: {} input path(s) present under --root, {} to be created checked by rank 0", c.file, c.inputs, c.creates)?;
         }
     }
+    // after the roots are emptied, so what --clean-namespaces freed counts as free
+    space_gate(a, &loaded.ast, model, &opts, &aborted, tcp, server, out, doc)?;
     out.flush()?;
 
     // the cold start: after the checks and the namespace preparation, before the gate, so
@@ -2499,7 +2575,7 @@ fn run_connected(
     // the run's clock (contract 0.41) starts at the gate, rank 0's time on every host
     aeiou::clock::start(started);
     aeiou::hook::bind(a.hooks.clone(), RUN_DIR.get().cloned());
-    let mut report = run::run_with(model, opts.clone(), coord, aborted)?;
+    let mut report = run::run_with(model, opts.clone(), coord, aborted).map_err(|e| aeiou::space::explain(e, &loaded.ast, &opts))?;
     report.cold = vec![cold];
     if let Some(roots) = STATE_ROOTS.get() {
         aeiou::state::less_gone(roots, &mut report.stats.mutations);

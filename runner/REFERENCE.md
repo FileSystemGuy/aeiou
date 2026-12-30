@@ -27,7 +27,7 @@ cargo test --release
 | `aeiou check FILES…` | Loads each AST, validates it (structure plus rules ~~V1–V27~~ V1–V29, V28 2026-10-22, V29 2026-11-02), prints its canonical SHA-256 and op-kind counts in the same format as `schema/check.py`. CI diffs the two outputs. |
 | `aeiou dry-run AST --replicas R [--seed S] [--params-file FILE]… [--param k=v]…` | Walks every actor instance without I/O: op counts by kind and phase, bytes read and written, emulated compute, barriers, and the **workload fingerprint**. `--ranks R` adds bytes per host against this host's DRAM. Then each dataset's projection: samples, files, directories, mean file, and total bytes, what `datagen` writes (`project.rs`, 2026-10-13). `--gpu g [--steps a..b] [--limit n]` prints one instance's op stream. `--[no-]metrics [--metrics-block BYTES] [--metrics-sample N] [--metrics-json FILE]` adds the locality metrics of the stream (§10). `--instances FILE [--instance-let NAME]...` (2026-12-04, brief item 90) writes each judged measured-group instance a JSON line: its measure, actor, its lane's indices where it ended, its starts and D on the planned and the demand clock, and the bindings named (null out of scope), what a percentile's tail is made of; `aeiou-catalog` pools a windowed case's twelve seeds' from it. An option given without the one it narrows (`--steps`, `--limit` without `--gpu`; `--metrics-block`, `--metrics-sample` without `--metrics` or `--metrics-json`) is a usage error that lists what it needs (§15), never ignored. |
 | `aeiou datagen AST --root DIR [--endpoint NAME=DIR]… [--params-file FILE]… [--param k=v]… [--dedupe D] [--compress C] [--writers N] [--dataset NAME]… [--progress-secs S] [--[no-]ignore-space] [--ranks R --rank r --coordinator HOST:PORT]` | Writes every dataset the abstract declares under `DIR`, names, sizes, and chunks from the definition and the dataset seed, content per §5, in parallel by id with `O_DIRECT`, the manifest `.aeiou-dataset.json` at each dataset root first `writing`, rewritten every `--progress-secs` with what is not yet written, and `complete` at the end. On several hosts each rank claims runs of the ids from rank 0's queue and reports its progress, and rank 0 writes the manifests, `complete` once every rank has reported (§5). `--resume ROOT`, `--grow N ROOT`, `--shrink N ROOT`, `--settle ROOT` in place of the abstract finish, change, or settle the dataset at ROOT from its manifest (§5); Ctrl-C or `SIGTERM` stops every host, exit 130 (143). Refuses a non-empty root (datasets are read-only, V12), and, on rank 0 before anything is written, bytes to write beyond the free space `statvfs` reports at a directory root (`--ignore-space` writes anyway; §5, *Space*). Prints each dataset's id. |
-| `aeiou run AST --replicas R --root DIR [--endpoint NAME=DIR]… [--seed S] [--params-file FILE]… [--param k=v]… [--[no-]subset] [--posix sync\|io_uring\|posix-aio\|libaio\|mmap] [--cache per-open\|direct] [--s3 blocking\|async] (default: the abstract's, `sync` and `per-open` when it declares none) [--threads N] [--aio-depth N] [--mmap-mode fault\|populate\|willneed] [--mmap-consume touch\|copy] [--iowq-max-workers N] [--sqpoll IDLE_MS [--[no-]sqpoll-shared]] [--[no-]defer-taskrun] [--[no-]coop-taskrun] [--time-scale X] [--buffer-mib N] [--write-compress C] [--[no-]clean-namespaces] [--expect-fingerprint HEX] [--expect-dataset-id SHA]… [--ranks R --rank r --coordinator HOST:PORT] [--rank-rotate k] [--max-gap SECS] [--[no-]require-cold] [--[no-]drop-caches] [--[no-]ignore-limits] [--on-certain-failure stop\|continue] [--lag-ceiling SECS] [--expect-demand HEX] [--results PREFIX [--[no-]series] [--[no-]report-takes]] [--config FILE]` | Executes the abstract against `DIR` on one host, or on several with the coordinator (§4, §6): checks every dataset against its manifest and every input namespace against the manifest of the run that wrote it, requires empty output namespace roots, runs one OS thread per actor and sub-actor with blocking POSIX calls (`sync`) or multiplexes them over one `io_uring` per event-loop thread (`io_uring`, §8), checks every result structurally, prints latency histograms, per-phase totals, per-step stall and busy fraction, and the fingerprint, and leaves `.aeiou-namespace.json` at every namespace root it wrote. `--results PREFIX` makes the run's directory, `PREFIX-<UTC time>/`, and writes the same there as JSON with the run's other files (§12). Every option but the workload's identity may also come from the environment (`AEIOU_<FLAG>`) or a TOML config file, command line first (§14); every subcommand prints what it resolved and from where. |
+| `aeiou run AST --replicas R --root DIR [--endpoint NAME=DIR]… [--seed S] [--params-file FILE]… [--param k=v]… [--[no-]subset] [--posix sync\|io_uring\|posix-aio\|libaio\|mmap] [--cache per-open\|direct] [--s3 blocking\|async] (default: the abstract's, `sync` and `per-open` when it declares none) [--threads N] [--aio-depth N] [--mmap-mode fault\|populate\|willneed] [--mmap-consume touch\|copy] [--iowq-max-workers N] [--sqpoll IDLE_MS [--[no-]sqpoll-shared]] [--[no-]defer-taskrun] [--[no-]coop-taskrun] [--time-scale X] [--buffer-mib N] [--write-compress C] [--[no-]clean-namespaces] [--expect-fingerprint HEX] [--expect-dataset-id SHA]… [--ranks R --rank r --coordinator HOST:PORT] [--rank-rotate k] [--max-gap SECS] [--[no-]require-cold] [--[no-]drop-caches] [--[no-]ignore-limits] [--[no-]ignore-space] [--on-certain-failure stop\|continue] [--lag-ceiling SECS] [--expect-demand HEX] [--results PREFIX [--[no-]series] [--[no-]report-takes]] [--config FILE]` | Executes the abstract against `DIR` on one host, or on several with the coordinator (§4, §6): checks every dataset against its manifest and every input namespace against the manifest of the run that wrote it, requires empty output namespace roots, runs one OS thread per actor and sub-actor with blocking POSIX calls (`sync`) or multiplexes them over one `io_uring` per event-loop thread (`io_uring`, §8), checks every result structurally, prints latency histograms, per-phase totals, per-step stall and busy fraction, and the fingerprint, and leaves `.aeiou-namespace.json` at every namespace root it wrote. `--results PREFIX` makes the run's directory, `PREFIX-<UTC time>/`, and writes the same there as JSON with the run's other files (§12). Every option but the workload's identity may also come from the environment (`AEIOU_<FLAG>`) or a TOML config file, command line first (§14); every subcommand prints what it resolved and from where. |
 | `aeiou-launch [-p PORT] HOST… -- aeiou run ARGS…` | Starts rank *i* on the *i*-th host over ssh with `--ranks`, `--rank`, and `--coordinator HOST0:PORT` appended (§6). |
 
 Not yet: the other asynchronous backends (~~`libaio`, `posix-aio`, `mmap`,~~ **built
@@ -2511,6 +2511,56 @@ Observed (ext4, 2026-10-01): `file_per_sample`, 4 GPUs: estimate 32 open files, 
 `diskann_search`, 2 GPUs × 4 threads: 8 and 8; threads 35 and 34. With `ulimit -n 40`
 the first refuses (53 needed); with `ulimit -Sn 40` the soft limit is raised and it runs.
 
+### The space a run needs (RC2 review, 2026-12-29)
+
+A run said nothing of what it would write and checked nothing: one of `agentx-tiered-g4` took a
+disk from 67 GB free to none, and reported the write that found it full as a corpus that did not
+match its definition. `space.rs` now checks it as datagen's `check_space` does (§5), after the
+roots are prepared (what `--clean-namespaces` freed is free) and before the state is marked and
+the gate opens:
+
+```
+space: namespace `out`: 730.06 MiB to write, 15.51 GiB free (every write counted, one over another or to a file unlinked later too)
+```
+
+- **The need** of a namespace root is added up by walking each instance's plan (the dry run's
+  walk, on every core; an abstract that writes nothing is not walked). It errs high. Every write
+  counts whole, one over another and one to a file unlinked later too; a `fallocate` counts its
+  range and a write into that range nothing more; a hole counts nothing. Only in a template with a
+  timeline, whose walk is in the plan's order, does an `unlink` give back its namespace's `size`,
+  and only where that is one number for every object (no size is kept a file; `as_written` gives
+  nothing back) and the unlink has no `expect`; the need is then the most held above what was there
+  at time zero. Every instance is taken at its largest at once.
+- **The budget.** The walk before the gate takes 10 s at most (`space::WALK`, wall time from the
+  host's own start of it; every op, planned op before time zero, and control asks). A plan walked
+  to its end within it has its need stated. Of one that is not, what was counted, each instance's
+  largest so far, is a lower bound and is only ever called one: `space: WARNING: ...: at least 412.00
+  GiB to write in the first 1260 s of the plan, the rest not counted, 1.62 TiB free: the space was
+  checked only so far (...)` (`in the part of the plan walked, 3 of 8 instance(s) to the end` where
+  an instance was not begun or has no timeline). It refuses the run when it alone does not fit;
+  else the run goes on. How far a walk comes is the machine's speed, so two starts may give two
+  bounds; nothing of the run depends on it.
+- **No upper bound stands in for the rest.** A KV tier's cache has a `capacity` and it does not
+  bound the tier's files: a victim leaves the cache's count at its eviction's tick and its file
+  when the storage has done the `unlink`, on eviction lanes that may fall behind without limit
+  (reported after the run, `timeline evictions`, its overage) while new entries take the room; what
+  the state held at time zero, a file being written, and other namespaces are beside it; and
+  nothing in the contract says which namespace's files are a cache's. So the capacity is not used.
+- **A timeline of `order: run`** loads, stores, and unlinks as the storage under test answers, so
+  the plan's number is not the run's; the line and the refusal say it is the plan's.
+- **Several hosts.** Each host walks its own instances and sends its sums and how much of its plans
+  they are of (`Done`, gathered by rank 0 before it is ready, one round whatever a host was given):
+  one host cut short makes the sum a lower bound, and a host waits at most the budget for another.
+  Rank 0 checks each root the hosts share over them all, and a host checks
+  a state root that is its own (§2, `shared: false`). A refusal anywhere closes the gate everywhere.
+- **Refused** above what `statvfs` gives an unprivileged writer, per file system; a warning above
+  90 %; an object root is stated and not checked. `--ignore-space` walks and checks nothing and says so
+  (`space: IGNORED:`); given on some hosts only, their instances are not counted in the others' sum.
+- **Met during the run.** A write the storage takes part of fails as `a short write, N of M bytes
+  taken` (never as a corpus that does not match, which is a read's), and a failure that is a short
+  write, `ENOSPC`, or `EDQUOT` begins with what is free under each root the run writes to: `the
+  file system is full` below 64 MiB, else a quota or a file-size limit.
+
 ## 12. The JSON report (2026-10-01)
 
 ~~`aeiou run … --report-json FILE [--[no-]report-takes]`~~ `aeiou run … --results PREFIX [--[no-]report-takes]` (since 2026-12-03) writes what the text report prints as one
@@ -2553,12 +2603,15 @@ why. The check is the gate's, for every workload.
   "facts": {host, kernel, cpus, cpus_online, memory, cgroup_memory_max},   this host's (2026-10-13)
   "options": {root, endpoints: [{names, root, dir}], threads, buffer_bytes, write_compress, time_scale, io_uring, aio_depth,
               mmap_mode, mmap_consume, clean_namespaces, rank_rotate, max_gap, require_cold,
-              drop_caches, ignore_limits},
+              drop_caches, ignore_limits, ignore_space},
   "layers": {config: {path, sha256} | null, env: [names that contributed],
              options: {flag: {value, source: "cli" | "env AEIOU_X" | "config PATH" | "default"}}, warnings},   §14 (2026-10-04)
   "hosts": [{rank, host, layers, facts}],    rank 0 of several: every host's block, from its Hello
   "datasets": [{name, root, id, payload, files, subset}], "input_namespaces": [{names, root, writer_…, gap_s, objects, same_host}],
   "limits": {"checked": {…§11…}, "ignored": [problems started over]},
+  "space": [{names, at, free, planned, counted: "whole", need, written}],   a file system this host checked (§11);
+           [{…, counted: "part", need_at_least, written_at_least, walked: {instances, of, plan_s}}] where the walk
+           was cut short, no `need`; [{names, counted: "none"}] under --ignore-space
   (datasets[].subset: null, or under --subset {param, corpus, requested, run, unit, note}: the
    count asked, the count run, the corpus's, the ids in a whole unit, the age-bias sentence; §5)
   "memory": {hosts, memory, datasets_bytes, datasets_per_memory,
@@ -3147,7 +3200,7 @@ lower one's value (`options.rs`; the reasoning is `DESIGN_REVIEW.md` §3.60):
 and the file are refused when they name it: nothing the fingerprint, a dataset id, or a safety
 check depends on may come from a layer the command line does not show. For `run` these are
 the abstract, `--replicas`, `--seed`, `--param`, `--params-file`, `--subset`, `--posix`, `--cache`, `--s3`,
-`--expect-fingerprint`, `--expect-dataset-id`, `--clean-namespaces`, `--ignore-limits`; for
+`--expect-fingerprint`, `--expect-dataset-id`, `--clean-namespaces`, `--ignore-limits`, `--ignore-space`; for
 `datagen` the abstract, `--replicas`, `--param`, `--params-file`, `--dedupe`, `--compress`,
 `--dataset` (the payload is part of what the run compares), `--ignore-space` (a safety check),
 and `--resume`, `--grow`, `--shrink`, `--settle`; for `dry-run` the identity and
@@ -3195,7 +3248,7 @@ file a boolean is a value, `true` or `false` under its own name; a `no-x` key or
 `AEIOU_NO_X` variable is refused with the spelling to use, so the double negative
 `no-require-cold = true` cannot be written. The layered booleans are `--sqpoll-shared`,
 `--defer-taskrun`, `--coop-taskrun`, `--require-cold`, `--drop-caches`, `--report-takes`;
-the fixed ones, `--clean-namespaces`, `--ignore-limits`, datagen's `--ignore-space`, and dry-run's `--metrics`, have the
+the fixed ones, `--clean-namespaces`, `--ignore-limits`, `--ignore-space`, and dry-run's `--metrics`, have the
 negation too, for the regularity (nothing below the command line can turn them on), and
 their `AEIOU_NO_X` or `no-x` is refused as the command line's alone (`--no-x` there), never
 pointed at an `AEIOU_X=false` that would be refused in turn. Their
