@@ -750,6 +750,39 @@ def test_the_check_tries_every_node_of_hosts_as_aeiou_launch_reaches_it(node):
     assert r.returncode == 0 and not log.exists()
 
 
+def test_what_only_a_done_phase_needs_does_not_stop_the_others(node, tmp_path):
+    """A node of HOSTS that is down, or a host short of G2's memory, stops `all` only while a phase that needs it is to come."""
+    tmp, env = node
+    shared = tmp / "shared"
+    shared.mkdir()
+    env.update(HOSTS="n[1-2]", HOSTS_S="8", FAKE_DOWN="n2", CORPUS="0", SEEDS="1 2")
+    r = _sh(env, "check")                                       # the run across nodes is left out: nobody is asked
+    assert r.returncode == 0 and "does not answer" not in r.stderr and "HOSTS without RESULTS_SHARED" in r.stderr, r.stderr
+    env.update(RESULTS_SHARED=str(shared))
+    r = _sh(env, "check")
+    assert r.returncode == 1 and "n2 does not answer" in r.stderr, r.stderr
+    done = lambda p: ((tmp / "out" / p).mkdir(parents=True, exist_ok=True), (tmp / "out" / p / "DONE").write_text("x"))
+    done("suite")
+    r = _sh(env, "check")
+    assert r.returncode == 0 and "does not answer" not in r.stderr, r.stderr
+    _memory(tmp / "mem", 100)
+    r = _sh(env, "check")
+    assert r.returncode == 1 and "GB of memory may be used here" in r.stderr, r.stderr
+    for p in ("floor-1", "floor-g4-1", "floor-2"):
+        done(p)
+    r = _sh(env, "check")
+    assert r.returncode == 0 and "of memory may be used here" not in r.stderr, r.stderr
+
+
+def test_seeds_are_words_whatever_blanks_are_about_them(node):
+    tmp, env = node
+    r = _sh(dict(env, SEEDS="  7   8 "), "plan")
+    assert r.returncode == 0 and "floor-g4-7" in r.stderr + r.stdout and "floor-8" in r.stderr + r.stdout, r.stderr
+    assert "floor- " not in r.stderr and "floor-g4- " not in r.stderr and "floor-:" not in r.stderr, r.stderr
+    r = _sh(dict(env, SEEDS="  "), "check")
+    assert r.returncode == 1 and "SEEDS names no seed" in r.stderr, r.stderr
+
+
 def test_a_phase_runs_once_and_one_past_the_budget_is_skipped(node):
     tmp, env = node
     out = tmp / "out"

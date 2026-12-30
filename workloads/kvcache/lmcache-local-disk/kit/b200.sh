@@ -58,7 +58,7 @@ for v in AEIOU OUT G3_DIR G4_DIR RESULTS_SHARED; do  # absolute, no slash at the
 done
 BIN=$AEIOU/bin
 G2_GB=${G2_GB:-490}; G3_GB=${G3_GB:-7152}; G4_GB=${G4_GB:-7152}
-SEEDS=${SEEDS:-1 2 3 4 5 6}
+SEEDS=${SEEDS:-1 2 3 4 5 6}; SEEDS=$(set -f; echo $SEEDS)   # one blank between, none before: the first is what the first blank ends
 BUDGET_H=${BUDGET_H:-0}
 CORPUS=${CORPUS:-1}
 SUITE=${SUITE:-1}
@@ -527,6 +527,7 @@ checks() {
     for g in "$G3_DIR" "$G4_DIR"; do
         [ -n "$g" ] && case "$OUT/" in "$g"/*) fail "OUT is under $g: the capture would trace its own writes" ;; esac
     done
+    [ -n "$SEEDS" ] || fail "SEEDS names no seed: give whole numbers with spaces between, as \"1 2 3\""
     for s in $SEEDS; do is_seed "$s" || fail "SEEDS has $s: give whole numbers with spaces between, as \"1 2 3\""; done
     [ -z "$HOSTS" ] || [ -z "$RESULTS_SHARED" ] || [ -d "$RESULTS_SHARED" ] || fail "RESULTS_SHARED is not a directory: $RESULTS_SHARED"
     case "$G3_DIR$G4_DIR$OUT$AEIOU$RESULTS_SHARED" in *[[:space:]]*) fail "white space in G3_DIR, G4_DIR, OUT, AEIOU, or RESULTS_SHARED: use paths without" ;; esac
@@ -537,7 +538,10 @@ checks() {
         if [ -n "$on" ]; then
             say "check: HOSTS is $(echo $on | wc -w) nodes: ${on% }"
             ask=0                                   # only before the run across them, and as root, whose keys ssh will use
-            case "$cmd" in check|all) [ "$SUITE" = 0 ] || ask=1 ;; suite) ask=1 ;; esac
+            case "$cmd" in check|all) [ "$SUITE" = 0 ] || [ -f "$OUT/suite/DONE" ] || ask=1 ;; suite) ask=1 ;; esac
+            if [ $ask = 1 ] && [ -z "$RESULTS_SHARED" ]; then
+                ask=0; say "check: warning: HOSTS without RESULTS_SHARED, a directory every host shares: the suite's run across nodes will be left out"
+            fi
             [ "$DRY" != 1 ] && [ "$(id -u)" = 0 ] && [ -x "$BIN/aeiou" ] || ask=0
             # shellcheck disable=SC2086
             [ $ask = 0 ] || answer $on ||
@@ -583,7 +587,9 @@ check() {
         why=$(TRACE_GB=0; lacks "floor-g4-${SEEDS%% *}"); [ -z "$why" ] || fail "$why"
     fi
     mem=$(mem_gb)
-    if awk -v m="$mem" -v g="$G2_GB" 'BEGIN {exit !(m < g)}'; then
+    todo=0; for f in $(floors); do [ -f "$OUT/$f/DONE" ] || todo=1; done     # G2 is the floor runs'
+    if [ $todo = 0 ]; then :
+    elif awk -v m="$mem" -v g="$G2_GB" 'BEGIN {exit !(m < g)}'; then
         fail "$mem GB of memory may be used here (free on the host, or this container's limit), and LMCache takes $G2_GB for G2 (G2_GB, the case's)"
     elif awk -v m="$mem" -v g="$G2_GB" 'BEGIN {exit !(m < g + 100)}'; then
         say "check: warning: $mem GB of memory may be used here, G2 takes $G2_GB of it, and vLLM's processes and the load client need theirs beside it"

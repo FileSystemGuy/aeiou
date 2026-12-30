@@ -1111,3 +1111,15 @@ user has accepted it.
 - **Fix:** Requests are counted by thread, and a completion asks of its own.
 - **Evidence:** 200,000 requests at depth 256 with 64 ended threads: 2.35 s before, 0.57 s
   after, as with none; the output is the same bytes.
+
+## 117. `b200.sh` refused a day's remaining phases for what only a finished phase needs, and took SEEDS with a leading blank
+
+- **Where:** `workloads/kvcache/lmcache-local-disk/kit/b200.sh`, `checks`, `check`;
+  `tests/test_b200.py`.
+- **Found by:** The same reading, walking the kit as its user: `all` run again with a node down.
+- **Defect:** This round's checks of the nodes and of the memory (bugs 87 and 94) did not ask
+  whether a phase that needs them was still to come: `nothing started`, with floor runs left
+  that need neither. `SEEDS=" 1 2"` passed, and gave the first floor runs an empty seed.
+- **Fix:** Each is asked only while such a phase is to come; blanks about the seeds are dropped,
+  and no seed at all is refused.
+- **Evidence:** Two new tests fail before, pass after.
