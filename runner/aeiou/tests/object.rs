@@ -1278,3 +1278,131 @@ fn a_loop_writing_many_objects_keeps_no_buffer_for_each() {
         assert!(rss < 200 << 20, "--s3 {s3}: {} MiB resident for 60 objects of 4 KiB written one after another", rss >> 20);
     }
 }
+
+/// What a proxy does with a request, by its line and its headers.
+enum Act {
+    /// Send it on, and its answer back.
+    Pass,
+    /// Close the connection with nothing sent on.
+    Reset,
+    /// Send it on, and half of its answer's body back, then close.
+    Cut,
+    /// Answer it here, 200 with this body.
+    Say(&'static str),
+}
+
+/// A proxy to `m` that reads the requests one by one: it does with each what `act` says, and
+/// keeps their lines. Its URL, and the lines.
+fn reading_proxy(m: &Minio, act: impl Fn(&str, &str) -> Act + Send + Sync + 'static) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use std::io::{BufRead, BufReader, Read, Write};
+    fn head(r: &mut impl BufRead) -> Option<String> {
+        let mut h = String::new();
+        while !h.ends_with("\r\n\r\n") {
+            if r.read_line(&mut h).ok()? == 0 {
+                return None;
+            }
+        }
+        Some(h)
+    }
+    fn header<'a>(h: &'a str, name: &str) -> Option<&'a str> {
+        h.lines().skip(1).filter_map(|l| l.split_once(':')).find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.trim())
+    }
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    let upstream = m.url.trim_start_matches("http://").to_string();
+    let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (act, seen) = (std::sync::Arc::new(act), lines.clone());
+    std::thread::spawn(move || {
+        for c in l.incoming() {
+            let Ok(mut c) = c else { return };
+            let mut s = std::net::TcpStream::connect(&upstream).unwrap();
+            let (act, seen) = (act.clone(), seen.clone());
+            std::thread::spawn(move || {
+                let (mut from_c, mut from_s) = (BufReader::new(c.try_clone().unwrap()), BufReader::new(s.try_clone().unwrap()));
+                // `None` ends the connection: closed by either side, or by the act
+                while (|| {
+                    let h = head(&mut from_c)?;
+                    let line = h.lines().next()?.trim_end_matches(" HTTP/1.1").to_string();
+                    let mut body = vec![0u8; header(&h, "content-length").map_or(0, |v| v.parse().unwrap())];
+                    from_c.read_exact(&mut body).ok()?;
+                    seen.lock().unwrap().push(line.clone());
+                    let act = act(&line, &h);
+                    match act {
+                        Act::Reset => return None,
+                        Act::Say(b) => return write!(c, "HTTP/1.1 200 OK\r\nContent-Type: application/xml\r\nContent-Length: {}\r\n\r\n{b}", b.len()).ok(),
+                        Act::Pass | Act::Cut => {}
+                    }
+                    s.write_all(h.as_bytes()).ok()?;
+                    s.write_all(&body).ok()?;
+                    let h = head(&mut from_s)?;
+                    let mut back = h.clone().into_bytes();
+                    let at = back.len();
+                    if header(&h, "transfer-encoding") == Some("chunked") {
+                        loop {
+                            let mut size = String::new();
+                            from_s.read_line(&mut size).ok()?;
+                            let mut chunk = vec![0u8; usize::from_str_radix(size.trim(), 16).unwrap() + 2];
+                            from_s.read_exact(&mut chunk).ok()?;
+                            back.extend_from_slice(size.as_bytes());
+                            back.extend_from_slice(&chunk);
+                            if chunk.len() == 2 {
+                                break;
+                            }
+                        }
+                    } else if !line.starts_with("HEAD ") {
+                        back.resize(at + header(&h, "content-length").map_or(0, |v| v.parse().unwrap()), 0);
+                        from_s.read_exact(&mut back[at..]).ok()?;
+                    }
+                    if let Act::Cut = act {
+                        let _ = c.write_all(&back[..at + (back.len() - at) / 2]);
+                        return None;
+                    }
+                    c.write_all(&back).ok()
+                })()
+                .is_some()
+                {}
+                let _ = c.shutdown(std::net::Shutdown::Both);
+                let _ = s.shutdown(std::net::Shutdown::Both);
+            });
+        }
+    });
+    (url, lines)
+}
+
+/// An abstract of one actor `gpu` whose body, over the namespace `o` of objects `o/f{k}`, is
+/// `body`, with `f` bound to `f0`, as a file in `dir`.
+fn on_objects(dir: &Path, name: &str, body: &str) -> PathBuf {
+    let p = dir.join(format!("{name}.ast.json"));
+    let ast = format!(
+        r#"{{"ast": "0.36", "name": "{name}",
+            "namespaces": {{"o": {{"pattern": "o/f{{k}}", "fields": {{"k": "int"}}, "size": "as_written", "seed": 1, "protocol": "s3"}}}},
+            "actors": {{"gpu": {{"body": [{{"let": {{"name": "f", "value": {{"object": {{"namespace": "o", "fields": {{"k": 0}}}}}}}}}}, {body}]}}}}}}"#
+    );
+    std::fs::write(&p, ast).unwrap();
+    p
+}
+
+/// An `unlink`, and a `rename`'s second half, is one `DELETE` of the key (§16's table), sent
+/// again when the connection breaks, as the other requests are: it was a bulk `DeleteObjects`
+/// (`POST /BUCKET?delete`), and the first connection to break under one failed the run (RC3 review).
+#[test]
+fn an_unlink_is_a_delete_and_is_sent_again() {
+    let m = minio("an_unlink_is_a_delete_and_is_sent_again");
+    let dir = tmpdir("delete");
+    let bind = r#"{"let": {"name": "g", "value": {"object": {"namespace": "o", "fields": {"k": 1}}}}}"#;
+    let ast = on_objects(&dir, "del", &format!(r#"{}, {bind}, {{"rename": {{"from": {{"ref": "f"}}, "to": {{"ref": "g"}}}}}}, {{"unlink": {{"file": {{"ref": "g"}}}}}}"#, put_object(4096)));
+    for s3 in ["blocking", "async"] {
+        let resets = std::sync::atomic::AtomicUsize::new(0);
+        let (url, lines) = reading_proxy(&m, move |line, _| if line.starts_with("DELETE ") && resets.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0 { Act::Reset } else { Act::Pass });
+        let (o, res) = run_at(&m, &url, &dir, &ast, s3, &["--replicas", "1", "--s3", s3]);
+        let lines = lines.lock().unwrap().clone();
+        assert!(!lines.iter().any(|l| l.contains("?delete")), "{lines:?}");
+        let of = |k: &str| lines.iter().filter(|l| **l == format!("DELETE /bench/{s3}/{k}")).count();
+        let out = ok(&o);
+        // the rename's was reset once and sent again
+        assert_eq!((of("f0"), of("f1")), (2, 1), "{lines:?}");
+        assert!(out.lines().any(|l| l.starts_with("object retries 1  (")), "{out}");
+        assert_eq!(res.json()["result"]["object"]["retries"], 1);
+        assert!(!curl(&m, &format!("/bench/{s3}/f0"), &["-I"]).status.success() && !curl(&m, &format!("/bench/{s3}/f1"), &["-I"]).status.success());
+    }
+}

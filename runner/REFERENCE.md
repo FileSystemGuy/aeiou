@@ -3526,7 +3526,7 @@ sample), and `aeiou datagen`.
 | `readdir` | `LIST` with the delimiter `/` (`list_with_delimiter`, every page): objects plus common prefixes, names beginning `.aeiou` not counted |
 | `lseek`, `fadvise`, `fsync`, `fdatasync` | none (an upload is durable at its `close`; a seek away from the end shows at the next write) |
 | `ioctl` | none; `TCGETS` is `ENOTTY`, as for a regular file |
-| `unlink` | `DELETE`; a missing key is no error, as S3 has it, so an `expect: [ENOENT]` is never used. A handle open for writing on the path (the actor's, or one it inherited) is marked, and its close makes no object |
+| `unlink` | `DELETE` of the key (2026-12-29, RC3: until then a bulk `DeleteObjects` of one key, `POST /BUCKET?delete`, `object_store`'s own choice, which not every store implements and `objectlog.rs` reads as no unlink); a missing key is no error, as S3 has it, so an `expect: [ENOENT]` is never used. A handle open for writing on the path (the actor's, or one it inherited) is marked, and its close makes no object |
 | `rename` | a copy on the server (`CopyObject`) and a `DELETE` of the source: two requests, not atomic, a reader between them sees both names; the target may be under another endpoint's prefix in the same bucket (on the same server); one in another bucket or outside the object store is `EXDEV`. S3 copies at most 5 GiB in one `CopyObject`, and `object_store` 0.14.2 has no multipart copy (`UploadPartCopy`): a copy that fails is followed by a `HEAD` of the source, and one over 5 GiB is `EFBIG`, naming the limit (2026-10-15); a store that copies more (MinIO) renames it. A source the actor has open for writing, its upload unsent, is `EBUSY`: its object is made by its close (V18), so the copy would find none, or an older one, and the close would put the object back at the old name, where POSIX renames the open file; a handle open for writing on the target makes no object at its close, as at an `unlink` (2026-10-15) |
 | `mkdir`, `rmdir` | none: a prefix is no object (and is not recorded among the objects created) |
 | `read` of a handle opened for writing | `EBADF`, as for `O_WRONLY` |
@@ -3539,7 +3539,7 @@ the store's message.
 
 **Namespaces.** An object namespace's root is a prefix (`run::prepare_namespaces`): rank 0
 `LIST`s every key below it before the gate and refuses a non-empty one, or, with
-`--clean-namespaces`, `DELETE`s them in batches (`delete_stream`), leaving the keys of a
+`--clean-namespaces`, deletes them in batches (`DeleteObjects`, `delete_stream`), leaving the keys of a
 dataset or an input namespace placed below it, through the namespace's endpoint or its own in
 the same bucket (endpoints are compared by server and bucket and their full keys, never by
 store: each has its own); there is nothing to create. The namespace manifest is one `PUT` of
@@ -3612,7 +3612,9 @@ connection is down. The client keys of the environment (`AWS_TIMEOUT`,
 `AWS_CONNECT_TIMEOUT`, …) still apply for whoever wants a deadline. The retry policy is
 `object_store`'s, pinned in `object.rs` (`retry_config`): a request the store answers 5xx,
 429, or 408, or whose connection fails (a timeout or an interruption only when the request is
-idempotent), is sent again after a backoff from 100 ms doubling to 15 s, at most 10 times
+idempotent, as all of the engine's are; a delete is not to `object_store`, so the engine's HTTP
+client gives it the error as one it sends again, 2026-12-29, RC3: a connection that broke under
+an `unlink` failed the run), is sent again after a backoff from 100 ms doubling to 15 s, at most 10 times
 within 180 s of the first. Retrying is what every S3 SDK does, so it is the application's API
 and part of the op, its backoff inside the op's latency; a benchmark must not hide a
 throttling store there, so every failed request is counted by cause (`object::retries`, in

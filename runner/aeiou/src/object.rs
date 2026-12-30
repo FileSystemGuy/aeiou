@@ -794,7 +794,10 @@ mod imp {
     /// the one environment) and the bucket's name.
     pub struct Store {
         uri: String,
+        /// Its single `delete` is a `DELETE` of the key.
         s3: AmazonS3,
+        /// The same store with the environment's own choice of `DeleteObjects`, for `delete_all`.
+        bulk: AmazonS3Builder,
         prefix: String,
         place: (String, String),
     }
@@ -861,6 +864,10 @@ mod imp {
         {
             Box::pin(async move {
                 use object_store::client::HttpErrorKind as K;
+                // `object_store` sends a delete again when the store answers 5xx and not when the
+                // connection breaks, though it is idempotent as its `PUT`s are: `Request` is the
+                // kind it always sends again
+                let delete = req.method().as_str() == "DELETE" || (req.method().as_str() == "POST" && req.uri().query() == Some("delete"));
                 let r = match self.0.execute(req).await {
                     Ok(r) => r,
                     Err(e) => {
@@ -875,6 +882,9 @@ mod imp {
                         };
                         if let Some(c) = cause {
                             super::count_retry(c.to_string());
+                        }
+                        if delete && matches!(e.kind(), K::Timeout | K::Interrupted) {
+                            return Err(object_store::client::HttpError::new(K::Request, e));
                         }
                         return Err(e);
                     }
@@ -946,8 +956,11 @@ mod imp {
                 b = b.with_virtual_hosted_style_request(false);
             }
             let place = (b.get_config_value(&AmazonS3ConfigKey::Endpoint).unwrap_or_default(), bucket.to_string());
-            let s3 = b.build().map_err(|e| anyhow::anyhow!("{uri}: {e}"))?;
-            Ok(Store { uri: uri.trim_end_matches('/').to_string(), s3, prefix: prefix.trim_matches('/').to_string(), place })
+            // `object_store` deletes one object by a bulk `DeleteObjects` (`POST /BUCKET?delete`)
+            // unless told not to; an application's delete of an object is a `DELETE` (RC3 review)
+            let bulk = b.clone();
+            let s3 = b.with_disable_bulk_delete(true).build().map_err(|e| anyhow::anyhow!("{uri}: {e}"))?;
+            Ok(Store { uri: uri.trim_end_matches('/').to_string(), s3, bulk, prefix: prefix.trim_matches('/').to_string(), place })
         }
 
         pub fn uri(&self) -> &str {
@@ -1098,12 +1111,14 @@ mod imp {
             })
         }
 
-        /// `DELETE` every key of `rests` (paths below the endpoint's prefix), in batches.
+        /// Remove every key of `rests` (paths below the endpoint's prefix) in batches
+        /// (`DeleteObjects`): the housekeeping of a run's start and of a datagen, no op of a run.
         pub fn delete_all(&self, rests: &[String]) -> io::Result<()> {
             let keys = rests.iter().map(|r| self.key(r)).collect::<io::Result<Vec<Path>>>()?;
             let keys: Vec<object_store::Result<Path>> = keys.into_iter().map(Ok).collect();
+            let s3 = self.bulk.clone().build().map_err(|e| io_err(&self.uri, e))?;
             block(async {
-                let mut s = self.s3.delete_stream(futures::stream::iter(keys).boxed());
+                let mut s = s3.delete_stream(futures::stream::iter(keys).boxed());
                 while let Some(r) = s.next().await {
                     r.map_err(|e| io_err(&self.uri, e))?;
                 }

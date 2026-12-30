@@ -308,3 +308,14 @@ user has accepted it.
   upload, which nothing reads: 4,000 small objects would take 32 GB.
 - **Fix:** A buffer goes back to where writers take them.
 - **Evidence:** 200 objects of 4 KiB: 1.58 GiB before, 23 MiB after.
+
+## 31. An unlink of an object was a bulk DeleteObjects, and one broken connection failed it
+
+- **Where:** `runner/aeiou/src/object.rs`, `Store::open`, `RangedService::call`.
+- **Found by:** Review of the object engine against a real MinIO, the requests seen by a proxy.
+- **Defect:** `unlink`, and the delete of a `rename`, went out as `POST ?delete`, not the
+  `DELETE` REFERENCE §16 states, and that request was not sent again where a PUT is.
+- **Fix:** A `DELETE`, sent again and counted; `--clean-namespaces` and datagen keep the bulk
+  request.
+- **Evidence:** `POST /bench?delete` before; `DELETE`, twice with the first reset, and `object
+  retries 1`, after.
