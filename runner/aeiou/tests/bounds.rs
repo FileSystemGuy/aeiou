@@ -96,3 +96,30 @@ fn a_dry_run_of_many_instances_takes_no_memory_for_the_ones_to_come() {
     let o = aeiou(&["dry-run", f.to_str().unwrap(), "--replicas", "4611686018427387904", "--threads", "1"]);
     assert!(o.status.code() == Some(1) && text(&o).contains("actor `gpu` instance 9: "), "{}", text(&o));
 }
+
+/// JSON writes one key many ways: `"cl\u006fck"` is `clock`. The rules a document's text gates
+/// (V46, and the version each word needs) had passed one escaped.
+#[test]
+fn an_escaped_key_is_the_key_it_spells() {
+    let cases = [
+        ("clock", "0.41", json!([{"let": {"name": "c", "value": {"clock": {}}}}, stat(json!({"ref": "c"}))])),
+        ("clock", "0.36", json!([{"let": {"name": "c", "value": {"clock": {}}}}])),
+        ("hosts", "0.36", json!([stat(json!({"param": "hosts"}))])),
+        ("host_ranks", "0.36", json!([stat(json!({"param": "host_ranks"}))])),
+        ("permute", "0.36", json!([stat(json!({"permute": {"gen": "ior_lfsr", "n": 8, "seed": 1, "at": 0}}))])),
+        ("name_matches", "0.36", json!([{"cond": {"if": {"name_matches": {"of": {"object": {"namespace": "o", "fields": {"a": 1}}}, "glob": "*"}}, "then": []}}])),
+        ("table", "0.36", json!([stat(json!({"table": {"at": 1, "from": [0, 2], "values": [3, 4]}}))])),
+    ];
+    for (word, version, body) in cases {
+        let mut d = doc(body);
+        d["ast"] = json!(version);
+        let plain = d.to_string();
+        let (first, rest) = word.split_at(1);
+        let escaped = plain.replace(&format!("\"{word}\""), &format!("\"\\u{:04x}{rest}\"", first.as_bytes()[0]));
+        assert_ne!(plain, escaped);
+        let says = |t: &str| aeiou::load_str(t).map(|_| ()).map_err(|e| format!("{e:#}"));
+        let want = says(&plain);
+        assert!(want.is_err(), "{word}");
+        assert_eq!(says(&escaped), want, "{word}");
+    }
+}

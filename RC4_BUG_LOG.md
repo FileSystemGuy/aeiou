@@ -1150,3 +1150,14 @@ number is not here until the user has accepted it.
 - **Evidence:** Before: capacity overflow, memory allocation of 17592186044416 bytes failed, and
   of 6442450944 bytes. bounds.rs's four tests and five cases of test_checkers.py failed before
   and pass.
+
+## 91. a key written with a JSON escape passed the clock rule and the version rule.
+
+- **Where:** runner/aeiou/src/ast.rs
+- **Found by:** Mutated documents through both checkers.
+- **Defect:** The parser looked for clock, hosts, permute and the like in the document's text
+  before it ran the passes that judge them, so a key with a JSON escape (cl\u006fck) skipped the
+  clock rule and the version rule.
+- **Fix:** A text with a \u escape runs every pass.
+- **Evidence:** bounds::an_escaped_key_is_the_key_it_spells, seven words, failed before and
+  passes.

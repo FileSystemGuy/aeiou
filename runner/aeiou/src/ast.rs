@@ -2149,8 +2149,11 @@ pub fn parse(text: &str) -> anyhow::Result<Ast> {
     let mut ast: Ast = serde_json::from_str(text)?;
     let doc: serde_json::Value = serde_json::from_str(text)?;
     lists(&doc, "", "")?;
-    // a document that never names what these passes look for has nothing for them
-    if ["\"clock\"", "\"word\"", "\"hosts\"", "\"host_ranks\""].iter().any(|k| text.contains(k)) {
+    // a document that never names what these passes look for has nothing for them; one with a
+    // `\u` escape may spell any of them with it
+    let escaped = text.contains("\\u");
+    let names = |k: &str| escaped || text.contains(&format!("\"{k}\""));
+    if ["clock", "word", "hosts", "host_ranks"].into_iter().any(names) {
         ast.v46 = crate::clock::v46(&doc);
         let timed = crate::clock::names(&doc["actors"]);
         crate::clock::annotate(&mut ast, &timed);
@@ -2163,10 +2166,10 @@ pub fn parse(text: &str) -> anyhow::Result<Ast> {
     if !version_key(&ast.ast).is_some_and(|k| version_key(AST_FLOOR) <= Some(k) && Some(k) <= version_key(AST_VERSION)) {
         anyhow::bail!("ast version `{}` is not one this runner reads, `{}` to `{}`", ast.ast, AST_FLOOR, AST_VERSION);
     }
-    if text.contains("\"permute\"") {
+    if names("permute") {
         ast.uses_042 = Uses042 { permute: crate::clock::uses(&doc, "permute") };
     }
-    if text.contains("\"name_matches\"") || text.contains("\"table\"") {
+    if names("name_matches") || names("table") {
         let has = |k: &str| crate::clock::uses(&doc, k);
         ast.uses_043 = Uses043 { name_matches: has("name_matches"), table: has("table") };
     }
