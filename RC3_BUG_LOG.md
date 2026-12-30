@@ -1,0 +1,24 @@
+# Release-candidate 3 review: bug log
+
+Append-only. One entry per bug, written only once its fix is verified (a test that fails
+without the fix and passes with it, or the command output before and after), and committed and
+pushed together with that fix.
+The second round of the big polishing step, started at 577ec0cf (2026-12-29), after round 1
+(`RC2_BUG_LOG.md`); `aeiou-datagen`, the deprecated Python writer, is out of scope except where
+other code depends on it. Each entry: where, how it was found, what was wrong, the fix, and the
+evidence, so the work can be replayed. A fix that moves a published number is not here until the
+user has accepted it.
+
+## 1. A command `b200.sh` started as it was interrupted ran on after it
+
+- **Where:** `workloads/kvcache/lmcache-local-disk/kit/b200.sh`, `halt`.
+- **Found by:** A red CI run (52670501663): an interrupted download was still running after
+  `b200.sh stop`.
+- **Defect:** `halt` listed the processes of the phase and then signalled them. A command the
+  phase began in between was on no list, and the death of its parent left it running, holding
+  the network, the GPUs, or a file system.
+- **Fix:** The phase is held (SIGSTOP) before the list is made and let go once it has been asked
+  to end, so it starts nothing in between.
+- **Evidence:** `test_a_command_the_phase_starts_as_it_is_interrupted_is_ended_too`, which makes
+  the gap a second wide, fails before (the next command still runs) and passes after; the other
+  tests of test_b200.py pass.

@@ -203,6 +203,9 @@ stop_in() {
 # or to the next b200.sh, which stops them before it starts
 halt() {
     w=$(pid_in "$OUT/work.pid") && {
+        # held first, or a command it starts after the list below is made would be on no list, and run on without it
+        kill -STOP "$w"
+        n=0; while case "$(sed 's/.*) //' "/proc/$w/stat" 2>/dev/null)" in T*|Z*|"") false ;; esac && [ $n -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
         # the phase and its load, not the engine, which is ended in its own order below
         keep=" "; for f in "$OUT"/*/stack.pid; do s=$(pid_in "$f") && keep="$keep$(tree "$s" | tr '\n' ' ')"; done
         mine=; for e in $(tree "$w"); do case "$keep" in *" $e "*) ;; *) mine="$mine $e" ;; esac; done
@@ -214,6 +217,7 @@ halt() {
         done
         # shellcheck disable=SC2086
         signal TERM $asked
+        kill -CONT "$w" 2>/dev/null
         n=0; while [ -n "$mine" ] && [ $n -lt 20 ]; do
             sleep 1; n=$((n + 1)); was=$mine; mine=      # what still runs of them, and what it has started since
             for e in $was; do [ "$(born "${e%:*}")" != "${e#*:}" ] || mine="$mine $(tree "${e%:*}" | tr '\n' ' ')"; done

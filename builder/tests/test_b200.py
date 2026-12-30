@@ -750,6 +750,24 @@ def test_all_interrupted_in_any_phase_leaves_nothing_running_and_goes_on_when_ru
     assert (tmp / "out" / "suite" / "DONE").exists() and not _left(tmp), (r.stderr, _left(tmp))
 
 
+def test_a_command_the_phase_starts_as_it_is_interrupted_is_ended_too(node):
+    """`halt` lists the phase's processes and then signals them; what the phase started in between was on no list and
+    ran on, its parent gone. Here the download ends and the next command begins just after the list is made."""
+    tmp, env = node
+    (tmp / "corpus.jsonl").write_text("")
+    snap = tmp / "snap"
+    for name, text in (("curl", 'case "$*" in *traces.jsonl*) while [ ! -f "%s" ]; do sleep 0.05; done; exit 0 ;; esac\nexec /usr/bin/curl "$@"' % snap),
+                       ("awk", '/usr/bin/awk "$@"; rc=$?\ncase "$*" in *"kids["*) : > "%s"; sleep 1 ;; esac\nexit $rc' % snap),
+                       ("py", 'case "$*" in *read_agentx.py*) sleep 100; exit 0 ;; esac\nexec "%s" "$@"' % sys.executable)):
+        (tmp / "path" / name).write_text("#!/bin/sh\n%s\n" % text)
+        (tmp / "path" / name).chmod(0o755)
+    env.update(PY=str(tmp / "path" / "py"), SEEDS="1")
+    p = _started(tmp, env, "corpus", "run: curl")
+    p.send_signal(signal.SIGTERM)
+    p.wait(timeout=60)
+    assert snap.exists() and not _left(tmp), _left(tmp)
+
+
 def test_a_phase_that_ends_well_leaves_no_worker_of_the_engine(node):
     """A GPU worker left behind would hold its memory against the next phase's engine, and the capture open."""
     tmp, env = node
