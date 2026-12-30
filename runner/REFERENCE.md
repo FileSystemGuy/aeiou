@@ -1882,6 +1882,23 @@ Brief item 88, stage A1 (`DESIGN_REVIEW.md` §3.100, "Contract 0.41 proposed" an
   (another host may check it after rank 0 marked it for this very run); every host marks its own
   roots. `datagen` has no `--rank-rotate`: its state is made at rotation 0, so a run of a root not
   shared at another rotation is refused (a stated limit).
+- **Claims (2026-12-30, RC5; `claim.rs`).** A datagen holds each state root it works on, from before
+  it looks at it to its end, by a file `.aeiou-claim` there, which says whose it is: the command, the
+  host, the boot, the pid and that process's start, and when. (Before, of two datagens begun together
+  at one root both succeeded, and the manifest said `complete` over files the other had removed.) It
+  is written under a name of its own and given its real one by `link`, which fails where the name is
+  taken and which an NFS server decides whatever its clients have cached (`O_EXCL` on a file system
+  without links); in an object store by a `GET` and then a `PUT` with `If-None-Match: *`, and taken over by one with
+  `If-Match`. *Not held:* a store that has no conditional `PUT` (it answers 501, or passes the condition over,
+  or `AWS_CONDITIONAL_PUT=disabled`) refuses a second command by the `GET`, but not one begun in the same instant. The hosts of one datagen are one owner under one token, the fill's id: rank 0
+  claims what they share, each host a root of its own. A second command is refused and changes
+  nothing: `in use by `aeiou datagen` on HOST, pid N, begun 12 s ago: let it end, or stop it, and run
+  this again`. *A dead one* never locks a root: a claim whose process is gone from the same host (its
+  number another's by the start time, or the host started again) is taken over without a word; where
+  that cannot be seen, from another host or another container, the refusal gives the one command
+  that gives the claim up, `truncate -s 0 'ROOT/.aeiou-claim'` (an empty claim is nobody's), and the
+  same command then goes on. A claim taken over so while its datagen lives after all makes that
+  datagen fail, its manifest left `writing`. Whatever begins `.aeiou-claim` is no entry of a root.
 - **Containers** are written by the Python side: `aeiou-datagen` (`builder/REFERENCE.md` §6)
   writes every dataset that has a format class, with the same names, sizes, payload, and
   manifest form (its `format` block records the class and writer library); ~~`aeiou datagen`

@@ -519,7 +519,7 @@ mod imp {
     use futures::StreamExt;
     use object_store::aws::{AmazonS3, AmazonS3Builder, AmazonS3ConfigKey};
     use object_store::path::Path;
-    use object_store::{GetOptions, GetRange, MultipartUpload, ObjectStore, ObjectStoreExt, PutPayload};
+    use object_store::{GetOptions, GetRange, MultipartUpload, ObjectStore, ObjectStoreExt, PutMode, PutPayload, UpdateVersion};
 
     use super::{error, Fut};
 
@@ -1020,6 +1020,30 @@ mod imp {
         false
     }
 
+    /// A `PUT` with a condition, answered 501: the store has none of them. No use sending it again.
+    #[derive(Debug)]
+    struct NoConditions;
+
+    impl std::fmt::Display for NoConditions {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("the store takes no conditional PUT (501)")
+        }
+    }
+
+    impl std::error::Error for NoConditions {}
+
+    /// Whether a conditional `PUT` failed for the store's, or its settings', having none.
+    fn no_conditions(e: &object_store::Error) -> bool {
+        let mut at: Option<&(dyn std::error::Error + 'static)> = Some(e);
+        while let Some(x) = at {
+            if x.is::<NoConditions>() {
+                return true;
+            }
+            at = x.source();
+        }
+        matches!(e, object_store::Error::NotImplemented { .. })
+    }
+
     /// The server's answer 416 to a ranged request, as the error `Ranged` returns for it.
     #[derive(Debug)]
     struct RangeNotSatisfiable;
@@ -1166,6 +1190,7 @@ mod imp {
                 let copies = req.headers().contains_key("x-amz-copy-source");
                 let id = req.uri().query().and_then(|q| q.strip_prefix("uploadId=")).filter(|_| req.method().as_str() == "POST").map(str::to_string);
                 let completes = id.is_some() || req.method().as_str() == "POST" && req.uri().query() == Some("delete");
+                let conditional = req.method().as_str() == "PUT" && ["if-none-match", "if-match"].iter().any(|h| req.headers().contains_key(*h));
                 let r = match self.0.execute(req).await {
                     Ok(r) => r,
                     Err(e) => {
@@ -1189,6 +1214,9 @@ mod imp {
                     }
                 };
                 let status = r.status();
+                if conditional && status.as_u16() == 501 {
+                    return Err(object_store::client::HttpError::new(object_store::client::HttpErrorKind::Unknown, NoConditions));
+                }
                 if status.is_server_error() || status.as_u16() == 429 || status.as_u16() == 408 {
                     unsure(&id);
                     super::count_retry(status.as_u16().to_string());
@@ -1522,6 +1550,44 @@ mod imp {
                     r.map_err(|e| io_err(&self.uri, e))?;
                 }
                 Ok(())
+            })
+        }
+
+        /// The whole object and its entity tag, or `None` when there is none.
+        pub fn get_tagged(&self, rest: &str) -> io::Result<Option<(Vec<u8>, Option<String>)>> {
+            let key = self.key(rest)?;
+            block(async {
+                match self.s3.get(&key).await {
+                    Ok(r) => {
+                        let tag = r.meta.e_tag.clone();
+                        r.bytes().await.map(|b| Some((b.to_vec(), tag))).map_err(|e| io_err(&self.show(rest), e))
+                    }
+                    Err(object_store::Error::NotFound { .. }) => Ok(None),
+                    Err(e) => Err(io_err(&self.show(rest), e)),
+                }
+            })
+        }
+
+        /// One `PUT` of an object where there is none (`If-None-Match: *`): whether this made it.
+        pub fn put_new(&self, rest: &str, data: Vec<u8>) -> io::Result<bool> {
+            self.put_when(rest, data, PutMode::Create)
+        }
+
+        /// One `PUT` over the object of the entity tag `tag` (`If-Match`): whether it was there still.
+        pub fn put_over(&self, rest: &str, data: Vec<u8>, tag: Option<String>) -> io::Result<bool> {
+            self.put_when(rest, data, PutMode::Update(UpdateVersion { e_tag: tag, version: None }))
+        }
+
+        /// (On a store that has no conditional `PUT` a plain one: the caller has looked just before.)
+        fn put_when(&self, rest: &str, data: Vec<u8>, mode: PutMode) -> io::Result<bool> {
+            let (key, data) = (self.key(rest)?, PutPayload::from(data));
+            block(async {
+                match self.s3.put_opts(&key, data.clone(), mode.into()).await {
+                    Ok(_) => Ok(true),
+                    Err(e) if no_conditions(&e) => self.s3.put(&key, data).await.map(|_| true).map_err(|e| io_err(&self.show(rest), e)),
+                    Err(object_store::Error::AlreadyExists { .. } | object_store::Error::Precondition { .. }) => Ok(false),
+                    Err(e) => Err(io_err(&self.show(rest), e)),
+                }
             })
         }
 
@@ -1919,6 +1985,15 @@ mod imp {
             match *self {}
         }
         pub fn put(&self, _: &str, _: Vec<u8>) -> io::Result<()> {
+            match *self {}
+        }
+        pub fn get_tagged(&self, _: &str) -> io::Result<Option<(Vec<u8>, Option<String>)>> {
+            match *self {}
+        }
+        pub fn put_new(&self, _: &str, _: Vec<u8>) -> io::Result<bool> {
+            match *self {}
+        }
+        pub fn put_over(&self, _: &str, _: Vec<u8>, _: Option<String>) -> io::Result<bool> {
             match *self {}
         }
         pub fn upload(&self, _: &str) -> io::Result<Upload> {

@@ -1599,3 +1599,19 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** It says -o names a directory.
 - **Evidence:** Red, run against the unfixed aeiou-trace and library ("is not empty: a capture
   directory is new or empty"). Green, the file untouched.
+
+## 138. two datagens begun together on one state root both succeeded over files the other removed.
+
+- **Where:** runner/aeiou/src/claim.rs (new); state.rs plan, settle, finish; object.rs put_new,
+  put_over
+- **Found by:** Reviewer lifecycle, L1: st_race2.py, two state datagens begun 0.1 s apart
+- **Defect:** Nothing said whose a state root was. Both datagens exited 0 and the manifest said
+  complete, 300 files, over 144 on disk.
+- **Fix:** A claim file .aeiou-claim made by link() (O_EXCL without links, a conditional PUT on
+  an object store), one owner for all hosts of a datagen, held from before the root is looked at
+  to its end; a dead owner on the same host is taken over, another host's is given up by one
+  command the refusal names.
+- **Evidence:** Test of_two_datagens_of_one_state_one_is_refused: with the claim made to respect
+  nobody it fails, passes with it. claim.rs one_of_many_wins (8 threads, 60 rounds) and
+  a_dead_owner_is_told_where_it_can_be. st_race2.py after: the second exits 1, 300 of 300 files
+  right.

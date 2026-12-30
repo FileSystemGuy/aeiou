@@ -53,6 +53,11 @@
 //!   first fill has no `held`, and is finished the same way.
 //! - *in 5, after the rename:* the root is complete. A marker equal to `reset` is void to both
 //!   tools, so it does not matter whether its removal happened.
+//!
+//! From before step 1 looks at a root to the datagen's end, its host holds the root's claim
+//! (`claim.rs`), rank 0 a shared one's, so no other datagen comes between any two of these steps
+//! (2026-12-30, RC5: of two begun together both succeeded, and the manifest said `complete` over
+//! files the other had removed). A claim whose datagen was killed is no hindrance on its own host.
 //! With private roots one host may complete its own and another not: the run refuses the pair, since
 //! their fills differ or one is unfinished, and the next datagen treats each by its own manifest.
 
@@ -65,6 +70,7 @@ use std::sync::Mutex;
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
 
+use crate::claim::{At, Claim, CLAIM};
 use crate::eval::{build_model, Config, Model, Params};
 use crate::vm::{actor_counts, Op, OpCtx, OpKind, Sink};
 
@@ -565,6 +571,8 @@ pub struct Watch {
     pub bytes: AtomicU64,
     /// What the writers had to say (a file system without `O_DIRECT`).
     pub notes: Mutex<Vec<String>>,
+    /// The roots this host holds, from `plan` to the datagen's end.
+    pub(crate) held: Mutex<Probes>,
 }
 
 /// A round of `talk` among `ranks` hosts: every host's document, or `None` when any of them is
@@ -941,33 +949,46 @@ fn marked_run(dirty: &Value) -> (Option<PathBuf>, Option<PathBuf>) {
 /// the name of the probe rank 0 leaves at each root while they look (`Probes`), so each host learns
 /// which roots it shares with rank 0.
 fn new_fill(several: bool) -> Value {
-    let id = format!("{:016x}", rand_u64());
+    let id = format!("{:016x}", crate::claim::random());
     json!({"id": id, "start": unix_ns().to_string(), "probe": several.then(|| format!("{PROBE}{id}"))})
 }
 
 /// The probe's prefix (`.aeiou`, so no workload's name, V13).
 pub const PROBE: &str = ".aeiou-state-probe-";
 
-/// Rank 0's probe at each state root it sees, and the directories made for them: gone when this is,
-/// the directories only while empty, so a refusal leaves nothing.
+/// What this host holds at the state roots while its datagen lasts: rank 0's probe at each it sees,
+/// the claims (`claim.rs`), and the directories made for them: gone when this is, the directories
+/// only while empty, so a refusal leaves nothing.
 #[derive(Default)]
-struct Probes {
+pub(crate) struct Probes {
     files: Vec<PathBuf>,
     made: Vec<(PathBuf, PathBuf)>,
+    claims: Vec<Claim>,
 }
 
 impl Probes {
-    fn place(dirs: &[PathBuf], name: &str) -> Result<Probes> {
-        let mut p = Probes { files: Vec::new(), made: Vec::new() };
+    /// Make `dirs` where they are not, each this datagen's (`claim.rs`) by its fill's id.
+    fn claim(&mut self, dirs: &[PathBuf], fill: &Value) -> Result<()> {
         for dir in dirs {
+            if self.claims.iter().any(|c| c.at_dir() == Some(dir)) {
+                continue;
+            }
             if let Some(top) = dir.ancestors().take_while(|a| !a.as_os_str().is_empty() && a.try_exists().is_ok_and(|e| !e)).last() {
-                p.made.push((dir.clone(), top.to_path_buf()));
+                self.made.push((dir.clone(), top.to_path_buf()));
             }
             std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
-            p.files.push(dir.join(name));
+            let me = crate::claim::owner(fill["id"].as_str().unwrap_or_default(), "aeiou datagen");
+            self.claims.push(crate::claim::take(At::Dir(dir.clone()), CLAIM, me, Value::Null, &|_| false).with_context(|| format!("state root {}", dir.display()))?);
+        }
+        Ok(())
+    }
+
+    fn place(&mut self, dirs: &[PathBuf], name: &str) -> Result<()> {
+        for dir in dirs {
+            self.files.push(dir.join(name));
             std::fs::write(dir.join(name), b"").with_context(|| format!("{}", dir.join(name).display()))?;
         }
-        Ok(p)
+        Ok(())
     }
 
     /// Every host has looked: the probes go.
@@ -981,6 +1002,7 @@ impl Probes {
 impl Drop for Probes {
     fn drop(&mut self) {
         self.looked();
+        self.claims.clear();
         for (dir, top) in self.made.iter().rev() {
             crate::datagen::unmake(dir, top);
         }
@@ -1030,7 +1052,7 @@ fn begin(dir: &Path, mut m: Value, found: &Found) -> Result<()> {
 
 /// The end of a root: its manifest `m` complete, with what it holds, and then its marker cleared.
 #[allow(clippy::too_many_arguments)]
-fn settle(dir: &Path, mut m: Value, end: i128, hosts: Vec<Value>, files: u64, bytes: u64, fp: u64, done: &Value) -> Result<()> {
+fn settle(dir: &Path, claims: &[Claim], mut m: Value, end: i128, hosts: Vec<Value>, files: u64, bytes: u64, fp: u64, done: &Value) -> Result<()> {
     m["status"] = json!("complete");
     m["fill"]["end"] = json!(end as f64 / 1e9);
     m["hosts"] = json!(hosts);
@@ -1038,6 +1060,10 @@ fn settle(dir: &Path, mut m: Value, end: i128, hosts: Vec<Value>, files: u64, by
     m["bytes"] = json!(bytes);
     m["fingerprint"] = json!(format!("{fp:016x}"));
     m["done"] = done.clone();
+    // (a claim is taken over only by a person who said its datagen was dead)
+    if !claims.iter().any(|c| c.at_dir() == Some(dir) && c.mine().unwrap_or(false)) {
+        bail!("state root {}: its claim {CLAIM} was taken over while this datagen was at work, so what the root holds is not known; let the other end, and run `aeiou datagen` again", dir.display());
+    }
     let marker = dir.join(DIRTY);
     match std::fs::read_to_string(&marker) {
         Ok(t) => m["reset"] = serde_json::from_str(&t).with_context(|| format!("{}", marker.display()))?,
@@ -1069,8 +1095,6 @@ pub struct Planned {
     /// What each root this host answers for (its own; rank 0, the shared ones too, for every host)
     /// needs beyond what it holds: the root, its directory, bytes.
     pub needs: Vec<(String, PathBuf, u64)>,
-    /// Goes with the plan: a datagen refused after it leaves no directory made to look.
-    _probes: Probes,
 }
 
 /// `aeiou datagen` for one host's share of the state roots (`rank` of `ranks`, the run's split
@@ -1083,20 +1107,29 @@ pub struct Planned {
 pub fn plan(loaded: &crate::Loaded, cfg: &Config, model: &Model<'_>, place: &Place<'_>, ranks: i64, rank: i64, rotate: i64, talk: &dyn Talk, watch: &Watch, log: &mut impl Write) -> Result<Option<Planned>> {
     let roots = roots(&loaded.ast)?;
     let dirs: Vec<PathBuf> = roots.iter().map(|r| place.endpoints.path(place.root, r)).collect();
-    let seen = inspect_roots(loaded, place)?;
     let several = ranks > 1;
     let mut fill = if rank == 0 { new_fill(several) } else { Value::Null };
-    let mut probes = match fill["probe"].as_str() {
-        Some(name) => Probes::place(&dirs, name)?,
-        None => Probes::default(),
-    };
+    let mut held = watch.held.lock().unwrap();
+    if rank == 0 {
+        // claimed before they are looked at, so what is found stays so until this datagen ends
+        held.claim(&dirs, &fill)?;
+        if let Some(name) = fill["probe"].as_str() {
+            held.place(&dirs, name)?;
+        }
+    }
     let Some(docs) = round(talk, watch, ranks, json!({"fill": fill}))? else { return Ok(None) };
     fill = docs[&0]["fill"].clone();
     let sees = |dir: &PathBuf| fill["probe"].as_str().map_or(Ok(false), |p| dir.join(p).try_exists().with_context(|| format!("state root {}", dir.display())));
     let saw: serde_json::Map<String, Value> = roots.iter().zip(&dirs).map(|(r, dir)| Ok((r.clone(), json!(sees(dir)?)))).collect::<Result<_>>()?;
     let Some(docs) = round(talk, watch, ranks, json!({"saw": saw}))? else { return Ok(None) };
-    probes.looked();
+    held.looked();
     let shared = shared_roots(&roots, &docs)?;
+    if rank != 0 {
+        let own: Vec<PathBuf> = dirs.iter().zip(&shared).filter(|(_, s)| !**s).map(|(d, _)| d.clone()).collect();
+        held.claim(&own, &fill)?;
+    }
+    drop(held);
+    let seen = inspect_roots(loaded, place)?;
     let ident = identity(loaded, cfg, place.compress)?;
     let found: Vec<(PathBuf, Found, bool)> = dirs.into_iter().zip(seen).zip(shared).map(|((d, f), s)| (d, f, s)).collect();
     // a run of an abstract with no timeline of run order names what its plan names
@@ -1226,7 +1259,7 @@ pub fn plan(loaded: &crate::Loaded, cfg: &Config, model: &Model<'_>, place: &Pla
         }
     }
     watch.files.store(want.files.len() as u64, Ordering::Relaxed);
-    Ok(Some(Planned { _probes: probes, ident, fill, roots, found, ranks, rank, rotate, want, have, named, needs }))
+    Ok(Some(Planned { ident, fill, roots, found, ranks, rank, rotate, want, have, named, needs }))
 }
 
 impl Planned {
@@ -1287,7 +1320,7 @@ impl Planned {
             m["gone"] = json!(put_sorted(&want.gone));
             let dj = json!({"written": d.written, "bytes_written": d.bytes, "unlinked": d.unlinked, "retimed": d.retimed});
             if rank != 0 && !shared {
-                settle(dir, m, end, vec![host_record(rank)], files, bytes, fp, &dj)?;
+                settle(dir, &watch.held.lock().unwrap().claims, m, end, vec![host_record(rank)], files, bytes, fp, &dj)?;
             }
             parts.push(json!({"root": r, "dir": dir, "gone": put_sorted(&want.gone), "shared": shared, "files": files, "bytes": bytes, "fingerprint": fp.to_string(), "done": dj, "end": end.to_string()}));
         }
@@ -1316,7 +1349,7 @@ fn inspect_roots(loaded: &crate::Loaded, place: &Place<'_>) -> Result<Vec<Found>
 
 /// Rank 0, once every host's part is in (`parts`, by rank): each root every other host shares
 /// gets one manifest of every host's files; a root no other host shares is rank 0's own. Returns a line a root.
-pub fn finish(loaded: &crate::Loaded, cfg: &Config, place: &Place<'_>, ranks: i64, rotate: i64, parts: &BTreeMap<i64, Value>) -> Result<Vec<String>> {
+pub fn finish(loaded: &crate::Loaded, cfg: &Config, place: &Place<'_>, ranks: i64, rotate: i64, parts: &BTreeMap<i64, Value>, watch: &Watch) -> Result<Vec<String>> {
     let ident = identity(loaded, cfg, place.compress)?;
     let mine = parts.get(&0).ok_or_else(|| anyhow!("rank 0's own part of the state is missing"))?;
     let fill = &mine["fill"];
@@ -1341,7 +1374,7 @@ pub fn finish(loaded: &crate::Loaded, cfg: &Config, place: &Place<'_>, ranks: i6
         let mut m = manifest(&ident, r, fill, ranks, rotate, rank, shared);
         let gone = with.iter().map(|v| take_names(&v["gone"])).collect::<Result<Vec<_>>>()?;
         m["gone"] = json!(put_sorted(&gone.into_iter().flatten().collect()));
-        settle(&dir, m, end, hosts_of, files, bytes, fp, &dj)?;
+        settle(&dir, &watch.held.lock().unwrap().claims, m, end, hosts_of, files, bytes, fp, &dj)?;
         let whose = match shared {
             Some(true) => format!("shared by all {ranks} hosts"),
             Some(false) => "rank 0's own; each other host wrote its own".to_string(),
@@ -1365,14 +1398,8 @@ pub fn make(loaded: &crate::Loaded, cfg: &Config, model: &Model<'_>, place: &Pla
     let watch = Watch::default();
     let planned = plan(loaded, cfg, model, place, ranks, rank, rotate, &Alone, &watch, log)?.expect("nothing stops it");
     let part = planned.make(place, &Alone, &watch)?;
-    let lines = finish(loaded, cfg, place, ranks, rotate, &BTreeMap::from([(0, part)]))?;
+    let lines = finish(loaded, cfg, place, ranks, rotate, &BTreeMap::from([(0, part)]), &watch)?;
     Ok(Made { lines })
-}
-
-/// A fill's id: 64 bits of the system's randomness, else the clock's.
-fn rand_u64() -> u64 {
-    let mut b = [0u8; 8];
-    std::fs::File::open("/dev/urandom").and_then(|mut f| std::io::Read::read_exact(&mut f, &mut b)).map_or(unix_ns() as u64, |_| u64::from_le_bytes(b))
 }
 
 /// A state root as the run's check found it: where, the fill that made it (`None`, an empty root

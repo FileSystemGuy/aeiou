@@ -2647,7 +2647,7 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
     // verdict: a failure here is every rank's
     if let (Some(st), true, None) = (&opts.state, wrote_manifest, &manifest_error) {
         let parts: BTreeMap<i64, Value> = parts.iter().map(|(r, p)| (*r, p["state"].clone())).collect();
-        match crate::state::finish(loaded, cfg, &place, ranks, st.rotate, &parts) {
+        match crate::state::finish(loaded, cfg, &place, ranks, st.rotate, &parts, &watch) {
             Ok(lines) => *st.out.lock().unwrap() = lines,
             Err(e) => manifest_error = Some(format!("{e:#}")),
         }

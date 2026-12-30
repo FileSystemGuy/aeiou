@@ -35,6 +35,7 @@ pub mod capset;
 pub mod clock;
 pub mod capture;
 pub mod case;
+pub mod claim;
 pub mod compare;
 pub mod cold;
 pub mod coord;

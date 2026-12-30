@@ -246,6 +246,39 @@ fn datagen_writes_what_the_history_leaves() {
     holds(&root, &t);
 }
 
+/// While a datagen is at work on a root another is refused and changes nothing, from before the first
+/// has looked at it to its end (RC5 review: both succeeded, and the manifest said `complete` over
+/// the files the other had removed); one whose datagen was killed is taken over.
+#[test]
+fn of_two_datagens_of_one_state_one_is_refused() {
+    let (a, b) = (plan(2, &[]), plan(1, &[("hist", "700")]));
+    let root = common_tmp("two");
+    let endpoints = aeiou::endpoint::Endpoints::default();
+    let place = Place { root: &root, endpoints: &endpoints, writers: 1, compress: 1 };
+    let other = || state::make(b.loaded, b.cfg, b.model, &place, 1, 0, 0, &mut std::io::sink()).err().map(|e| format!("{e:#}")).unwrap_or_default();
+    let refused = |e: &str| assert!(e.contains("kv: in use by `aeiou datagen` on ") && e.contains(&format!("pid {}, begun ", std::process::id())), "{e}");
+    let watch = state::Watch::default();
+    let planned = state::plan(a.loaded, a.cfg, a.model, &place, 1, 0, 0, &state::Alone, &watch, &mut std::io::sink()).unwrap().unwrap();
+    refused(&other());
+    let part = planned.make(&place, &state::Alone, &watch).unwrap();
+    refused(&other());
+    state::finish(a.loaded, a.cfg, &place, 1, 0, &BTreeMap::from([(0, part)]), &watch).unwrap();
+    drop(watch);
+    holds(&root, &table(&a));
+    assert_eq!(manifest(&root)["status"], "complete");
+    let claim = root.join("kv").join(aeiou::claim::CLAIM);
+    assert!(!claim.exists());
+    // a killed one's, on this host: its process is gone
+    let mut kid = std::process::Command::new("true").spawn().unwrap();
+    let mut o = aeiou::claim::owner("x", "aeiou datagen");
+    o["pid"] = json!(kid.id());
+    kid.wait().unwrap();
+    std::fs::write(&claim, json!({"owner": o}).to_string()).unwrap();
+    assert_eq!(other(), "");
+    holds(&root, &table(&b));
+    assert!(!claim.exists());
+}
+
 /// A root with entries and no manifest is refused: what it holds cannot be known.
 #[test]
 fn datagen_refuses_a_root_it_cannot_know() {
@@ -266,12 +299,13 @@ fn hosts(p: &Plan, root: &Path, ranks: i64) -> Result<Vec<String>, Vec<String>> 
     let place = Place { root, endpoints: &endpoints, writers: 2, compress: 1 };
     let talk = Together { ranks, m: Default::default(), cv: Default::default() };
     let (parts, errors) = (std::sync::Mutex::new(BTreeMap::new()), std::sync::Mutex::new(Vec::new()));
+    let watches: Vec<state::Watch> = (0..ranks).map(|_| state::Watch::default()).collect();
     std::thread::scope(|sc| {
-        for rank in 0..ranks {
+        for (rank, watch) in (0..ranks).zip(&watches) {
             let (talk, parts, errors, place) = (&talk, &parts, &errors, &place);
             sc.spawn(move || {
-                let (at, watch) = (At { talk, rank }, state::Watch::default());
-                let part = state::plan(p.loaded, p.cfg, p.model, place, ranks, rank, 0, &at, &watch, &mut std::io::sink()).and_then(|x| x.unwrap().make(place, &at, &watch));
+                let at = At { talk, rank };
+                let part = state::plan(p.loaded, p.cfg, p.model, place, ranks, rank, 0, &at, watch, &mut std::io::sink()).and_then(|x| x.unwrap().make(place, &at, watch));
                 match part {
                     Ok(v) => drop(parts.lock().unwrap().insert(rank, v)),
                     Err(e) => {
@@ -287,7 +321,7 @@ fn hosts(p: &Plan, root: &Path, ranks: i64) -> Result<Vec<String>, Vec<String>> 
     if !errors.is_empty() {
         return Err(errors);
     }
-    Ok(state::finish(p.loaded, p.cfg, &place, ranks, 0, &parts.into_inner().unwrap()).unwrap())
+    Ok(state::finish(p.loaded, p.cfg, &place, ranks, 0, &parts.into_inner().unwrap(), &watches[0]).unwrap())
 }
 
 /// The rounds of hosts that are threads: the documents of the round being filled, those of the
