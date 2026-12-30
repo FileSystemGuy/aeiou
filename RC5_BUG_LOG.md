@@ -1442,3 +1442,16 @@ A fix that moves a published number is not here until the user has accepted it.
   other answer.
 - **Evidence:** Red, run against the unfixed aeiou-trace and library: 4 requests for 6, two
   answers crossed. Green, with unit tests of the pairing.
+
+## 123. Under eBPF a path read at the return of a call was printed as an address
+
+- **Where:** aeiou/src/ebpf_text.rs cut, taken, return_ahead
+- **Found by:** Review: paths in a mapping not yet touched
+- **Defect:** A record between entry and return cut the line with the address in it; mkdir,
+  stat, rename, unlink were lost and the capture complete.
+- **Fix:** The return's strings are taken from the file before the line is cut; a path read at
+  neither, in a call that never returned too, is counted and the capture incomplete.
+- **Evidence:** c/pg.c under eBPF (granted copy), before: mkdir(0x7e13..., metrics count open,
+  write, close; after: mkdir("..."), and metrics count mkdir, rename, rmdir, stat, unlink too.
+  Unit test of the cut by a thread, by a fault, and past the window (green; seen red only
+  through the program above, not on the unfixed source).

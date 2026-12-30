@@ -9240,6 +9240,9 @@ million events a second, about 1 µs of CPU each; a larger buffer only delays th
   from the recorded opens, `dup`s, forks, and `chdir`s, as the export already does, where
   strace's `-yy` reads `/proc` per call; the kernel's resolved path at an open's exit
   (`bpf_d_path`, allowed only at some hooks) is an option to check per kernel.
+  *(2026-12-30: a path read only at the return reaches the text even where another record cut the
+  call's line before it, which had left an address there: the converter takes the return's strings
+  from the file ahead of their turn. A path read at neither is counted, and the capture incomplete.)*
 - *The clock.* eBPF's `nsecs` is the monotonic clock, strace's `-ttt` and the shim's records
   the wall clock; a capture records the offset.
 - *The pause is a fidelity cost.* An abstract does not replay a trace's timing, so a slowed

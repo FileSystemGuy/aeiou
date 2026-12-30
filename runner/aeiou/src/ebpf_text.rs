@@ -15,7 +15,7 @@ use std::cell::RefCell;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::io::{BufRead, BufReader, BufWriter, Read, Write, Seek};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 /// Records are put back in time order within this many: the ring buffer takes them in the
@@ -505,7 +505,10 @@ pub fn convert(bin: &Path, out: &Path, first_touch_why: Option<&str>) -> Result<
         Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => Ok(false),
         Err(e) => Err(e),
     };
-    let records = std::fs::metadata(bin)?.len() - r.stream_position()?;
+    let first = r.stream_position()?;
+    let records = std::fs::metadata(bin)?.len() - first;
+    t.bin = bin.to_path_buf();
+    t.read_to = first;
     loop {
         let mut head = [0u8; 24];
         if !whole(r.read_exact(&mut head))? {
@@ -521,6 +524,8 @@ pub fn convert(bin: &Path, out: &Path, first_touch_why: Option<&str>) -> Result<
             break;
         }
         read += b.len() as u64;
+        t.read_to = first + read;
+        t.taken(&h, &b)?;
         let ts = if h.kind == GAP { u64_at(&b, 32) } else { h.ts };
         heap.push(Reverse((ts, seq, b)));
         seq += 1;
@@ -626,6 +631,32 @@ struct Text<W: Write> {
     paio_seq: u64,
     /// The `struct iocb`s of an `io_submit` in records before its own, by thread.
     iocb_chunks: HashMap<u32, Vec<u8>>,
+    /// The strings the returns read for calls whose entry could not, by the entry's thread and
+    /// time, from when a return is taken from the file until it is reached; and each thread's
+    /// such entry whose return has not come yet.
+    returns: HashMap<(u32, u64), Vec<(u8, u8, Vec<u8>)>>,
+    returns_due: HashMap<u32, u64>,
+    /// The records' file, and how far into it they have been read.
+    bin: PathBuf,
+    read_to: u64,
+}
+
+/// The strings an entry could not read (`STR_FAULT`) that its return did, in their place.
+fn read_again(blobs: &mut [(u8, u8, Vec<u8>)], at_return: &[(u8, u8, Vec<u8>)]) {
+    for (arg, what, data) in at_return {
+        if (*what == STR || *what == STR_CUT) && (*arg as usize) < 6 {
+            if let Some(b) = blobs.iter_mut().find(|b| b.0 == *arg && b.1 == STR_FAULT) {
+                *b = (*arg, *what, data.clone());
+            }
+        }
+    }
+}
+
+impl Pending {
+    /// The strings not read.
+    fn not_copied(&self) -> usize {
+        self.blobs.iter().filter(|b| b.1 == STR_FAULT).count()
+    }
 }
 
 impl<W: Write> Text<W> {
@@ -674,6 +705,10 @@ impl<W: Write> Text<W> {
             paio_calls: HashMap::new(),
             paio_seq: 0,
             iocb_chunks: HashMap::new(),
+            returns: HashMap::new(),
+            returns_due: HashMap::new(),
+            bin: PathBuf::new(),
+            read_to: 0,
         }
     }
 
@@ -694,6 +729,19 @@ impl<W: Write> Text<W> {
     /// The line left open written and ended as strace ends one another thread interrupts.
     fn cut(&mut self) -> Result<()> {
         if let Some(tid) = self.open.take() {
+            // a string read at the return, ahead of its record: the half of the line written now
+            // is the one that names it
+            if self.pending.get(&tid).is_some_and(|p| p.not_copied() > 0) {
+                let ts = self.pending[&tid].ts;
+                let ahead = match self.returns.get(&(tid, ts)) {
+                    Some(b) => Some(b.clone()),
+                    None if self.returns_due.get(&tid) == Some(&ts) => self.return_ahead(tid)?,
+                    None => None,
+                };
+                if let Some(blobs) = ahead {
+                    read_again(&mut self.pending.get_mut(&tid).expect("a call under way").blobs, &blobs);
+                }
+            }
             if let Some(p) = self.pending.get_mut(&tid) {
                 p.unfinished = true;
                 let l = fill(&p.line, &p.args, &p.blobs);
@@ -702,6 +750,48 @@ impl<W: Write> Text<W> {
             }
         }
         Ok(())
+    }
+
+    /// A record as it is taken from the file, before it waits its turn: a string an entry could
+    /// not read, found at its return. A thread's own records are in order in the file.
+    fn taken(&mut self, h: &Head, b: &[u8]) -> Result<()> {
+        if h.kind == ENTER {
+            self.returns_due.remove(&h.tid);
+            if b.len() > std::mem::size_of::<Enter>() && blobs_of(b, std::mem::size_of::<Enter>())?.iter().any(|b| b.1 == STR_FAULT) {
+                self.returns_due.insert(h.tid, h.ts);
+            }
+        } else if h.kind == EXIT {
+            if let Some(ts) = self.returns_due.remove(&h.tid) {
+                self.returns.insert((h.tid, ts), blobs_of(b, std::mem::size_of::<Exit>())?);
+            }
+        }
+        Ok(())
+    }
+
+    /// The strings of the return `tid` waits for, in the part of the file not read yet: a call
+    /// longer than the records held (`WINDOW`).
+    fn return_ahead(&self, tid: u32) -> Result<Option<Vec<(u8, u8, Vec<u8>)>>> {
+        let mut r = BufReader::with_capacity(1 << 20, std::fs::File::open(&self.bin)?);
+        r.seek(std::io::SeekFrom::Start(self.read_to))?;
+        let mut b = vec![0u8; 24];
+        // to the end of the last whole record, as the reading itself goes
+        while r.read_exact(&mut b[..24]).is_ok() {
+            let h = head_of(&b);
+            if (h.len as usize) < 24 {
+                break;
+            }
+            b.resize((h.len as usize).max(b.len()), 0);
+            if r.read_exact(&mut b[24..h.len as usize]).is_err() {
+                break;
+            }
+            if h.tid == tid && h.kind == EXIT {
+                return blobs_of(&b[..h.len as usize], std::mem::size_of::<Exit>()).map(Some);
+            }
+            if h.tid == tid && [ENTER, GONE].contains(&h.kind) {
+                break;
+            }
+        }
+        Ok(None)
     }
 
     fn record(&mut self, r: Rec) -> Result<()> {
@@ -812,12 +902,14 @@ impl<W: Write> Text<W> {
                     // the thread's last call never returns: a whole line, as strace prints exit_group's
                     self.open = None;
                     if let Some(p) = self.pending.remove(&h.tid) {
+                        self.stats.paths_not_copied += p.not_copied() as u64;
                         self.w.write_all(format!("{}) = ?\n", fill(&p.line, &p.args, &p.blobs)).as_bytes())?;
                     }
                 }
                 self.cut()?;
                 if let Some(p) = self.pending.remove(&h.tid) {
                     if !p.silent {
+                        self.stats.paths_not_copied += p.not_copied() as u64;
                         let name = calls().get(p.nr as usize).copied().flatten().map_or("?", |c| c.name);
                         let line = if p.unfinished { format!("{} {} <... {name} resumed>) = ?\n", h.tid, self.when(h.ts)) } else { format!("{} {} {name}() = ?\n", h.tid, self.when(p.ts)) };
                         self.w.write_all(line.as_bytes())?;
@@ -954,17 +1046,12 @@ impl<W: Write> Text<W> {
             }
             return Ok(());
         };
+        self.returns.remove(&(h.tid, p.ts));
         // a string the entry could not read, read again at the exit
-        for (arg, what, data) in &xblobs {
-            if (*what == STR || *what == STR_CUT) && (*arg as usize) < 6 {
-                if let Some(b) = p.blobs.iter_mut().find(|b| b.0 == *arg && b.1 == STR_FAULT) {
-                    *b = (*arg, *what, data.clone());
-                }
-            }
-        }
+        read_again(&mut p.blobs, &xblobs);
         // one the kernel could not read either is the application's own bad address
         if ret != -(libc::EFAULT as i64) {
-            self.stats.paths_not_copied += p.blobs.iter().filter(|b| b.1 == STR_FAULT).count() as u64;
+            self.stats.paths_not_copied += p.not_copied() as u64;
         }
         let task = self.task(h.tid);
         if let Some(r) = p.serves.and_then(|k| self.paio_reqs.get_mut(&k)) {
@@ -3508,6 +3595,43 @@ mod tests {
         assert_eq!(st.paths_not_copied, 0, "retried at the exit");
         assert_eq!(st.descriptors_unresolved, 1, "the read of a closed descriptor");
         assert_eq!(st.exits_without_entry, 0);
+    }
+
+    /// A path read at the call's return is in the text wherever the entry's line was cut before
+    /// it: by another thread, by the fault of the kernel's own reading of the path, and in a call
+    /// longer than the records held at once.
+    #[test]
+    fn a_path_read_at_the_return_is_printed_where_the_line_was_cut() {
+        let call = |back: u64| {
+            [
+                enter(3 * S, 10, 10, "newfstatat", [FDCWD, 0x7f00, 0x7fff, 0, 0, 0], &[(1, STR_FAULT, b"")]),
+                exit(back, 10, 10, "newfstatat", 0, &[(1, STR, b"/w/late")]),
+            ]
+        };
+        let one = |between: Vec<Vec<u8>>, back: u64, header: Value| {
+            // a file mapped, for the fault to be in
+            let mapped = [
+                enter(2 * S + 1, 10, 10, "openat", [FDCWD, 1, 0, 0, 0, 0], &[(1, STR, b"data")]),
+                exit(2 * S + 2, 10, 10, "openat", 7, &[]),
+                enter(2 * S + 3, 10, 10, "mmap", [0, 4096, 1, 1, 7, 0], &[]),
+                exit(2 * S + 4, 10, 10, "mmap", 0x7000, &[]),
+            ];
+            let r: Vec<Vec<u8>> = exec(S).into_iter().chain([other(FORK, 2 * S, 10, 10, 11, 1, 0)]).chain(mapped).chain(call(back)).chain(between).collect();
+            let (t, st) = text_with(&r, header);
+            assert!(t.lines().any(|l| l.contains(r#"newfstatat(AT_FDCWD</w>, "/w/late", 0x7fff, 0 <unfinished ...>"#)), "{}", t.lines().take(6).collect::<Vec<_>>().join("\n"));
+            assert_eq!(st.paths_not_copied, 0);
+        };
+        let reads = |n: u64| (0..n).flat_map(|i| [enter(3 * S + 2 * i + 1, 10, 11, "read", [5, 0x7f00, 1, 0, 0, 0], &[]), exit(3 * S + 2 * i + 2, 10, 11, "read", 1, &[])]).collect::<Vec<_>>();
+        one(reads(1), 4 * S, json!({}));
+        one(vec![fault(3 * S + 1, 3 * S + 2, 10, 0x7f00, 0x7000, 0, 0, 0)], 4 * S, json!({"faults": faults_header()}));
+        // the return past the window: written after as many records as it holds
+        let long = reads(WINDOW as u64);
+        let r: Vec<Vec<u8>> = exec(S).into_iter().chain([other(FORK, 2 * S, 10, 10, 11, 1, 0), call(4 * S)[0].clone()]).chain(long).chain([call(4 * S)[1].clone()]).collect();
+        let (t, st) = text(&r);
+        assert!(t.contains(r#"newfstatat(AT_FDCWD</w>, "/w/late", 0x7fff, 0 <unfinished ...>"#) && st.paths_not_copied == 0);
+        // a thread that ended in the call: nothing read its path
+        let r: Vec<Vec<u8>> = exec(S).into_iter().chain([call(4 * S)[0].clone(), other(GONE, 5 * S, 10, 10, 0, 0, 9)]).collect();
+        assert_eq!(text(&r).1.paths_not_copied, 1);
     }
 
     /// A path the probe could read neither at the call nor at its return is a loss, unless the
