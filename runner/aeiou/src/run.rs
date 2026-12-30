@@ -2010,6 +2010,9 @@ impl ActorState {
                         if n != want && op.kind == OpKind::Write {
                             bail!("{}: off={} len={}: a {}, {n} of {want} bytes taken", where_(), op.offset, op.len, crate::space::SHORT_WRITE);
                         }
+                        if n > want {
+                            bail!("{}: off={} len={}: a read of {n} bytes where {want} were planned: the file goes on past the end the plan gives it, so the parameters, or the trace, do not describe what is stored", where_(), op.offset, op.len);
+                        }
                         if n != want {
                             bail!("{}: off={} len={}: a short read, {n} of {want} bytes: the file ends there, and a dataset's corpus then does not match its definition, or the storage answered short", where_(), op.offset, op.len);
                         }

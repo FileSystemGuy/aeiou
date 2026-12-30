@@ -417,6 +417,10 @@ fn a_failed_call_is_told_as_it_is() {
     // a short read of a file the run wrote is no corpus's fault
     let o = run(faulty(&["read:retval=0", "pread64:retval=0"], Some(&root.join("out/1"))), &out, &["--clean-namespaces"]);
     assert!(o.status.code() == Some(1) && err(&o).contains("a short read, 0 of 100 bytes") && !err(&o).contains("the corpus does not match"), "{}", err(&o));
+    // one that gives more than the plan's file holds is no short read (RC5 review: "a short read, 99 of 98 bytes")
+    let half = abs("half", json!([{"open": {"file": obj, "flags": ["RDWR", "CREAT"]}}, {"write": {"file": obj, "len": 50}}, {"lseek": {"file": obj, "offset": 0, "whence": "SET"}}, {"read": {"file": obj, "len": 100}}, {"close": {"file": obj}}]));
+    let o = run(faulty(&["read:retval=99", "pread64:retval=99"], Some(&root.join("out/1"))), &half, &["--clean-namespaces"]);
+    assert!(o.status.code() == Some(1) && err(&o).contains("a read of 99 bytes where 50 were planned: the file goes on past the end") && !err(&o).contains("short"), "{}", err(&o));
 }
 
 /// A datagen that ends because a manifest of its own could not be written is not writing any

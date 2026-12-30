@@ -458,3 +458,16 @@ A fix that moves a published number is not here until the user has accepted it.
   each: 165,024 a pass for 164,992 in the case, 480 for 316 at 1,536 dimensions.
 - **Fix:** Stated as a limit with its numbers; the abstract and its plan are unchanged.
 - **Evidence:** The counts are of dry runs of the committed abstract; documentation only.
+
+## 41. A read of more than planned was called a short read.
+
+- **Where:** runner/aeiou/src/run.rs settle
+- **Found by:** A checkpoint loaded with other parameters than it was saved with; also
+  backends.md B5.
+- **Defect:** "a short read, 99 of 98 bytes: the file ends there", of a file that goes on past
+  the plan's end, blaming a dataset for a namespace's file.
+- **Fix:** A read that gives more than planned says how many bytes were planned and that the
+  file goes on past the plan's end. The place is shared by every backend and by a trace's
+  replay.
+- **Evidence:** faults::a_failed_call_is_told_as_it_is failed on the unfixed binary with "a
+  short read, 99 of 50 bytes" and passes; area tests 148 of 148.

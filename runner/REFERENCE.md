@@ -2867,7 +2867,8 @@ space: namespace `out`: 730.06 MiB to write, 15.51 GiB free (every write counted
   90 %; an object root is stated and not checked. `--ignore-space` walks and checks nothing and says so
   (`space: IGNORED:`); given on some hosts only, their instances are not counted in the others' sum.
 - **Met during the run.** A write the storage takes part of fails as `a short write, N of M bytes
-  taken` (a short read as `a short read, N of M bytes`, 2026-12-30: the corpus, or the storage), and a failure that is a short
+  taken` (a short read as `a short read, N of M bytes`, 2026-12-30: the corpus, or the storage; one of more than the
+  plan has as `a read of N bytes where M were planned`, the same day, RC5), and a failure that is a short
   write, `ENOSPC`, or `EDQUOT` begins with what is free under each root the run writes to: `the
   file system is full` below 64 MiB, else a quota or a file-size limit.
 
