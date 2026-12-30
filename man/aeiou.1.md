@@ -544,7 +544,7 @@ turns it off, and the last one on the line wins.
   (in-process); every rank connects to it. Where a name given
   is a loopback address on rank 0's host (`127.0.1.1` in Debian's `/etc/hosts`), rank 0 listens on every
   address of its host, so that the others find it, and says so: the port has no authentication, and is
-  open to whoever reaches the host while the command lasts. An address, or `localhost`, is listened on alone.  Refused with no `--ranks`, as for `run`. *Layered.*
+  open to whoever reaches the host while the command lasts. An address, or `localhost`, is listened on alone. Refused with no `--ranks`, as for `run`. *Layered.*
 
 **Resume**
 
@@ -769,7 +769,7 @@ turns it off, and the last one on the line wins.
   every rank connects to it. Where a name given
   is a loopback address on rank 0's host (`127.0.1.1` in Debian's `/etc/hosts`), rank 0 listens on every
   address of its host, so that the others find it, and says so: the port has no authentication, and is
-  open to whoever reaches the host while the command lasts. An address, or `localhost`, is listened on alone.  Refused with no `--ranks` from any layer, since each host would
+  open to whoever reaches the host while the command lasts. An address, or `localhost`, is listened on alone. Refused with no `--ranks` from any layer, since each host would
   run the whole workload alone (from the config file, passed over with a warning). *Layered.*
 - **--rank-rotate** *K*
 
@@ -1208,7 +1208,8 @@ it like every other host. Each host sends its identity document, which must matc
 field for field, and its options block; after the gate rank 0 prints the layered options
 whose values differ between hosts. Barriers are two-level (in-process, then across hosts).
 Rank 0 merges every host's report, writes the namespace manifests, applies
-`--expect-fingerprint` to the merged fingerprint, and sends one verdict to every host. A
+`--expect-fingerprint` and `--expect-demand` to the merged run, those given to any host, and
+sends one verdict to every host. A
 failure on any host stops the run on all of them, naming the originating rank. Rank 0 says
 which hosts the others wait for once a wait to connect, to start, or to end has lasted 10 s, and now and
 then after; it ends no such wait but the first, at 120 s. Only rank 0

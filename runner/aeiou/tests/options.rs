@@ -711,3 +711,31 @@ fn a_value_below_zero_reaches_the_option_it_is_given_to() {
         assert!(code == 2 && text.contains(want) && !text.contains("-- -1"), "{flag}: {text}");
     }
 }
+
+/// RC5: an expectation given to another rank than 0 was judged there alone, after rank 0 had called the
+/// run good and exited 0. One verdict is every host's.
+#[test]
+fn an_expectation_of_any_host_is_the_whole_runs() {
+    let d = tmpdir("expect");
+    assert_eq!(run_of_a_corpus(&d, "", &[]).0, 0);
+    for (which, fails) in [(0, true), (1, true), (2, false)] {
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let hosts: Vec<_> = (0..2)
+            .map(|rank| {
+                let mut c = aeiou("run", "file_per_sample.ast.json", &SMALL);
+                c.args(["--replicas", "2", "--time-scale", "0", "--no-drop-caches", "--ranks", "2", "--rank", &rank.to_string(), "--coordinator", &format!("127.0.0.1:{port}")]).arg("--root").arg(d.join("root"));
+                if rank == which {
+                    c.args(["--expect-fingerprint", "0000000000000000"]);
+                }
+                c.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap()
+            })
+            .collect();
+        for (rank, h) in hosts.into_iter().enumerate() {
+            let o = h.wait_with_output().unwrap();
+            let err = String::from_utf8_lossy(&o.stderr).into_owned();
+            assert_eq!(o.status.code(), Some(i32::from(fails)), "given to {which}, rank {rank}: {err}");
+            assert_eq!(err.contains("does not match the expected 0000000000000000"), fails, "{err}");
+            assert_eq!(err.contains("(rank 1's --expect-fingerprint)"), which == 1, "{err}");
+        }
+    }
+}

@@ -2948,6 +2948,17 @@ fn run_connected(
     }
     run::write_report(out, &report)?;
 
+    // what any host was given to expect, from the options each sent with its Hello: rank 0 judges
+    // the whole run by it, so one verdict is every host's (RC5 review: another rank's was judged
+    // there, after rank 0 had called the run good)
+    let expected = |name: &str, own: Option<u64>| -> Vec<(String, u64)> {
+        let mut all: Vec<(String, u64)> = own.map(|x| (String::new(), x)).into_iter().collect();
+        for (rank, _, layers) in server.map(|s| s.hosts()).unwrap_or_default() {
+            let theirs = layers["options"][name]["value"].as_str().and_then(|h| hash_of(name, h).ok());
+            all.extend(theirs.filter(|x| rank != a.rank && Some(*x) != own).map(|x| (format!(" (rank {rank}'s --{name})"), x)));
+        }
+        all
+    };
     // the verdict: manifests for what was written and the fingerprint check, on the merged
     // report when there are several hosts
     let verdict = |out: &mut dyn Write, report: &Report, finished: f64| -> Result<()> {
@@ -2982,16 +2993,22 @@ fn run_connected(
             writeln!(out, "the run stopped at a certain failure: its fingerprint is not judged")?;
             return Err(run::DidNotPass(format!("the run stopped at a certain failure: {}", report.stats.certain.as_deref().unwrap_or("not named"))).into());
         }
-        if let Some(fp) = opts.expect_fingerprint {
-            if report.stats.fingerprint != fp {
-                bail!("fingerprint {:016x} does not match the expected {:016x}{}", report.stats.fingerprint, fp, reported_differs(&loaded.ast, cfg, model.params));
+        let fingerprints = expected("expect-fingerprint", opts.expect_fingerprint);
+        for (by, fp) in &fingerprints {
+            if report.stats.fingerprint != *fp {
+                bail!("fingerprint {:016x} does not match the expected {fp:016x}{by}{}", report.stats.fingerprint, reported_differs(&loaded.ast, cfg, model.params));
             }
+        }
+        if !fingerprints.is_empty() {
             writeln!(out, "fingerprint matches")?;
         }
-        if let Some(d) = opts.expect_demand {
-            if report.stats.demand != d {
-                bail!("demand {:016x} does not match the expected {:016x}: the run did not ask what the abstract's dry run does", report.stats.demand, d);
+        let demands = expected("expect-demand", opts.expect_demand);
+        for (by, d) in &demands {
+            if report.stats.demand != *d {
+                bail!("demand {:016x} does not match the expected {d:016x}{by}: the run did not ask what the abstract's dry run does", report.stats.demand);
             }
+        }
+        if !demands.is_empty() {
             writeln!(out, "demand matches")?;
         }
         // a timeline whose staging overflowed: a store would have been dropped (an invalid run)

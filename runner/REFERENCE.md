@@ -2018,8 +2018,9 @@ building it is `DESIGN_REVIEW.md` §3.25.
   created or removed paths since 2026-12-14). Rank 0 prints the merged report,
   writes the namespace manifests with every rank's host and GPU range, applies
   `--expect-fingerprint` to the merged fingerprint (and `--expect-demand` to the demand, summed
-  as the fingerprint is), and sends the verdict (`Result`) to every
-  host, which exits with it. For an abstract whose timeline follows the run, before the verdict,
+  as the fingerprint is), those given to any host, as its `Hello`'s options have them (2026-12-30,
+  RC5: another rank's was judged there alone, after rank 0 had exited 0), and sends the verdict
+  (`Result`) to every host, which exits with it. For an abstract whose timeline follows the run, before the verdict,
   the gate after the run (§2, "The gate after the run"): rank 0 measures the hosts' clocks
   before the gate opens and again now, sends every host `Changes` (every host's changes of names,
   in pieces) and `Judge` (the clocks, the stale window), each host judges its own answers and sends `Done` with its

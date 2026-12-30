@@ -731,3 +731,14 @@ A fix that moves a published number is not here until the user has accepted it.
   illegal one is refused by name and range.
 - **Evidence:** options::a_value_below_zero_reaches_the_option_it_is_given_to fails before
   (unexpected argument '-1') and passes after.
+
+## 62. rank 0 called good a run that another rank's expectation failed
+
+- **Where:** runner/aeiou/src/main.rs, the verdict on --expect-fingerprint and --expect-demand
+- **Found by:** Two ranks on localhost, the expectation given to rank 1 alone.
+- **Defect:** Another rank's expectation was judged there after the verdict had gone out: rank 0
+  exited 0 and rank 1 exited 1, where the manual says one verdict goes to every host.
+- **Fix:** Rank 0 judges every host's expectation before the verdict and names the rank that
+  gave it.
+- **Evidence:** options::an_expectation_of_any_host_is_the_whole_runs fails before (rank 0 exits
+  0) and passes after.
