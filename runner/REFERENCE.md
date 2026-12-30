@@ -3614,7 +3614,10 @@ takes. `run`, `dry-run`, and `datagen` take one in place of the abstract:
   those it does not name at their defaults (the abstract's API and cache mode, seed 0,
   time-scale 1, rank-rotate 0, write-compress 1, stale-window 60). A dry run resolves them as the
   run does, of the same kinds and with the same refusals, so both print one workload id (RC2
-  review, 2026-12-29: `"time_scale": 1` was an integer in the dry run's and 1.0 in the run's).
+  review, 2026-12-29: `"time_scale": 1` was an integer in the dry run's and 1.0 in the run's). One
+  the lock leaves `required` must be given, by the flag or a layer of it: a run without it is a
+  usage error that names the flag (until the same day it took the default in silence). `dry-run`
+  and `datagen` ask for the seed alone, having no flag for the others.
 - **The header** prints `case NAME  run R  lock PATH sha256 HASH`, `workload id ID`, and every
   parameter with its value, its state (`locked`, `default`, `required`, or `given` by the
   command line), and its source (`abstract`, `rules`, a fragment's path, a parameter file, or
@@ -3628,7 +3631,7 @@ run executed, every declared parameter's value in effect (a default the command 
 replaced is its new value), `{"required": true}` for one the lock leaves required (the
 submission's) and the abstract's storage-reported rule for one no layer replaced (the
 storage's number is the report's), and the identity options in effect (`null` for a protocol
-the abstract has no names on); for each other run of the lock, its `ast_sha256` and its
+the abstract has no names on, `{"required": true}` for one the lock leaves required); for each other run of the lock, its `ast_sha256` and its
 entries' values (`{"required": true}` for a required one), sorted by `ast_sha256`. The lock's
 name, docs, sources, constraints, freeze, and provenance are not in it, so a corrected `doc`
 does not split results. `--replicas` is not in it: the scale is the submission's.

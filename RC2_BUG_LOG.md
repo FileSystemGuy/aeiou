@@ -1319,3 +1319,11 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** They are built in one place.
 - **Evidence:** `--expect-workload-id` refused the dry run's own id for a lock with `time_scale:
   1` before; accepted after. The 40 runs of the 38 committed cases keep their ids.
+
+## 124. A required identity option that was not given was not asked for
+
+- **Where:** `runner/aeiou/src/main.rs`; `case.rs`.
+- **Found by:** Review of a lock's `required` options.
+- **Defect:** The run went on without it to its dataset.
+- **Fix:** It is a usage error that names the flag.
+- **Evidence:** Exit 1 at the dataset before; exit 2 naming the option after.

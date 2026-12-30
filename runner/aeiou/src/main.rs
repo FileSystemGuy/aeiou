@@ -291,6 +291,17 @@ where
     Ok(given.or(value).or(default))
 }
 
+/// An identity option the lock leaves to the submission (`{"required": true}`) and no layer
+/// gives: it joins the list of what is missing, as a required parameter is refused (RC2 review,
+/// C3: it took the default in silence).
+fn case_requires(miss: &mut Missing, case: Option<&Case>, name: &str, given: bool) {
+    let Some(c) = case else { return };
+    if matches!(c.run.run.get(name), Some((aeiou::eval::State::Required, _))) {
+        let flag = name.replace('_', "-");
+        miss.need(given, &format!("--{flag} <{}>", name.to_ascii_uppercase()), &format!("an identity option the lock {} requires of the submission", c.lock.name), None);
+    }
+}
+
 /// The values an identity option's flag refuses, for `run` (the flag's, or the lock's) and for
 /// a `dry-run`, which has the lock's alone (RC2 review, C2).
 fn check_identity(write_compress: u64, time_scale: f64, stale_window: f64, l: &Layers) -> Result<()> {
@@ -324,7 +335,8 @@ impl Identity {
     /// The `options` of the workload id. One author for `run` and `dry-run`, whose ids of one
     /// workload are one (RC2 review, C2: a lock's `"time_scale": 1` was the integer in a dry
     /// run's id and 1.0 in the run's).
-    fn json(&self, ast: &aeiou::ast::Ast, used: aeiou::validate::Protocols) -> serde_json::Value {
+    /// One the lock requires is the submission's, as a required parameter is, and not in the id.
+    fn json(&self, ast: &aeiou::ast::Ast, used: aeiou::validate::Protocols, run: &aeiou::case::LockRun) -> serde_json::Value {
         let mut options = serde_json::json!({
             "seed": self.seed,
             "posix": used.posix.then(|| self.backend.api.name()),
@@ -337,6 +349,11 @@ impl Identity {
         // the stale window only where there are answers to judge, so no other workload id moves
         if ast.has_run_order() {
             options["stale_window"] = serde_json::json!(self.stale_window);
+        }
+        for (name, (state, _)) in &run.run {
+            if *state == aeiou::eval::State::Required && options.get(name).is_some_and(|v| !v.is_null()) {
+                options[name.as_str()] = serde_json::json!({"required": true});
+            }
         }
         options
     }
@@ -890,6 +907,9 @@ fn resolve_run(mut a: RunCmd, config: Option<&Path>) -> Result<(RunOptions, Laye
     // the identity options a lock sets (§3.78 point 3): its value where the run gives none, and
     // a refusal where it gives another of a value the lock, or the rules' freeze, locks
     let c = case.as_ref();
+    for (name, given) in [("seed", a.run.seed.is_some()), ("posix", a.posix.is_some()), ("cache", a.cache.is_some()), ("s3", a.s3.is_some())] {
+        case_requires(&mut miss, c, name, given);
+    }
     a.run.seed = Some(case_option(c, "seed", a.run.seed, Some(0))?.unwrap_or(0));
     a.posix = case_option(c, "posix", a.posix.take(), None)?;
     a.cache = case_option(c, "cache", a.cache.take(), None)?;
@@ -918,14 +938,17 @@ fn resolve_run(mut a: RunCmd, config: Option<&Path>) -> Result<(RunOptions, Laye
         buffer_mib: l.layered("buffer-mib", a.buffer_mib, Some(8))?.unwrap_or(8),
         write_compress: {
             let given = l.layered("write-compress", a.write_compress, None)?;
+            case_requires(&mut miss, c, "write_compress", given.is_some());
             case_option(c, "write_compress", given, Some(1))?.unwrap_or(1)
         },
         time_scale: {
             let given = l.layered("time-scale", a.time_scale, None)?;
+            case_requires(&mut miss, c, "time_scale", given.is_some());
             case_option(c, "time_scale", given, Some(1.0))?.unwrap_or(1.0)
         },
         stale_window: {
             let given = l.layered("stale-window", a.stale_window, None)?;
+            case_requires(&mut miss, c, "stale_window", given.is_some());
             case_option(c, "stale_window", given, Some(60.0))?.unwrap_or(60.0)
         },
         iowq_max_workers: l.layered("iowq-max-workers", a.iowq_max_workers, None)?,
@@ -943,6 +966,7 @@ fn resolve_run(mut a: RunCmd, config: Option<&Path>) -> Result<(RunOptions, Laye
         coordinator: l.layered("coordinator", a.coordinator, None)?,
         rank_rotate: {
             let given = l.layered("rank-rotate", a.rank_rotate, None)?;
+            case_requires(&mut miss, c, "rank_rotate", given.is_some());
             case_option(c, "rank_rotate", given, Some(0))?.unwrap_or(0)
         },
         max_gap: l.layered("max-gap", a.max_gap, None)?,
@@ -1287,6 +1311,7 @@ fn datagen_on(mut a: DatagenArgs, config: Option<&Path>, server: &mut Option<Ser
     let abstract_path = if op.is_some() { None } else { miss.want(a.shape.abstract_path.clone(), usage::ABSTRACT.0, usage::ABSTRACT.1, None) };
     fix_shape(&mut l, &a.shape)?;
     l.fixed("replicas", &a.replicas, a.replicas != 1)?;
+    case_requires(&mut miss, case.as_ref(), "seed", a.seed.is_some());
     let seed = case_option(case.as_ref(), "seed", a.seed, Some(0))?.unwrap_or(0);
     l.fixed("seed", &seed, seed != 0)?;
     l.fixed("dedupe", &a.dedupe, a.dedupe != 1)?;
@@ -2040,7 +2065,7 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
     let view = match &a.case {
         Some(c) => {
             let id = Identity { seed: cfg.seed, backend, s3, write_compress: a.write_compress, time_scale: a.time_scale, rank_rotate: a.rank_rotate, stale_window: a.stale_window };
-            let view = case_view(c, &loaded.ast, cfg, &payload::params_json(&loaded.doc, cfg, params)?, id.json(&loaded.ast, used));
+            let view = case_view(c, &loaded.ast, cfg, &payload::params_json(&loaded.doc, cfg, params)?, id.json(&loaded.ast, used, &c.run));
             doc.set("case", view.json.clone());
             expect_id(&a.run.shape, &view)?;
             Some(view)
@@ -2943,6 +2968,8 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
     let gpus = miss.want(a.run.replicas, usage::REPLICAS.0, usage::REPLICAS.1, None);
     fix_shape(&mut l, &a.run.shape)?;
     l.fixed("replicas", &a.run.replicas, a.run.replicas.is_some())?;
+    // the seed alone: a dry run has no flag for the others, which its id leaves out
+    case_requires(&mut miss, case.as_ref(), "seed", a.run.seed.is_some());
     let seed = case_option(case.as_ref(), "seed", a.run.seed, Some(0))?.unwrap_or(0);
     l.fixed("seed", &seed, seed != 0)?;
     l.fixed("st-blksize", &a.st_blksize, !a.st_blksize.is_empty())?;
@@ -3142,7 +3169,7 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
             stale_window: case_option(Some(c), "stale_window", None, Some(60.0))?.unwrap_or(60.0),
         };
         check_identity(id.write_compress, id.time_scale, id.stale_window, &l).with_context(|| format!("lock {}", c.lock.name))?;
-        let view = case_view(c, &loaded.ast, &cfg, &payload::params_json(&loaded.doc, &cfg, &params)?, id.json(&loaded.ast, used));
+        let view = case_view(c, &loaded.ast, &cfg, &payload::params_json(&loaded.doc, &cfg, &params)?, id.json(&loaded.ast, used, &c.run));
         for line in &view.lines {
             writeln!(out, "{line}")?;
         }

@@ -421,6 +421,32 @@ fn a_lock_sets_and_locks_the_identity_options() {
     assert!(code == 2 && err.contains("--posix io_uring: the lock toy/job freezes every identity option, posix at the abstract's sync"), "{err}");
 }
 
+/// An identity option a lock marks required is asked for by its flag, all at once, and is not
+/// in the workload id, as a required parameter is (RC2 review, C3).
+#[test]
+fn an_identity_option_a_lock_requires_is_asked_for() {
+    let t = tree(json!({"k": {"default": 2}}), json!({"run": {"seed": {"required": true}, "time_scale": {"required": true}, "posix": {"required": true}}}));
+    std::fs::create_dir_all(&t.root).unwrap();
+    let r = t.root.display().to_string();
+    let (code, _, err) = t.aeiou("run", &["--replicas", "1", "--root", &r]);
+    assert_eq!(code, 2, "{err}");
+    for flag in ["--seed <SEED>", "--time-scale <TIME_SCALE>", "--posix <POSIX>"] {
+        assert!(err.lines().any(|l| l.trim_start().starts_with(flag) && l.contains("an identity option the lock toy/job requires of the submission")), "{flag}: {err}");
+    }
+    for (sub, args) in [("dry-run", ["--replicas", "1"]), ("datagen", ["--root", &r])] {
+        let (code, _, err) = t.aeiou(sub, &args);
+        assert!(code == 2 && err.contains("--seed <SEED>") && !err.contains("--time-scale"), "{sub}: {err}");
+    }
+    let (code, _, err) = t.aeiou("datagen", &["--root", &r, "--seed", "3"]);
+    assert_eq!(code, 0, "{err}");
+    let (code, a, err) = t.aeiou("dry-run", &["--replicas", "1", "--seed", "3"]);
+    assert_eq!(code, 0, "{err}");
+    let (_, b, _) = t.aeiou("dry-run", &["--replicas", "1", "--seed", "0"]);
+    let (code, ran, err) = t.aeiou("run", &["--replicas", "1", "--root", &r, "--seed", "3", "--time-scale", "0", "--posix", "io_uring"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!((id_of(&a), id_of(&a)), (id_of(&b), id_of(&ran)));
+}
+
 /// A dry run's workload id is the run's, whatever kind of number the lock spells an identity
 /// option in, and what the run refuses of a lock's option the dry run refuses (RC2 review, C2).
 #[test]
