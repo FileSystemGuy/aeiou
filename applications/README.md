@@ -36,7 +36,8 @@ hyphenated. Inside:
   `aeiou-trace(1)`), a `note`, the `source` and `confidence`, and an optional
   `when = { option = "...", choice = "..." }`.
 
-The digest picks the record whose range contains the version the person names; with none, it
+The digest picks the record whose range contains the version the person names (`3`, `3.0`, and
+`3.0.0` are one version); with none, it
 takes the nearest lower record and every one of its assertions becomes a suggestion the person
 confirms rather than a fact it records. `runner/aeiou/tests/applications.rs` walks every record.
 The directory is built into `aeiou-trace` (`runner/aeiou/build.rs`, since 2026-10-31), so a

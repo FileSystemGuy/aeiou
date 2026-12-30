@@ -69,7 +69,7 @@ pub struct Record {
 
 impl Record {
     fn covers(&self, key: &[u64]) -> bool {
-        self.key.as_slice() <= key && self.until_key.as_ref().is_none_or(|u| key < u.as_slice())
+        numbers(&self.key) <= numbers(key) && self.until_key.as_ref().is_none_or(|u| numbers(key) < numbers(u))
     }
 
     pub fn provenance(&self) -> String {
@@ -149,7 +149,7 @@ impl Application {
             if r.covers(&key) {
                 return (Some(r), true);
             }
-            if r.key <= key {
+            if numbers(&r.key) <= numbers(&key) {
                 lower = Some(r);
             }
         }
@@ -200,6 +200,12 @@ impl Records {
 /// A signature matches the path, or its part after any `/` (so `__*_*.distcp` matches a shard at any depth).
 pub fn matches(path: &str, sig: &str) -> bool {
     crate::strace::glob(path, sig) || crate::strace::glob(path, &format!("*/{sig}"))
+}
+
+/// A version's numbers as versions are ordered: 1.20 and 1.20.0 are one version (RC5, 2026-12-30;
+/// until then 1.20 was below 1.20.0, and a record from the one did not claim the other).
+fn numbers(key: &[u64]) -> &[u64] {
+    &key[..key.iter().rposition(|&n| n != 0).map_or(0, |i| i + 1)]
 }
 
 /// `3.0.3` -> [3, 0, 3]; a leading `v` and anything after the dotted numbers are dropped; None when there is no number.
@@ -372,7 +378,7 @@ fn load_tree(tree: Tree) -> std::result::Result<Records, Vec<String>> {
                 app.records.push(rec);
             }
         }
-        app.records.sort_by(|a, b| a.key.cmp(&b.key));
+        app.records.sort_by(|a, b| numbers(&a.key).cmp(numbers(&b.key)));
         if app.records.is_empty() {
             problems.push(format!("{dir}: no <version>.toml"));
         }
@@ -450,7 +456,7 @@ fn record(display: &str, stem: &str, path: &str, r: &toml::Table, spots: &[Strin
     };
     let until = r.get("until");
     let until_key = until.and_then(toml::Value::as_str).and_then(version_key);
-    if until.is_some() && until_key.as_ref().is_none_or(|u| *u <= key) {
+    if until.is_some() && until_key.as_ref().is_none_or(|u| numbers(u) <= numbers(&key)) {
         problems.push(format!("{path}: until must be above from"));
         ok = false;
     }

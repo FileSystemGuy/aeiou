@@ -254,6 +254,28 @@ fn a_range_with_an_end_and_the_nearest_lower_record() {
     assert_eq!(v(None), (Some("2.16".into()), false));
 }
 
+/// A version is the same with its trailing zeros as without (RC5, 2026-12-30): `milvus@3` had
+/// no record, 3.0 being "above" it, and a record's `until` of 4.0 held version 4.
+#[test]
+fn a_version_is_the_same_without_its_trailing_zeros() {
+    let r = applications::load(&repo()).unwrap();
+    let v = |app: &str, x: &str| {
+        let (rec, exact) = r.apps[app].resolve(Some(x));
+        (rec.map(|r| r.version.clone()), exact)
+    };
+    for x in ["3", "3.0", "3.0.0", "v3"] {
+        assert_eq!(v("milvus", x), (Some("3.0".into()), true), "{x}");
+    }
+    assert_eq!(v("milvus", "2"), (None, false));
+    let (_d, root) = tree("zeros");
+    let p = root.join("pytorch-dcp/2.14.toml");
+    let text = std::fs::read_to_string(&p).unwrap();
+    std::fs::write(&p, text.replacen("from = \"2.14\"", "from = \"2.14\"\nuntil = \"3.0\"", 1)).unwrap();
+    let r = applications::load(&root).unwrap();
+    let dcp = &r.apps["pytorch-dcp"];
+    assert_eq!((dcp.resolve(Some("2.99")).1, dcp.resolve(Some("3")).1, dcp.resolve(Some("3.0.0")).1), (true, false, false));
+}
+
 #[test]
 fn records_are_refused_with_every_problem_named() {
     let cases: &[(&str, &str, &str, &str)] = &[

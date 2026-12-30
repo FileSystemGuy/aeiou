@@ -1153,3 +1153,13 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** The line is said to be no text, and the question is asked again.
 - **Evidence:** On a pseudo-terminal, a bad line and then 30: one answer kept and the interview
   over before; asked again and both answers kept after. A unit test holds it.
+
+## 97. Version 1.20.0 was not covered by the record of 1.20
+
+- **Where:** runner/aeiou/src/applications.rs
+- **Found by:** A review of the round trip abstract to run to trace to digest to abstract: the
+  interview's version question.
+- **Defect:** Versions were compared number by number with 1.20 below 1.20.0, so a record that
+  ends at 1.20 claimed 1.20.0, and one that begins at 3.0.0 did not claim 3.0.
+- **Fix:** Trailing zeros count for nothing in the comparison.
+- **Evidence:** The test failed before (no record for 3.0) and passes after.
