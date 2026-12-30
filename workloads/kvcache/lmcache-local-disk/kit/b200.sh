@@ -531,6 +531,17 @@ checks() {
             *) say "check: warning: $MODEL is not in $hf, and Hugging Face was not reached ($code)" ;;
         esac
     fi
+    # the load's own parser on the flags it will be given, or it would refuse them with the engine loaded
+    if "$PY" -c 'import aeiou' 2>/dev/null; then
+        # shellcheck disable=SC2086
+        why=$("$PY" "$KIT/b200_load.py" compute --check --params $PARAMS $COMPUTE_ARGS -o /dev/null 2>&1) || fail "COMPUTE_ARGS ($COMPUTE_ARGS): $(echo "$why" | tail -1)"
+        for src in "" "--trace $OUT/corpus/trace.jsonl"; do
+            [ -z "$src" ] || [ "$CORPUS" = 1 ] || continue
+            # shellcheck disable=SC2086
+            why=$("$PY" "$KIT/b200_load.py" run --check --params $PARAMS --seed 1 $src $LOAD_ARGS -o /dev/null 2>&1) || {
+                fail "LOAD_ARGS ($LOAD_ARGS): $(echo "$why" | tail -1)"; break; }
+        done
+    fi
     if command -v nvidia-smi > /dev/null; then
         n=$(nvidia-smi --query-gpu=name --format=csv,noheader | grep -c .)
         [ "$n" -ge 8 ] || fail "$n GPUs, the case needs 8"

@@ -885,3 +885,14 @@ user has accepted it.
 - **Fix:** Named with the odd bytes replaced; over several hosts such a `--results` is refused
   before the start.
 - **Evidence:** `path contains invalid UTF-8 characters` before; a report after.
+
+## 93. A setting misspelled in LOAD_ARGS was ignored, and the engine's phase ran its full hour without it
+
+- **Where:** `workloads/kvcache/lmcache-local-disk/kit/b200_load.py`, `b200.sh`; `B200.md`.
+- **Found by:** Fixing the bugs before it: what the client does with arguments nobody checked.
+- **Defect:** `--set mesured_s=300` was taken in silence, and a mistyped flag was refused only
+  once the engine had been loaded.
+- **Fix:** The client's own parser reads both lists in `check` and before every phase, and
+  refuses names it does not know, values that are no number, and files not there.
+- **Evidence:** Taken, or refused after the engine's start, before; refused with nothing started
+  after.

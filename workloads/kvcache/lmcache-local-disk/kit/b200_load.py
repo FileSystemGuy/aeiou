@@ -168,14 +168,19 @@ def stats(values, sla=None, alpha=None, missing=0):
     return out
 
 
-def overrides(sets):
-    """`--set NAME=VALUE`s as numbers."""
+def overrides(sets, known=None):
+    """`--set NAME=VALUE`s as numbers, each name one of `known` when given."""
     out = {}
     for x in sets:
         k, eq, v = x.partition('=')
         if not eq:
             raise SystemExit('b200_load.py: --set %s: give NAME=VALUE' % x)
-        out[k] = float(v) if '.' in v else int(v)
+        if known is not None and k not in known:
+            raise SystemExit('b200_load.py: --set %s: no such parameter; there are %s' % (x, ', '.join(sorted(known))))
+        try:
+            out[k] = float(v) if '.' in v else int(v)
+        except ValueError:
+            raise SystemExit('b200_load.py: --set %s: its value is not a number' % x) from None
     return out
 
 
@@ -391,9 +396,13 @@ def sample_metrics(urls, every, path, stop, t0):
 
 def run(a):
     P = heldout.case_params(a.params)
-    P.update(overrides(a.set))
+    P.update(overrides(a.set, P))
     if P['history_s']:
         raise SystemExit('b200_load.py: the case starts at a history of %s s; a real engine starts empty, give --set history_s=0' % P['history_s'])
+    if not a.trace and not os.path.isfile(a.fit):
+        raise SystemExit('b200_load.py: --fit %s: no such file' % a.fit)
+    if a.check:
+        return 0
     D = None if a.trace else json.load(open(a.fit))
     corpus = heldout.Corpus(a.trace) if a.trace else None
     with open(a.out, 'w') as out:
@@ -542,6 +551,9 @@ def decode_of(a, b, body):
 
 
 def compute(a):
+    P = heldout.case_params(a.params) if a.params else None
+    if a.check:
+        return 0
     salt = 'compute.%d' % time.time_ns()
     serial = itertools.count()
 
@@ -551,14 +563,14 @@ def compute(a):
         fs += [frag(salt, next(serial), a.vocab) for _ in range(-(-n // BL))]
         return fs, prompt_json(fs, len(base or []) * BL + n)
     pts, rows = [], []
-    for n in ints(a.lengths):
+    for n in a.lengths:
         for _ in range(a.repeats):
             first, _, usage, err = stream(a.url, a.model, prompt(n)[1], 1, a.timeout)
             rows.append(dict(what='prefill', new=n, held=0, ttft=first, err=err))
             if first is not None:
                 pts.append((n, 0, first))
-    for k in ints(a.contexts):
-        for n in ints(a.news):
+    for k in a.contexts:
+        for n in a.news:
             for _ in range(a.repeats):
                 base, body = prompt(k)
                 stream(a.url, a.model, body, 1, a.timeout)                   # the context, held in G1 after
@@ -569,14 +581,13 @@ def compute(a):
                 if first is not None:
                     pts.append((n, k_held, first))
     decode = {}
-    for b in ints(a.batches):
+    for b in a.batches:
         decode[str(b)] = decode_of(a, b, lambda: prompt(1024)[1])
         rows.append(dict(what='decode', batch=b, ok=decode[str(b)]['ok']))
     f = fit_prefill(pts)
     out = dict(b200_load=1, what='compute', url=a.url, model=a.model, points=rows, decode=decode,
                fit=dict(prefill_a_ns=round(f[0] * 1e9), prefill_b_ns=round(f[1] * 1e9, 3), prefill_c_fs=round(f[2] * 1e15, 3)) if f else None)
-    if a.params:
-        P = heldout.case_params(a.params)
+    if P:
         out['case'] = {k: P[k] for k in ('prefill_a_ns', 'prefill_b_ns', 'prefill_c_fs', 'decode_ns')}
     json.dump(out, open(a.out, 'w'), indent=1)
     print(json.dumps(dict(fit=out['fit'], decode=decode, case=out.get('case'))))
@@ -608,6 +619,7 @@ def main(argv=None):
         p.add_argument('--model', default='RedHatAI/Llama-4-Scout-17B-16E-Instruct-FP8-dynamic')
         p.add_argument('--vocab', type=int, default=200000, help='token ids drawn below this')
         p.add_argument('--timeout', type=float, default=3600.0, help="a request's seconds before it is failed")
+        p.add_argument('--check', action='store_true', help='read the arguments, send nothing, write nothing')
         p.add_argument('-o', '--out', required=True)
     r.add_argument('--params', nargs='+', required=True, help="the case's parameter files")
     r.add_argument('--seed', type=int, required=True)
@@ -620,10 +632,10 @@ def main(argv=None):
     r.add_argument('--metrics-url', action='append', default=[], help="another server's metrics to sample")
     r.add_argument('--drain-s', type=float, default=900.0, help='seconds past W + M to wait for the requests sent')
     r.add_argument('--procs', type=int, default=8, help='processes the sessions are shared among')
-    c.add_argument('--lengths', default='1024,4096,16384,65536,131072,262144,524288')
-    c.add_argument('--contexts', default='65536,262144')
-    c.add_argument('--news', default='1024,16384')
-    c.add_argument('--batches', default='1,64,256,1024')
+    c.add_argument('--lengths', type=ints, default='1024,4096,16384,65536,131072,262144,524288')
+    c.add_argument('--contexts', type=ints, default='65536,262144')
+    c.add_argument('--news', type=ints, default='1024,16384')
+    c.add_argument('--batches', type=ints, default='1,64,256,1024')
     c.add_argument('--repeats', type=int, default=3)
     c.add_argument('--procs', type=int, default=16, help="processes a batch's requests are shared among")
     c.add_argument('--params', nargs='*', default=[], help="the case's parameter files, its constants shown beside")

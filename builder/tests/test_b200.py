@@ -738,6 +738,22 @@ def test_a_phase_with_no_seed_starts_nothing(node, phase):
     assert r.returncode == 1 and "SEEDS" in r.stderr and "2,3" in r.stderr, r.stderr
 
 
+@pytest.mark.parametrize("name, args, why", [
+    ("LOAD_ARGS", "--mesured 5", "--mesured"), ("LOAD_ARGS", "--set measured_s", "NAME=VALUE"), ("LOAD_ARGS", "--set measured_s=5m", "measured_s=5m"),
+    ("LOAD_ARGS", "--set mesured_s=5", "mesured_s"), ("LOAD_ARGS", "--fit /none.json", "/none.json"), ("LOAD_ARGS", "--set history_s=5", "history"),
+    ("LOAD_ARGS", "--fit %s" % (KV / "trees.fit.json"), "--trace"),      # the corpus's run gives its own
+    ("COMPUTE_ARGS", "--batch-sizes 1", "--batch-sizes"), ("COMPUTE_ARGS", "--batches 1,x", "--batches"), ("COMPUTE_ARGS", "--repeats two", "--repeats")])
+def test_a_mistyped_flag_of_the_load_is_refused_before_an_engine_starts(node, name, args, why):
+    """It was the load client's to refuse, once the engine had loaded; a misspelled --set was never refused at all, and
+    ran the case's own hour. The client's own parser says so, to `check` and before every phase."""
+    tmp, env = node
+    env[name] = args
+    for cmd in ("check", "compute", "floor-1"):
+        r = _sh(env, cmd)
+        assert r.returncode == 1 and name in r.stderr and why in r.stderr and "Traceback" not in r.stderr, r.stderr
+        assert not (tmp / "out" / "compute").exists() and not (tmp / "out" / "floor-1").exists()
+
+
 def test_a_failed_phase_is_marked_and_the_next_still_runs(node):
     tmp, env = node
     env.update(CORPUS_URL="file://%s/nowhere.jsonl" % tmp)
@@ -816,7 +832,7 @@ def test_a_failed_phase_run_again_keeps_the_first_try_and_ends_done(node):
     """A floor run that failed is tried again from nothing, its first try kept beside it under a number; its trace goes,
     and the log says so, when OUT has no room for it and the traces still to come."""
     tmp, env = node
-    out, bad = tmp / "out", dict(env, LOAD_ARGS="--set nonsense")
+    out, bad = tmp / "out", dict(env, LOAD_ARGS=env["LOAD_ARGS"] + " --url http://127.0.0.1:9")
     r = _sh(bad, "floor-1")
     assert "floor-1: FAILED" in r.stderr and (out / "floor-1" / "cap" / "trace.txt").exists(), r.stderr
     _sh(bad, "floor-1")
@@ -826,7 +842,7 @@ def test_a_failed_phase_run_again_keeps_the_first_try_and_ends_done(node):
     assert not list((tmp / "g3").glob("*/*"))           # emptied when it failed, too
     assert (out / "try-2-floor-1" / "phase.log").exists() and not (out / "try-2-floor-1" / "cap" / "trace.txt").exists()
     assert (out / "try-2-floor-1" / "cap" / "capture.json").exists() and "try-2-floor-1: its trace removed" in r.stderr
-    assert "nonsense" not in (out / "floor-1" / "phase.log").read_text()
+    assert "127.0.0.1:9 " not in (out / "floor-1" / "phase.log").read_text()
     # the files B200.md pools are the floors' own, not a failed try's, nor another load's
     glob = re.search(r"summary OUT/(\S+)`", (KV / "B200.md").read_text()).group(1)
     for other in ("floor-corpus-1", "floor-g4-1"):
