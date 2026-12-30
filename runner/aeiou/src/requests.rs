@@ -10,7 +10,8 @@
 //!
 //! `requests.jsonl`: a first line `{"aeiou_requests": 1, ...}`, then a request a line in the
 //! order they were sent: `start` (the wall clock when its head was sent, seconds), `end` (when
-//! its response's head arrived; the body's end is not seen), `pid`, `tid`, `via` (`ssl` or
+//! its response's head arrived; the body's end is not seen), `pid`, `tid` (as the process sees
+//! them), `process` (its number in the log, where two processes had the pid, as in containers), `via` (`ssl` or
 //! `socket`), `fd`, `peer` (from the `connect` that made the socket), `method`, `target`,
 //! `request` (the kept headers, names in lower case), `status`, `response`, and `truncated`
 //! when either head was cut short. Responses are paired with requests in order on each
@@ -196,15 +197,19 @@ fn seconds(ns: u64) -> f64 {
     ns as f64 / 1e9
 }
 
+/// A process of the log: its id in its own PID namespace, and its number in the log, which tells
+/// two containers' of one id apart (0 in a log from before 2026-12-30).
+type Process = (u32, u32);
+
 /// The connections of a log's processes. A descriptor's number, or an `SSL *`'s address, names
 /// one connection after another: a request left unanswered on one (a keep-alive connection the
 /// store had closed, a timeout) waits for no answer that arrives on the next.
 #[derive(Default)]
 struct Connections {
     /// By process, then by way and number (a head's `via` and `conn`), the last one in `waiting`.
-    now: HashMap<u32, HashMap<(u8, u64), usize>>,
+    now: HashMap<Process, HashMap<(u8, u64), usize>>,
     /// The SSL connection last seen on a process's descriptor.
-    ssl_on: HashMap<(u32, i32), u64>,
+    ssl_on: HashMap<(Process, i32), u64>,
     waiting: Vec<Waiting>,
 }
 
@@ -337,34 +342,34 @@ impl Answer {
 }
 
 impl Connections {
-    fn at(&mut self, pid: u32, via: u8, conn: u64) -> usize {
+    fn at(&mut self, pid: Process, via: u8, conn: u64) -> usize {
         *self.now.entry(pid).or_default().entry((via, conn)).or_insert_with(|| {
             self.waiting.push(Waiting::default());
             self.waiting.len() - 1
         })
     }
 
-    fn of(&mut self, pid: u32, via: u8, conn: u64) -> &mut Waiting {
+    fn of(&mut self, pid: Process, via: u8, conn: u64) -> &mut Waiting {
         let i = self.at(pid, via, conn);
         &mut self.waiting[i]
     }
 
     /// What `conn` names is over: the next head under that number is another connection's.
-    fn ended(&mut self, pid: u32, via: u8, conn: u64) {
+    fn ended(&mut self, pid: Process, via: u8, conn: u64) {
         if let Some(m) = self.now.get_mut(&pid) {
             m.remove(&(via, conn));
         }
     }
 
     /// `new` is `fd`'s connection too: a request sent on one may be answered on the other.
-    fn duplicated(&mut self, pid: u32, fd: i32, new: i32) {
+    fn duplicated(&mut self, pid: Process, fd: i32, new: i32) {
         self.connected(pid, new);
         let i = self.at(pid, rec::VIA_SOCKET, fd as u64);
         self.now.entry(pid).or_default().insert((rec::VIA_SOCKET, new as u64), i);
     }
 
     /// `fd` was connected: another socket than any before it, and what SSL was on it is over.
-    fn connected(&mut self, pid: u32, fd: i32) {
+    fn connected(&mut self, pid: Process, fd: i32) {
         self.ended(pid, rec::VIA_SOCKET, fd as u64);
         if let Some(ssl) = self.ssl_on.remove(&(pid, fd)) {
             self.ended(pid, rec::VIA_SSL, ssl);
@@ -404,54 +409,73 @@ pub fn converted(log: &Path, out: &Path, execs: &[(u32, String)], cut: bool) -> 
 
     struct Proc {
         exe: String,
-        ppid: u32,
-        loaded: u32,
+        /// Whose sockets it began with: its parent, or itself before its `exec`.
+        from: Option<Process>,
+        loaded: bool,
+        /// Another program was begun in it, by all that is seen: it recorded nothing since.
+        replaced: bool,
         heads: u64,
         peers: Vec<String>,
     }
-    let mut procs: BTreeMap<u32, Proc> = BTreeMap::new();
-    let mut peers: HashMap<(u32, i32), String> = HashMap::new();
+    let mut procs: BTreeMap<Process, Proc> = BTreeMap::new();
+    let mut last_of: HashMap<u32, Process> = HashMap::new();
+    let mut peers: HashMap<(Process, i32), String> = HashMap::new();
     // a socket inherited over a fork was connected by the parent
-    fn peer_on<'a>(procs: &BTreeMap<u32, Proc>, peers: &'a HashMap<(u32, i32), String>, pid: u32, fd: i32) -> Option<&'a String> {
-        peers.get(&(pid, fd)).or_else(|| procs.get(&pid).and_then(|p| peers.get(&(p.ppid, fd))))
+    fn peer_on<'a>(procs: &BTreeMap<Process, Proc>, peers: &'a HashMap<(Process, i32), String>, who: Process, fd: i32) -> Option<&'a String> {
+        // a process, itself before an exec, and its parent
+        std::iter::successors(Some(who), |w| procs.get(w)?.from).take(3).find_map(|w| peers.get(&(w, fd)))
     }
     let mut conns = Connections::default();
+    // every program begun with the library, by its process's id
+    let mut loaded: Vec<(u32, String)> = Vec::new();
     let mut reqs: Vec<Value> = Vec::new();
     let (mut unpaired, mut cut, mut in_bodies, mut missed, mut unseen) = (0u64, 0u64, 0u64, 0u64, 0u64);
     for r in records {
         match r {
-            Record::Process { at, ppid, how, exe } => {
-                let p = procs.entry(at.pid).or_insert(Proc { exe: exe.clone(), ppid, loaded: 0, heads: 0, peers: Vec::new() });
-                (p.exe, p.ppid) = (exe, ppid);
-                // a program begun in this process, or its number another's now
-                conns.now.remove(&at.pid);
-                if how == rec::LOADED {
-                    p.loaded += 1;
-                }
+            Record::Process { at, ppid, how, parent, exe } => {
+                let who = (at.pid, at.process);
+                let before = last_of.insert(at.pid, who);
+                // a program begun in this process, or its id another's now
+                conns.now.remove(&who);
+                let from = if how == rec::LOADED {
+                    loaded.push((at.pid, exe.clone()));
+                    before.filter(|w| *w != who).inspect(|w| procs.get_mut(w).into_iter().for_each(|p| p.replaced = true))
+                } else if parent == 0 {
+                    last_of.get(&ppid).copied().filter(|w| *w != who)
+                } else {
+                    Some((ppid, parent))
+                };
+                let p = procs.entry(who).or_insert(Proc { exe: String::new(), from, loaded: false, replaced: false, heads: 0, peers: Vec::new() });
+                p.exe = exe;
+                p.loaded |= how == rec::LOADED;
             }
-            Record::Ended { at, conn } => conns.ended(at.pid, rec::VIA_SSL, conn),
+            Record::Ended { at, conn } => conns.ended((at.pid, at.process), rec::VIA_SSL, conn),
             Record::Duplicated { at, fd, new } => {
-                conns.duplicated(at.pid, fd, new);
-                match peer_on(&procs, &peers, at.pid, fd).cloned() {
-                    Some(p) => peers.insert((at.pid, new), p),
-                    None => peers.remove(&(at.pid, new)),
+                let who = (at.pid, at.process);
+                conns.duplicated(who, fd, new);
+                match peer_on(&procs, &peers, who, fd).cloned() {
+                    Some(p) => peers.insert((who, new), p),
+                    None => peers.remove(&(who, new)),
                 };
             }
             Record::Connect { at, fd, family, port, addr, .. } => {
-                conns.connected(at.pid, fd);
+                let who = (at.pid, at.process);
+                conns.connected(who, fd);
                 if let Some(peer) = peer_of(family, port, &addr) {
-                    if let Some(p) = procs.get_mut(&at.pid) {
+                    if let Some(p) = procs.get_mut(&who) {
+                        p.replaced = false;
                         // a resolver's datagrams to port 53 are not the object client's
                         if port != 53 && family as i32 != libc::AF_UNIX && !p.peers.contains(&peer) {
                             p.peers.push(peer.clone());
                         }
                     }
-                    peers.insert((at.pid, fd), peer);
+                    peers.insert((who, fd), peer);
                 }
             }
             Record::Head { at, fd, via, dir, truncated, conn, place, text } => {
                 let (first, headers) = split_head(&text);
-                let line = conns.of(at.pid, via, conn);
+                let who = (at.pid, at.process);
+                let line = conns.of(who, via, conn);
                 if dir == rec::SENT {
                     while let Some(who) = line.missed(&place) {
                         missed += 1;
@@ -464,23 +488,23 @@ pub fn converted(log: &Path, out: &Path, execs: &[(u32, String)], cut: bool) -> 
                     in_bodies += 1;
                     continue;
                 }
-                if let Some(p) = procs.get_mut(&at.pid) {
-                    p.heads += 1;
+                if let Some(p) = procs.get_mut(&who) {
+                    (p.heads, p.replaced) = (p.heads + 1, false);
                 }
                 cut += truncated as u64;
                 if via == rec::VIA_SSL && fd >= 0 {
-                    conns.ssl_on.insert((at.pid, fd), conn);
+                    conns.ssl_on.insert((who, fd), conn);
                 }
                 if dir == rec::SENT {
                     let (method, target, version) = request_line(&first);
-                    let line = conns.of(at.pid, via, conn);
+                    let line = conns.of(who, via, conn);
                     unseen += line.unseen(&place) as u64;
                     if method == "CONNECT" {
                         line.last = None;
                         line.wait(Asked::Tunnel, &place);
                         continue;
                     }
-                    let peer = peer_on(&procs, &peers, at.pid, fd);
+                    let peer = peer_on(&procs, &peers, who, fd);
                     let body = if truncated { None } else { body_length(&headers) };
                     let sent = Sent { no: reqs.len(), ends: ends(&place, body), body: body.map_or(!["GET", "HEAD", "DELETE"].contains(&method), |n| n > 0) };
                     reqs.push(json!({
@@ -488,6 +512,7 @@ pub fn converted(log: &Path, out: &Path, execs: &[(u32, String)], cut: bool) -> 
                         "end": null,
                         "pid": at.pid,
                         "tid": at.tid,
+                        "process": at.process,
                         "via": if via == rec::VIA_SSL { "ssl" } else { "socket" },
                         "fd": fd,
                         "peer": peer,
@@ -517,12 +542,12 @@ pub fn converted(log: &Path, out: &Path, execs: &[(u32, String)], cut: bool) -> 
                     let _version = parts.next();
                     let status = parts.next().and_then(|s| s.parse::<u16>().ok());
                     if status.is_some_and(|s| informational(s.into())) {
-                        let line = conns.of(at.pid, via, conn);
+                        let line = conns.of(who, via, conn);
                         line.after = line.after.and_then(|_| ends(&place, Some(0)));
                         continue;
                     }
                     let a = Answer { time_ns: at.time_ns, status, reason: parts.next().unwrap_or("").into(), headers, truncated, place };
-                    let line = conns.of(at.pid, via, conn);
+                    let line = conns.of(who, via, conn);
                     match line.requests.pop_front() {
                         Some(who) => {
                             line.answered_to = a.ends(if let Asked::For(i) = who { &reqs[i]["method"] } else { &Value::Null });
@@ -543,6 +568,12 @@ pub fn converted(log: &Path, out: &Path, execs: &[(u32, String)], cut: bool) -> 
     unpaired += conns.waiting.iter().map(|l| l.early.len() as u64).sum::<u64>();
     reqs.sort_by(|a, b| a["start"].as_f64().partial_cmp(&b["start"].as_f64()).unwrap_or(std::cmp::Ordering::Equal));
     let answered = reqs.iter().filter(|q| !q["status"].is_null()).count();
+    // a process's number is told only where its id does not say which it is
+    let mut of_id: HashMap<u64, u32> = HashMap::new();
+    procs.iter().filter(|(_, p)| !p.replaced).for_each(|((pid, _), _)| *of_id.entry(*pid as u64).or_default() += 1);
+    for q in reqs.iter_mut().filter(|q| q["pid"].as_u64().is_none_or(|p| of_id.get(&p).is_none_or(|n| *n < 2))) {
+        q.as_object_mut().unwrap().remove("process");
+    }
 
     let mut counts = json!({
         "requests": reqs.len(),
@@ -590,26 +621,30 @@ pub fn converted(log: &Path, out: &Path, execs: &[(u32, String)], cut: bool) -> 
         let _ = std::fs::remove_file(&tmp);
     })?;
 
-    // every exec the trace saw is a process the library should have loaded in
-    let mut execd: BTreeMap<u32, Vec<&str>> = BTreeMap::new();
-    for (pid, path) in execs {
-        execd.entry(*pid).or_default().push(path);
+    // every exec the trace saw is a program the library should have loaded in: known by its id
+    // and its path, by its path alone in a PID namespace, whose ids are not the trace's, or by its
+    // id alone, its path another way written
+    let mut missed_execs: Vec<&(u32, String)> = execs.iter().collect();
+    let same: [fn(&(u32, String), &(u32, String)) -> bool; 3] = [|a, b| a == b, |a, b| a.1 == b.1, |a, b| a.0 == b.0];
+    for same in same {
+        missed_execs.retain(|e| loaded.iter().position(|l| same(e, l)).map(|i| loaded.swap_remove(i)).is_none());
     }
+    let missed_execs: BTreeMap<u32, &str> = missed_execs.into_iter().map(|(pid, path)| (*pid, path.as_str())).collect();
     // a full log dropped processes' records too: which it missed is then unknown
     let not_reached: Value = if reading.dropped > 0 {
         json!(null)
     } else {
-        execd.iter().filter(|(pid, paths)| procs.get(pid).map_or(0, |p| p.loaded as usize) < paths.len()).map(|(pid, paths)| json!({"pid": pid, "exe": paths.last()})).collect()
+        missed_execs.iter().map(|(pid, path)| json!({"pid": pid, "exe": path})).collect()
     };
-    let silent: Vec<Value> = procs.iter().filter(|(_, p)| p.heads == 0 && !p.peers.is_empty()).map(|(pid, p)| json!({"pid": pid, "exe": p.exe, "peers": p.peers})).collect();
+    let silent: Vec<Value> = procs.iter().filter(|(_, p)| p.heads == 0 && !p.peers.is_empty()).map(|((pid, _), p)| json!({"pid": pid, "exe": p.exe, "peers": p.peers})).collect();
     counts["file"] = json!(FILE);
     counts["complete"] = json!(because.is_empty());
     if !because.is_empty() {
         counts["incomplete_because"] = json!(because);
     }
     counts["processes"] = json!({
-        "reached": procs.values().filter(|p| p.loaded > 0).count(),
-        "forked": procs.values().filter(|p| p.loaded == 0).count(),
+        "reached": procs.values().filter(|p| p.loaded && !p.replaced).count(),
+        "forked": procs.values().filter(|p| !p.loaded && !p.replaced).count(),
         "not_reached": not_reached,
         "not_reached_unknown": (reading.dropped > 0).then_some("the log was full, and a process's own record may be among those dropped"),
         "connected_without_heads": silent,
@@ -804,7 +839,7 @@ mod tests {
         let l = unsafe { aeiou_interpose::log::Log::map(std::os::fd::AsRawFd::as_raw_fd(&f)) }.unwrap();
         for i in 1..=3u64 {
             let (_, _, head) = sent(i, rec::VIA_SOCKET, 3, 3, "k");
-            l.append(rec::HEAD, &[&rec::Stamp { time_ns: i, pid: 5, tid: 6 }.bytes(), &head]);
+            l.append(rec::HEAD, &[&rec::Stamp { time_ns: i, pid: 5, tid: 6, process: 0 }.bytes(), &head]);
         }
         // whole, and not replaced for a command that runs on; then cut in the third record
         let r = converted_as(&log, &d);
@@ -832,8 +867,8 @@ mod tests {
         create_log(&log, 1 << 16).unwrap();
         let f = std::fs::OpenOptions::new().read(true).write(true).open(&log).unwrap();
         let l = unsafe { aeiou_interpose::log::Log::map(std::os::fd::AsRawFd::as_raw_fd(&f)) }.unwrap();
-        let at = |ns: u64| rec::Stamp { time_ns: ns, pid: 5, tid: 6 };
-        l.append(rec::PROCESS, &[&at(1).bytes(), &rec::process(1, rec::LOADED), b"/bin/c"]);
+        let at = |ns: u64| rec::Stamp { time_ns: ns, pid: 5, tid: 6, process: 0 };
+        l.append(rec::PROCESS, &[&at(1).bytes(), &rec::process(1, rec::LOADED, 0), b"/bin/c"]);
         l.append(rec::CONNECT, &[&at(2).bytes(), &rec::connect(3, 0, libc::AF_UNIX as u16, 0, &[0; 16])]);
         l.append(rec::HEAD, &[&at(3).bytes(), &rec::head(3, rec::VIA_SOCKET, rec::RECEIVED, false, 3), b"HTTP/1.1 200 OK\n"]);
         l.append(rec::HEAD, &[&at(4).bytes(), &rec::head(3, rec::VIA_SOCKET, rec::SENT, false, 3), b"GET /b/k HTTP/1.1\n"]);
@@ -861,7 +896,7 @@ mod tests {
         let f = std::fs::OpenOptions::new().read(true).write(true).open(&log).unwrap();
         let l = unsafe { aeiou_interpose::log::Log::map(std::os::fd::AsRawFd::as_raw_fd(&f)) }.unwrap();
         for (kind, s, payload) in records {
-            assert!(l.append(*kind, &[&rec::Stamp { time_ns: s * 1_000_000_000, pid: 5, tid: 6 }.bytes(), payload]));
+            assert!(l.append(*kind, &[&rec::Stamp { time_ns: s * 1_000_000_000, pid: 5, tid: 6, process: 0 }.bytes(), payload]));
         }
         let r = convert(&log, &d.join(FILE), &[]).unwrap();
         let text = std::fs::read_to_string(d.join(FILE)).unwrap();
@@ -897,7 +932,7 @@ mod tests {
             // an SSL connection with no descriptor, its address the next one's
             ("bio", vec![sent(2, ssl, -1, 99, "a"), (rec::ENDED, 3, 99u64.to_ne_bytes().to_vec()), sent(4, ssl, -1, 99, "b"), answered(5, ssl, -1, 99, "b")]),
             // another program in the same process
-            ("exec", vec![sent(2, ssl, -1, 99, "a"), (rec::PROCESS, 3, rec::process(1, rec::LOADED).to_vec()), sent(4, ssl, -1, 99, "b"), answered(5, ssl, -1, 99, "b")]),
+            ("exec", vec![sent(2, ssl, -1, 99, "a"), (rec::PROCESS, 3, rec::process(1, rec::LOADED, 0).to_vec()), sent(4, ssl, -1, 99, "b"), answered(5, ssl, -1, 99, "b")]),
         ] {
             let (r, q) = converted(tag, &records);
             assert_eq!(pairs(&q), [("/a", None), ("/b", Some("/b"))], "{tag}");
@@ -962,6 +997,47 @@ mod tests {
         assert_eq!((counts(&acc), not_followed(&acc)), ([0, 0, 0], None), "{acc}");
     }
 
+    /// Two containers' processes have one id each in its own namespace: neither takes the other's
+    /// answers, and a program the trace knows by another id was reached.
+    #[test]
+    fn two_processes_of_one_id_are_kept_apart() {
+        let d = std::env::temp_dir().join(format!("aeiou-requests-namesakes-{}", std::process::id()));
+        let _gone = crate::testing::Gone::at(&d);
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir(&d).unwrap();
+        let log = d.join(LOG);
+        create_log(&log, 1 << 16).unwrap();
+        let f = std::fs::OpenOptions::new().read(true).write(true).open(&log).unwrap();
+        let l = unsafe { aeiou_interpose::log::Log::map(std::os::fd::AsRawFd::as_raw_fd(&f)) }.unwrap();
+        let ns = std::cell::Cell::new(0);
+        let put = |process: u32, kind: u16, fixed: &[u8], text: &str| {
+            ns.set(ns.get() + 1);
+            l.append(kind, &[&rec::Stamp { time_ns: ns.get(), pid: 1, tid: 1, process }.bytes(), fixed, text.as_bytes()]);
+        };
+        let head = |process: u32, dir: u8, text: &str| put(process, rec::HEAD, &rec::head(3, rec::VIA_SOCKET, dir, false, 3), text);
+        put(1, rec::PROCESS, &rec::process(0, rec::LOADED, 0), "/bin/a");
+        put(2, rec::PROCESS, &rec::process(0, rec::LOADED, 0), "/bin/b");
+        for p in [1, 2] {
+            put(p, rec::CONNECT, &rec::connect(3, 0, libc::AF_INET as u16, 80, &[p as u8; 16]), "");
+        }
+        head(1, rec::SENT, "GET /a HTTP/1.1\n");
+        head(2, rec::SENT, "GET /b HTTP/1.1\n");
+        head(2, rec::RECEIVED, "HTTP/1.1 200 OK\nETag: /b\n");
+        head(1, rec::RECEIVED, "HTTP/1.1 200 OK\nETag: /a\n");
+        // a fork's child, whose parent's id is as little its own
+        put(3, rec::PROCESS, &rec::process(1, rec::FORKED, 1), "/bin/a");
+        head(3, rec::SENT, "GET /c HTTP/1.1\n");
+        let execs = [(700, "/bin/a".to_string()), (701, "/bin/b".into()), (702, "/static".into())];
+        let r = convert(&log, &d.join(FILE), &execs).unwrap();
+        let text = std::fs::read_to_string(d.join(FILE)).unwrap();
+        let q: Vec<Value> = text.lines().skip(1).map(|l| serde_json::from_str(l).unwrap()).collect();
+        assert_eq!(pairs(&q), [("/a", Some("/a")), ("/b", Some("/b")), ("/c", None)]);
+        assert_eq!(q.iter().map(|q| (q["process"].as_u64(), q["peer"].as_str().unwrap())).collect::<Vec<_>>(), [(Some(1), "1.1.1.1:80"), (Some(2), "2.2.2.2:80"), (Some(3), "1.1.1.1:80")]);
+        assert_eq!((r["processes"]["reached"].as_u64(), r["processes"]["forked"].as_u64()), (Some(2), Some(1)), "{r}");
+        assert_eq!(r["processes"]["not_reached"], json!([{"pid": 702, "exe": "/static"}]));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
     #[test]
     fn a_duplicate_s_requests_are_its_socket_s() {
         let v = rec::VIA_SOCKET;
@@ -996,7 +1072,7 @@ mod tests {
         create_log(&log, 1 << 16).unwrap();
         let f = std::fs::OpenOptions::new().read(true).write(true).open(&log).unwrap();
         let l = unsafe { aeiou_interpose::log::Log::map(std::os::fd::AsRawFd::as_raw_fd(&f)) }.unwrap();
-        let head = |ns: u64, dir: u8, cut: bool, text: &[u8]| l.append(rec::HEAD, &[&rec::Stamp { time_ns: ns, pid: 5, tid: 6 }.bytes(), &rec::head(3, rec::VIA_SOCKET, dir, cut, 3), text]);
+        let head = |ns: u64, dir: u8, cut: bool, text: &[u8]| l.append(rec::HEAD, &[&rec::Stamp { time_ns: ns, pid: 5, tid: 6, process: 0 }.bytes(), &rec::head(3, rec::VIA_SOCKET, dir, cut, 3), text]);
         head(1_000_000_000, rec::SENT, false, b"PUT /b/k HTTP/1.1\nexpect: 100-continue\n");
         head(2_000_000_000, rec::RECEIVED, true, b"HTTP/1.1 100 Continue\n");
         head(3_000_000_000, rec::RECEIVED, false, b"HTTP/1.1 200 OK\nETag: e\n");

@@ -1,7 +1,8 @@
 //! The records of the capture's library (`libaeiou_capture.so`, phase 2 of brief item 54) in
 //! its log: written by the library, read by `aeiou-trace capture`, one definition for both.
 //! Every record starts with a stamp: the wall clock (`CLOCK_REALTIME`, read through the vDSO,
-//! no system call) in nanoseconds, the process id, and the thread id.
+//! no system call) in nanoseconds, the process id and the thread id as the process sees them, and
+//! the process's number in the log (`Log::number`), in the bits no id reaches.
 
 pub const PROCESS: u16 = 1;
 pub const CONNECT: u16 = 2;
@@ -32,19 +33,29 @@ pub struct Stamp {
     pub time_ns: u64,
     pub pid: u32,
     pub tid: u32,
+    /// The process's number in the log, `NUMBERS` of them told apart; 0 in a log from before
+    /// 2026-12-30, whose processes have only their ids.
+    pub process: u32,
 }
+
+/// An id's bits: Linux gives none past 4,194,304 (`PID_MAX_LIMIT`).
+const ID_BITS: u32 = 22;
+const ID: u32 = (1 << ID_BITS) - 1;
+/// The numbers a stamp tells apart; past them they come again, beside another id.
+pub const NUMBERS: u32 = 1 << (2 * (32 - ID_BITS));
 
 impl Stamp {
     pub fn bytes(&self) -> [u8; 16] {
         let mut b = [0u8; 16];
         b[..8].copy_from_slice(&self.time_ns.to_ne_bytes());
-        b[8..12].copy_from_slice(&self.pid.to_ne_bytes());
-        b[12..].copy_from_slice(&self.tid.to_ne_bytes());
+        b[8..12].copy_from_slice(&(self.pid & ID | self.process << ID_BITS).to_ne_bytes());
+        b[12..].copy_from_slice(&(self.tid & ID | self.process >> (32 - ID_BITS) << ID_BITS).to_ne_bytes());
         b
     }
 
     fn of(b: &[u8]) -> Stamp {
-        Stamp { time_ns: u64_of(b, 0), pid: u32_of(b, 8), tid: u32_of(b, 12) }
+        let (p, t) = (u32_of(b, 8), u32_of(b, 12));
+        Stamp { time_ns: u64_of(b, 0), pid: p & ID, tid: t & ID, process: p >> ID_BITS | t >> ID_BITS << (32 - ID_BITS) }
     }
 }
 
@@ -56,8 +67,10 @@ fn u32_of(b: &[u8], at: usize) -> u32 {
     u32::from_ne_bytes(b[at..at + 4].try_into().unwrap())
 }
 
-/// The fixed part of a process record after its stamp: the parent and how.
-pub fn process(ppid: u32, how: u32) -> [u8; 8] {
+/// The fixed part of a process record after its stamp: the parent, how, and, for a `fork`'s
+/// child, the parent's number.
+pub fn process(ppid: u32, how: u32, parent: u32) -> [u8; 8] {
+    let how = how | parent % NUMBERS << 8;
     let mut b = [0u8; 8];
     b[..4].copy_from_slice(&ppid.to_ne_bytes());
     b[4..].copy_from_slice(&how.to_ne_bytes());
@@ -121,7 +134,7 @@ impl Place {
 /// A record read back.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Record {
-    Process { at: Stamp, ppid: u32, how: u32, exe: String },
+    Process { at: Stamp, ppid: u32, how: u32, parent: u32, exe: String },
     Connect { at: Stamp, fd: i32, errno: i32, family: u16, port: u16, addr: [u8; 16] },
     Head { at: Stamp, fd: i32, via: u8, dir: u8, truncated: bool, conn: u64, place: Place, text: String },
     Ended { at: Stamp, conn: u64 },
@@ -136,7 +149,7 @@ pub fn decode(kind: u16, p: &[u8]) -> Record {
         String::from_utf8_lossy(&b[..end]).into_owned()
     };
     match kind {
-        PROCESS if p.len() >= 24 => Record::Process { at: Stamp::of(p), ppid: u32_of(p, 16), how: u32_of(p, 20), exe: text(&p[24..]) },
+        PROCESS if p.len() >= 24 => Record::Process { at: Stamp::of(p), ppid: u32_of(p, 16), how: u32_of(p, 20) & 0xff, parent: u32_of(p, 20) >> 8, exe: text(&p[24..]) },
         CONNECT if p.len() >= 44 => Record::Connect {
             at: Stamp::of(p),
             fd: u32_of(p, 16) as i32,
@@ -159,11 +172,11 @@ mod tests {
 
     #[test]
     fn each_record_reads_back_as_written() {
-        let at = Stamp { time_ns: 1_700_000_000_123_456_789, pid: 42, tid: 43 };
+        let at = Stamp { time_ns: 1_700_000_000_123_456_789, pid: 42, tid: 4_194_304 - 1, process: NUMBERS - 2 };
         let mut p = at.bytes().to_vec();
-        p.extend(process(1, FORKED));
+        p.extend(process(1, FORKED, NUMBERS - 1));
         p.extend(b"/usr/bin/curl\0\0\0");
-        assert_eq!(decode(PROCESS, &p), Record::Process { at, ppid: 1, how: FORKED, exe: "/usr/bin/curl".into() });
+        assert_eq!(decode(PROCESS, &p), Record::Process { at, ppid: 1, how: FORKED, parent: NUMBERS - 1, exe: "/usr/bin/curl".into() });
 
         let mut addr = [0u8; 16];
         addr[..4].copy_from_slice(&[127, 0, 0, 1]);

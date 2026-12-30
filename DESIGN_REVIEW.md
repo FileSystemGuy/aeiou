@@ -9685,6 +9685,14 @@ Not built in phase 3: the `sudo -n` helper (phase 3b); the request heads by upro
 faults, and `io_uring` (phase 4); aarch64 run only in the release's build (its tests run when
 an aarch64 CI job exists).
 
+*(2026-12-30: a process of the request log is known by a number the log gives it, beside its
+id. The library asks `getpid`, which in a container is the container's: the clients of two
+containers under one capture, both pid 1, took each other's answers, and all were said to have
+begun without the library, the trace's ids being the host's. The number, from a counter in the
+log's header, is in the bits of a stamp no id reaches (Linux's stop at 2^22), so an older log
+reads as before; a fork's child carries its parent's. The trace's programs are matched by id
+and path, then by path. RC2's bug 76 was this one in the eBPF source.)*
+
 *(2026-12-30: the strace line has `-y`, no longer `-yy`. `-yy` was taken on 2026-10-01 for the
 path behind each descriptor (§3.42), which `-y` prints too; what `-yy` adds, a socket's protocol
 and addresses and a device's numbers, no reader ever used (`fd_arg` drops them; a descriptor

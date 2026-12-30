@@ -1531,3 +1531,14 @@ A fix that moves a published number is not here until the user has accepted it.
   Content-Range.
 - **Evidence:** Chunked GET and PUT, before no note, after sizes_unknown 2. Unit test. The bytes
   themselves are still 0: nothing in the log holds them.
+
+## 131. Two containers' processes of one pid took each other's answers
+
+- **Where:** interpose log.rs number, capture.rs Stamp.process; shim process; requests.rs
+- **Found by:** Review: two unshare -Urpf clients
+- **Defect:** The library's getpid is the namespace's; one table for two processes, and a false
+  warning that both were missed.
+- **Fix:** A number for each process from the log's header, in the stamp's bits no id reaches
+  (older logs read as before); programs matched by id and path, then path.
+- **Evidence:** Before: 3 of 12 requests with no or another's answer, and "2 process(es) began
+  without the library"; after: 12 of 12 right, no warning. Unit test.

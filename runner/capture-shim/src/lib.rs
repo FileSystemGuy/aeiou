@@ -206,6 +206,8 @@ mod hooks {
 
     static LOG: AtomicPtr<Log> = AtomicPtr::new(std::ptr::null_mut());
     static PID: AtomicU32 = AtomicU32::new(0);
+    /// This process's number in the log.
+    static NUMBER: AtomicU32 = AtomicU32::new(0);
     thread_local! {
         static TID: Cell<u32> = const { Cell::new(0) };
         /// The socket an SSL call of this thread wrote or read under it: an SSL connection's
@@ -319,14 +321,15 @@ mod hooks {
             }
             t.get()
         });
-        Stamp { time_ns: ts.tv_sec as u64 * 1_000_000_000 + ts.tv_nsec as u64, pid: PID.load(Ordering::Relaxed), tid }
+        Stamp { time_ns: ts.tv_sec as u64 * 1_000_000_000 + ts.tv_nsec as u64, pid: PID.load(Ordering::Relaxed), tid, process: NUMBER.load(Ordering::Relaxed) }
     }
 
     fn process(how: u32) {
         let Some(log) = log() else { return };
+        let parent = NUMBER.swap(log.number(), Ordering::Relaxed);
         let exe = unsafe { libc::getauxval(libc::AT_EXECFN) } as *const c_char;
         let exe = if exe.is_null() { &[][..] } else { unsafe { CStr::from_ptr(exe) }.to_bytes() };
-        log.append(rec::PROCESS, &[&stamp().bytes(), &rec::process(unsafe { libc::getppid() } as u32, how), exe]);
+        log.append(rec::PROCESS, &[&stamp().bytes(), &rec::process(unsafe { libc::getppid() } as u32, how, parent), exe]);
     }
 
     extern "C" fn forked() {

@@ -346,7 +346,10 @@ fn library_request(doc: &Value, no: usize) -> Result<Option<Request>> {
         size,
         start,
         end,
-        host: format!("{}/{}", doc["pid"], doc["tid"]),
+        host: match doc["process"].as_u64() {
+            Some(n) => format!("{}/{}/{n}", doc["pid"], doc["tid"]),
+            None => format!("{}/{}", doc["pid"], doc["tid"]),
+        },
         offset,
         length,
         prefix: query_value(query, "prefix"),

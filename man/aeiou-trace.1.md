@@ -723,7 +723,8 @@ log is an ordinary trace file: the `trace` node runs it against the declared end
   itself, as one sent to a proxy does (`http://HOST/bucket/key`), is read without its host; a GET
   or PUT whose body has no stated length in either head (`Transfer-Encoding: chunked`), or whose
   head was cut before it, has 0 bytes and is counted under `sizes_unknown`. A lane is a client thread
-  (`pid/tid`); a request's end is when its response's head arrived, the body's end not seen
+  (`pid/tid`, and the process's number in the capture where two processes had the id, as in two
+  containers); a request's end is when its response's head arrived, the body's end not seen
   (`end_is_response_head`).
 
 A request for a key that is no path below the root (a `..` component, a leading `/`, a NUL) is left out
@@ -1190,6 +1191,7 @@ of each node's trace and offset. A set's requests are not read as one: read a no
   The requests the capture's library saw, `aeiou_requests: 1` in the first line (with
   `clock`, `CLOCK_REALTIME` seconds, and `requests`), then one request a line in the order
   they were sent: `start` (its head sent), `end` (its response's head arrived), `pid`, `tid`,
+  `process` (only where two processes had the `pid`, each in its own container),
   `via` (`ssl` or `socket`), `fd` (the socket, learned under an SSL call), `peer` (its
   `connect`'s address), `method`, `target`, `version`, `request` (the kept headers, names in
   lower case), `status`, `reason`, `response`, `truncated`.

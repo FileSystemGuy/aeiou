@@ -10,7 +10,8 @@
 //! it once the payload is in, so a record its process died writing is told from a whole one. A
 //! record that does not fit is dropped and counted: the log never wraps, and never blocks.
 //!
-//! The header, 64 bytes: `AEIOULOG`, the version (u32), 4 bytes reserved, the capacity (the
+//! The header, 64 bytes: `AEIOULOG`, the version (u32), the processes numbered (u32,
+//! `Log::number`, since 2026-12-30; 0 before), the capacity (the
 //! file's size), the next offset, the records dropped, their bytes; every number little-endian
 //! (the machine's: the file is read on the host that wrote it).
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -23,6 +24,7 @@ pub const VERSION: u32 = 1;
 pub const HEADER: u64 = 64;
 /// Set in a record's length while its payload is being written.
 const PENDING: u32 = 1 << 31;
+const NUMBERED_AT: usize = 12;
 const CAPACITY_AT: usize = 16;
 const NEXT_AT: usize = 24;
 const DROPPED_AT: usize = 32;
@@ -110,6 +112,12 @@ impl Log {
 
     fn u64_at(&self, at: usize) -> &AtomicU64 {
         unsafe { &*(self.base.add(at) as *const AtomicU64) }
+    }
+
+    /// The next process's number, from 1: a process id names one process only within its own PID
+    /// namespace, and two containers under one capture have the same.
+    pub fn number(&self) -> u32 {
+        unsafe { &*(self.base.add(NUMBERED_AT) as *const AtomicU32) }.fetch_add(1, Ordering::Relaxed).wrapping_add(1)
     }
 
     /// Append a record of `kind` whose payload is `parts` one after another; false when it did
@@ -275,6 +283,7 @@ mod tests {
         drop(f);
         assert!(log.append(3, &[b"abc", b"de"]));
         assert!(log.append(1, &[]));
+        assert_eq!((log.number(), log.number()), (1, 2));
         let (recs, r) = records(&p);
         assert_eq!(recs, vec![(3, b"abcde\0\0\0".to_vec()), (1, vec![])]);
         assert_eq!(r, Reading { capacity: MIN_CAPACITY, used: HEADER + 16 + 8, records: 2, ..Default::default() });
