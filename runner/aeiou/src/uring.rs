@@ -48,7 +48,7 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, VecDeque};
 use std::ffi::CString;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -88,9 +88,30 @@ const IDLE: Duration = Duration::from_millis(50);
 const TURN_STEPS: u32 = 1024;
 const TURN_INLINE_NS: u64 = 1_000_000;
 
-/// The first loop's ring descriptor, for the other loops to attach to under
-/// `sqpoll_shared`; the error when that ring could not be built, so nobody waits for it.
-type Gate = (Mutex<Option<std::result::Result<RawFd, String>>>, Condvar);
+/// The first loop's ring, for the other loops to attach to under `sqpoll_shared`; the error
+/// when that ring could not be built, so nobody waits for it. A descriptor of its own, held to
+/// the end of the run: a loop of few ops ends, its ring closed, before a later one has built its
+/// own on it (RC4).
+#[derive(Default)]
+struct Gate(Mutex<Option<std::result::Result<OwnedFd, String>>>, Condvar);
+
+impl Gate {
+    fn publish(&self, ring: std::result::Result<RawFd, String>) {
+        // SAFETY: the ring's owner holds it open across this call
+        let ring = ring.and_then(|fd| unsafe { BorrowedFd::borrow_raw(fd) }.try_clone_to_owned().map_err(|e| format!("a second descriptor of its ring: {e}")));
+        *self.0.lock().unwrap() = Some(ring);
+        self.1.notify_all();
+    }
+
+    /// Loop 0's ring, once it is built.
+    fn ring(&self) -> std::result::Result<RawFd, String> {
+        let mut g = self.0.lock().unwrap();
+        while g.is_none() {
+            g = self.1.wait(g).unwrap();
+        }
+        g.as_ref().unwrap().as_ref().map(|fd| fd.as_raw_fd()).map_err(String::clone)
+    }
+}
 
 /// This host's instances `(template, actor, count)` dealt round-robin over the event loops
 /// (`--threads`, or one per core, at most one per instance); an instance's sub-actors follow
@@ -145,14 +166,14 @@ pub(crate) fn run(model: &'static Model<'static>, sh: &Arc<Shared>, counts: &[(&
     }
     let threads = per.len();
     let shared = sh.opts.uring.sqpoll_shared;
-    let gate: Arc<Gate> = Arc::new((Mutex::new(None), Condvar::new()));
+    let gate = Gate::default();
     std::thread::scope(|s| {
         let handles: Vec<_> = per
             .into_iter()
             .enumerate()
             .map(|(i, insts)| {
                 let sh = sh.clone();
-                let gate = gate.clone();
+                let gate = &gate;
                 std::thread::Builder::new()
                     .name(format!("io_uring loop {i}"))
                     .spawn_scoped(s, move || {
@@ -160,13 +181,8 @@ pub(crate) fn run(model: &'static Model<'static>, sh: &Arc<Shared>, counts: &[(&
                         // ring to the task that built it); under `sqpoll_shared` loops 1.. wait
                         // for loop 0's ring and attach to it
                         let attach = if shared && i > 0 {
-                            let (m, cv) = &*gate;
-                            let mut g = m.lock().unwrap();
-                            while g.is_none() {
-                                g = cv.wait(g).unwrap();
-                            }
-                            match g.as_ref().unwrap() {
-                                Ok(fd) => Some(*fd),
+                            match gate.ring() {
+                                Ok(fd) => Some(fd),
                                 Err(e) => {
                                     sh.aborted.store(true, Ordering::Relaxed);
                                     return Err(anyhow!("io_uring loop 0: {e}"));
@@ -177,9 +193,7 @@ pub(crate) fn run(model: &'static Model<'static>, sh: &Arc<Shared>, counts: &[(&
                         };
                         let built = Loop::new(sh.clone(), i, attach);
                         if shared && i == 0 {
-                            let (m, cv) = &*gate;
-                            *m.lock().unwrap() = Some(built.as_ref().map(|(l, _)| l.io.ring.as_raw_fd()).map_err(|e| format!("{e:#}")));
-                            cv.notify_all();
+                            gate.publish(built.as_ref().map(|(l, _)| l.io.ring.as_raw_fd()).map_err(|e| format!("{e:#}")));
                         }
                         let r = built.and_then(|(mut l, defaults)| {
                             l.run(model, insts)?;
@@ -2610,7 +2624,7 @@ impl<E: Engine> Loop<E> {
 
 #[cfg(test)]
 mod tests {
-    use super::{rw_len, Engine, Issued, Pool, TaskIo, WaitIo};
+    use super::{rw_len, Engine, Gate, Issued, Pool, TaskIo, WaitIo};
     use crate::run::Shared;
     use crate::vm::{Op, OpKind};
     use anyhow::Result;
@@ -2627,6 +2641,26 @@ mod tests {
         assert_eq!(rw_len((1 << 32) + 4096), max, "not 4096");
         assert_eq!(rw_len(1 << 32), max, "not 0");
         assert!(rw_len(i64::MAX) <= u32::MAX as i64);
+    }
+
+    /// Loop 0 of few ops ended, its ring closed, before a later loop had built its own on it:
+    /// EINVAL, or ENXIO where the number was another file's by then (RC4).
+    #[test]
+    fn a_ring_is_there_to_attach_to_after_loop_0_has_ended() {
+        use std::os::fd::AsRawFd;
+        let ring = |attach: Option<RawFd>| {
+            let mut b = io_uring::IoUring::<io_uring::squeue::Entry, io_uring::cqueue::Entry>::builder();
+            b.setup_sqpoll(50);
+            if let Some(fd) = attach {
+                b.setup_attach_wq(fd);
+            }
+            b.build(8)
+        };
+        let first = ring(None).unwrap();
+        let gate = Gate::default();
+        gate.publish(Ok(first.as_raw_fd()));
+        drop(first);
+        ring(Some(gate.ring().unwrap())).expect("a ring attached to loop 0's");
     }
 
     fn thread_cpu() -> Duration {

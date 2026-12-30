@@ -1049,3 +1049,16 @@ number is not here until the user has accepted it.
   they differ. Not refused: a gateway a host may serve one store.
 - **Evidence:** hosts_whose_servers_differ_are_reported: no such line before (review's script),
   passes after, and none when they are one.
+
+## 84. A short run under a shared SQPOLL thread could fail at its start
+
+- **Where:** runner/aeiou/src/uring.rs, Gate and run
+- **Found by:** Reading every descriptor passed between threads, then short io_uring runs with a
+  shared SQPOLL thread: 7 of 140 failed (review area races, finding 2).
+- **Defect:** Loop 0 published its ring as a bare descriptor number. When its few ops ended, the
+  ring was closed before a later loop had built its own ring attached to it, and the setup
+  failed with EINVAL, or ENXIO where the number was another file's.
+- **Fix:** The gate holds a duplicate descriptor of loop 0's ring until every loop has ended.
+- **Evidence:** uring::tests::a_ring_is_there_to_attach_to_after_loop_0_has_ended failed with
+  'No such device or address' before, passes after. Whole aeiou test package: 1102 run, 1099
+  passed; the 3 that failed need the user's sudo password (capture_ebpf ... as_root).
