@@ -2540,8 +2540,10 @@ class Check:
     def object_namespace(self, h, scope):
         """Namespace name if the handle is (a binding to) a namespace object, else None."""
         if "ref" in h:
+            # what an alias names is bound in its place (`n_let`): a `ref` left is of no binding
+            # in scope, itself among them (RC2: `let f = f` then a write of `f` never returned)
             v = scope.lookup(h["ref"])
-            return self.object_namespace(v, scope) if isinstance(v, dict) else None
+            return self.object_namespace(v, scope) if isinstance(v, dict) and "ref" not in v else None
         if "object" in h:
             return h["object"]["namespace"]
         return None
@@ -2856,28 +2858,36 @@ class Check:
         self.expr(idx, p + ["index"], scope)
         self.typed(idx, p + ["index"], scope)
 
-    def at_least(self, e, k, scope):
+    def at_least(self, e, k, scope, seen=None):
         """e provably >= k, k in {0, 1} (rule V3): a literal >= k; a ref/param/draw whose
         distribution has min >= k (uniform lo, normal/lognormal min, every empirical value, every
         non-null mixture arm, const); `add` of a term >= k and a term >= 0. For k = 0 also any
         `mod` (Euclidean: the result is in [0, |b|)) and a loop index whose `from` is absent or
         provably >= 0 (steps are positive; `parallel` and `loader` indices start at 0). A required
-        parameter with no value given passes (contract 0.13): its value is judged when given."""
-        if isinstance(e, (int, float)) and not isinstance(e, bool):
-            return e >= k
-        if not isinstance(e, dict):
-            return False
+        parameter with no value given passes (contract 0.13): its value is judged when given.
+        `seen` holds each value judged below the first, by identity and k: a sum asks for its terms
+        at k and at 0, so judging one anew each time doubled the work with every term, and a
+        value met again while it is judged is defined through itself, so proves nothing (RC2)."""
+        seen = {} if seen is None else seen
+        if isinstance(e, dict):
+            if (id(e), k) not in seen:
+                seen[id(e), k] = False
+                seen[id(e), k] = self.at_least_of(e, k, scope, seen)
+            return seen[id(e), k]
+        return isinstance(e, (int, float)) and not isinstance(e, bool) and e >= k
+
+    def at_least_of(self, e, k, scope, seen):
         kind, a = next(iter(e.items()))
         if kind == "ref":
             v = scope.lookup(a)
-            return v is not None and self.at_least(v, k, scope)
+            return v is not None and self.at_least(v, k, scope, seen)
         if kind == "param":
             d = self.param_value(a)
             if d is None and self.required(a):
                 return True                   # judged when a value is given (contract 0.13)
-            return isinstance(d, dict) and self.at_least(d, k, scope)
+            return isinstance(d, dict) and self.at_least(d, k, scope, seen)
         if kind == "draw":
-            return self.at_least(a, k, scope)
+            return self.at_least(a, k, scope, seen)
         if kind == "uniform":
             return isinstance(a["lo"], (int, float)) and a["lo"] >= k
         if kind in ("normal", "lognormal"):
@@ -2892,13 +2902,13 @@ class Check:
         if kind == "mixture":
             # a `none` arm draws no number, so at least one arm must draw one
             return (any(arm["dist"] is not None for arm in a)
-                    and all(arm["dist"] is None or self.at_least(arm["dist"], k, scope) for arm in a))
+                    and all(arm["dist"] is None or self.at_least(arm["dist"], k, scope, seen) for arm in a))
         if kind == "const":
-            return self.at_least(a, k, scope)
+            return self.at_least(a, k, scope, seen)
         if kind == "add":
             x, y = a
-            return ((self.at_least(x, k, scope) and self.at_least(y, 0, scope))
-                    or (self.at_least(x, 0, scope) and self.at_least(y, k, scope)))
+            return ((self.at_least(x, k, scope, seen) and self.at_least(y, 0, scope, seen))
+                    or (self.at_least(x, 0, scope, seen) and self.at_least(y, k, scope, seen)))
         if k == 0:
             if kind in ("mod", "permute"):
                 return True

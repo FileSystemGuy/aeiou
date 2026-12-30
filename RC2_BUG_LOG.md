@@ -1060,3 +1060,14 @@ from the tag. A fix that moves a published number is not here until the user has
   run issues.
 - **Fix:** It looks at parameters, datasets, namespaces, and counts too.
 - **Evidence:** Accepted before; refused by both after, 4 cases.
+
+## 95. Rule V3 never ended on a `let` defined through itself, and doubled its work with each term of a sum
+
+- **Where:** `schema/check.py` and `validate.rs`, `at_least`; `builder/aeiou/builder.py`,
+  `_at_least`, `let`.
+- **Found by:** Review, then sums of growing length.
+- **Defect:** The bound of a name was worked out again at each use, with no check for a name
+  inside its own definition.
+- **Fix:** Each is worked out once, and a name in its own definition is out of scope.
+- **Evidence:** The runner overflowed its stack and check.py its recursion before; refused
+  after. A sum of 22 terms took check.py 16.3 s before, 0.03 s after.

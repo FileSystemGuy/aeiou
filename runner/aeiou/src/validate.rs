@@ -283,6 +283,9 @@ struct Scope<'a> {
     unpositional: HashMap<&'a str, &'static str>,
 }
 
+/// What `at_least` has judged: an expression by its place, and the bound.
+type Seen = HashMap<(*const Expr, i64), bool>;
+
 /// A dataset and an `input` namespace a binding may name, the first found of each (V12, V14).
 type ReadOnly<'a> = (Option<&'a str>, Option<&'a str>);
 
@@ -3549,28 +3552,48 @@ impl<'a> Checker<'a> {
     /// of `scope.nonneg_indices`. Judged on the document: parameter defaults, not the values a run was given; a
     /// required parameter passes on the document (contract 0.13) and is judged on the value `check_given` is given.
     fn at_least(&self, e: &'a Expr, k: i64, scope: &Scope<'a>) -> bool {
+        self.at_least_seen(e, k, scope, &mut HashMap::new())
+    }
+
+    /// `at_least`; `seen` holds each value judged below the first, by its place and `k`: a sum
+    /// asks for its terms at `k` and at 0, so judging one anew each time doubled the work with
+    /// every term, and a value met again while it is judged is defined through itself, so proves
+    /// nothing (RC2).
+    fn at_least_seen(&self, e: &'a Expr, k: i64, scope: &Scope<'a>, seen: &mut Seen) -> bool {
+        let Expr::Node(_) = e else { return self.at_least_of(e, k, scope, seen) };
+        let at = (e as *const Expr, k);
+        if let Some(&known) = seen.get(&at) {
+            return known;
+        }
+        seen.insert(at, false);
+        let known = self.at_least_of(e, k, scope, seen);
+        seen.insert(at, known);
+        known
+    }
+
+    fn at_least_of(&self, e: &'a Expr, k: i64, scope: &Scope<'a>, seen: &mut Seen) -> bool {
         match e {
             Expr::Lit(Literal::Int(n)) => *n >= k,
             Expr::Lit(Literal::Float(x)) => *x >= k as f64,
             Expr::Lit(_) => false,
             Expr::Node(n) => match n.as_ref() {
                 ExprNode::Ref(name) => match scope.lookup(name) {
-                    Some(ExprLike::Expr(v)) => self.at_least(v, k, scope),
-                    Some(ExprLike::Dist(d)) => self.dist_at_least(d, k, scope),
+                    Some(ExprLike::Expr(v)) => self.at_least_seen(v, k, scope, seen),
+                    Some(ExprLike::Dist(d)) => self.dist_at_least(d, k, scope, seen),
                     _ => false,
                 },
                 ExprNode::Param(name) => {
                     let value = self.given.and_then(|g| g.get(name.as_str())).or_else(|| self.ast.params.get(name).and_then(|p| p.default.as_ref()));
                     match value {
-                        Some(PValue::Dist(d)) => self.dist_at_least(d, k, scope),
+                        Some(PValue::Dist(d)) => self.dist_at_least(d, k, scope, seen),
                         // a required parameter with no value yet: judged when one is given (contract 0.13)
                         None => self.ast.params.get(name).is_some_and(|p| p.default.is_none()),
                         _ => false,
                     }
                 }
-                ExprNode::Draw(d) => self.distref_at_least(&d.dist, k, scope),
+                ExprNode::Draw(d) => self.distref_at_least(&d.dist, k, scope, seen),
                 ExprNode::Add([a, b]) => {
-                    (self.at_least(a, k, scope) && self.at_least(b, 0, scope)) || (self.at_least(a, 0, scope) && self.at_least(b, k, scope))
+                    (self.at_least_seen(a, k, scope, seen) && self.at_least_seen(b, 0, scope, seen)) || (self.at_least_seen(a, 0, scope, seen) && self.at_least_seen(b, k, scope, seen))
                 }
                 ExprNode::Mod(_) | ExprNode::Permute(_) if k == 0 => true,
                 ExprNode::Index(i) if k == 0 => scope.nonneg_indices.contains(i.as_str()),
@@ -3579,14 +3602,14 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn distref_at_least(&self, d: &'a DistRef, k: i64, scope: &Scope<'a>) -> bool {
+    fn distref_at_least(&self, d: &'a DistRef, k: i64, scope: &Scope<'a>, seen: &mut Seen) -> bool {
         match d {
-            DistRef::Dist(d) => self.dist_at_least(d, k, scope),
-            DistRef::Expr(e) => self.at_least(e, k, scope),
+            DistRef::Dist(d) => self.dist_at_least(d, k, scope, seen),
+            DistRef::Expr(e) => self.at_least_seen(e, k, scope, seen),
         }
     }
 
-    fn dist_at_least(&self, d: &'a Dist, k: i64, scope: &Scope<'a>) -> bool {
+    fn dist_at_least(&self, d: &'a Dist, k: i64, scope: &Scope<'a>, seen: &mut Seen) -> bool {
         let lit_ge = |e: &Expr| matches!(e, Expr::Lit(Literal::Int(n)) if *n >= k) || matches!(e, Expr::Lit(Literal::Float(x)) if *x >= k as f64);
         match d {
             Dist::Uniform { lo, .. } => lit_ge(lo),
@@ -3607,9 +3630,9 @@ impl<'a> Checker<'a> {
             }),
             // a `none` arm draws no number, so at least one arm must draw one
             Dist::Mixture(arms) => {
-                arms.iter().any(|a| a.dist.is_some()) && arms.iter().all(|a| a.dist.as_ref().map_or(true, |d| self.distref_at_least(d, k, scope)))
+                arms.iter().any(|a| a.dist.is_some()) && arms.iter().all(|a| a.dist.as_ref().map_or(true, |d| self.distref_at_least(d, k, scope, seen)))
             }
-            Dist::Const(e) => self.at_least(e, k, scope),
+            Dist::Const(e) => self.at_least_seen(e, k, scope, seen),
             _ => false,
         }
     }

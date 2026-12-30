@@ -3245,3 +3245,31 @@ def test_a_name_that_is_an_expressions_kind_is_a_name():
         a.emit("e", clock() - t0, "max")
     ast = w.build()
     assert ast["ast"] == "0.41" and "sites" not in ast
+
+
+def test_rule_v3_judges_a_long_sum_once_and_a_binding_of_itself_not_at_all():
+    """`_at_least` judged a sum's terms anew at each level, for k and for 0, so forty terms never
+    ended, and a binding defined through itself had no end at all; an alias of itself sent the
+    read-only rules round the same way. The checkers' own cases are `refusals.json`'s."""
+    w = Workload("t")
+    P = w.params(n=0)
+    ns = w.namespace("o", pattern="o/{i}", fields={"i": "int"}, size=1, seed=1)
+    with w.actor("gpu") as a:
+        q = a.let("q", P.n)
+        total = q
+        for _ in range(40):
+            total = total + q
+        with a.loop("i", 9, start=total) as i:
+            a.stat(ns.object(i=i))
+    w.build()
+    for name, value in (("f", lambda a: a.ref("f") + 1), ("h", lambda a: a.ref("h"))):
+        w = Workload("t")
+        ns = w.namespace("o", pattern="o/{i}", fields={"i": "int"}, size=1, seed=1)
+        with w.actor("gpu") as a:
+            x = a.let(name, value(a))
+            if name == "h":
+                a.write(x, 1)
+            with a.loop("i", 9, start=x) as i:
+                a.stat(ns.object(i=i))
+        with pytest.raises(BuildError, match=f"binding `{name}` not in scope"):
+            w.build()

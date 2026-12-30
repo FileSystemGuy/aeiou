@@ -926,7 +926,9 @@ class Cursor:
         value = lift(value, f"let {name}")
         self._check_at(name, value)
         self._emit({"let": {"name": name, "value": ast_of(value)}})
-        self._top.bindings[name] = value
+        # an alias is bound to what it names here, as the checkers bind it (None: no binding in
+        # scope, which validation refuses), so nothing that follows a binding meets a cycle (RC2)
+        self._top.bindings[name] = self._lookup(value.name) if isinstance(value, Ref) else value
         return Ref(name)
 
     def draw(self, name: str, dist) -> Ref:
@@ -962,17 +964,26 @@ class Cursor:
                                  f">= 1, or `add` of such a term and one provably >= 0: a `mod`, "
                                  f"a loop index, a literal, a draw with minimum >= 0); got {ast_of(idx)}")
 
-    def _at_least(self, e, k: int) -> bool:
+    def _at_least(self, e, k: int, seen=None) -> bool:
         """`e` provably >= k, for k in {0, 1} (rule V3). Judged on the defaults; the runner judges
         the same forms again on what it was given. A required parameter has no value to judge yet
-        and passes (contract 0.13): its value is judged when one is given."""
+        and passes (contract 0.13): its value is judged when one is given. `seen` holds each node
+        judged below the first, by identity and k, one met again while it is judged proving
+        nothing: as `schema/check.py`'s `at_least`, whose growth and recursion it had (RC2)."""
         if isinstance(e, bool):
             return False
         if isinstance(e, (int, float)):
             return e >= k
+        seen = {} if seen is None else seen
+        if (id(e), k) not in seen:
+            seen[id(e), k] = False
+            seen[id(e), k] = self._at_least_of(e, k, seen)
+        return seen[id(e), k]
+
+    def _at_least_of(self, e, k: int, seen) -> bool:
         if isinstance(e, Ref):
             v = self._lookup(e.name)
-            return v is not None and self._at_least(v, k)
+            return v is not None and self._at_least(v, k, seen)
         if isinstance(e, Param):
             spec = self.wl._param_specs.get(e.name)
             if spec is not None and spec["default"] is None:
@@ -982,14 +993,14 @@ class Cursor:
         if isinstance(e, Draw):
             d = e.dist
             if isinstance(d, Param):
-                return self._at_least(d, k)
+                return self._at_least(d, k, seen)
             return isinstance(d, Dist) and self._dist_at_least(d, k)
         if isinstance(e, Dist):
             return self._dist_at_least(e, k)
         if isinstance(e, Op) and e.kind == "add":
             a, b = e.args
-            return ((self._at_least(a, k) and self._at_least(b, 0))
-                    or (self._at_least(a, 0) and self._at_least(b, k)))
+            return ((self._at_least(a, k, seen) and self._at_least(b, 0, seen))
+                    or (self._at_least(a, 0, seen) and self._at_least(b, k, seen)))
         if k == 0:
             if isinstance(e, Op) and e.kind == "mod":          # Euclidean in the runner: in [0, |b|)
                 return True
