@@ -922,6 +922,45 @@ def test_a_mistyped_flag_of_the_load_is_refused_before_an_engine_starts(node, na
         assert not (tmp / "out" / "compute").exists() and not (tmp / "out" / "floor-1").exists()
 
 
+@pytest.mark.parametrize("name, value", [
+    ("READY_S", "60m"), ("READY_S", "0"), ("TRACE_GB", "75GB"), ("TRACE_GB", "08"), ("G2_GB", "490GB"), ("G3_GB", "7TB"), ("G4_GB", "x"), ("G3_GB", "0"),
+    ("PORT", "abc"), ("PORT", "99999"), ("PROM", "metrics"), ("SPORT", None), ("CORPUS", "yes"), ("SUITE", "no"), ("BUDGET_H", "17h"), ("BUDGET_H", "abc")])
+def test_a_setting_of_the_wrong_kind_is_refused_by_name(node, name, value):
+    """`READY_S=60m` was an error at each look and no limit, `BUDGET_H=abc` no budget, `G3_GB=7TB` broke LMCache's own
+    JSON after an hour, and `SUITE=no` ran the suite: the check passed for each."""
+    tmp, env = node
+    env[name] = env["PORT"] if value is None else value
+    for cmd in ("check", "compute", "plan"):
+        r = _sh(env, cmd)
+        assert r.returncode == 1 and re.search(r"check: .*\b%s\b" % name, r.stderr) and "Illegal" not in r.stderr, r.stderr
+        assert "start (" not in r.stderr and not (tmp / "out" / "compute").exists()
+    assert _sh(dict(env, DRY="yes"), "compute").returncode == 2
+
+
+def test_the_kinds_a_setting_may_have_are_taken(node):
+    tmp, env = node
+    r = _sh(dict(env, G2_GB="100.5", G3_GB="1000", BUDGET_H="0.0", TRACE_GB="0", CORPUS="0", SEEDS="1"), "plan")
+    assert r.returncode == 0 and "floor-1: start" in r.stderr, r.stderr
+    assert _sh(dict(env, BUDGET_H="20.5"), "check").returncode == 0
+
+
+def test_a_line_of_b200_env_that_the_shell_takes_for_a_command_stops_the_check(node):
+    """`HOSTS=n1 n2` runs `n2` with HOSTS set for it alone: the run across nodes was left out, and the check passed."""
+    tmp, env = node
+    for k in ("SEEDS", "HOSTS"):
+        env.pop(k, None)
+    f = tmp / "b200.env"
+    env["B200_ENV"] = str(f)
+    for text, why in (("HOSTS=n1 n2\n", "n2: not found"), ("SEEDS=1 2 3\n", "2: not found"), ("G3_GB = 5\n", "G3_GB: not found")):
+        f.write_text(text + "CORPUS=0\n")
+        for cmd in ("check", "compute", "plan"):
+            r = _sh(env, cmd)
+            assert r.returncode == 1 and "check: %s: " % f in r.stderr and why + ": a value of several words needs quotes" in r.stderr, r.stderr
+    f.write_text("HOSTS=\"n1 n2\"\nexport SEEDS='1 2'\nBUGDET_H=9\nHF_ENDPOINT=http://127.0.0.1:9\nCORPUS=0\n[ -d /nowhere ] && SUITE=0\n")
+    r = _sh(env, "check")
+    assert r.returncode == 0 and "HOSTS is 2 nodes" in r.stderr and "sets BUGDET_H, no setting" in r.stderr and "HF_ENDPOINT" not in r.stderr, r.stderr
+
+
 def test_a_failed_phase_is_marked_and_the_next_still_runs(node):
     tmp, env = node
     env.update(CORPUS_URL="file://%s/nowhere.jsonl" % tmp)

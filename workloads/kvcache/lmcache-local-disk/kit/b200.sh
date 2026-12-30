@@ -40,7 +40,10 @@ case "$ENVF" in */*) ;; *) ENVF=./$ENVF ;; esac     # `.` looks for a bare name 
 # the file's settings exported (HF_HOME and HF_TOKEN are vLLM's to read), one already in the environment kept as it is
 SETTINGS="G3_DIR G4_DIR OUT AEIOU PY MODEL HF_HOME HF_TOKEN G2_GB G3_GB G4_GB SEEDS BUDGET_H CORPUS SUITE CORPUS_URL HOSTS RESULTS_SHARED
     VLLM_ARGS SERVER_ARGS COMPUTE_ARGS LOAD_ARGS PORT SPORT PROM TRACE_GB READY_S POLL_S ROOM_S DRY"
+env_bad=
 if [ -f "$ENVF" ]; then
+    # a line that runs a command that is not there: `HOSTS=n1 n2` sets HOSTS for a command `n2` alone, and is lost
+    env_bad=$(set -e; . "$ENVF" 2>&1 > /dev/null); case $? in 126|127) ;; *) env_bad= ;; esac
     for v in $SETTINGS; do eval "[ -z \"\${$v+x}\" ] || given_$v=\$$v"; done
     set -a; . "$ENVF"; set +a
     for v in $SETTINGS; do eval "[ -z \"\${given_$v+x}\" ] || $v=\$given_$v"; done
@@ -89,6 +92,31 @@ case "$(ulimit -Sn)" in ?|??|???|????|?????) ulimit -Sn 65536 2>/dev/null || uli
 say() { mkdir -p "$OUT"; printf '%s b200: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" | tee -a "$OUT/b200.log" >&2; }
 x() { say "run: $*"; [ "$DRY" = 1 ] || "$@"; }
 die() { say "error: $*"; exit 1; }
+fail() { say "check: $*"; bad=1; }
+
+# The settings that are numbers or yes and no, looked at before anything works with them: a `60m` compared as a number is
+# an error at every look, and the wait it was to end has no end
+kinds() {
+    count_of() { # NAME LOWEST HIGHEST
+        eval "v=\$$1"
+        case "$v" in ""|*[!0-9]*|0[0-9]*|??????????*) ;; *) [ "$v" -ge "$2" ] && [ "$v" -le "$3" ] && return 0 ;; esac
+        fail "$1 is '$v': give a whole number from $2 to $3, no unit"
+    }
+    number() { # NAME WHAT
+        eval "v=\$$1"
+        case "$v" in .*|0[0-9]*|*[!0-9.]*|*.*.*|*[!0-9]|"") ;; *) awk -v v="$v" -v z="$1" 'BEGIN {exit !(v > 0 || z == "BUDGET_H")}' && return 0 ;; esac
+        fail "$1 is '$v': give a number of $2, no unit"
+    }
+    for v in G2_GB G3_GB G4_GB; do number $v "GiB above 0"; done
+    number BUDGET_H "hours, 0 for no limit"
+    count_of TRACE_GB 0 999999999; count_of READY_S 1 999999999
+    for v in PORT SPORT PROM; do count_of $v 1 65535; done
+    [ "$PORT" != "$SPORT" ] && [ "$PORT" != "$PROM" ] && [ "$SPORT" != "$PROM" ] || fail "PORT, SPORT, and PROM ($PORT, $SPORT, $PROM) are not three ports"
+    count_of CORPUS 0 1; count_of SUITE 0 1
+    [ -n "$SEEDS" ] || fail "SEEDS names no seed: give whole numbers with spaces between, as \"1 2 3\""
+    for s in $SEEDS; do is_seed "$s" || fail "SEEDS has $s: give whole numbers with spaces between, as \"1 2 3\""; done
+    [ -z "$env_bad" ] || fail "$ENVF: $(echo "$env_bad" | tail -1 | sed 's/.*: \([^:]*: [^:]*\)$/\1/'): a value of several words needs quotes, as HOSTS=\"n1 n2\", and = no blanks about it"
+}
 
 # a directory this script owns, removed: only a path under G3_DIR or G4_DIR whose last part begins aeiou-b200-
 drop() {
@@ -453,7 +481,7 @@ phase() { # NAME HOURS FUNC ARGS...
     name=$1; h=$2; shift 2
     d=$OUT/$name
     [ -f "$d/DONE" ] && { say "$name: done before"; [ ! -f "$d/LEFT_OUT" ] || SKIPPED=1; return 0; }
-    if [ "$BUDGET_H" != 0 ] && awk -v u="$(hours_used)" -v h="$h" -v b="$BUDGET_H" 'BEGIN{exit !(u + h > b)}'; then
+    if awk -v u="$(hours_used)" -v h="$h" -v b="$BUDGET_H" 'BEGIN{exit !(b + 0 > 0 && u + h > b + 0)}'; then
         mkdir -p "$d"; echo "budget: $(hours_used) h used of $BUDGET_H, this phase about $h h" > "$d/SKIPPED"
         say "$name: skipped, $(cat "$d/SKIPPED")"; SKIPPED=1; return 0
     fi
@@ -598,15 +626,19 @@ pack_traces() {
 # the checks that start nothing, every problem named; before every phase
 checks() {
     bad=0
-    fail() { say "check: $*"; bad=1; }
+    kinds; numbers=$bad
+    if [ -f "$ENVF" ]; then
+        for v in $(sed -n 's/^[[:space:]]*\(export[[:space:]][[:space:]]*\)\{0,1\}\([A-Za-z_][A-Za-z_0-9]*\)=.*/\2/p' "$ENVF"); do
+            case " $(echo $SETTINGS AEIOU_RSH PATH) " in *" $v "*) continue ;; esac
+            case "$v" in HF_*|VLLM_*|LMCACHE_*|CUDA_*|NVIDIA_*|PYTHON*|*_proxy|*_PROXY) ;; *) say "check: warning: $ENVF sets $v, no setting of this script (they are listed at its top)" ;; esac
+        done
+    fi
     [ "$(id -u)" = 0 ] || fail "run as root (eBPF captures and aeiou run's dropping of caches need it): sudo -E sh b200.sh ..."
     [ -n "$G3_DIR" ] && [ -d "$G3_DIR" ] || fail "G3_DIR is not a directory: give one on the node's local NVMe"
     [ -n "$G4_DIR" ] && [ -d "$G4_DIR" ] || fail "G4_DIR is not a directory: give one on the shared file system"
     for g in "$G3_DIR" "$G4_DIR"; do
         [ -n "$g" ] && case "$OUT/" in "$g"/*) fail "OUT is under $g: the capture would trace its own writes" ;; esac
     done
-    [ -n "$SEEDS" ] || fail "SEEDS names no seed: give whole numbers with spaces between, as \"1 2 3\""
-    for s in $SEEDS; do is_seed "$s" || fail "SEEDS has $s: give whole numbers with spaces between, as \"1 2 3\""; done
     [ -z "$HOSTS" ] || [ -z "$RESULTS_SHARED" ] || [ -d "$RESULTS_SHARED" ] || fail "RESULTS_SHARED is not a directory: $RESULTS_SHARED"
     case "$G3_DIR$G4_DIR$OUT$AEIOU$RESULTS_SHARED${HF_HOME:-$HOME}$MODEL" in *[[:space:]]*) fail "white space in G3_DIR, G4_DIR, OUT, AEIOU, RESULTS_SHARED, HF_HOME, or MODEL: use paths without" ;; esac
     for t in curl tar awk timeout; do command -v $t > /dev/null || fail "$t is not on PATH"; done
@@ -661,6 +693,10 @@ checks() {
 # and those of `check` and `all`: the room, the node's facts, and a capture of `true`
 check() {
     checks
+    [ $numbers = 0 ] || return 1                    # what follows counts with them
+    if [ "$(stat -c %d "$G3_DIR" 2>/dev/null)" = "$(stat -c %d "$G4_DIR" 2>/dev/null)" ] && [ ! -f "$OUT/floor-g4-${SEEDS%% *}/DONE" ]; then
+        say "check: warning: G3_DIR and G4_DIR are on one file system: floor-g4-${SEEDS%% *} would take one disk for both, and needs the room of both on it"
+    fi
     if [ -d "$G3_DIR" ] && [ -d "$G4_DIR" ]; then
         why=$(TRACE_GB=0; lacks "floor-g4-${SEEDS%% *}"); [ -z "$why" ] || fail "$why"
     fi
@@ -740,6 +776,7 @@ status() {
 cmd=${1:-}
 [ $# -gt 0 ] && shift
 [ "$cmd" != plan ] || DRY=1
+case "$DRY" in 0|1) ;; *) echo "b200.sh: DRY is '$DRY': 1 to say what would run and run nothing, or 0" >&2; exit 2 ;; esac
 if [ "$DRY" = 1 ]; then                             # nothing run, so nothing marked done in the real OUT
     OUT=$(mktemp -d) || exit 1
     trap 'rm -rf "$OUT"' EXIT
@@ -749,6 +786,7 @@ case "$cmd" in
     check) begin; check ;;
     all) begin; all ;;
     plan) [ -n "$G3_DIR" ] && [ -n "$G4_DIR" ] || { echo "b200.sh plan: G3_DIR and G4_DIR are not both set (b200.env)" >&2; exit 1; }
+        bad=0; kinds; [ $bad = 0 ] || exit 1
         all ;;
     status) status ;;
     pack) pack_results; r=$?; pack_traces && exit $r ;;

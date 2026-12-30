@@ -307,3 +307,16 @@ A fix that moves a published number is not here until the user has accepted it.
   said.
 - **Evidence:** Before: a true 30 ms constant came out as 165 ms with exit 0. After: the three
   constants are right within 0.1 %, held or not.
+
+## 27. b200.sh check passed settings of the wrong kind and lists without quotes
+
+- **Where:** kit/b200.sh (kinds, checks, the reading of b200.env), kit/B200.md
+- **Found by:** Review: a sweep of every setting with wrong values
+- **Defect:** READY_S=60m made the wait for an engine endless, BUDGET_H=abc was no budget,
+  G3_GB=7TB broke LMCache's JSON after an hour, SUITE=no ran the suite, and `HOSTS=n1 n2` in
+  b200.env lost HOSTS: the check passed each.
+- **Fix:** One reader of kinds, used by the check, each phase, and the plan, refuses each by its
+  name; so is a line of the file that the shell takes for a command. A name that is no setting,
+  and G3 and G4 on one file system, are warned of. B200.md shows the quotes.
+- **Evidence:** Before: the check passes for the 16 values and 3 lines tried. After: 19 refusals
+  by name, and the kinds that are right are taken.
