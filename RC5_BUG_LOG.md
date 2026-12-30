@@ -759,3 +759,14 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Evidence:** options::an_option_with_no_effect_says_so,
   trace_tool::an_option_of_the_trace_tool_with_no_effect_says_so and
   object::object_names_need_object_endpoints fail before and pass after.
+
+## 64. a value typed that is the default was said to be the default's
+
+- **Where:** runner/aeiou/src/main.rs datagen (replicas, dedupe, compress), dry_run (metrics)
+- **Found by:** The printed option block compared with the command line.
+- **Defect:** `datagen --replicas 1` showed [default], and beside --resume was taken where
+  --replicas 2 is refused; `dry-run --metrics-json F --no-metrics` turned the metrics on.
+- **Fix:** Whether an option was given is read from the option, not from its value; --no-metrics
+  with --metrics-json is refused.
+- **Evidence:** options::a_value_typed_is_the_command_lines_whatever_it_is fails before
+  (default, not cli) and passes after.

@@ -765,3 +765,22 @@ fn an_option_with_no_effect_says_so() {
     };
     assert_eq!((steps("0..1"), steps("900000..900001")), (false, true));
 }
+
+/// RC5: a value typed that is the default was said to be the default's, and `--resume` took
+/// `--replicas 1`, refusing `--replicas 2`; `--metrics-json F --no-metrics` turned the metrics on.
+#[test]
+fn a_value_typed_is_the_command_lines_whatever_it_is() {
+    let d = tmpdir("typed");
+    let (ok, text, err) = out(aeiou("datagen", "file_per_sample.ast.json", &SMALL).arg("--root").arg(d.join("root")).args(["--replicas", "1", "--dedupe", "1"]));
+    assert!(ok, "{err}");
+    let rows = block(&text);
+    assert_eq!(["replicas", "dedupe", "compress"].map(|n| (row(&rows, n).1.as_str(), row(&rows, n).2.as_str())), [("1", "cli"), ("1", "cli"), ("1", "default")]);
+    let (ok, _, err) = out(Command::new(env!("CARGO_BIN_EXE_aeiou")).args(["datagen", "--resume", "/nowhere", "--compress", "1"]).env_remove("AEIOU_CONFIG"));
+    assert!(!ok && err.contains("--compress given too"), "{err}");
+    let m = d.join("m.json");
+    let (ok, text, err) = out(aeiou("dry-run", "file_per_sample.ast.json", &SMALL).args(["--replicas", "1", "--metrics-json"]).arg(&m));
+    assert!(ok, "{err}");
+    assert_eq!(row(&block(&text), "metrics").2, "cli");
+    let (ok, _, err) = out(aeiou("dry-run", "file_per_sample.ast.json", &SMALL).args(["--replicas", "1", "--no-metrics", "--metrics-json"]).arg(&m));
+    assert!(!ok && err.contains("--no-metrics and --metrics-json exclude each other"), "{err}");
+}

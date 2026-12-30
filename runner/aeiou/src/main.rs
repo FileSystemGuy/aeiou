@@ -613,9 +613,9 @@ struct RunArgs {
 struct DatagenArgs {
     #[command(flatten)]
     shape: ShapeArgs,
-    /// The replicas, for dataset definitions that read `replicas` or `gpus`.
-    #[arg(long, default_value_t = 1, help_heading = "Workload")]
-    replicas: i64,
+    /// The replicas, for dataset definitions that read `replicas` or `gpus` [default: 1].
+    #[arg(long, help_heading = "Workload")]
+    replicas: Option<i64>,
     /// The run seed of the runs the state is for (a namespace declared `state`: the files its
     /// history leaves are the seed's, and a run at another seed is refused) [default: 0, or the
     /// lock's]. The dataset seed is separate and lives in the abstract.
@@ -643,12 +643,12 @@ struct DatagenArgs {
     object_threads: Option<usize>,
     /// Dedupe ratio: files share their content `dedupe` by `dedupe`, at the same offsets (files of
     /// one sample in sets of near sizes), so 4 KiB blocks repeat near `dedupe` times; an array file
-    /// repeats 1 MiB blocks, and reaches less where records leave gaps in their slots. At most 65536.
-    #[arg(long, default_value_t = 1, help_heading = "Writer")]
-    dedupe: u64,
-    /// Compression ratio: in every 4 KiB, the first ⌈4096/C⌉ bytes are random and the rest 0x5A.
-    #[arg(long, default_value_t = 1, help_heading = "Writer")]
-    compress: u64,
+    /// repeats 1 MiB blocks, and reaches less where records leave gaps in their slots. At most 65536 [default: 1].
+    #[arg(long, help_heading = "Writer")]
+    dedupe: Option<u64>,
+    /// Compression ratio: in every 4 KiB, the first ⌈4096/C⌉ bytes are random and the rest 0x5A [default: 1].
+    #[arg(long, help_heading = "Writer")]
+    compress: Option<u64>,
     /// Only these datasets (default: all).
     #[arg(long = "dataset", value_name = "NAME", help_heading = "Writer")]
     datasets: Vec<String>,
@@ -1423,10 +1423,10 @@ fn datagen_on(mut a: DatagenArgs, config: Option<&Path>, server: &mut Option<Ser
             (a.shape.workloads.is_some(), "--workloads"),
             (!a.shape.params.is_empty(), "--param"),
             (!a.shape.param_files.is_empty(), "--params-file"),
-            (a.replicas != 1, "--replicas"),
+            (a.replicas.is_some(), "--replicas"),
             (a.seed.is_some(), "--seed"),
-            (a.dedupe != 1, "--dedupe"),
-            (a.compress != 1, "--compress"),
+            (a.dedupe.is_some(), "--dedupe"),
+            (a.compress.is_some(), "--compress"),
             (!a.datasets.is_empty(), "--dataset"),
             (a.root.is_some(), "--root"),
             (!a.endpoints.is_empty(), "--endpoint"),
@@ -1438,15 +1438,16 @@ fn datagen_on(mut a: DatagenArgs, config: Option<&Path>, server: &mut Option<Ser
             aeiou::usage!("{flag} takes the dataset, its place, the payload, and the format from the manifest at its root: {} given too", given.join(", "));
         }
     }
+    let (replicas, dedupe, compress) = (a.replicas.unwrap_or(1), a.dedupe.unwrap_or(1), a.compress.unwrap_or(1));
     let abstract_path = if op.is_some() { None } else { miss.want(a.shape.abstract_path.clone(), usage::ABSTRACT.0, usage::ABSTRACT.1, None) };
     fix_shape(&mut l, &a.shape)?;
-    l.fixed("replicas", &a.replicas, a.replicas != 1)?;
+    l.fixed("replicas", &replicas, a.replicas.is_some())?;
     case_requires(&mut miss, case.as_ref(), "seed", a.seed.is_some());
     let seed = case_option(case.as_ref(), "seed", a.seed, Some(0))?.unwrap_or(0);
     l.fixed("seed", &seed, a.seed.is_some())?;
     case_sources(&mut l, case.as_ref(), &[("seed", &seed)]);
-    l.fixed("dedupe", &a.dedupe, a.dedupe != 1)?;
-    l.fixed("compress", &a.compress, a.compress != 1)?;
+    l.fixed("dedupe", &dedupe, a.dedupe.is_some())?;
+    l.fixed("compress", &compress, a.compress.is_some())?;
     l.fixed("dataset", &a.datasets, !a.datasets.is_empty())?;
     l.fixed("resume", &a.resume, a.resume.is_some())?;
     l.fixed("grow", &a.grow, a.grow.is_some())?;
@@ -1499,19 +1500,19 @@ fn datagen_on(mut a: DatagenArgs, config: Option<&Path>, server: &mut Option<Ser
     if writers == Some(0) {
         aeiou::usage!("--writers 0: the datagen needs a writer (leave it out for one per core){}", l.from(&["writers"]));
     }
-    if a.dedupe == 0 {
+    if dedupe == 0 {
         aeiou::usage!("--dedupe 0: the dedupe ratio is at least 1");
     }
-    if a.dedupe > aeiou::payload::MAX_DEDUPE {
-        aeiou::usage!("--dedupe {}: the dedupe ratio is at most {} (a writer orders the size draws of {} times as many files at once)", a.dedupe, aeiou::payload::MAX_DEDUPE, aeiou::payload::DEDUPE_SETS);
+    if dedupe > aeiou::payload::MAX_DEDUPE {
+        aeiou::usage!("--dedupe {}: the dedupe ratio is at most {} (a writer orders the size draws of {} times as many files at once)", dedupe, aeiou::payload::MAX_DEDUPE, aeiou::payload::DEDUPE_SETS);
     }
-    if a.compress == 0 {
+    if compress == 0 {
         aeiou::usage!("--compress 0: the compression ratio is at least 1");
     }
-    if a.compress > aeiou::payload::MAX_COMPRESS {
-        aeiou::usage!("--compress {}: the compression ratio is at most {} (one random byte in each 4 KiB piece)", a.compress, aeiou::payload::MAX_COMPRESS);
+    if compress > aeiou::payload::MAX_COMPRESS {
+        aeiou::usage!("--compress {}: the compression ratio is at most {} (one random byte in each 4 KiB piece)", compress, aeiou::payload::MAX_COMPRESS);
     }
-    let mut cfg = parse_config(&a.shape, a.replicas, seed)?;
+    let mut cfg = parse_config(&a.shape, replicas, seed)?;
     cfg.hosts = ranks; // contract 0.41's `hosts`
     // at a dataset root, rank 0 alone reads the manifest (DESIGN_REVIEW.md §3.70): with several
     // hosts it listens first, decides, and gives every rank the manifest with `Welcome`, so a
@@ -1595,7 +1596,7 @@ fn datagen_on(mut a: DatagenArgs, config: Option<&Path>, server: &mut Option<Ser
             if loaded.ast.datasets.is_empty() && aeiou::state::roots(&loaded.ast)?.is_empty() {
                 l.warnings.push("nothing to make: the abstract has no dataset, and no namespace whose `state` it declares".into());
             }
-            (loaded, root.expect("checked"), endpoints, a.dedupe, a.compress, None)
+            (loaded, root.expect("checked"), endpoints, dedupe, compress, None)
         }
     };
     let params = Params::new(&loaded.ast, &cfg)?;
@@ -1672,8 +1673,8 @@ fn datagen_on(mut a: DatagenArgs, config: Option<&Path>, server: &mut Option<Ser
                     "ast_sha256": loaded.sha256,
                     "replicas": cfg.replicas, "tp": params.scale.tp, "pp": params.scale.pp, "gpus": params.scale.gpus(),
                     "params": aeiou::payload::params_json(&loaded.doc, &cfg, &params)?,
-                    "dedupe": a.dedupe,
-                    "compress": a.compress,
+                    "dedupe": dedupe,
+                    "compress": compress,
                     "datasets": a.datasets,
                     // a state's files at time zero are the plan's, which the seed draws
                     "seed": state_seed,
@@ -3392,7 +3393,10 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
     l.fixed("gpu", &a.gpu, a.gpu.is_some())?;
     l.fixed("steps", &a.steps, a.steps.is_some())?;
     l.fixed("limit", &a.limit, a.limit.is_some())?;
-    l.fixed("metrics", &(a.metrics || a.metrics_json.is_some()), a.metrics || a.no_metrics)?;
+    if a.no_metrics && a.metrics_json.is_some() {
+        aeiou::usage!("--no-metrics and --metrics-json exclude each other: the file is of the metrics");
+    }
+    l.fixed("metrics", &(a.metrics || a.metrics_json.is_some()), a.metrics || a.no_metrics || a.metrics_json.is_some())?;
     l.fixed("metrics-block", &a.metrics_block, a.metrics_block.is_some())?;
     l.fixed("metrics-json", &a.metrics_json, a.metrics_json.is_some())?;
     l.fixed("emit-trace", &a.emit_trace, a.emit_trace.is_some())?;
