@@ -298,9 +298,11 @@ all (plain DDP's rank 0, whose writer count at scale is asked), `staggered` or `
 otherwise, and their interval; every field of its name, `varies`, `constant` once a second
 save keeps it, else undecided until one; its *rewrite* (a checkpoint is never overwritten,
 so a byte of a path written again, by any later open, truncated or unlinked between or not, is
-evidence against one; several opens writing apart, `writers`, are not), the share of opens with an `fsync`;
+evidence against one; several opens writing apart, `writers`, are not; and a save written under
+another name and renamed over the one before it, `replaced`, is not either), the share of opens with an `fsync`;
 *retention*, from its unlinks: `kept` (nothing deleted), `keeps` N (saves deleted only once
-a later one was stable; N the most held after a deletion), or `unsafe` (a save deleted
+a later one was stable; N the most held after a deletion, and 1 where each save replaced the
+one before it by a rename), or `unsafe` (a save deleted
 before the next was stable); *label*, `checkpoint` or `output`, which a rewrite or a read
 after the first write decides as `output` and nothing in a trace decides as `checkpoint`,
 with the evidence that supports it listed; and *size*. A *within* site is one open read at

@@ -403,6 +403,9 @@ struct Template {
     runs: LogHist,
     touches: Vec<Touch>,
     removes: Vec<(i64, u32)>,
+    /// Its written files renamed over a file the trace had written or sized: the path here, and the
+    /// name it took, by template and path id.
+    over: Vec<(u32, (usize, u32))>,
     space: Space,
     /// Each lane's op kinds on its paths: (lane, name, count, first, last), for a `metadata`
     /// site's life (G21).
@@ -1041,6 +1044,7 @@ impl Digester {
                     runs: LogHist::default(),
                     touches: Vec::new(),
                     removes: Vec::new(),
+                    over: Vec::new(),
                     space: Space::default(),
                     written: HashMap::default(),
                     untracked: HashSet::default(),
@@ -1087,6 +1091,9 @@ impl Digester {
             sp.written.insert(p2);
         }
         if replaced {
+            if written {
+                self.by_id[tpl].over.push((p, (t2, p2)));
+            }
             self.by_id[t2].removes.push((t, p2));
         }
     }
@@ -2457,13 +2464,25 @@ fn bulk_of(tp: &Template, part: &Part) -> Value {
             add(&mut interval, sv.first - saves[i - 1].first);
         }
     }
-    let retention = retention_of(tp, &saves);
+    // a save written under another name and renamed over the one before (RC4 review): each name
+    // it took holds one save, the one before gone only as the next, whole, took its name
+    let mine: HashSet<u32> = per_path.keys().copied().collect();
+    let over: Vec<(usize, u32)> = tp.over.iter().filter(|(p, _)| mine.contains(p)).map(|(_, to)| *to).collect();
+    let mut retention = retention_of(tp, &saves);
+    if retention["deleted"] == 0 && !over.is_empty() {
+        retention = json!({"verdict": "keeps", "n": 1, "deleted": over.len(), "unsafe": 0});
+    }
     let synced = touches.iter().filter(|t| t.synced).count();
     let mut rewrite = json!({"verdict": if rewritten > 0 { "overwrite" } else { "new_names" }, "rewritten_paths": rewritten});
     if writers > 1 {
         // several opens wrote one path: of one save (disjoint stripes) or of several (a name
         // written again), which `rewritten_paths` tells apart
         rewrite["writers"] = json!(writers);
+    }
+    if rewritten == 0 && !over.is_empty() {
+        let names: HashSet<(usize, u32)> = over.iter().copied().collect();
+        rewrite = json!({"verdict": "replaced", "rewritten_paths": 0, "replaced_paths": names.len(), "replaced": over.len(),
+                         "note": "each save written under another name and renamed over the one before it, so no file is written in place"});
     }
     let (mut against, mut supports): (Vec<String>, Vec<String>) = (vec![], vec![]);
     if rewritten > 0 {
@@ -3374,7 +3393,9 @@ fn kind_lines(s: &Value) -> Vec<String> {
                 line += &format!(" ({} file(s) deleted before the next save was stable)", rt["unsafe"]);
             }
             out.push(line);
-            out.push(format!("    rewrite: {} ({} path(s) written again)", py(&s["rewrite"]["verdict"]), s["rewrite"]["rewritten_paths"]));
+            let r = &s["rewrite"];
+            let how = if r["verdict"] == "replaced" { format!("{} path(s) replaced by a rename, {} time(s)", r["replaced_paths"], r["replaced"]) } else { format!("{} path(s) written again", r["rewritten_paths"]) };
+            out.push(format!("    rewrite: {} ({how})", py(&r["verdict"])));
             for f in s["fields"].as_array().into_iter().flatten() {
                 let rng = if f["kind"] == "int" { format!(" {}..{}", py(&f["min"]), py(&f["max"])) } else { String::new() };
                 let n = f["values"].as_i64().unwrap_or(0);
@@ -4004,6 +4025,24 @@ mod tests {
         }
         let s = &bulk_sites(&calls)[0];
         assert_eq!(s["rewrite"]["verdict"], "overwrite", "{s}");
+
+        // each save written beside it and renamed over it, the usual atomic checkpoint, under one
+        // name for the new file or a name of its own each time (RC4 review)
+        for one in [true, false] {
+            let mut calls = vec![];
+            for i in 0..4 {
+                let tmp = if one { "c/ckpt.tmp".to_string() } else { format!("c/ckpt.tmp{i}") };
+                calls.push((100, open_w(&tmp, 3, "|O_TRUNC")));
+                calls.push((100, format!("write(3</d/{tmp}>, \"x\"..., 4096) = 4096")));
+                calls.push((100, format!("fsync(3</d/{tmp}>) = 0")));
+                calls.push((100, format!("close(3</d/{tmp}>) = 0")));
+                calls.push((100, format!("rename(\"/d/{tmp}\", \"/d/c/ckpt\") = 0")));
+            }
+            let s = &bulk_sites(&calls)[0];
+            let r = &s["rewrite"];
+            assert_eq!((r["verdict"].as_str(), r["replaced_paths"].as_i64(), r["replaced"].as_i64()), (Some("replaced"), Some(1), Some(3)), "{s}");
+            assert_eq!(s["retention"], serde_json::json!({"verdict": "keeps", "n": 1, "deleted": 3, "unsafe": 0}), "{s}");
+        }
 
         // two opens appending to a log the trace did not make: each write after the last
         let mut calls = vec![];

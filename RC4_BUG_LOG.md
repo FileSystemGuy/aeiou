@@ -894,3 +894,16 @@ number is not here until the user has accepted it.
 - **Fix:** Aeiou(1) gives each line's meaning and unit, and every page that cites such files
   says they are in the repository, with its address.
 - **Evidence:** tests/man.rs and test_man.py pass.
+
+## 71. aeiou-trace digest called a checkpoint renamed over the last one kept, written once
+
+- **Where:** runner/aeiou/src/digest.rs, renamed, bulk_of
+- **Found by:** Capturing a program that saves ckpt.tmp, syncs it, and renames it over ckpt,
+  four times.
+- **Defect:** The file a rename replaces is another template's, so the save's site did not see
+  it: retention kept, rewrite new_names.
+- **Fix:** Such a site's rewrite is `replaced`, with how many names and how often, and its
+  retention `keeps` 1. It is no evidence against a checkpoint.
+- **Evidence:** The same capture with main's tool: kept, new_names; now: keeps 1, replaced (1
+  path, 3 times). A new case in the digest's unit test passes. No golden of tests/digest moves;
+  no committed file holds the old verdict.
