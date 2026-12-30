@@ -240,7 +240,7 @@ fn an_fadvise_of_4_gib_or_more_advises_its_whole_range_on_every_backend() {
         let root = crate::common::tmpdir("cov-c2", "fadv4g");
         run::prepare_namespaces(&loaded.ast, &root, false).unwrap();
         run::run(model, opts(&root, backend)).unwrap_or_else(|e| panic!("{backend:?}: {e:#}"));
-        resident.push((backend, aeiou::cold::file_residency(&root.join("o/0")).unwrap()));
+        resident.push((backend, aeiou::cold::file_residency(&root.join("o/0")).unwrap().unwrap()));
     }
     if resident[0].1 .1 != 0 {
         // a filesystem that is its page cache (tmpfs) drops nothing for anyone

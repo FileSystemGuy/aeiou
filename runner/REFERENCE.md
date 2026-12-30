@@ -1093,6 +1093,11 @@ What runs where, and what is checked. The design reasoning is `DESIGN_REVIEW.md`
     the reading host, and `--drop-caches` alone warns (pages that survived the drop). The sample is a floor, not a
     proof: it sees data pages of the sampled files only, and its own opens leave those few
     hundred files' dentries and attributes (on NFSv4 possibly delegations) on the client.
+    Since Linux 5.2 `mincore` answers "every page resident" of a file the caller does not own,
+    may not write, and has no `CAP_FOWNER` over: such a file is not counted, a line says of how
+    many the residency is not known (`untold` in the report), and `--require-cold` refuses with
+    that reason (2026-12-29, RC3: it said every page of another user's corpus was cached). No
+    other call asks without a side effect: `preadv2` with `RWF_NOWAIT` starts readahead.
   A tmpfs is its own page cache: nothing drops and every page is resident, which the check
   reports truthfully. What a drop cannot reach (`fscache`, the NFSv4 client state) needs a
   remount, which is the launcher's job, not the runner's.
@@ -2698,7 +2703,7 @@ latency {kind: {count, sum_ns, mean_ns, p50_ns, p90_ns, p99_ns, p999_ns, max_ns,
 compute_ns, steps {compute, delay: hist, slowest_delays [{delay_ns, template, instance, step}]},
 io_ns, fill {bytes, ns, each {…a histogram of a write's…}}, barriers, barrier_wait_ns, takes, puts, expected_errors, unreproduced_errors {"op ERRNO": n}, threads, threads_peak,
 departure_releases {scope: n}, warnings [text],
-counters {…§4…, coord_cpu_ns}, barrier_release {…a latency histogram…} | null, io_uring, libaio, mmap (null unless that backend ran), cold [{host, dropped, residency}],
+counters {…§4…, coord_cpu_ns}, barrier_release {…a latency histogram…} | null, io_uring, libaio, mmap (null unless that backend ran), cold [{host, dropped, residency [{dataset, files, of, pages, resident, untold}]}],
 object {retries, retries_by_cause {cause: n}} (null without an object endpoint; §16, 2026-10-15),
 take_summary {per_instance, instances, takes, stall_ns, compute_ns, stall_mean_ns, stall_p99_ns, stall_max_ns, busy,
               steps [{from, to, takes, stall_mean_ns, stall_p99_ns, stall_max_ns, busy}]},

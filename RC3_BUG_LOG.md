@@ -65,3 +65,15 @@ user has accepted it.
   `io_uring` and `libaio`: 3,000 executions held 3,000 files, EMFILE under a common limit.
 - **Fix:** They are dropped as the execution's last lane ends.
 - **Evidence:** Open files at most 300 of 300 executions before, at most 2 after.
+
+## 6. `--require-cold` called another user's files wholly cached
+
+- **Where:** `runner/aeiou/src/cold.rs`.
+- **Found by:** Reading, against what Linux's `mincore` answers for a file one neither owns nor
+  may write.
+- **Defect:** The kernel answers `resident` for every page there, taken as a fact, so a run on
+  someone else's corpus was refused as warm.
+- **Fix:** Residency is told only where the kernel tells it; `--require-cold` refuses with that
+  reason.
+- **Evidence:** `1 of 1 sampled pages are in this host's page cache` for a file of root's
+  before; the true reason after.

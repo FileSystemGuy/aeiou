@@ -780,7 +780,9 @@ turns it off, and the last one on the line wins.
 - **--[no-]require-cold**
 
   Fail if this host would read input objects it wrote itself, or if dataset pages are in
-  its page cache at the start (`mincore` over 256 sampled files per dataset). *Layered.*
+  its page cache at the start (`mincore` over 256 sampled files per dataset). The kernel tells
+  that only to a file's owner, a user who may write it, or root: for anyone else the run is
+  refused as not judged. *Layered.*
 - **--[no-]drop-caches**
 
   On every host, before the start gate: `sync`, then drop the page cache, dentries, and

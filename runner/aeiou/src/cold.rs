@@ -14,7 +14,9 @@
 //!   asked through `mincore` what fraction of their pages is in the page cache. `mincore`
 //!   reads no data, but the open is an open: on NFS it leaves the sampled files' dentries,
 //!   attributes, and possibly delegations on the client, a few hundred of the corpus.
-//!   `--require-cold` refuses when any sampled page is resident.
+//!   `--require-cold` refuses when any sampled page is resident, and when the kernel does not
+//!   tell: of a file the caller neither owns nor may write, `mincore` answers "all resident"
+//!   since Linux 5.2, which is no answer ([`told`]).
 
 use std::os::fd::AsRawFd;
 use std::path::Path;
@@ -91,6 +93,9 @@ pub struct Residency {
     /// Pages examined and, of those, in the page cache.
     pub pages: u64,
     pub resident: u64,
+    /// Files picked whose residency the kernel does not tell this user (`told`), not in `files`.
+    #[serde(default)]
+    pub untold: u64,
 }
 
 /// One host's cold start: `Report::cold` holds one per host.
@@ -122,6 +127,26 @@ pub fn drop_caches_at(path: &Path) -> Result<DropRecord> {
     Ok(DropRecord { sync_ns, drop_ns, before, after: CacheSizes::now() })
 }
 
+/// Whether `mincore` answers this process truly about a file of `owner`'s: the kernel's rule
+/// (`can_do_mincore`, Linux 5.2). To anyone else it says every page is resident. No other call
+/// asks without reading: `RWF_NOWAIT` starts readahead of what it finds missing.
+fn told(owner: u32, euid: u32, fowner: bool, writable: bool) -> bool {
+    owner == euid || fowner || writable
+}
+
+/// `CAP_FOWNER` in this process's effective set.
+fn fowner() -> bool {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    status.lines().find_map(|l| l.strip_prefix("CapEff:")).and_then(|v| u64::from_str_radix(v.trim(), 16).ok()).is_some_and(|c| c >> 3 & 1 == 1)
+}
+
+/// Whether the effective user may write `path`.
+fn writable(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    // SAFETY: a NUL-terminated path, no other argument is a pointer
+    std::ffi::CString::new(path.as_os_str().as_bytes()).is_ok_and(|p| unsafe { libc::faccessat(libc::AT_FDCWD, p.as_ptr(), libc::W_OK, libc::AT_EACCESS) } == 0)
+}
+
 /// Pages of `[off, off + len)` of `fd` and how many of them are in the page cache.
 fn mincore_range(fd: i32, off: u64, len: u64) -> std::io::Result<(u64, u64)> {
     if len == 0 {
@@ -143,10 +168,17 @@ fn mincore_range(fd: i32, off: u64, len: u64) -> std::io::Result<(u64, u64)> {
     Ok((pages, vec.iter().filter(|b| *b & 1 == 1).count() as u64))
 }
 
-/// One file: all of it up to `WHOLE`, evenly spaced windows beyond.
-pub fn file_residency(path: &Path) -> Result<(u64, u64)> {
+/// One file: all of it up to `WHOLE`, evenly spaced windows beyond. `None`: the kernel does not
+/// tell this user (`told`).
+pub fn file_residency(path: &Path) -> Result<Option<(u64, u64)>> {
     let f = std::fs::File::open(path).with_context(|| format!("residency check: opening {}", path.display()))?;
-    let size = f.metadata()?.len();
+    let md = f.metadata()?;
+    let size = md.len();
+    // SAFETY: no arguments, no side effects
+    let euid = unsafe { libc::geteuid() };
+    if !told(std::os::unix::fs::MetadataExt::uid(&md), euid, fowner(), writable(path)) {
+        return Ok(None);
+    }
     let fd = f.as_raw_fd();
     let mut total = (0u64, 0u64);
     let mut add = |off: u64, len: u64| -> Result<()> {
@@ -164,7 +196,7 @@ pub fn file_residency(path: &Path) -> Result<(u64, u64)> {
             add((w * slots / WINDOWS) * WINDOW, WINDOW)?;
         }
     }
-    Ok(total)
+    Ok(Some(total))
 }
 
 /// The residency sample of every dataset under `root`.
@@ -173,7 +205,7 @@ pub fn residency(model: &Model<'_>, root: &(impl crate::endpoint::Place + ?Sized
     for meta in &model.datasets {
         let files = meta.files().max(0);
         let n = files.min(SAMPLE_FILES);
-        let mut r = Residency { dataset: meta.name().to_string(), files: 0, of: files as u64, pages: 0, resident: 0 };
+        let mut r = Residency { dataset: meta.name().to_string(), files: 0, of: files as u64, pages: 0, resident: 0, untold: 0 };
         for k in 0..n {
             // evenly spaced ids: a formula of (k, files), the same on every host
             let file = (k as i128 * files as i128 / n as i128) as i64;
@@ -186,7 +218,10 @@ pub fn residency(model: &Model<'_>, root: &(impl crate::endpoint::Place + ?Sized
                 // an object store has no page cache of this host's to sample
                 break;
             }
-            let (pages, resident) = file_residency(&root.at(&rel)).with_context(|| format!("dataset `{}`", meta.name()))?;
+            let Some((pages, resident)) = file_residency(&root.at(&rel)).with_context(|| format!("dataset `{}`", meta.name()))? else {
+                r.untold += 1;
+                continue;
+            };
             r.files += 1;
             r.pages += pages;
             r.resident += resident;
@@ -210,6 +245,14 @@ pub fn start(model: &Model<'_>, opts: &RunOpts) -> Result<ColdStart> {
                 r.pages,
                 r.files,
                 if opts.drop_caches { "; they survived the drop: mapped, dirty, or on a filesystem that is its page cache (tmpfs)" } else { "; use --drop-caches or remount" }
+            );
+        }
+        if let Some(r) = residency.iter().find(|r| r.untold > 0) {
+            bail!(
+                "dataset `{}`: the kernel does not tell this user whether pages of {} of its {} sampled files are in the page cache (`mincore` answers a file's owner, who may write it, or CAP_FOWNER), so --require-cold cannot be judged: run as the files' owner or as root, or without it, starting cold by --drop-caches or a remount",
+                r.dataset,
+                r.untold,
+                r.untold + r.files
             );
         }
     }
@@ -247,6 +290,9 @@ pub fn write(out: &mut impl std::io::Write, c: &ColdStart) -> std::io::Result<()
             r.pages,
             if r.pages > 0 { 100.0 * r.resident as f64 / r.pages as f64 } else { 0.0 }
         )?;
+        if r.untold > 0 {
+            writeln!(out, "cold start {}: dataset {}: residency not known of {} more sampled files: the kernel tells it to a file's owner, who may write it, or CAP_FOWNER", c.host, r.dataset, r.untold)?;
+        }
     }
     if c.residency.iter().any(|r| r.resident > 0) {
         writeln!(out, "WARNING: dataset pages were in {}'s page cache after the drop; reads of them are not reads of the storage (--require-cold refuses)", c.host)?;
@@ -286,12 +332,47 @@ mod tests {
     fn mincore_sees_what_was_just_written() {
         let f = std::env::temp_dir().join(format!("aeiou-mincore-{}", std::process::id()));
         std::fs::write(&f, vec![7u8; 3 * 4096 + 100]).unwrap();
-        let (pages, resident) = file_residency(&f).unwrap();
+        let (pages, resident) = file_residency(&f).unwrap().unwrap();
         assert_eq!(pages, 4);
         assert_eq!(resident, 4, "just written, so in the page cache");
         std::fs::write(&f, b"").unwrap();
-        assert_eq!(file_residency(&f).unwrap(), (0, 0));
+        assert_eq!(file_residency(&f).unwrap(), Some((0, 0)));
         std::fs::remove_file(&f).unwrap();
+    }
+
+    #[test]
+    fn mincore_is_believed_of_the_callers_own_files_and_those_it_may_write() {
+        assert!(told(1000, 1000, false, false) && told(0, 1000, true, false) && told(0, 1000, false, true));
+        assert!(!told(0, 1000, false, false) && !told(1000, 0, false, false));
+        let r = Residency { dataset: "d".into(), of: 9, untold: 4, ..Default::default() };
+        let mut out = Vec::new();
+        write(&mut out, &ColdStart { host: "h".into(), dropped: None, residency: vec![r] }).unwrap();
+        let s = String::from_utf8(out).unwrap();
+        assert!(s.contains("residency not known of 4 more sampled files") && !s.contains("WARNING"), "{s}");
+    }
+
+    /// The kernel answers `mincore` of a file the caller neither owns nor may write with "all
+    /// resident" (2026-12-29, RC3): never counted, and `--require-cold` refuses for that reason.
+    #[test]
+    fn a_file_whose_residency_the_kernel_does_not_tell_is_said_to_be_unknown() {
+        if unsafe { libc::geteuid() } == 0 {
+            return; // root is told of every file
+        }
+        let text = r#"{"ast": "0.36", "name": "t",
+            "datasets": {"d": {"layout": "whole", "access": "indexed", "pattern": "d/{id}", "count": 1, "size": {"const": 1000}, "seed": 1}},
+            "actors": {"gpu": {"body": []}}}"#;
+        let loaded = crate::load_str(text).unwrap();
+        let cfg = crate::eval::Config { seed: 1, replicas: 1, overrides: vec![], sets: vec![], st_blksize: Default::default(), hosts: 1 };
+        let params = crate::eval::Params::new(&loaded.ast, &cfg).unwrap();
+        let model = crate::eval::build_model(&loaded.ast, &cfg, &params).unwrap();
+        let root = std::env::temp_dir().join(format!("aeiou-residency-other-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("d")).unwrap();
+        // a file of root's that anyone may read
+        std::os::unix::fs::symlink("/etc/passwd", root.join("d/0")).unwrap();
+        let opts = RunOpts { require_cold: true, ..crate::testing::opts(&root, crate::backend::BackendKind::Sync) };
+        let e = format!("{:#}", start(&model, &opts).unwrap_err());
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(e.contains("the kernel does not tell this user") && !e.contains("are in this host's page cache"), "{e}");
     }
 
     #[test]
@@ -303,7 +384,7 @@ mod tests {
         std::os::unix::fs::FileExt::write_all_at(&file, &[1u8; 4096], 0).unwrap();
         drop(file);
         let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as u64;
-        let (pages, resident) = file_residency(&f).unwrap();
+        let (pages, resident) = file_residency(&f).unwrap().unwrap();
         assert_eq!(pages, WINDOWS * WINDOW / page, "{WINDOWS} windows of {WINDOW} bytes");
         assert!(resident >= 1, "the first window holds the page just written");
         std::fs::remove_file(&f).unwrap();
@@ -329,7 +410,7 @@ mod tests {
             std::fs::write(root.join(format!("d/{f}/{f}")), vec![1u8; 4096 * (f as usize + 1)]).unwrap();
         }
         let r = residency(&model, &root).unwrap();
-        assert_eq!(r, vec![Residency { dataset: "d".into(), files: 3, of: 3, pages: 6, resident: 6 }]);
+        assert_eq!(r, vec![Residency { dataset: "d".into(), files: 3, of: 3, pages: 6, resident: 6, untold: 0 }]);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -339,7 +420,7 @@ mod tests {
         let c = ColdStart {
             host: "h".into(),
             dropped: Some(DropRecord { sync_ns: 1_500_000_000, drop_ns: 250_000_000, before: sizes(9), after: sizes(2) }),
-            residency: vec![Residency { dataset: "d".into(), files: 2, of: 5, pages: 8, resident: 2 }, Residency { dataset: "e".into(), ..Default::default() }],
+            residency: vec![Residency { dataset: "d".into(), files: 2, of: 5, pages: 8, resident: 2, untold: 0 }, Residency { dataset: "e".into(), ..Default::default() }],
         };
         let mut out = Vec::new();
         write(&mut out, &c).unwrap();
