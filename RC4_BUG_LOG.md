@@ -724,3 +724,13 @@ number is not here until the user has accepted it.
   as they were.
 - **Evidence:** Passes after (an_x_id_changes_no_request); before: no unlink for DELETE
   /b/k?x-id=DeleteObject.
+
+## 57. An ftruncate did not make an unknown file size known
+
+- **Where:** strace.rs, call
+- **Found by:** Fuzzed traces whose replays failed with `expected 0 bytes, got 23`.
+- **Defect:** A truncate by path set the size, an ftruncate only changed a known one, so later
+  appends were placed from 0.
+- **Fix:** It sets the size of a file under a root as truncate does.
+- **Evidence:** Passes after (an_ftruncate_makes_an_unknown_size_known); before: appends placed
+  from 0, not at 100 and 123.

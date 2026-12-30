@@ -2027,3 +2027,17 @@ fn an_x_id_changes_no_request() {
     assert_eq!(b[1]["op"], json!("unlink"));
     assert_eq!(b[0]["notes"]["requests_not_exported:DELETE?tagging"], json!(1));
 }
+
+/// A file of unknown size cut or grown by `ftruncate` has that size from then on: the appends
+/// after it are placed at its end, as after a `truncate` by its path.
+#[test]
+fn an_ftruncate_makes_an_unknown_size_known() {
+    let t = strace_of(&[
+        r#"openat(AT_FDCWD</d>, "log", O_WRONLY|O_APPEND) = 3</d/log>"#,
+        r#"ftruncate(3</d/log>, 100) = 0"#,
+        r#"write(3</d/log>, ""..., 23) = 23"#,
+        r#"write(3</d/log>, ""..., 7) = 7"#,
+    ]);
+    let (x, _) = exported("ftruncate", t.as_bytes(), "/d");
+    assert_eq!(x.iter().filter(|l| l["op"] == "write").map(|l| l["offset"].clone()).collect::<Vec<_>>(), [json!(100), json!(123)]);
+}

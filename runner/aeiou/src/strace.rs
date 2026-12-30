@@ -3011,9 +3011,13 @@ impl Tracer {
                 }
             }
             if let (0, Some(size)) = (ret, f.as_ref().and_then(|f| f.borrow().size())) {
-                if let Some(now) = size.get() {
+                if name == "ftruncate" {
+                    // known from here on, as after a `truncate` by its path
+                    if p.is_some() || size.get().is_some() {
+                        size.set(a.get(1).and_then(|x| int0(x)));
+                    }
+                } else if let Some(now) = size.get() {
                     let v = match name {
-                        "ftruncate" => Some(a.get(1).and_then(|x| int0(x))),
                         // the size a mode leaves: a hole punched, a range kept, leaves it; a range
                         // collapsed or inserted moves it by the length
                         "fallocate" if a.get(1).is_some_and(|m| m.contains("COLLAPSE_RANGE") || m.contains("INSERT_RANGE")) => Some(None),
