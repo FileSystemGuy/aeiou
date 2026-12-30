@@ -305,3 +305,17 @@ def test_a_kind_no_schema_has_is_named_by_check():
     doc = copy.deepcopy(BASE)
     body({"compute": {"ns": {"bogus": 1}}})(doc)
     assert check.Check(doc, "t").run() == [f"t: {A}/compute/ns: unhandled expression kind `bogus`"]
+
+
+def test_the_schemas_default_of_an_actors_count_is_the_runners(tmp_path):
+    """RC4: one instance a replica (V2, contract 0.32); the schema's default had stayed `gpus`,
+    which is another number where `tp` or `pp` is not 1."""
+    assert check.SCHEMA["$defs"]["actor"]["properties"]["count"]["default"] == {"param": "replicas"}
+    if RUNNER.exists():
+        doc = copy.deepcopy(BASE)
+        doc["params"]["tp"] = {"default": 1, "cli": False}
+        f, tp = tmp_path / "t.ast.json", tmp_path / "tp.json"
+        f.write_text(json.dumps(doc))
+        tp.write_text(json.dumps({"params_version": 2, "abstract": doc["name"], "params": {"tp": {"default": 4}}}))
+        r = subprocess.run([str(RUNNER), "dry-run", str(f), "--params-file", str(tp), "--replicas", "3"], capture_output=True, text=True)
+        assert r.returncode == 0 and "actor a: 3 instance(s)" in r.stdout and "gpus 12" in r.stdout, r.stdout + r.stderr

@@ -1567,9 +1567,9 @@
         "count": {
           "$ref": "#/$defs/expr",
           "default": {
-            "param": "gpus"
+            "param": "replicas"
           },
-          "description": "Instances of this template, with global ids 0..count."
+          "description": "Instances of this template, with global ids 0..count; one a replica when absent (contract 0.32; the default here said `gpus` until 2026-12-30)."
         },
         "body": {
           "$ref": "#/$defs/body"

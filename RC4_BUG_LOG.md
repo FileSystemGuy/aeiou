@@ -1208,3 +1208,13 @@ number is not here until the user has accepted it.
 - **Evidence:** 2^40 files of one size: no end in 15 s before, 7 ms after. 1.5e9 lognormal files
   print 'summing the sizes of dataset `d`, 10 s, 132998144 of 1500000000 so far'. Two tests of
   bounds.rs.
+
+## 96. the schema gave an actor's default count as `gpus`; it is `replicas`.
+
+- **Where:** schema/abstract-ast.schema.json, runner/aeiou/src/vm.rs
+- **Found by:** Reading the schema against the walk.
+- **Defect:** The schema gave gpus as an actor's default count; it has been replicas since
+  contract 0.32.
+- **Fix:** The schema's default and the comment corrected.
+- **Evidence:** A test in test_checkers.py holds the schema's default to the instances the
+  runner walks where tp is 4.

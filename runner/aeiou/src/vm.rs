@@ -5351,7 +5351,7 @@ pub fn window_history<'a>(model: &'a Model<'a>) -> Result<i64> {
     Ok(most)
 }
 
-/// Instance counts of every actor template (`count` defaults to `gpus`).
+/// Instance counts of every actor template (`count` defaults to `replicas`).
 pub fn actor_counts<'a>(model: &'a Model<'a>) -> Result<Vec<(&'a str, i64)>> {
     let mut out = Vec::new();
     for (name, a) in &model.ast.actors {
