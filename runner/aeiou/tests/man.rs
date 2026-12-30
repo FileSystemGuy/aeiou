@@ -151,3 +151,21 @@ fn the_page_has_the_sections_of_a_man_page() {
         assert!(page.contains(&format!("\n### aeiou {sub}\n")), "OPTIONS has `### aeiou {sub}`");
     }
 }
+
+/// The page's FACTS AND RESULTS has every name a constraint reads (RC3 review: no `result.emit`
+/// or `result.phase`), those of `schema/constraint-names.json`.
+#[test]
+fn the_page_lists_the_names_a_constraint_reads() {
+    let page = page();
+    let facts = page.split("\n## FACTS AND RESULTS\n").nth(1).unwrap().split("\n## ").next().unwrap().replace("**_", "_").replace("_**", "_");
+    let doc: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../schema/constraint-names.json")).unwrap()).unwrap();
+    for n in doc["fixed"].as_array().unwrap() {
+        assert!(facts.contains(&format!("**{}**", n.as_str().unwrap())), "{n}");
+    }
+    for (kind, start) in [("group", "result.group."), ("lag", "result.lag."), ("emit", "result.emit."), ("phase", "result.phase.")] {
+        let item = facts.split("\n- ").find(|i| i.starts_with(&format!("**{start}"))).unwrap_or_else(|| panic!("no {start}"));
+        for s in doc[kind].as_array().unwrap() {
+            assert!(item.contains(&format!(".{}**", s.as_str().unwrap())), "{start}{s}: {item}");
+        }
+    }
+}

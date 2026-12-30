@@ -26,7 +26,7 @@
         "required": ["expr"],
         "additionalProperties": false,
         "properties": {
-          "expr": { "type": "string", "description": "Infix: `or`, `and`, `not`, one comparison, `+ - * div mod`, unary `-`, `min(a, b)`, `max(a, b)`, numbers, parentheses, and `fact.NAME` and `result.NAME` (runner/REFERENCE.md lists them)." },
+          "expr": { "type": "string", "description": "Infix: `or`, `and`, `not`, one comparison, `+ - * div mod`, unary `-`, `min(a, b)`, `max(a, b)`, numbers, parentheses, and `fact.NAME` and `result.NAME` (runner/REFERENCE.md lists them), each one that a run of every abstract of the case can produce. A phase's name may hold hyphens: the longest phase the abstract declares that fits is read, so put spaces around a minus." },
           "doc": { "type": "string" }
         }
       }

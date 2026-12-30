@@ -369,11 +369,16 @@ pub fn emit_name(name: &str) -> Option<(&str, &str)> {
     (is_ident(n) && (stat.is_empty() || EMIT_STATS.contains(&stat))).then_some((n, stat))
 }
 
+/// The marks of a phase a `result.phase.NAME.MARK` name reads (contract 0.41).
+pub const PHASE_MARKS: &[&str] = &["start_s", "end_s", "wall_s"];
+
 /// The phase a `result.phase.<name>.<start_s|end_s|wall_s>` name reads (contract 0.41): any
-/// phase name, the last dot's suffix the mark.
+/// phase name, hyphens, dots, and spaces among it, the last dot's suffix the mark.
+/// `aeiou-params lock` wrote the name out of the constraint's text (`lock.py`), and both are held
+/// to `schema/constraint-names.json`.
 fn phase_name(name: &str) -> Option<(&str, &str)> {
     let (n, stat) = name.strip_prefix("result.phase.")?.rsplit_once('.')?;
-    (!n.is_empty() && matches!(stat, "start_s" | "end_s" | "wall_s")).then_some((n, stat))
+    PHASE_MARKS.contains(&stat).then_some((n, stat))
 }
 
 /// The measured group a `result.group.<measure>.<stat>` name reads, with the statistic.
@@ -503,16 +508,89 @@ pub fn check_count_names(lock: &Lock, counts: &BTreeSet<String>) -> Result<()> {
     Ok(())
 }
 
-/// No constraint reads `result.lag.*` of an abstract whose lanes have no lag (`Ast::has_lag`):
-/// a run would have nothing to judge it by. Checked when the lock is read, as the names are.
-pub fn check_lag_names(lock: &Lock, ast: &Ast) -> Result<()> {
-    if ast.has_lag() {
-        return Ok(());
+/// The labels the abstract's phases can have: every name written out, in either arm of a `cond`
+/// and any of a `table` among them, and whether some phase's name is computed another way (a
+/// parameter, a number), so that it can be anything.
+fn phase_labels(ast: &Ast) -> (BTreeSet<String>, bool) {
+    use crate::ast::{Expr, ExprLike, ExprNode, Literal, Node};
+    fn like(e: &ExprLike, out: &mut (BTreeSet<String>, bool)) {
+        match e {
+            ExprLike::Expr(e) => label(e, out),
+            _ => out.1 = true,
+        }
     }
-    let why = if ast.has_timeline() { "every timeline is `order: \"run\"`, whose plan holds the run's waits (constrain a measured group's D or added latency)" } else { "it has no timeline" };
+    fn label(e: &Expr, out: &mut (BTreeSet<String>, bool)) {
+        match e {
+            Expr::Lit(Literal::Str(s)) => {
+                out.0.insert(s.clone());
+            }
+            Expr::Node(n) => match n.as_ref() {
+                ExprNode::Cond(c) => {
+                    like(&c.then, out);
+                    like(&c.otherwise, out);
+                }
+                ExprNode::Table(t) if t.values.is_some() => t.arms().for_each(|a| like(a, out)),
+                _ => out.1 = true,
+            },
+            _ => out.1 = true,
+        }
+    }
+    let out = std::cell::RefCell::new((BTreeSet::new(), false));
+    ast.any_node(&|n| {
+        if let Node::Phase { name, .. } = n {
+            label(name, &mut out.borrow_mut());
+        }
+        false
+    });
+    out.into_inner()
+}
+
+/// Every constraint's `result.` name is one a run of the abstract can produce (RC3 review): its
+/// `emit` declared, with the statistic its reduction has; its phase declared; a lag, of an
+/// abstract with a timeline whose lanes have one (`Ast::has_lag`); what a group's instances took
+/// past the demand clock, of one with a timeline; a busy fraction
+/// of one that takes. Checked when the lock is read, as the groups and counts are;
+/// `aeiou-params lock` refuses the same (`lock.py`), both held to `schema/constraint-names.json`.
+pub fn check_result_names(lock: &Lock, ast: &Ast) -> Result<()> {
+    use crate::ast::{Node, Reduce};
+    let (phases, open) = phase_labels(ast);
+    let emits = std::cell::RefCell::new(BTreeMap::new());
+    ast.any_node(&|n| {
+        if let Node::Emit { name, reduce, instant, .. } = n {
+            emits.borrow_mut().insert(name.clone(), (*reduce, *instant));
+        }
+        false
+    });
+    let emits = emits.into_inner();
+    let list = |v: Vec<&str>| if v.is_empty() { "none".to_string() } else { v.join(", ") };
     for c in &lock.constraints {
-        if let Some(n) = names_in(&c.expr).iter().find(|n| n.starts_with("result.lag.")) {
-            bail!("constraint `{}`: no `{n}` is measured of this abstract: {why}", c.text);
+        for n in names_in(&c.expr) {
+            let why = if let Some((name, stat)) = emit_name(&n) {
+                match emits.get(name) {
+                    None => format!("the abstract emits no `{name}` (its emits: {})", list(emits.keys().map(String::as_str).collect())),
+                    Some((Reduce::Hist, _)) if stat.is_empty() || stat == "raw" => {
+                        format!("the abstract reduces `{name}` by `hist`, read as result.emit.{name}.{{{}}}", EMIT_STATS[1..].join(","))
+                    }
+                    Some((Reduce::Hist, _)) => continue,
+                    Some((_, true)) if stat == "raw" => continue,
+                    Some(_) if stat.is_empty() => continue,
+                    Some((_, instant)) => format!("the abstract reduces `{name}` to one value, read as result.emit.{name}{}", if *instant { " or its .raw" } else { "" }),
+                }
+            } else if let Some((name, _)) = phase_name(&n) {
+                if open || phases.contains(name) {
+                    continue;
+                }
+                format!("the abstract has no phase `{name}` (its phases: {})", list(phases.iter().map(String::as_str).collect()))
+            } else if n.starts_with("result.lag.") && ast.has_timeline() && !ast.has_lag() {
+                format!("no `{n}` is measured of this abstract: every timeline is `order: \"run\"`, whose plan holds the run's waits (constrain a measured group's D or added latency)")
+            } else if (n.starts_with("result.lag.") || span_name(&n).is_some_and(|(_, stat)| stat.starts_with("added_"))) && !ast.has_timeline() {
+                format!("`{n}` is of a timeline's lanes, and the abstract has no timeline")
+            } else if matches!(n.as_str(), "result.busy_fraction" | "result.min_gpu_busy_fraction") && !ast.any_node(&|x| matches!(x, Node::Take { .. })) {
+                format!("`{n}` is of an instance's takes, and the abstract has no `take`")
+            } else {
+                continue;
+            };
+            bail!("constraint `{}`: {why}", c.text);
         }
     }
     Ok(())
@@ -965,6 +1043,45 @@ mod tests {
         }
     }
 
+    /// The names of `schema/constraint-names.json`, which `aeiou-params lock` is held to too
+    /// (`builder/tests/test_lock.py`): the fixed names are the runner's, and of the file's
+    /// abstract each name taken is known and checked, each refused is refused for the reason given
+    /// (RC3 review: an emit's or a phase's misspelled name was found after the run, and no
+    /// constraint could name a phase with a hyphen, as every phase of IO500's has).
+    #[test]
+    fn constraint_names_are_the_locks() {
+        let doc: Value = serde_json::from_str(&std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../schema/constraint-names.json")).unwrap()).unwrap();
+        let strings = |v: &Value| -> Vec<String> { v.as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect() };
+        assert_eq!(NAMES.iter().map(|(n, _, _)| n.to_string()).collect::<Vec<_>>(), strings(&doc["fixed"]));
+        assert_eq!(SPAN_STATS.iter().map(|(n, _)| n.to_string()).collect::<Vec<_>>(), strings(&doc["group"]));
+        assert_eq!(LAG_STATS.iter().map(|(n, _)| n.to_string()).collect::<Vec<_>>(), strings(&doc["lag"]));
+        assert_eq!(EMIT_STATS.iter().map(|n| n.to_string()).collect::<Vec<_>>(), strings(&doc["emit"]));
+        assert_eq!(PHASE_MARKS.iter().map(|n| n.to_string()).collect::<Vec<_>>(), strings(&doc["phase"]));
+        let of = |d: &Value| {
+            let ast = crate::load_str(&d["abstract"].to_string()).unwrap().ast;
+            let check = |text: &str, names: &[String]| -> Result<()> {
+                let read: Vec<Value> = names.iter().map(|n| { let (space, name) = n.split_once('.').unwrap(); json!({ space: name }) }).collect();
+                let c = Constraint { text: text.into(), expr: json!({"min": read}), names: names.to_vec(), doc: None, invalid: false };
+                c.when()?;
+                let lock = Lock { path: "t".into(), sha256: String::new(), name: "t".into(), attributes: vec![], runs: vec![], identity_frozen: false, constraints: vec![c], doc: Value::Null };
+                check_span_names(&lock, &ast.span_names())?;
+                check_count_names(&lock, &ast.count_names())?;
+                check_result_names(&lock, &ast)
+            };
+            for c in d["taken"].as_array().unwrap() {
+                let text = c[0].as_str().unwrap();
+                check(text, &strings(&c[1])).unwrap_or_else(|e| panic!("{text}: {e:#}"));
+            }
+            for c in d["refused"].as_array().unwrap() {
+                let (name, why) = (c[0].as_str().unwrap(), c[1].as_str().unwrap());
+                let e = check(&format!("{name} <= 1"), &[name.to_string()]).unwrap_err().to_string();
+                assert!(e.starts_with(&format!("constraint `{name} <= 1`: ")) && e.contains(why), "{name}: {e}");
+            }
+        };
+        of(&doc);
+        doc["others"].as_array().unwrap().iter().for_each(of);
+    }
+
     /// Contract 0.39's names: a `count`'s `result.count.NAME` and `.judged`, and a keyed group's
     /// `result.group.MEASURE.open`; a count the abstract does not make is refused with the lock.
     #[test]
@@ -1101,11 +1218,11 @@ mod tests {
         let lock = Lock { path: String::new(), sha256: String::new(), attributes: Vec::new(), name: "c".into(), runs: vec![], identity_frozen: false, constraints: vec![c], doc: Value::Null };
         let ast = |body: &str| crate::load_str(&format!(r#"{{"ast": "0.36", "name": "t", "actors": {{"gpu": {{"body": [{body}]}}}}}}"#)).unwrap().ast;
         let tl = |order: &str| ast(&format!(r#"{{"timeline": {{"name": "tl", "order": "{order}", "body": [{{"compute": {{"ns": 1}}}}]}}}}"#));
-        check_lag_names(&lock, &tl("plan")).unwrap();
-        let e = check_lag_names(&lock, &tl("run")).unwrap_err().to_string();
+        check_result_names(&lock, &tl("plan")).unwrap();
+        let e = check_result_names(&lock, &tl("run")).unwrap_err().to_string();
         assert!(e.contains("result.lag.p99_s") && e.contains("order: \"run\""), "{e}");
-        let e = check_lag_names(&lock, &ast("")).unwrap_err().to_string();
-        assert!(e.contains("it has no timeline"), "{e}");
+        let e = check_result_names(&lock, &ast("")).unwrap_err().to_string();
+        assert!(e.contains("the abstract has no timeline"), "{e}");
     }
 
     /// `window_p99_s` or `max_s` at most (or below) a number; any other form is judged after.

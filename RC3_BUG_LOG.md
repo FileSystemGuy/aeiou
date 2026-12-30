@@ -1009,3 +1009,13 @@ user has accepted it.
 - **Fix:** Planned as 0 entries until `lseek 0 SET` or a new open; a `readdir` of an inherited
   handle is refused.
 - **Evidence:** `expected 4 entries, found 0` before; the plan's fingerprint after.
+
+## 106. A constraint could name no phase with a hyphen, and one over a name no run can give was found after the run
+
+- **Where:** `case.rs`, `builder/aeiou/lock.py`; `schema/constraint-names.json`; REFERENCE §17.
+- **Found by:** Constraints written over each result name that REFERENCE lists.
+- **Defect:** `result.phase.ior-easy-write.wall_s` was refused, so almost no phase of IO500
+  could be judged; `result.emit.nosuch` was taken, and ended the run with exit 1 after it.
+- **Fix:** The longest phase declared is read, a name the abstract cannot give is refused at the
+  lock and before the run, and one file of cases holds both programs.
+- **Evidence:** Refused, and taken, before; the reverse after.

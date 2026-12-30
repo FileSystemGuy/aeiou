@@ -80,6 +80,43 @@ def test_a_constraint_is_parsed_into_the_ast_expression_form():
             lock.parse_constraint(bad)
 
 
+def test_a_constraint_names_what_the_runner_and_the_abstract_have(tmp_path):
+    """`schema/constraint-names.json`, which the runner's `case.rs` is held to as well (RC3
+    review): the names both define, each text's names, a phase's with the hyphens IO500's have
+    among them, and each name refused with its reason, when a case is locked and not after its
+    run."""
+    doc = json.loads((ROOT / "schema" / "constraint-names.json").read_text(encoding="utf-8"))
+    assert (list(lock._NAMES), list(lock._GROUP_STATS), list(lock._LAG_STATS), list(lock._EMIT_STATS), list(lock._PHASE_MARKS)) == \
+        (doc["fixed"], doc["group"], doc["lag"], doc["emit"], doc["phase"])
+    for d in (doc, *doc["others"]):
+        phases, computed = lock._phase_labels(d["abstract"])
+        assert not computed
+        for text, names in d["taken"]:
+            assert lock.parse_constraint(text, phases=phases)[1] == names, text
+            lock.check_names(text, names, d["abstract"])
+        for name, why in d["refused"]:
+            text = f"{name} <= 1"
+            assert lock.parse_constraint(text, phases=phases)[1] == [name], text
+            with pytest.raises(BuildError, match=re.escape(why)):
+                lock.check_names(text, [name], d["abstract"])
+    # a phase whose name is computed may be called anything: the name ends at its first mark
+    text = "result.phase.shard-7.wall_s-result.phase.b.wall_s <= 1"
+    names = lock.parse_constraint(text)[1]
+    assert names == ["result.phase.b.wall_s", "result.phase.shard-7.wall_s"]
+    lock.check_names(text, names, {"actors": {"g": {"body": [{"phase": {"name": {"param": "p"}, "body": []}}]}}})
+    # `aeiou-params lock` asks, of the case's constraints and of a rules file's
+    case = _tree(tmp_path, {"h100.params.json": {"params": {"batch": {"default": 7}}}})
+    toml = (case / "case.toml").read_text()
+    (case / "case.toml").write_text(toml + '\n[[constraint]]\nexpr = "result.emit.nosuch <= 100"\n')
+    with pytest.raises(BuildError, match="the abstract emits no `nosuch`"):
+        _lock(case)
+    (case / "case.toml").write_text(toml)
+    rules = tmp_path / "bench.rules.json"
+    rules.write_text(json.dumps({"rules_version": 1, "constraints": [{"expr": "result.phase.a-b.wall_s <= 100"}]}))
+    with pytest.raises(BuildError, match="the abstract has no phase `a-b`"):
+        _lock(case, rules=rules)
+
+
 def test_a_use_case_resolves_by_agreement_into_a_lock(tmp_path):
     case = _tree(tmp_path, {"job.params.json": {"params": {"workers": {"locked": 4}, "batch": {"default": 7}}},
                             "h100.params.json": {"params": {"batch": {"default": 7}, "step_time": {"locked": 323000000}},

@@ -1,0 +1,63 @@
+{
+  "about": "The names a constraint reads, held to by the runner (`case.rs`) and by `aeiou-params lock` (`builder/aeiou/lock.py`): the fixed ones and the statistics of the others, then, over `abstract`, a text and the names read from it (`taken`), and a name refused, alone in a text, with what the refusal says (`refused`). Where the text of a phase's name could be read two ways, the longest phase the abstract declares is the one named. `others` are more abstracts, each with its own `taken` and `refused`.",
+  "fixed": ["fact.replicas", "fact.gpus", "fact.dataset_bytes", "fact.min_samples_per_replica", "fact.hosts", "fact.sum_host_mem", "fact.min_host_mem", "fact.max_replicas_per_host", "result.elapsed_s", "result.busy_fraction", "result.min_gpu_busy_fraction"],
+  "group": ["count", "sum_s", "p50_s", "p90_s", "p99_s", "max_s", "window_p99_s", "late_share", "added_p50_s", "added_p90_s", "added_p99_s", "added_max_s", "open"],
+  "lag": ["p50_s", "p99_s", "max_s"],
+  "emit": ["raw", "count", "mean", "p50", "p90", "p99", "max"],
+  "phase": ["start_s", "end_s", "wall_s"],
+  "abstract": {
+    "ast": "0.41", "name": "names",
+    "params": {"n": {"default": 1}},
+    "namespaces": {"w": {"pattern": "w/f{k}", "fields": {"k": "int"}, "size": "as_written", "seed": 1}},
+    "actors": {"gpu": {"count": {"param": "replicas"}, "body": [
+      {"let": {"name": "t0", "value": {"clock": {}}}},
+      {"group": {"name": "g", "measure": "load", "body": [{"mkdir": {"dir": {"object": {"namespace": "w", "fields": {"k": 0}}}, "expect": ["EEXIST"]}}]}},
+      {"phase": {"name": "a", "body": []}},
+      {"phase": {"name": "a-b", "body": []}},
+      {"phase": {"name": "ior-easy-write", "body": []}},
+      {"phase": {"name": "my phase, v1.2", "body": []}},
+      {"phase": {"name": "a.wall_s-9", "body": []}},
+      {"phase": {"name": {"cond": {"if": {"lt": [{"param": "n"}, 2]}, "then": "warm-up", "else": "serve"}}, "body": []}},
+      {"emit": {"name": "start", "value": {"ref": "t0"}, "reduce": "min"}},
+      {"emit": {"name": "total", "value": {"param": "n"}, "reduce": "sum"}},
+      {"emit": {"name": "took", "value": {"sub": [{"clock": {}}, {"ref": "t0"}]}, "reduce": "hist"}}
+    ]}}
+  },
+  "taken": [
+    ["result.phase.ior-easy-write.wall_s <= 100", ["result.phase.ior-easy-write.wall_s"]],
+    ["result.phase.a.wall_s-result.phase.a-b.wall_s < 0", ["result.phase.a-b.wall_s", "result.phase.a.wall_s"]],
+    ["result.phase.a.wall_s-3 < 0", ["result.phase.a.wall_s"]],
+    ["result.phase.a.wall_s-9.end_s < 1", ["result.phase.a.wall_s-9.end_s"]],
+    ["10-result.phase.a.end_s-result.phase.a.start_s >= 0", ["result.phase.a.end_s", "result.phase.a.start_s"]],
+    ["(result.phase.my phase, v1.2.wall_s)*2 <= 1", ["result.phase.my phase, v1.2.wall_s"]],
+    ["max(result.phase.warm-up.end_s, result.phase.serve.end_s) > 0", ["result.phase.serve.end_s", "result.phase.warm-up.end_s"]],
+    ["result.emit.start.raw - result.emit.start <= result.emit.took.p99", ["result.emit.start", "result.emit.start.raw", "result.emit.took.p99"]],
+    ["result.emit.total mod 2 == 0", ["result.emit.total"]],
+    ["result.group.load.p99_c95_s <= 4.0 and result.group.load.late_p99_s <= 0.2", ["result.group.load.late_p99_s", "result.group.load.p99_c95_s"]],
+    ["fact.hosts >= 1 or result.elapsed_s > 0", ["fact.hosts", "result.elapsed_s"]]
+  ],
+  "refused": [
+    ["result.phase.a-c.wall_s", "the abstract has no phase `a-c` (its phases: a, a-b, a.wall_s-9, ior-easy-write, my phase, v1.2, serve, warm-up)"],
+    ["result.emit.nosuch", "the abstract emits no `nosuch` (its emits: start, took, total)"],
+    ["result.emit.took", "the abstract reduces `took` by `hist`, read as result.emit.took.{count,mean,p50,p90,p99,max}"],
+    ["result.emit.total.p99", "the abstract reduces `total` to one value, read as result.emit.total"],
+    ["result.emit.start.p99", "the abstract reduces `start` to one value, read as result.emit.start or its .raw"],
+    ["result.group.lode.p99_s", "the abstract measures no group `lode` (its measured groups: load)"],
+    ["result.count.nosuch", "the abstract counts no `nosuch` (its counts: none)"],
+    ["result.group.load.added_p99_s", "`result.group.load.added_p99_s` is of a timeline's lanes, and the abstract has no timeline"],
+    ["result.lag.p99_s", "`result.lag.p99_s` is of a timeline's lanes, and the abstract has no timeline"],
+    ["result.busy_fraction", "`result.busy_fraction` is of an instance's takes, and the abstract has no `take`"],
+    ["result.min_gpu_busyness", "`result.min_gpu_busyness` is not a name of the runner"],
+    ["result.group.load.p98_s", "`result.group.load.p98_s` is not a name of the runner"],
+    ["result.phase.a.wall", "`result.phase.a.wall` is not a name of the runner"],
+    ["fact.nosuch", "`fact.nosuch` is not a name of the runner"]
+  ],
+  "others": [
+    {"abstract": {"ast": "0.36", "name": "lag", "actors": {"a": {"count": 1, "body": [{"timeline": {"name": "t", "order": "run", "body": [{"group": {"name": "g_t", "measure": "d", "body": [{"compute": {"ns": 1}}]}}]}}]}}},
+     "taken": [["result.group.d.added_p99_s < 1", ["result.group.d.added_p99_s"]]],
+     "refused": [["result.lag.p99_s", "no `result.lag.p99_s` is measured of this abstract: every timeline is `order: \"run\"`, whose plan holds the run's waits (constrain a measured group's D or added latency)"]]},
+    {"abstract": {"ast": "0.36", "name": "lag", "actors": {"a": {"count": 1, "body": [{"timeline": {"name": "t", "order": "run", "body": [{"group": {"name": "g_t", "measure": "d", "body": [{"compute": {"ns": 1}}]}}]}}]}, "b": {"count": 1, "body": [{"timeline": {"name": "u", "body": [{"group": {"name": "g_u", "measure": "e", "body": [{"compute": {"ns": 1}}]}}]}}]}}},
+     "taken": [["result.lag.max_s < 1", ["result.lag.max_s"]]],
+     "refused": []}
+  ]
+}

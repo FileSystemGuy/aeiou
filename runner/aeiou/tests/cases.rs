@@ -1081,3 +1081,20 @@ fn the_file_per_sample_case_is_the_run_the_old_defaults_made() {
     let (code, _, err) = aeiou(&["dry-run", &file, "--replicas", "1"]);
     assert!(code == 1 && err.contains("required parameters with no value: batch, prefetch, sample_median, samples, step_time, steps, workers"), "{err}");
 }
+
+/// RC3 review: a constraint's name that no run of the abstract can produce was found after the
+/// whole run; `dry-run` and `run` refuse the lock, before the walk and before the root is touched.
+#[test]
+fn a_locks_constraint_over_a_name_the_abstract_cannot_give_is_refused_at_resolve() {
+    let c = |name: &str| json!({"constraints": [{"text": format!("result.{name} <= 100"), "expr": {"le": [{"result": name}, 100]}, "names": [format!("result.{name}")]}]});
+    for (name, why) in [("emit.nosuch", "the abstract emits no `nosuch` (its emits: none)"), ("phase.a-b.wall_s", "the abstract has no phase `a-b` (its phases: none)"), ("lag.p99_s", "the abstract has no timeline")] {
+        let t = tree(json!({"k": {"default": 2}}), c(name));
+        for (sub, more) in [("dry-run", vec![]), ("run", vec!["--root", "/nonexistent"])] {
+            let (code, _, err) = t.aeiou(sub, &[&["--replicas", "1"], &more[..]].concat());
+            assert!(code == 1 && err.contains(&format!("constraint `result.{name} <= 100`: ")) && err.contains(why), "{sub} {name}: {err}");
+        }
+    }
+    let t = tree(json!({"k": {"default": 2}}), c("elapsed_s"));
+    let (code, _, err) = t.aeiou("dry-run", &["--replicas", "1"]);
+    assert_eq!(code, 0, "{err}");
+}

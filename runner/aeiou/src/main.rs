@@ -2122,7 +2122,7 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
         known = resolve_facts_of(c, model)?;
         aeiou::case::check_span_names(&c.lock, &loaded.ast.span_names())?;
         aeiou::case::check_count_names(&c.lock, &loaded.ast.count_names())?;
-        aeiou::case::check_lag_names(&c.lock, &loaded.ast)?;
+        aeiou::case::check_result_names(&c.lock, &loaded.ast)?;
         aeiou::case::check_param_names(&c.lock, &loaded.ast)?;
         judge_case(c, aeiou::case::When::Resolve, &known, &Default::default(), &mut out, doc)?;
         // the floor on ideal storage the case was checked against, copied for the driver (P7 (h))
@@ -3169,7 +3169,7 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
         expect_id(&a.run.shape, &view)?;
         aeiou::case::check_span_names(&c.lock, &loaded.ast.span_names())?;
         aeiou::case::check_count_names(&c.lock, &loaded.ast.count_names())?;
-        aeiou::case::check_lag_names(&c.lock, &loaded.ast)?;
+        aeiou::case::check_result_names(&c.lock, &loaded.ast)?;
         Some(view)
     } else {
         None
