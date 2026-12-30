@@ -1468,7 +1468,8 @@ Brief item 88, stage A1 (`DESIGN_REVIEW.md` §3.100, "Contract 0.41 proposed" an
   one host it stops the writers itself), and stops this host's writers when a `Halt` or a
   failure comes in. Writers claim nothing more and leave the file in hand (checked between
   blocks; an object upload in progress is finished); each rank flushes, sends its last note
-  and `Done`; rank 0 gathers every rank (one whose connection drops counts as stopped),
+  and `Done`, which says it stopped, so rank 0 never takes that part for a whole one (RC3);
+  rank 0 gathers every rank (one whose connection drops counts as stopped),
   writes the manifests once more with `progress.stopped`, prints that every rank stopped, and
   every rank exits 130 (`datagen::Stopped`; 143 the rank a `SIGTERM` reached), one that had
   done its share and waited for the others too, on which a signal stops every host as on any

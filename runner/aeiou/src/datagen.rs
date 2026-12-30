@@ -2219,7 +2219,8 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
         // a host other than rank 0: the datagen ended as rank 0 says, whatever this host's watch
         // saw, and one stopped by Ctrl-C on any host is stopped here too (RC3)
         (Some(Ok((ok, ..))), Some(h)) => !ok && h.tcp.halted(),
-        _ => halt.load(Ordering::Relaxed),
+        // rank 0: a part that says it stopped is `stopped_short` above, and one never sent counts too
+        _ => halt.load(Ordering::Relaxed) || (rank == 0 && hosts.is_some() && (parts.len() as i64) < ranks),
     };
     if let Some(reason) = hosts.and_then(|h| h.tcp.abort_reason()).filter(|_| halted) {
         // stopped because another host failed (or the coordinator went away): a failure, so

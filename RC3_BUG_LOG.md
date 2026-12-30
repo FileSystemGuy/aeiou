@@ -725,3 +725,14 @@ user has accepted it.
 - **Fix:** The watch lasts until rank 0's verdict, and a stop on one host is a stop on all.
 - **Evidence:** `left: Some(0) right: Some(130)` before; 130 on both, whichever is signalled,
   after.
+
+## 76. A datagen stopped by Ctrl-C could write its manifest `complete` with files missing
+
+- **Where:** `datagen.rs`, rank 0's `halted`.
+- **Found by:** Fixing the one before; the case the planner's reviewer had reasoned out and not
+  seen (bug 46).
+- **Defect:** Rank 0 took `stopped` from its own watch, which looks every 20 ms: a host that
+  stopped and sent its part within that time was merged as whole.
+- **Fix:** Each part says whether it was halted, and one never sent counts too.
+- **Evidence:** A host by hand that claims a run, then stops: Ok with a file never written
+  before; `Stopped`, manifest `writing`, after.

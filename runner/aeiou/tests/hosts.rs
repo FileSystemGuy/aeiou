@@ -2,10 +2,15 @@
 //! done its share, a host that hears why it stops, a process too many, and rank 0 gone. Every
 //! "host" is a process or a socket on this machine.
 
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+use aeiou::coord::{Server, Tcp};
 
 /// `aeiou CMD AST --root ROOT ARGS` as rank `rank` of `ranks`, its output piped.
 fn start(cmd: &str, ast: &Path, root: &Path, args: &[&str], rank: i64, ranks: i64, port: u16) -> Child {
@@ -85,5 +90,76 @@ fn ctrl_c_stops_a_datagen_whose_other_host_has_done_its_share() {
         }
         let m = aeiou::payload::Manifest::read(&root.join("d")).unwrap();
         assert!(m.state == "writing" && !m.progress["stopped"].is_null(), "{}", m.progress);
+    }
+}
+
+fn put(s: &mut TcpStream, bodies: &[String]) {
+    let all: Vec<u8> = bodies.iter().flat_map(|b| [&(b.len() as u32).to_be_bytes()[..], b.as_bytes()].concat()).collect();
+    s.write_all(&all).unwrap();
+}
+
+/// The next frame that is no heartbeat; `None` when the peer closed.
+fn next(s: &mut TcpStream) -> Option<String> {
+    s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    loop {
+        let mut hdr = [0u8; 4];
+        s.read_exact(&mut hdr).ok()?;
+        let mut body = vec![0u8; u32::from_be_bytes(hdr) as usize];
+        s.read_exact(&mut body).ok()?;
+        if body != b"\"Heartbeat\"" {
+            return Some(String::from_utf8(body).unwrap());
+        }
+    }
+}
+
+fn hello(rank: i64) -> String {
+    serde_json::json!({"Hello": {"rank": rank, "ranks": 2, "host": format!("raw{rank}"), "identity": {"cfg": "c"}, "layers": {}, "participants": [], "facts": null}}).to_string()
+}
+
+fn tcp(server: &Server, rank: i64) -> anyhow::Result<Tcp> {
+    Tcp::connect(&server.addr.to_string(), rank, 2, &format!("host{rank}"), &serde_json::json!({"cfg": "c"}), &serde_json::json!({}), &[], Arc::new(AtomicBool::new(false)))
+}
+
+/// Rank 0, its own share done, hears a host's `Halt` and that host's part, stopped short, at
+/// once: the corpus is not complete, whatever rank 0's own watch has seen by then (RC3: within
+/// its 20 ms the manifest was written `complete` with files missing).
+#[test]
+fn a_part_stopped_short_is_never_a_complete_corpus() {
+    use aeiou::eval::{build_model, Config, Params};
+    let loaded = aeiou::load(&crate::common::file_per_sample_as_it_was()).unwrap();
+    let cfg = Config { seed: 1, replicas: 2, overrides: vec![("samples".into(), "100".into())], sets: vec![], st_blksize: Default::default(), hosts: 1 };
+    let params = Params::new(&loaded.ast, &cfg).unwrap();
+    let model = build_model(&loaded.ast, &cfg, &params).unwrap();
+    for _ in 0..3 {
+        let root = crate::common::tmpdir("hosts", "short");
+        let server = Server::start("127.0.0.1:0", 2).unwrap();
+        let mut raw = TcpStream::connect(server.addr).unwrap();
+        put(&mut raw, &[hello(1)]);
+        assert!(next(&mut raw).unwrap().contains("Welcome"));
+        let r = std::thread::scope(|s| {
+            let h = s.spawn(|| {
+                let t = tcp(&server, 0).unwrap();
+                let opts = aeiou::datagen::DatagenOpts { root: root.to_path_buf(), endpoints: Default::default(), writers: 2, dedupe: 1, compress: 1, datasets: vec![], rank: 0, ranks: 2, progress: Duration::from_secs(30), resume: None, resize: None, settle: None, sigint: false, ignore_space: false, state: None };
+                let hosts = aeiou::datagen::Hosts { tcp: &t, server: Some(&server) };
+                aeiou::datagen::datagen(&loaded, &cfg, &params, &model, &opts, Some(&hosts), &mut Vec::new()).map(|_| ())
+            });
+            put(&mut raw, &["\"Ready\"".into()]);
+            assert!(next(&mut raw).unwrap().contains("Start"));
+            // rank 1 takes a run it never writes, and rank 0 writes the others
+            put(&mut raw, &["{\"Claim\": {\"dataset\": \"train\", \"ticket\": 1}}".into()]);
+            let g = next(&mut raw).unwrap();
+            assert!(g.contains("Grant") && !g.contains("null"), "{g}");
+            std::thread::sleep(Duration::from_millis(600));
+            let part = serde_json::json!({"Done": {"host": "raw1", "halted": true, "state": null, "datasets": {"train": {"rank": 1, "host": "raw1", "files_written": 0, "bytes_written": 0, "files_found": 0, "bytes_found": 0, "started": 1, "finished": 1, "direct": false}}}});
+            put(&mut raw, &["\"Halt\"".into(), part.to_string()]);
+            // hears the end and goes, as a host does
+            while next(&mut raw).is_some_and(|m| !m.contains("Result")) {}
+            drop(raw);
+            h.join().unwrap()
+        });
+        let e = r.expect_err("a stopped datagen");
+        assert!(e.downcast_ref::<aeiou::datagen::Stopped>().is_some(), "{e:#}");
+        let m = aeiou::payload::Manifest::read(&root.join("train")).unwrap();
+        assert_eq!(m.state, "writing");
     }
 }
