@@ -601,3 +601,11 @@ user has accepted it.
 - **Defect:** 2 for `d/{id div 50}/{id div 10}/{id}`.
 - **Fix:** Left as the formula.
 - **Evidence:** A new test.
+
+## 63. Most of what a description says was held by no test
+
+- **Where:** `builder/tests/test_describe.py`.
+- **Found by:** 1,234 small changes to `describe.py`, one at a time.
+- **Defect:** 298 went unnoticed.
+- **Fix:** 27 tests of its sentences.
+- **Evidence:** 50 go unnoticed after, each read: none changes a sentence.

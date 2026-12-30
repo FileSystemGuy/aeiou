@@ -297,9 +297,384 @@ def test_a_namespace_s_content_is_described():
         "the content seed `0x10500e` is not used. IOR's.")
 
 
+def test_every_op_is_said_as_it_is_issued():
+    """Each op's sentence in the account and its words in the paragraph, whole."""
+    d = describe.Describer({"name": "t", "params": {"n": {"default": 8, "unit": "bytes"}}, "actors": {}}, {}, 1)
+    f = {"file": {"ref": "f"}}
+    for k, a, account, gist in (
+            ("open", {"flags": ["RDONLY"]}, "`open` `f` (RDONLY)", "open"),
+            ("open", {"flags": ["RDONLY", "DIRECT"]}, "`open` `f` (RDONLY|DIRECT)", "open with O_DIRECT"),
+            ("open", {"flags": ["WRONLY", "CREAT", "DIRECT"], "mode": 0o644, "expect": ["EEXIST", "ENOENT"]},
+             "`open` `f` (WRONLY|CREAT|DIRECT, mode 0o644) (may fail with EEXIST, ENOENT)", "open for writing with O_DIRECT"),
+            ("open", {"flags": ["RDWR"]}, "`open` `f` (RDWR)", "open for writing"),
+            ("read", {"len": 4096}, "`read` `f`: 4 KiB at the file position", "read 4 KiB"),
+            ("read", {"len": 4096, "offset": 512}, "`read` `f`: 4 KiB at offset 512 bytes", "read 4 KiB at an offset"),
+            ("read", {"len": 4096, "repeat": "until_eof"},
+             "`read` `f`: requests of 4 KiB at the file position until end of file, the short or empty last one included", "read in 4 KiB requests to end of file"),
+            ("write", {"len": {"param": "n"}, "offset": 0, "repeat": 3},
+             "`write` `f`: 3 requests of 8 bytes (`n`) at offset 0 bytes", "3 writes of 8 bytes at an offset"),
+            ("lseek", {"offset": 0, "whence": "END"}, "`lseek` `f` to 0 from the end", "lseek"),
+            ("lseek", {"offset": 4096, "whence": "SET"}, "`lseek` `f` to 4 KiB from the start", "lseek"),
+            ("lseek", {"offset": 1, "whence": "CUR"}, "`lseek` `f` to 1 byte from the current position", "lseek"),
+            ("ioctl", {"request": "FIONREAD", "expect": ["ENOTTY"]}, "`ioctl` `f` `FIONREAD` (may fail with ENOTTY)", "ioctl FIONREAD"),
+            ("fadvise", {"advice": "DONTNEED"}, "`posix_fadvise` `f` `DONTNEED`", "fadvise DONTNEED"),
+            ("ftruncate", {"len": 1024}, "`ftruncate` `f` to 1 KiB", "ftruncate"),
+            ("truncate", {"len": 0}, "`truncate` `f` to 0 bytes", "truncate"),
+            ("fallocate", {"len": 4096}, "`fallocate` `f`: 4 KiB from 0 bytes", "fallocate"),
+            ("fallocate", {"len": 4096, "offset": 8192, "mode": ["PUNCH_HOLE", "KEEP_SIZE"]},
+             "`fallocate` `PUNCH_HOLE|KEEP_SIZE` `f`: 4 KiB from 8 KiB", "fallocate"),
+            ("access", {"mode": ["R_OK", "W_OK"]}, "`access` `f` `R_OK|W_OK`", "access"),
+            ("unlink", {"expect": ["ENOENT"]}, "`unlink` `f` (may fail with ENOENT)", "unlink"),
+            ("close", {}, "`close` `f`", "close")):
+        assert d.body([{k: {**f, **a}}]) == [f"- {account}."]
+        assert d.gist([{k: {**f, **a}}]) == gist
+    for k, a, account, gist in (("readdir", {"dir": {"ref": "h"}, "repeat": "until_end"}, "`readdir` `h` to the end", "readdir to the end"),
+                                ("mkdir", {"dir": {"ref": "h"}, "expect": ["EEXIST"]}, "`mkdir` `h` (may fail with EEXIST)", "mkdir"),
+                                ("rename", {"from": {"ref": "f"}, "to": {"ref": "g"}}, "`rename` `f` to `g`", "rename")):
+        assert d.body([{k: a}]) == [f"- {account}."]
+        assert d.gist([{k: a}]) == gist
+    # equal ops in a row are counted, others listed
+    stat, close = {"stat": f}, {"close": f}
+    assert d.gist([stat]) == "stat" and d.gist([stat, stat, close, stat, stat, stat]) == "stat twice, close, stat 3 times"
+
+
+def test_what_a_binding_holds_is_described():
+    d = D(datasets={"m": {"access": "map"}, "s": {"access": "stream"}})
+    ref = {"ref": "x"}
+    for h, account, gist in (
+            ({"consume": "m"}, "the next sample of `m` from the shuffle, without replacement", "the next sample of `m`"),
+            ({"consume": "s"}, "the next shard (a whole file) of `s` from the shuffle, without replacement", "the next shard of `s`"),
+            ({"pick": {"dataset": "m"}}, "a sample of `m` drawn with replacement, uniform over the ids", "a sample of `m` drawn with replacement"),
+            ({"pick": {"dataset": "m", "dist": {"zipf": {"s": 1.1}}}},
+             "a sample of `m` drawn with replacement, Zipf over the ids of `m` with exponent 1.1, in a rank order fixed by the dataset seed",
+             "a sample of `m` drawn with replacement"),
+            ({"file": {"dataset": "m", "id": 3}}, "file 3 of `m`", "a file of `m`"),
+            ({"file": {"dataset": "m", "id": 3, "chunk": 2}}, "chunk object 2 of file 3 of `m`", "a file of `m`"),
+            ({"file": {"of": ref}}, "the file holding `x`", "the file holding it"),
+            ({"dir": {"dataset": "m", "id": 3}}, "directory 3 of `m`", "a directory of `m`"),
+            ({"object": {"namespace": "o", "fields": {"k": 1, "j": {"index": "i"}}}}, "the object of `o` named by k = 1, j = `i`", "an object of `o`"),
+            ({"inventory": "m"}, "the inventory of `m`", "the inventory of `m`"),
+            ({"unit": {"of": ref}}, "the unit holding `x`", "a unit of it"),
+            ({"unit": {"of": ref, "index": 4}}, "unit 4 of `x`", "a unit of it"),
+            ({"unit": {"of": {"consume": "s"}}}, "the unit holding the next shard (a whole file) of `s` from the shuffle, without replacement",
+             "a unit of the next shard of `s`"),
+            ({"column": {"of": ref, "index": 1}}, "column chunk 1 of `x`", "a column chunk")):
+        assert d.body([{"let": {"name": "v", "value": h}}]) == [f"- `v` is {account}."]
+        assert d.gist([{"let": {"name": "v", "value": h}}, {"stat": {"file": {"ref": "v"}}}]) == f"on {gist}, stat"
+    # a handle made of the one bound just before it is of that one; past an op, of "it"
+    lets = [{"let": {"name": "v", "value": {"consume": "m"}}}, {"let": {"name": "w", "value": {"file": {"of": {"ref": "v"}}}}}]
+    assert d.gist(lets + [{"stat": {"file": {"ref": "w"}}}]) == "on the file holding the next sample of `m`, stat"
+
+
+def test_a_dataset_is_described():
+    def said(**a):
+        base = {"pattern": "d/{id div 10}/{id}", "layout": "whole", "access": "map", "count": 100, "size": {"const": 4096}, "seed": 255}
+        return " ".join(D().dataset("d", {**base, **a}))
+    assert said() == (
+        "**`d`**, a dataset (`whole`, `map`): 100 samples, one sample a file; consumed as samples, drawn without replacement from a "
+        "keyed shuffle and split over the GPUs by position (`g + G·(b·B + j)`). Named `d/{id div 10}/{id}`. Sample sizes: always 4 KiB. "
+        "Dataset seed `0xff`.")
+    assert "a dataset on an S3 store (" in said(protocol="s3") and said(doc="Of ours.").endswith("Dataset seed `0xff`. Of ours.")
+    assert "each sample stored as chunk objects of 1 MiB (`{k}` in the name); looked up by id, never consumed." in said(layout="chunked", chunk=1 << 20, access="indexed")
+    assert "20 samples a file; consumed as whole files (shards), drawn without replacement from a keyed shuffle and split over the GPUs by position, each read in order." \
+        in said(layout="compound", samples_per_file=20, access="stream")
+    assert "100 samples, one file of 100 slots of 4 KiB each; looked up" in said(layout="array", slot=4096, access="indexed")
+    assert "An inventory, `list.txt` in the dataset's root, 8 bytes a sample." in said(inventory={"name": "list.txt", "entry": 8})
+    assert "Written as format class `npz`, version `2`." in said(format={"class": "npz", "version": 2})
+    assert "Written as format class `parquet`, reader `pyarrow`, framing: one column, 5 samples a unit." in \
+        said(format={"class": "parquet", "reader": "pyarrow", "framing": {"unit": 5}})
+    assert "framing: 2 columns." in said(format={"class": "x", "framing": {"columns": [{"weight": 1}, {"weight": 2}]}})
+    # a divisor named by a parameter, and what datagen writes when a dry run said
+    d = describe.Describer({"name": "t", "params": {"w": {"default": 10}}, "actors": {}, "datasets": {"d": {
+        "pattern": "d/{id div w}/{id}", "layout": "whole", "access": "map", "count": 100, "size": {"const": 4096}, "seed": 1}}}, {}, 1)
+    assert "Named `d/{id div w}/{id}` (`w` = 10)." in d.dataset("d", d.datasets["d"]) and d.dirs("d") == 10
+    d.projection = {"d": {"files": 100, "directories": 1, "bytes": 1 << 20, "mean_file": 10486, "inventory_bytes": 0}}
+    assert "At these parameters `aeiou datagen` writes 100 files in 1 directory, 1 MiB in all (a mean file of 10.2 KiB)." in d.dataset("d", d.datasets["d"])
+    d.projection["d"].update(directories=11, inventory_bytes=2048)
+    assert "writes 100 files in 11 directories, 1 MiB in all, the inventory's 2 KiB included (a mean" in " ".join(d.dataset("d", d.datasets["d"]))
+    assert d.dirs("d") == 11
+
+
 def test_a_dataset_s_directories_are_counted_from_its_pattern():
     def dirs(pattern, **a):
         return D(datasets={"d": {"pattern": pattern, "layout": "whole", "count": 95, **a}}).dirs("d")
     assert [dirs(p) for p in ("{id}", "d/{id}", "d/{id div 10}/{id}", "d/{id mod 7}/{id}", "d/{id mod 100}/{id}", "d/{id}/x")] == [0, 1, 10, 7, 95, 95]
     assert dirs("d/{id div 10}/{id}", layout="compound", samples_per_file=3) == 4        # of its 32 files
     assert dirs("d/{id div 50}/{id div 10}/{id}") is None                               # two levels: not one formula (it said 2)
+
+
+def test_a_namespace_s_role_is_described():
+    n = {"pattern": "o/{k}/{j}", "fields": {"k": "int", "j": "str"}, "size": "as_written", "seed": 7}
+    said = lambda **a: D().namespace("o", {**n, **a})[0]
+    assert said() == ("**`o`**, a namespace: objects written by this workload, empty at the start. Named `o/{k}/{j}` by `k`, `j`; "
+                      "an object's size is the size the writes that create it leave.")
+    assert "objects read, written by an earlier run." in said(input=True)
+    assert "objects read, written by an earlier run of the same seed, GPUs, and common parameters (`same_run`)." in said(input=True, same_run=True)
+    assert "a namespace on an S3 store: " in said(protocol="s3") and said(size=4096).endswith("an object's size is 4 KiB.")
+
+
+def test_the_statements_that_move_batches_are_described():
+    d = D()
+    body = [{"channel": {"name": "c", "capacity": 4}}, {"channel": {"name": "u", "capacity": 1, "ordered": False}},
+            {"put": {"channel": "c", "seq": 5}}, {"take": {"channel": "c"}},
+            {"loader": {"name": "l", "index": "b", "workers": 2, "prefetch": 3, "batches": 10, "body": [STAT]}}, {"take": {"channel": "l"}},
+            {"loader": {"name": "m", "index": "b", "workers": 1, "prefetch": 1, "batches": 1, "ordered": False, "body": []}}]
+    assert d.body(body) == [
+        "- A channel `c` of 4 slots, delivering in sequence order.", "- A channel `u` of 1 slots, delivering as items arrive.",
+        "- Puts item 5 on `c`, waiting while it is full.", "- Takes the next item from `c`.",
+        "- A loader `l`: 2 workers, worker w building batches w, w + W, …, each up to 3 batches ahead; 10 batches in all, delivered in "
+        "batch order. For batch `b`:", "  - `stat` `f`.", "- Takes the next batch from the loader `l`.",
+        "- A loader `m`: 1 workers, worker w building batches w, w + W, …, each up to 1 batches ahead; 1 batches in all, delivered as they "
+        "are ready. For batch `b`:"]
+    assert d.gist(body[2:6]) == ("put an item on `c`; take an item from `c`; 2 loader workers build 10 batches, up to 3 ahead each; per batch, "
+                                 "stat; take a batch from `l`")
+
+
+def test_the_statements_that_order_and_wait_are_described():
+    d = describe.Describer({"name": "t", "params": {"n": {"default": 2000, "unit": "ns"}}, "actors": {}}, {}, 1)
+    lanes = {"index": "w", "width": 4, "body": [STAT]}
+    for node, account, gist in (
+            ({"parallel": lanes}, ["- 4 in parallel, `w` = 0 onward, joined at the end:", "  - `stat` `f`."], "4 in parallel, each: stat"),
+            ({"parallel": {**lanes, "from": 2, "step": 3, "join": False}},
+             ["- 4 in parallel, `w` = `2` onward by `3`, not joined: the lane goes on at once:", "  - `stat` `f`."], "4 in parallel, each: stat"),
+            ({"parallel": {**lanes, "width": 1}}, ["- 1 in parallel, `w` = 0 onward, joined at the end:", "  - `stat` `f`."], "stat"),
+            ({"barrier": {"scope": "global"}}, ["- Waits at a barrier with every actor on every host."], "a barrier with every GPU"),
+            ({"barrier": {"scope": "host"}}, ["- Waits at a barrier with every actor on its host."], "a barrier with its host's GPUs"),
+            ({"barrier": {"scope": "pair"}}, ["- Waits at the barrier `pair`."], "barrier `pair`"),
+            ({"compute": {"ns": {"param": "n"}}}, ["- Computes for 2 µs (`n`), no I/O."], "compute for 2 µs"),
+            ({"compute": {"ns": 0}}, ["- Computes for 0 ns, no I/O."], ""),
+            ({"phase": {"name": "p", "body": [STAT]}}, ["- Phase `p`:", "  - `stat` `f`."], "in phase `p`, stat"),
+            ({"phase": {"name": "p", "body": []}}, ["- Phase `p`:"], ""),
+            ({"group": {"name": "g", "body": [STAT]}}, ["- `stat` `f`."], "stat"),
+            ({"trace": {"file": "a.trace", "sha256": "ab" * 32}},
+             ["- Replays the captured trace `a.trace` literally (SHA-256 `abababababab…`), one lane per traced task."], "replay a captured trace"),
+            ({"array": {"name": "a", "count": 3, "index": "i", "value": {"index": "i"}}}, ["- An array `a` of 3 values, each `i` at its `i`."], "")):
+        assert (d.body([node]), d.gist([node])) == (account, gist)
+
+
+def test_a_phase_named_by_a_condition_is_described():
+    d = describe.Describer({"name": "t", "params": {"n": {"default": 1}}, "actors": {}}, {}, 1)
+    name = lambda c: {"cond": {"if": c, "then": "warmup", "else": "run"}}
+    assert d.label(name({"lt": [{"index": "i"}, 2]})) == "`warmup` while `i < 2`, else `run`,"
+    assert (d.label(name({"lt": [{"param": "n"}, 2]})), d.label(name({"lt": [{"param": "n"}, 1]}))) == ("`warmup`", "`run`")
+
+
+def test_amounts_are_in_their_units():
+    a = describe.amount
+    assert [a(v, "bytes") for v in (0, 1, 1023, 1024, 1536, 1 << 20, 5 << 40, 1 << 50, 1 << 60)] == \
+        ["0 bytes", "1 byte", "1,023 bytes", "1 KiB", "1.5 KiB", "1 MiB", "5 TiB", "1 PiB", "1024 PiB"]
+    assert [a(v, "ns") for v in (999, 1000, 1500000, 10**9, 90 * 10**9)] == ["999 ns", "1 µs", "1.5 ms", "1 s", "90 s"]
+    assert [a(v, "tokens") for v in (1, 2)] == ["1 token", "2 tokens"]
+    assert [a(v, None) for v in (None, True, False, "x", 1234567, 0.12345, 1234.6, 2.0)] == \
+        ["none", "true", "false", "`x`", "1,234,567", "0.123", "1,235", "2"]
+
+
+def test_formulas_keep_their_meaning_without_the_tree():
+    """Brackets where, without them, the formula would read as another."""
+    s = D().sym
+    a, b, c = ({"param": x} for x in "abc")
+    assert s({"sub": [a, {"sub": [b, c]}]}) == "a − (b − c)" and s({"sub": [{"sub": [a, b]}, c]}) == "a − b − c"
+    assert s({"mul": [{"add": [a, b]}, c]}) == "(a + b) × c" and s({"add": [{"mul": [a, b]}, c]}) == "a × b + c"
+    assert s({"and": [{"or": [a, b]}, {"not": c}]}) == "(a or b) and not c" and s({"or": [{"and": [a, b]}, c]}) == "a and b or c"
+    assert s({"not": {"or": [a, b]}}) == "not (a or b)" and s({"neg": {"add": [a, b]}}) == "−(a + b)"
+    assert s({"eq": [{"mod": [a, b]}, 0]}) == "(a mod b) = 0" and s({"mod": [a, b]}) == "a mod b"
+    assert s({"cond": {"if": a, "then": b, "else": 0}}) == "(if a then b else 0)" and s({"min": [a, {"max": [b, c]}]}) == "min(a, max(b, c))"
+
+
+def test_the_paragraph_gives_the_data_and_the_measured_shape():
+    ast = {"name": "t", "doc": "What it is", "params": {}, "datasets": {
+        "d": {"pattern": "d/{id}", "layout": "whole", "access": "map", "count": 1, "size": {"const": 4096}, "seed": 1},
+        "e": {"pattern": "e/{id}", "layout": "compound", "samples_per_file": 5, "access": "stream", "count": 10, "size": {"const": 1}, "seed": 1}},
+        "namespaces": {"o": {"size": "as_written"}, "i": {"size": 1024, "input": True}}, "actors": {}}
+    shape = {"datasets": [{"name": "d", "bytes": 4096, "files": 1, "directories": 1}, {"name": "e", "bytes": 10, "files": 2, "directories": 3}],
+             "replicas": 2, "seeds": [1, 2], "stable": False, "moving": ["skew"], "ops": 1005, "counts": {"stat": 5, "read": 1000},
+             "bytes_read": 4096, "bytes_written": 0, "attributes": {
+                 "read_share": {"class": "read-only", "value": 1.0}, "skew": {"class": None, "value": None},
+                 "reads_own_writes": {"class": "no", "value": False}, "run_length_read": {"class": "short", "value": 4096},
+                 "metadata": {"class": "light", "value": 0.005}}}
+    d = describe.Describer(ast, {}, 2, shape=shape)
+    assert d.paragraph(["In the catalog", ""]) == (
+        "What it is. In the catalog. `d` holds 1 sample, one a file (4 KiB in 1 file), consumed in a keyed shuffle without replacement; sizes always 4 KiB. "
+        "`e` holds 10 samples, 5 a file (10 bytes in 2 files and 3 directories), consumed shard by shard in a keyed shuffle; sizes always 1 byte. "
+        "It writes the objects of `o`, each as written. It reads the objects of `i`, each 1 KiB. "
+        "Measured by dry run at 2 replicas (1,005 ops: 1,000 read, 5 stat; 4 KiB read, nothing written): share of bytes read: read-only (100%); "
+        "reads its own writes: no; read runs: short (4 KiB); metadata ops per data op: light (0.005).")
+    assert d.shape_table() == [
+        "### Measured shape", "", "From `aeiou dry-run --metrics-json` at 2 replicas, the median of seeds 1, 2; the seeds differ on skew.", "",
+        "Ops in all (seed 1): 1,005: 1,000 `read`, 5 `stat`; 4 KiB read, nothing written.", "", "| Attribute | Class | Value |", "|---|---|---|",
+        "| `read_share` (share of bytes read) | read-only | 100% |", "| `skew` (share of accessed bytes on the most accessed 1% of bytes) | — | — |",
+        "| `reads_own_writes` (reads its own writes) | no | no |", "| `run_length_read` (read runs) | short | 4 KiB |",
+        "| `metadata` (metadata ops per data op) | light | 0.005 |", ""]
+
+
+def test_the_parameters_and_the_api_are_described():
+    ast = {"name": "t", "params": {"n": {"default": 8, "unit": "bytes", "doc": "a | b"}, "arr": {"default": list(range(9))}, "two": {"default": [1, 2]}}, "actors": {}}
+    d = describe.Describer(ast, {"n": 1024}, 1)
+    assert d.parameters()[2:] == ["| `n` | 1 KiB | 8 bytes | bytes | a \\| b |", "| `arr` | [0, 1, 2, 3, 4, 5, 6, 7, …] (9 values) | same | — |  |",
+                                  "| `two` | [1, 2] | same | — |  |"]
+    api = lambda **a: next(l for l in D(**a).account() if l.startswith("The API"))
+    assert api().startswith("The API the traced application used: `posix` sync (none declared); a run under another")
+    assert api(posix="io_uring", cache="direct", s3="async").startswith("The API the traced application used: `posix` io_uring, `cache` direct, `s3` async; ")
+    assert D().parameters() == ["None."]
+
+
+def test_a_condition_and_its_branches_are_described():
+    d = describe.Describer({"name": "t", "params": {"n": {"default": 3}}, "actors": {}}, {}, 1)
+    fsync = {"fsync": {"file": {"ref": "f"}}}
+
+    def said(c, **a):
+        node = [{"cond": {"if": c, "then": [STAT], **a}}]
+        return d.gist(node), d.body(node)
+    yes, no, open_ = {"gt": [{"param": "n"}, 2]}, {"gt": [{"param": "n"}, 5]}, {"eq": [{"actor": "id"}, 0]}
+    assert said(yes, **{"else": [fsync]}) == ("stat", ["- If `n > 2` (true here):", "  - `stat` `f`.", "- Otherwise (not taken here):", "  - `fsync` `f`."])
+    assert said(no, **{"else": [fsync]}) == ("fsync", ["- If `n > 5` (false here: skipped):", "  - `stat` `f`.", "- Otherwise (taken here):", "  - `fsync` `f`."])
+    assert said(no)[0] == ""
+    assert said(open_, **{"else": [fsync]}) == ("when `actor id = 0`, stat, otherwise fsync",
+                                                ["- If `actor id = 0`:", "  - `stat` `f`.", "- Otherwise:", "  - `fsync` `f`."])
+    assert said(open_) == ("when `actor id = 0`, stat", ["- If `actor id = 0`:", "  - `stat` `f`."])
+
+
+def test_an_expression_of_parameters_and_literals_is_worked_out():
+    """To the runner's value; one that depends on anything else is left a formula."""
+    values = {"n": 6, "b": True, "xs": [3, 4, 5], "none": None}
+    d = describe.Describer({"name": "t", "params": {}, "actors": {}, "datasets": {"d": {"count": {"param": "n"}}, "o": {"count": {"param": "hosts"}}}}, values, 1)
+    i, n = {"index": "i"}, {"param": "n"}
+    for e, value in ((n, 6), ({"count": "d"}, 6), ({"len": "xs"}, 3), ({"sum": "xs"}, 12), ({"elem": {"array": "xs", "index": 0}}, 3),
+                     ({"elem": {"array": "xs", "index": 2}}, 5), ({"add": [n, 2]}, 8), ({"sub": [n, 2]}, 4), ({"mul": [n, 2]}, 12), ({"min": [n, 2]}, 2),
+                     ({"max": [n, 2]}, 6), ({"neg": n}, -6), ({"div": [n, 0]}, 0), ({"mod": [n, 0]}, 0), ({"ceil_div": [n, 0]}, 0), ({"div": [n, 1]}, 6),
+                     ({"mod": [i, 1]}, 0), ({"cond": {"if": {"param": "b"}, "then": 1, "else": 2}}, 1), ({"cond": {"if": {"not": {"param": "b"}}, "then": 1, "else": 2}}, 2),
+                     ({"eq": [n, 6]}, True), ({"ne": [n, 6]}, False), ({"lt": [n, 6]}, False), ({"le": [n, 6]}, True), ({"gt": [n, 6]}, False), ({"ge": [n, 6]}, True),
+                     ({"lt": [n, 7]}, True), ({"le": [n, 5]}, False), ({"gt": [n, 5]}, True), ({"ge": [n, 7]}, False),
+                     ({"and": [{"eq": [n, 6]}, {"eq": [n, 5]}]}, False), ({"and": [{"eq": [n, 6]}, {"lt": [n, 9]}]}, True),
+                     ({"or": [{"eq": [n, 6]}, {"eq": [n, 5]}]}, True), ({"or": [{"eq": [n, 4]}, {"eq": [n, 5]}]}, False),
+                     ({"and": [{"eq": [i, 6]}, {"eq": [n, 5]}]}, False), ({"or": [{"eq": [i, 6]}, {"eq": [n, 6]}]}, True)):     # whatever `i` is
+        got = d.fold(e)
+        assert isinstance(got, describe.K) and got.value == value and type(got.value) is type(value), e
+    for e in (i, {"add": [i, 1]}, {"mod": [i, 2]}, {"mod": [n, i]}, {"not": i}, {"neg": i}, {"count": "o"}, {"elem": {"array": "xs", "index": 3}}, {"elem": {"array": "xs", "index": -1}},
+              {"elem": {"array": "xs", "index": i}}, {"len": "bound"}, {"actor": "count"}, {"actor": "id"}, {"cond": {"if": i, "then": 1, "else": 1}},
+              {"and": [{"eq": [i, 6]}, {"eq": [n, 6]}]}, {"or": [{"eq": [i, 6]}, {"eq": [n, 5]}]}):
+        assert d.fold(e) is e and d.const(e) is None, e
+    # a value the case has not given orders with nothing
+    assert [d.const({k: [{"param": "none"}, 1]}) for k in ("eq", "ne", "lt", "le", "gt", "ge", "add")] == [False, True, False, False, False, False, None]
+    assert [d.const({k: [1, {"param": "none"}]}) for k in ("eq", "ne", "lt", "le", "gt", "ge", "add")] == [False, True, False, False, False, False, None]
+
+
+def test_a_value_is_in_the_unit_of_what_it_is_made_of():
+    params = {"by": {"default": 4096, "unit": "bytes"}, "t": {"default": 4096, "unit": "ns"}, "n": {"default": 4096, "unit": "count"},
+              "u": {"default": 4096, "unit": "none"}, "sz": {"default": [4096], "unit": "bytes"}}
+    d = describe.Describer({"name": "t", "params": params, "actors": {}}, {}, 1)
+    by, t, n, u = ({"param": p} for p in ("by", "t", "n", "u"))
+    d.let({"name": "r", "value": by})
+    d.let({"name": "drawn", "value": {"draw": by}})
+    for e, unit in ((by, "bytes"), (t, "ns"), (u, None), (4096, None), ({"elem": {"array": "sz", "index": 0}}, "bytes"), ({"sum": "sz"}, "bytes"), ({"len": "sz"}, "count"),
+                    ({"ref": "r"}, "bytes"), ({"at": {"ref": "r", "index": 0}}, "bytes"), ({"prev": {"ref": "r", "init": 0}}, "bytes"), ({"ref": "drawn"}, "bytes"),
+                    ({"size": {"ref": "f"}}, "bytes"), ({"offset": {"ref": "f"}}, "bytes"), ({"units": {"ref": "f"}}, "count"), ({"draw": t}, "ns"),
+                    ({"add": [1, by]}, "bytes"), ({"sub": [by, 1]}, "bytes"), ({"mod": [{"index": "i"}, t]}, "ns"), ({"neg": by}, "bytes"), ({"mul": [n, by]}, "bytes"),
+                    ({"mul": [t, n]}, "ns"), ({"mul": [n, t]}, "ns"), ({"mul": [n, 2]}, "count"), ({"mul": [2, 2]}, None), ({"div": [by, by]}, "count"), ({"div": [by, n]}, "bytes"),
+                    ({"ceil_div": [2, by]}, None), ({"cond": {"if": 1, "then": by, "else": 0}}, "bytes"), ({"cond": {"if": 1, "then": 0, "else": t}}, "ns"),
+                    ({"table": {"at": 1, "from": [1]}}, "count"), ({"table": {"at": 1, "from": [1], "values": [0, by]}}, "bytes"),
+                    ({"table": {"at": 1, "keys": [1], "values": [0], "else": t}}, "ns"), ({"eq": [by, by]}, None)):
+        assert d.unit_of(e) == unit, e
+    assert (d.value(by), d.value(t), d.value({"mul": [n, 2]}), d.bare(by), d.bare(u)) == ("4 KiB (`by`)", "4.1 µs (`t`)", "8,192 (`n × 2`)", "4 KiB", "4,096")
+    assert (d.counted(n, "sample"), d.counted(1, "sample"), d.counted({"param": "hosts"}, "sample")) == ("4,096 samples (`n`)", "1 sample", "`hosts` samples")
+
+
+def test_the_scale_counts_the_gpus():
+    d = lambda **v: describe.Describer({"name": "t", "params": {}, "actors": {}}, v, 3).values["gpus"]   # noqa: E731
+    assert (d(), d(tp=2), d(pp=4), d(tp=2, pp=4)) == (3, 6, 12, 24)
+
+
+def test_a_handle_and_a_table_in_a_formula():
+    s = D().sym
+    r, i = {"ref": "f"}, {"index": "i"}
+    for e, text in (({"size": r}, "size(f)"), ({"size": {"file": {"of": r}}}, "size(file of f)"), ({"size": {"file": {"dataset": "d", "id": i}}}, "size(d[i])"),
+                    ({"size": {"file": {"dataset": "d", "id": i, "chunk": 2}}}, "size(d[i] chunk 2)"), ({"size": {"dir": {"dataset": "d", "id": 1}}}, "size(dir d[1])"),
+                    ({"size": {"object": {"namespace": "o", "fields": {"k": 1, "j": i}}}}, "size(o{k: 1, j: i})"), ({"size": {"inventory": "d"}}, "size(inventory(d))"),
+                    ({"size": {"consume": "d"}}, "size(consume(d))"), ({"size": {"pick": {"dataset": "d"}}}, "size(pick(d))"), ({"offset": {"unit": {"of": r}}}, "offset(unit of f)"),
+                    ({"offset": {"unit": {"of": r, "index": 3}}}, "offset(unit 3 of f)"), ({"offset": {"column": {"of": {"unit": {"of": r}}, "index": 1}}}, "offset(column 1 of unit of f)"),
+                    ({"table": {"at": i, "from": [0, 8]}}, "table(the band of [0, 8] holding i)"), ({"table": {"at": i, "from": "xs"}}, "table(the band of xs holding i)"),
+                    ({"table": {"at": i, "keys": [1, 2], "values": [3, 4], "else": 5}}, "table(the key of [1, 2] equal to i → [3, 4], else 5)"),
+                    ({"ceil_div": [{"mul": [i, 2]}, {"add": [i, 1]}]}, "⌈i × 2 / (i + 1)⌉"), ({"ceil_div": [i, {"mul": [i, 2]}]}, "⌈i / (i × 2)⌉"),
+                    ({"lt": [{"param": "a"}, 0.5]}, "a < 0.5"), ({"eq": [{"param": "a"}, "x"]}, "a = 'x'"), ({"eq": [{"param": "a"}, True]}, "a = true"), ({"eq": [{"param": "a"}, False]}, "a = false")):
+        assert s(e) == text
+
+
+def test_the_remaining_distributions_are_described():
+    d = describe.Describer({"name": "t", "params": {"sz": {"default": {"const": 4096}, "unit": "bytes"}, "mix": {"default": [{"weight": 1, "dist": {"const": 1}}]},
+                                                    "big": {"default": True}}, "actors": {}}, {}, 1)
+    at_random = {"cond": {"if": {"index": "i"}, "then": {"const": 1}, "else": {"const": 2}}}
+    for dist, text in (({"const": 7}, "always 7"), ({"uniform": {"lo": 5, "hi": 6}}, "uniform over 5 to 5"), ({"uniform": {"lo": 0, "hi": {"param": "hosts"}}}, "uniform over [0, `hosts`)"),
+                       ({"uniform64": {}}, "a random 64-bit identifier"), ({"empirical": {"values": [1, 2], "weights": [3, 1]}}, "one of 1 (75%), 2 (25%)"),
+                       ({"empirical": {"values": list("abcdefg"), "weights": [1] * 7}}, "one of " + ", ".join(f"`{c}` (14.3%)" for c in "abcdefg")),
+                       ({"hotset": {"fraction": 0.1, "weight": 0.9}}, "90% of draws over the hottest 10% of the ids (a rank order fixed by the dataset seed), the rest over the others"),
+                       ({"mixture": [{"weight": 1, "dist": None}, {"weight": 3, "dist": {"const": 2}}]}, "a mixture: 25% none; 75% always 2"),
+                       ({"param": "sz"}, "always 4 KiB (`sz`)"), ({"draw": {"param": "sz"}}, "always 4 KiB (`sz`)"), ({"param": "mix"}, "a mixture: 100% always 1 (`mix`)"),
+                       ({"cond": {"if": {"param": "big"}, "then": {"const": 1}, "else": {"const": 2}}}, "always 1"),
+                       ({"cond": {"if": {"not": {"param": "big"}}, "then": {"const": 1}, "else": {"const": 2}}}, "always 2"),
+                       ({"normal": {"mean": {"param": "hosts"}, "sd": 1}}, "normal, mean `hosts`, standard deviation 1")):
+        assert d.dist(dist) == text
+    assert [d.dist_short(x) for x in ({"param": "sz"}, {"const": 1}, at_random, {"param": "none"})] == ["sz", "const", "a distribution chosen by a condition", "none"]
+    assert d.dist(at_random).startswith("the distribution `") and d.sym({"draw": {"param": "sz"}}) == "draw(sz)"
+    # a draw bound by a `let` keeps its parameter's unit
+    assert d.let({"name": "x", "value": {"draw": {"param": "sz"}}}) == "`x` is drawn from always 4 KiB (`sz`)." and d.units["x"] == "bytes"
+    assert d.let({"name": "y", "value": {"draw": {"const": 3}}}) == "`y` is drawn from always 3."
+
+
+def test_the_storage_s_answers_are_described():
+    """Contract 0.34, in the account and the paragraph, each body one level in."""
+    d = D()
+    keys = {"index": "j", "count": 3, "workers": "w", "bind": "ok", "body": [STAT]}
+    head = "on a worker lane of `w`, the measured group waiting for them; `ok` is the keys whose every answering op succeeded"
+    assert d.body([{"answered": keys}]) == [f"- For each of the 3 keys `j` from `0`, {head} (when no run answers: every key):", "  - `stat` `f`."]
+    assert d.body([{"answered": {**keys, "from": 2, "plan": "s"}}])[0] == f"- For each of the 3 keys `j` from `2`, {head} (when no run answers: `s`):"
+    assert d.gist([{"answered": keys}]) == "on a worker lane, for each key, stat" and d.gist([{"answered": {**keys, "body": []}}]) == ""
+    ask = {"op": {"stat": {"file": {"ref": "f"}, "expect": ["ENOENT", "EIO"]}}, "match": {"errno": ["ENOENT", "EIO"]}, "plan": False}
+    first = "- `stat` `f` (may fail with ENOENT, EIO), steered by its answer; when it answers ENOENT, EIO (when no run answers: `false`):"
+    keep = {"keep": {}}
+    assert d.body([{"answer": {**ask, "then": [keep], "else": [STAT]}}]) == [
+        first, "  - Keeps the victim in its place, to be taken again at a later pass.", "- Otherwise:", "  - `stat` `f`."]
+    assert d.body([{"answer": ask}]) == [first, "  - Nothing."]
+    assert d.gist([{"answer": {**ask, "then": [STAT], "else": [{"fsync": {"file": {"ref": "f"}}}]}}]) == "stat, and when it answers ENOENT, EIO, stat, otherwise fsync"
+    assert d.gist([{"answer": ask}]) == "stat, and when it answers ENOENT, EIO, nothing"
+
+
+def test_a_body_is_one_level_in_from_what_holds_it():
+    d = D()
+    inner = {"cond": {"if": {"index": "i"}, "then": [STAT], "else": [STAT]}}
+    evict = {"name": "g", "order": [{"cached": "touched"}], "capacity": 1, "on_evict": {"lanes": 1, "body": [inner]}}
+    lines = d.body([{"timeline": {"name": "t", "caches": [evict], "body": [
+        {"submit": {"workers": "w", "body": [inner]}}, {"group": {"name": "m", "measure": "m", "body": [inner]}}]}}])
+    assert [(len(l) - len(l.lstrip())) // 2 for l in lines] == [0, 1, 2, 3, 2, 3, 1, 2, 3, 2, 3, 1, 2, 3, 2, 3]
+
+
+def test_what_a_run_of_ops_is_on_is_named_once():
+    d = D(datasets={"m": {"access": "map"}})
+    lets = [{"let": {"name": n, "value": {"object": {"namespace": n, "fields": {}}}}} for n in "ab"]
+    read = lambda at: {"read": {"file": {"ref": "a"}, "len": 1, "offset": at}}   # noqa: E731
+    assert d.gist(lets + [read({"add": [8, {"offset": {"ref": "b"}}]})]) == "on an object of `b`, read 1 byte at an offset"
+    assert d.gist(lets + [read({"offset": {"unit": {"of": {"ref": "b"}}}})]) == "on an object of `a`, read 1 byte at an offset"
+    assert d.gist(lets + [read({"size": {"ref": "b"}})]) == "on an object of `a`, read 1 byte at an offset"
+
+
+def test_the_edges_of_what_is_said():
+    """Each side of the bounds the describer words by: how many values are listed, one of a thing, a rounding."""
+    d = D()
+    six, seven = ({"empirical": {"values": list(range(1, n + 1)), "weights": [1] * n}} for n in (6, 7))
+    assert d.dist(six).startswith("one of 1 (16.7%), 2 (16.7%), ") and d.dist(seven) == "one of 7 weighted values, median 4, 5th–95th percentile 1 to 7, mean 4"
+    assert d.dist({"empirical": {"values": [1, 2, 3, 4, 5, 6, 7], "weights": [1, 1, 1, 1, 0, 0, 0]}}) == \
+        "one of 7 weighted values, median 2, 5th–95th percentile 1 to 4, mean 2.5"                         # exactly half at 2
+    assert describe.amount(1.25, None) == "1.25" and describe.amount(1000.4, None) == "1,000"
+    assert d.body([{"loop": {"index": "i", "to": 1, "body": []}}]) == ["- Once, `i` = 0 to 0:"] and d.body([{"loop": {"index": "i", "to": 2, "body": []}}]) == ["- Twice, `i` = 0 to 1:"]
+    p = describe.Describer({"name": "t", "params": {"a": {"default": list(range(8))}}, "actors": {}}, {}, 1)
+    assert p.parameters()[2] == "| `a` | [0, 1, 2, 3, 4, 5, 6, 7] | same | — |  |"
+    assert d.let({"name": "x", "value": {"uniform": {"lo": 0, "hi": 3}}}) == "`x` is drawn from uniform over 0 to 2."
+    assert (d.const({"div": [7.0, 2]}), d.const({"ceil_div": [7.0, 2]})) == (3, 4)
+    ns = {"o": {"pattern": "{k}", "fields": {"k": "int"}, "size": 1, "seed": 1}}
+    assert "### Data" in D(namespaces=ns).account() and "### Data" not in d.account()
+    shape = {"datasets": [{"name": "d", "bytes": 1, "files": 2, "directories": 2}], "replicas": 1, "seeds": [1], "stable": True, "moving": [], "ops": 3,
+             "counts": {"b": 1, "a": 1, "c": 1}, "bytes_read": 0, "bytes_written": 0, "attributes": {}}
+    ds = {"d": {"pattern": "{id}", "layout": "whole", "access": "indexed", "count": 2, "size": {"const": 1}, "seed": 1}}
+    said = describe.Describer({"name": "t", "datasets": ds, "actors": {}}, {}, 1, shape=shape)
+    text = said.paragraph([])
+    assert text.startswith("The abstract `t`. `d` holds 2 samples, one a file (1 byte in 2 files and 2 directories), looked up by id; "), text
+    assert "(3 ops: 1 a, 1 b, 1 c; nothing read, nothing written)" in text and "3: 1 `a`, 1 `b`, 1 `c`; nothing read" in "\n".join(said.shape_table())
