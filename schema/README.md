@@ -763,7 +763,8 @@ given again, as for any other parameter~~ (until contract 0.13) a required param
   or some of `R_OK`, `W_OK`, `X_OK`, each once.
 - **V51 A name test** (added 2026-12-17, contract 0.43; `IO500_REGISTER.md` G33). A
   `name_matches`'s `glob` parses (not empty, every class closed), and its `of` is an object or
-  a file, whose path has a name, never a directory, an inventory, a unit, or a column.
+  a file, whose path has a name, never a directory, an inventory, a unit, or a column, given
+  there or through a `let` (since 2026-12-29; a `let`'s had passed).
 - **V52 A table** (added 2026-12-17, contract 0.43; `DESIGN_REVIEW.md` §3.100, "String
   operations and the contract's complex operations"). A `table` has one of `from` and `keys`,
   a parameter array or a list of integer literals and parameters, in order (`from` not

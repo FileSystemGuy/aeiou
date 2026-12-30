@@ -1099,3 +1099,11 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** A value keeps the kind it was given.
 - **Evidence:** `--param ratio=0.5` refused before; accepted after. No committed script has such
   a default.
+
+## 99. `name_matches` took a directory when a `let` stood between
+
+- **Where:** `schema/check.py` and `validate.rs`, `nameless`.
+- **Found by:** Review of rule V51.
+- **Defect:** It looked at the handle written, not at what a `let` or a `cond` gives.
+- **Fix:** It follows both.
+- **Evidence:** Accepted by both before; refused after, 3 cases.

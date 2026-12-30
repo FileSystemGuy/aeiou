@@ -2542,6 +2542,27 @@ class Check:
             return (None, None) if a["ref"] in scope.forward else scope.reads_of(a["ref"])
         return (self.dataset_of(v, scope), self.input_namespace_of(v, scope))
 
+    def nameless(self, v, scope, seen):
+        """V51: what a value may hold that has no path of its own to test, or None: a handle, a
+        binding by what it is bound to (RC2: a directory passed through a `let`), a `cond` or a
+        `table` by any arm. `seen` ends a binding made of itself. As the runner's `nameless`."""
+        if not isinstance(v, dict) or len(v) != 1:
+            return None
+        k, a = next(iter(v.items()))
+        name = a if k == "ref" else a["ref"] if k == "at" else None
+        if name is not None:
+            if name in seen:
+                return None
+            seen.add(name)
+            return self.nameless(scope.lookup(name), scope, seen)
+        arms = ([a["then"], a["else"]] if k == "cond" else
+                (a.get("values") or []) + ([a["else"]] if "else" in a else []) if k == "table" else [])
+        for arm in arms:
+            bad = self.nameless(arm, scope, seen)
+            if bad:
+                return bad
+        return {"dir": "a directory of a dataset", "inventory": "an inventory", "unit": "a unit", "column": "a column"}.get(k)
+
     # ---- the as_written rule (ABSTRACTS.md §9.7) ----
     def object_namespace(self, h, scope):
         """Namespace name if the handle is (a binding to) a namespace object, else None."""
@@ -2746,8 +2767,7 @@ class Check:
             _, why = glob_parse(a["glob"])
             if why:
                 self.err(p + ["glob"], f"name_matches: `{a['glob']}`: {why} (V51)")
-            hk = next(iter(a["of"])) if isinstance(a["of"], dict) and len(a["of"]) == 1 else None
-            bad = {"dir": "a directory of a dataset", "inventory": "an inventory", "unit": "a unit", "column": "a column"}.get(hk)
+            bad = self.nameless(a["of"], scope, set())
             if bad:
                 self.err(p + ["of"], f"name_matches: `of` names an object or a file, not {bad} (V51)")
             else:

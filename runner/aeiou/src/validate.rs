@@ -2743,6 +2743,40 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// V51: what a value may hold that has no path of its own to test: a handle, a binding by
+    /// what it is bound to (RC2: a directory passed through a `let`), a `cond` or a `table` by any
+    /// arm. `seen` ends a binding made of itself.
+    fn nameless(&self, v: &'a ExprLike, scope: &Scope<'a>, seen: &mut HashSet<&'a str>) -> Option<&'static str> {
+        match v {
+            ExprLike::Handle(h) => self.nameless_handle(h, scope, seen),
+            ExprLike::Expr(Expr::Node(n)) => match n.as_ref() {
+                ExprNode::Ref(name) | ExprNode::At { name, .. } => self.nameless_binding(name, scope, seen),
+                ExprNode::Cond(c) => self.nameless(&c.then, scope, seen).or_else(|| self.nameless(&c.otherwise, scope, seen)),
+                ExprNode::Table(t) => t.arms().find_map(|v| self.nameless(v, scope, seen)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    fn nameless_binding(&self, name: &'a str, scope: &Scope<'a>, seen: &mut HashSet<&'a str>) -> Option<&'static str> {
+        if !seen.insert(name) {
+            return None;
+        }
+        self.nameless(scope.lookup(name)?, scope, seen)
+    }
+
+    fn nameless_handle(&self, h: &'a Handle, scope: &Scope<'a>, seen: &mut HashSet<&'a str>) -> Option<&'static str> {
+        match h {
+            Handle::Ref(name) => self.nameless_binding(name, scope, seen),
+            Handle::Dir { .. } => Some("a directory of a dataset"),
+            Handle::Inventory(_) => Some("an inventory"),
+            Handle::Unit(_) => Some("a unit"),
+            Handle::Column(_) => Some("a column"),
+            _ => None,
+        }
+    }
+
     fn object_namespace(&self, h: &'a Handle, scope: &Scope<'a>) -> Option<&'a str> {
         match h {
             Handle::Ref(name) => match scope.lookup(name) {
@@ -3424,14 +3458,7 @@ impl<'a> Checker<'a> {
                 if let Err(why) = crate::glob::Glob::parse(&nm.glob) {
                     self.err(&p(path, &["glob"]), format!("name_matches: `{}`: {why} (V51)", nm.glob));
                 }
-                let kind = match &nm.of {
-                    Handle::Dir { .. } => Some("a directory of a dataset"),
-                    Handle::Inventory(_) => Some("an inventory"),
-                    Handle::Unit(_) => Some("a unit"),
-                    Handle::Column(_) => Some("a column"),
-                    _ => None,
-                };
-                match kind {
+                match self.nameless_handle(&nm.of, scope, &mut HashSet::new()) {
                     Some(k) => self.err(&p(path, &["of"]), format!("name_matches: `of` names an object or a file, not {k} (V51)")),
                     None => self.handle(&nm.of, &p(path, &["of"]), scope, st),
                 }
