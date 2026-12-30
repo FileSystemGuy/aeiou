@@ -1618,3 +1618,16 @@ from the tag. A fix that moves a published number is not here until the user has
   fingerprint do not move.
 - **Evidence:** A new test in test_formats.py frames every committed container case's whole
   corpus by its writer: fails on the old case, passes on the new.
+
+## 155. `faiss-ivf-ondisk` dropped the lists its prefetch threads do not divide
+
+- **Where:** `workloads/vector-search/faiss-ivf-ondisk/faiss_ivf_ondisk.py`.
+- **Found by:** Review of the workloads.
+- **Defect:** Each thread read `nprobe div threads` lists, so nprobe 48 over 32 threads read the
+  lists of nprobe 32.
+- **Fix:** Each thread takes its share, one more for the first of an uneven split. This moves
+  published ids, accepted by the user on 2026-12-29: lock 6c7400ac to e9c7c7d0, workload id
+  100de759 to 833f6364. The committed case divides evenly: its 2,572 ops and its fingerprint do
+  not move.
+- **Evidence:** `test_vector_search_reads_what_an_unequal_split_leaves` fails before and passes
+  after.

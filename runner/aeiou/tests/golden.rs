@@ -61,6 +61,7 @@ fn hashes_match_check_py() {
     // to it from 0.23 so every abstract carries it, every fingerprint unchanged).
     // 2026-12-04: contract 0.40, `sites: "binding"` (brief item 91), the six abstracts that draw regenerated, their
     // draws named by their bindings and so drawn anew: diskann_search, faiss_ivf_ondisk, and the two shared-store ones here
+    // 2026-12-29: faiss_ivf_ondisk, every list read when its prefetch threads do not divide them, no fingerprint here moved
     let want = [
         // 2026-10-23: the job's and the model's values required (its unsettled case four-items), `buf` and `meta_buf`
         // the st_blksize of its input namespaces (contract 0.12), DESIGN_REVIEW §3.78
@@ -98,7 +99,7 @@ fn hashes_match_check_py() {
         ("hdf5_map", "2d3007ef03dc75dc7c601767ab4cac8f5cb3c91a5eb63a0f5614fc77fd4da3d8"),
         // 2026-10-23: the index, the search's configuration, its load, and its CPU required, the prefetch threads
         // derived (the traced example sift1m-ivf1024-pq32), DESIGN_REVIEW §3.78
-        ("faiss_ivf_ondisk", "e9139d8b2a9cc182ce41c42b91b426099e5b201e4c5aafef3f30c713f98c26d4"),
+        ("faiss_ivf_ondisk", "2aa3820e7b5fb2363e7fe58e9f7273ac0aa17ab7b389c5eb985b977294fd7c9c"),
         // the shared store and its cold reader, 2026-10-02 (DESIGN_REVIEW §3.52); 2026-10-23 as lmcache_local_disk,
         // and `buf` the st_blksize of the store (contract 0.12)
         ("lmcache_shared_fs", "95ea780449904586b1d17ad9034119e5062f27e342e2bab742aca707923be741"),

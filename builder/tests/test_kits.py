@@ -2578,6 +2578,24 @@ def test_io500_suites_phases_are_their_mechanisms(extended):
 CONTEST = IO500 / "kit" / "contest.py"
 
 
+@pytest.mark.skipif(not RUNNER_BIN.exists(), reason="runner binary not built")
+def test_vector_search_reads_what_an_unequal_split_leaves():
+    """FAISS's prefetch threads take a slice's batch × nprobe lists among them: every list is read, whether or not the
+    threads divide them."""
+    vs = WL / "vector-search"
+
+    def reads(mechanism, ast, case, **over):
+        r = subprocess.run([str(RUNNER_BIN), "dry-run", "--replicas", "1", str(vs / mechanism / ast), "--params-file",
+                            str(vs / mechanism / "cases" / case / "params.json"), *(x for k, v in over.items() for x in ("--param", f"{k}={v}"))],
+                           capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+        return int(re.search(r"\bread=(\d+)", r.stdout).group(1))
+
+    faiss = [reads("faiss-ivf-ondisk", "faiss_ivf_ondisk.ast.json", "sift1m-ivf1024-pq32", batch=1, nprobe=n, calls=1, threads=1)
+             for n in (32, 48, 7)]
+    assert [n - faiss[0] for n in faiss] == [0, 2 * 16, 2 * (7 - 32)]       # a list's ids and its codes, a read each
+
+
 def _contest():
     spec = importlib.util.spec_from_file_location("contest", CONTEST)
     m = importlib.util.module_from_spec(spec)

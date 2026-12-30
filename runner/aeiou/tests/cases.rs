@@ -1019,8 +1019,8 @@ fn the_faiss_case_is_the_run_its_trace_fitted() {
 #[test]
 fn faiss_prefetch_threads_are_derived_from_the_lists_a_slice_probes() {
     let file = crate::common::workload_ast("faiss_ivf_ondisk.ast.json").display().to_string();
-    // batch * nprobe is modeled as a multiple of the threads: 48 lists on 32 threads read 32
-    for (nprobe, batch, prefetch_nthread, reads) in [("16", "1", None, 16), ("64", "1", None, 64), ("16", "2", None, 32), ("16", "3", None, 32), ("64", "1", Some("8"), 64), ("12", "1", Some("8"), 8)] {
+    // every list is read, whether or not the threads divide them (48 on 32 threads read 32 until 2026-12-29)
+    for (nprobe, batch, prefetch_nthread, reads) in [("16", "1", None, 16), ("64", "1", None, 64), ("16", "2", None, 32), ("16", "3", None, 48), ("64", "1", Some("8"), 64), ("12", "1", Some("8"), 12)] {
         let mut given = vec![format!("nprobe={nprobe}"), format!("batch={batch}"), "calls=3".to_string(), "threads=2".to_string()];
         if let Some(n) = prefetch_nthread {
             given.push(format!("prefetch_nthread={n}"));

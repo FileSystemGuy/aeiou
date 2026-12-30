@@ -15,7 +15,7 @@ The index, the search's configuration, its load, and its CPU are required (DESIG
 stand-in the defaults held until then is no case. The prefetch threads are derived, as FAISS
 starts them.
 """
-from aeiou import const, Dist, KiB, min_, Workload
+from aeiou import ceil_div, const, Dist, KiB, min_, Workload
 
 w = Workload("faiss_ivf_ondisk", posix="mmap",   # FAISS maps the lists file and never calls read on it
              doc="Per search call and OpenMP slice, prefetch threads touch every inverted list the slice's queries probe; lists chosen by popularity.")
@@ -38,7 +38,8 @@ w.param("index_bytes", kind=int, unit="bytes",
 w.param("index_reads", kind=list[int], unit="bytes",
         doc="[config] read lengths on the index file: stdio fills 8,192 bytes, and reads the bulk of each large array (centroids, codebooks, list table) directly (params.py reads them from the trace)")
 
-# FAISS starts min(prefetch_nthread, batch * nprobe) prefetch threads per slice; batch * nprobe is modeled as a multiple of it
+# FAISS starts min(prefetch_nthread, batch * nprobe) prefetch threads per slice, which take the lists among
+# them: thread p's share of batch * nprobe is as many as an even split gives it, one more for the first of an uneven one
 prefetch = min_(P.prefetch_nthread, P.batch * P.nprobe)
 
 lists = w.dataset("lists", pattern="ivf/merged_index.ivfdata", layout="array", access="indexed", count=P.lists,
@@ -59,7 +60,7 @@ with w.actor("gpu") as gpu:                                              # one s
     with gpu.loop("q", P.calls) as q:
         with gpu.parallel("th", P.threads) as thread:                    # a slice of the batch
             with thread.parallel("p", prefetch) as pf:
-                with pf.loop("k", P.batch * P.nprobe // prefetch) as k:
+                with pf.loop("k", ceil_div(P.batch * P.nprobe - pf.index, prefetch)) as k:
                     c = pf.let("c", lists.pick(P.list_pop))
                     ids = pf.let("ids", c.size * 8 // (P.code_size + 8))
                     pf.read(f, ids, offset=c.offset + c.size - ids)      # a list is its codes, then its ids; the prefetch

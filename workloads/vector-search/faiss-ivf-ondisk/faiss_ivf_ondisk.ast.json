@@ -227,14 +227,21 @@
                             "loop": {
                               "index": "k",
                               "to": {
-                                "div": [
+                                "ceil_div": [
                                   {
-                                    "mul": [
+                                    "sub": [
                                       {
-                                        "param": "batch"
+                                        "mul": [
+                                          {
+                                            "param": "batch"
+                                          },
+                                          {
+                                            "param": "nprobe"
+                                          }
+                                        ]
                                       },
                                       {
-                                        "param": "nprobe"
+                                        "index": "p"
                                       }
                                     ]
                                   },
@@ -392,11 +399,11 @@
   "provenance": {
     "generator": {
       "script": "faiss_ivf_ondisk.py",
-      "sha256": "2cc4241f661d925e159463c27e4794507755984f7dd77ab5fc6d6bdfbdd62db6",
-      "builder_version": "0.7.0",
-      "git": "66798330987a"
+      "sha256": "4885f335ddbcc11b604bb899a6de24c3128ab987fe8d971c5fa645b0798e4f98",
+      "builder_version": "0.10.0",
+      "git": "7958ab0091f5-dirty"
     },
     "python": "3.12.13",
-    "ast_sha256": "e9139d8b2a9cc182ce41c42b91b426099e5b201e4c5aafef3f30c713f98c26d4"
+    "ast_sha256": "2aa3820e7b5fb2363e7fe58e9f7273ac0aa17ab7b389c5eb985b977294fd7c9c"
   }
 }
