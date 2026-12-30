@@ -30,7 +30,7 @@
 //! of its lines; records whose own times go back are counted, with the largest step back.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::io::Write;
+use std::io::{BufRead, Write};
 
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
@@ -823,6 +823,12 @@ fn plan(open: &Opener, root: &str, exclude: &[String], format: &str) -> Result<(
     }
     if format == "aeiou-requests" {
         h.entry("lanes").or_insert(json!("one per client thread (pid/tid)"));
+        let mut first = String::new();
+        open()?.read_line(&mut first)?;
+        let said: Value = serde_json::from_str(&first).unwrap_or(Value::Null);
+        if let Some(why) = said["incomplete_because"].as_array() {
+            h.insert(crate::strace::CAPTURE_INCOMPLETE.into(), json!(why.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("; ")));
+        }
         h.entry("end_is_response_head").or_insert(json!("a request's end is when its response's head arrived; the body's end is not seen"));
     } else {
         h.entry("lanes").or_insert(json!("one per client host; the log knows no thread"));

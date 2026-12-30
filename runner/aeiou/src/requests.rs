@@ -127,6 +127,24 @@ pub fn not_followed(r: &Value) -> Option<String> {
     (!parts.is_empty()).then(|| format!("{}: a head is seen where one call carries its first line whole (aeiou-trace(1), Object requests)", parts.join("; ")))
 }
 
+/// Why the requests a capture recorded are not all there, by the conversion's account of them
+/// (`capture.json`'s `requests`, whose keys an older capture has too); none when they are.
+pub fn incomplete_because(r: &Value) -> Vec<String> {
+    let (l, n) = (&r["log"], |v: &Value| v.as_u64().filter(|n| *n > 0));
+    let mut why: Vec<String> = r["error"].as_str().map(|e| format!("{LOG} could not be converted: {e} (aeiou-trace capture --convert converts it again)")).into_iter().collect();
+    if let Some(d) = n(&l["dropped"]) {
+        why.push(format!("{d} record(s) of the request log dropped ({} bytes), its {} bytes full: capture again with a larger --requests-buffer", l["dropped_bytes"], l["capacity"]));
+    }
+    if let Some(t) = n(&l["torn"]) {
+        why.push(format!("{t} record(s) of the request log cut short, their process ended while writing them"));
+    }
+    if let Some(b) = n(&l["unreadable_bytes"]) {
+        why.push(format!("{b} byte(s) at the end of the request log not read"));
+    }
+    why.extend(not_followed(r));
+    why
+}
+
 /// Whether a status is of an informational response, which the request's own answer follows
 /// (`100 Continue` to a PUT sent with `Expect: 100-continue`, `103 Early Hints`); 101 is a last
 /// answer, the connection another protocol's after it.
@@ -518,16 +536,41 @@ pub fn convert(log: &Path, out: &Path, execs: &[(u32, String)]) -> Result<Value>
     reqs.sort_by(|a, b| a["start"].as_f64().partial_cmp(&b["start"].as_f64()).unwrap_or(std::cmp::Ordering::Equal));
     let answered = reqs.iter().filter(|q| !q["status"].is_null()).count();
 
+    let mut counts = json!({
+        "requests": reqs.len(),
+        "answered": answered,
+        "unanswered": reqs.len() - answered,
+        "responses_unpaired": unpaired,
+        "heads_cut": cut,
+        "heads_in_bodies": in_bodies,
+        "answers_not_seen": missed,
+        "requests_not_seen": unseen,
+        "log": {
+            "file": LOG,
+            "capacity": reading.capacity,
+            "used": reading.used,
+            "records": reading.records,
+            "dropped": reading.dropped,
+            "dropped_bytes": reading.dropped_bytes,
+            "torn": reading.torn,
+            "unreadable_bytes": reading.unreadable_bytes,
+        },
+    });
+    let because = incomplete_because(&counts);
     let tmp = out.with_extension("jsonl.tmp");
     {
         let mut w = std::io::BufWriter::new(std::fs::File::create(&tmp).with_context(|| tmp.display().to_string())?);
-        let head = json!({
+        let mut head = json!({
             "aeiou_requests": 1,
             "clock": "CLOCK_REALTIME, seconds",
             "source": LIBRARY,
             "times": "start: the request's head was sent; end: the response's head arrived (the body's end is not seen)",
             "requests": reqs.len(),
         });
+        // the file may leave its capture.json: what its readers must be told is in it
+        if !because.is_empty() {
+            head["incomplete_because"] = json!(because);
+        }
         writeln!(w, "{head}")?;
         for q in &reqs {
             writeln!(w, "{q}")?;
@@ -548,34 +591,19 @@ pub fn convert(log: &Path, out: &Path, execs: &[(u32, String)]) -> Result<Value>
         execd.iter().filter(|(pid, paths)| procs.get(pid).map_or(0, |p| p.loaded as usize) < paths.len()).map(|(pid, paths)| json!({"pid": pid, "exe": paths.last()})).collect()
     };
     let silent: Vec<Value> = procs.iter().filter(|(_, p)| p.heads == 0 && !p.peers.is_empty()).map(|(pid, p)| json!({"pid": pid, "exe": p.exe, "peers": p.peers})).collect();
-    Ok(json!({
-        "file": FILE,
-        "requests": reqs.len(),
-        "answered": answered,
-        "unanswered": reqs.len() - answered,
-        "responses_unpaired": unpaired,
-        "heads_cut": cut,
-        "heads_in_bodies": in_bodies,
-        "answers_not_seen": missed,
-        "requests_not_seen": unseen,
-        "log": {
-            "file": LOG,
-            "capacity": reading.capacity,
-            "used": reading.used,
-            "records": reading.records,
-            "dropped": reading.dropped,
-            "dropped_bytes": reading.dropped_bytes,
-            "torn": reading.torn,
-            "unreadable_bytes": reading.unreadable_bytes,
-        },
-        "processes": {
-            "reached": procs.values().filter(|p| p.loaded > 0).count(),
-            "forked": procs.values().filter(|p| p.loaded == 0).count(),
-            "not_reached": not_reached,
-            "not_reached_unknown": (reading.dropped > 0).then_some("the log was full, and a process's own record may be among those dropped"),
-            "connected_without_heads": silent,
-        },
-    }))
+    counts["file"] = json!(FILE);
+    counts["complete"] = json!(because.is_empty());
+    if !because.is_empty() {
+        counts["incomplete_because"] = json!(because);
+    }
+    counts["processes"] = json!({
+        "reached": procs.values().filter(|p| p.loaded > 0).count(),
+        "forked": procs.values().filter(|p| p.loaded == 0).count(),
+        "not_reached": not_reached,
+        "not_reached_unknown": (reading.dropped > 0).then_some("the log was full, and a process's own record may be among those dropped"),
+        "connected_without_heads": silent,
+    });
+    Ok(counts)
 }
 
 /// The host, port, and path of an `http://` or `https://` URL.

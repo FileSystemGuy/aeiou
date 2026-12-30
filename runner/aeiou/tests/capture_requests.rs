@@ -220,7 +220,7 @@ fn a_full_log_counts_what_it_dropped_and_a_process_the_library_missed_is_named()
     let srv = server(&www, None);
     let url = format!("http://127.0.0.1:{}", srv.port);
     let out = d.join("cap");
-    let script = format!("for i in $(seq 40); do curl -s -o /dev/null {url}/; done");
+    let script = format!("for i in $(seq 40); do curl -s -o /dev/null {url}/www/o; done");
     let mut args = vec!["--endpoint", &url, "--requests-buffer", "8KiB", "-o", s(&out)];
     args.extend(WAIVE);
     args.extend(["--", "sh", "-c", &script]);
@@ -235,6 +235,22 @@ fn a_full_log_counts_what_it_dropped_and_a_process_the_library_missed_is_named()
     // the processes' own records were dropped with the rest: which the library missed is unknown
     assert!(r["processes"]["not_reached"].is_null() && r["processes"]["not_reached_unknown"].as_str().unwrap().contains("the log was full"), "{r}");
     assert!(err(&o).contains("WARNING: the request log was full: "), "{}", err(&o));
+    // said by the record, by the file itself, and by each reader, in its document too
+    assert_eq!((r["complete"].as_bool(), rec["complete"].as_bool()), (Some(false), Some(true)), "{r}");
+    let (head, _) = requests(&out);
+    for why in [&r["incomplete_because"], &head["incomplete_because"]] {
+        assert!(why[0].as_str().unwrap().contains("of the request log dropped"), "{why}");
+    }
+    let metrics = d.join("m.json");
+    for (cmd, notes) in [("metrics", "/notes"), ("digest", "/notes"), ("digest", "/metrics/notes")] {
+        let more: &[&str] = if cmd == "digest" { &["--no-questions"] } else { &[] };
+        let o = Command::new(bin()).args([cmd, s(&out), "--root", "www"]).args(more).args(["-o", s(&metrics)]).output().unwrap();
+        assert!(o.status.success() && err(&o).contains("its requests are incomplete: "), "{cmd}: {}", err(&o));
+        let doc: Value = serde_json::from_str(&std::fs::read_to_string(&metrics).unwrap()).unwrap();
+        assert!(doc.pointer(notes).unwrap()["capture_incomplete"].as_str().unwrap().contains("dropped"), "{cmd}: {}", doc.pointer(notes).unwrap());
+    }
+    let o = Command::new(bin()).args(["compare", s(&metrics), s(&metrics)]).output().unwrap();
+    assert!(String::from_utf8_lossy(&o.stdout).contains("WARNING: B is of an incomplete capture: "), "{}", String::from_utf8_lossy(&o.stdout));
     // a plain server answers the anchor's HEAD of a name it does not have
     assert_eq!(rec["anchors"][0]["status"], 404, "{}", rec["anchors"]);
 

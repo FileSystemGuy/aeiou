@@ -47,6 +47,9 @@ const UNFINISHED: &str = "<unfinished ...>";
 /// The note of the events an eBPF capture lost (its `--- aeiou: N event(s) lost` lines): the
 /// numbers come from an incomplete trace.
 pub const EVENTS_LOST: &str = "events_lost";
+/// The note of a document made of a capture that says itself incomplete: why, as its record or
+/// its `requests.jsonl` says.
+pub const CAPTURE_INCOMPLETE: &str = "capture_incomplete";
 /// The note of a trace whose faults may miss first touches: its capture's fault-around check
 /// was waived, so the kernel mapped pages ahead of a fault and their touches did not fault.
 pub const FIRST_TOUCH_UNSEEN: &str = "faults_first_touch_unseen";

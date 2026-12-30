@@ -970,6 +970,13 @@ pub fn run(o: &Opts, out: &mut String) -> Result<i32> {
             doc["incomplete"][side.to_lowercase()] = json!(lost);
         }
     }
+    for (side, i) in [("A", 0), ("B", 1)] {
+        let why = [&docs[i], nums[i]].into_iter().find_map(|d| d.get("notes")?.get(crate::strace::CAPTURE_INCOMPLETE)?.as_str());
+        if let Some(why) = why {
+            text += &format!("WARNING: {side} is of an incomplete capture: {why}\n");
+            doc["incomplete_because"][side.to_lowercase()] = json!(why);
+        }
+    }
     let differences = structure.as_ref().map_or(0, Structure::differences);
     if !o.json {
         out.push_str(&text);

@@ -1464,3 +1464,13 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** A null pointer names no path.
 - **Evidence:** Touch and cp -p under eBPF, before: THE TRACE IS INCOMPLETE: 2 path(s) not
   copied; after: complete. Assertion in the converter's unit test.
+
+## 125. Requests lost to a full request log were said only in one warning
+
+- **Where:** requests.rs incomplete_because, objectlog.rs plan, compare.rs, strace.rs
+- **Found by:** Review; reviewer sibtools F2, F3
+- **Defect:** No verdict on the requests in capture.json, nothing in metrics, digest, export, or
+  compare.
+- **Fix:** requests.complete and incomplete_because in capture.json and the first line of
+  requests.jsonl; notes.capture_incomplete in each document; compare warns.
+- **Evidence:** Red, run against the unfixed aeiou-trace and library: complete null. Green.

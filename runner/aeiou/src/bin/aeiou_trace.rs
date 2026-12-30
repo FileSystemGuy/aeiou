@@ -387,6 +387,12 @@ fn in_capture(trace: String, roots: &[&str], cwd: Option<String>) -> Result<(Str
     if file == "trace.txt" && rec["complete"] == false {
         aeiou::eprintln_or_drop!("WARNING: {trace}: the trace is incomplete: {}", rec["incomplete_because"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("; ")).unwrap_or_else(|| "events were lost (capture.json)".into()));
     }
+    if file == aeiou::requests::FILE {
+        let because = aeiou::requests::incomplete_because(&rec["requests"]);
+        if !because.is_empty() {
+            aeiou::eprintln_or_drop!("WARNING: {trace}: its requests are incomplete: {}", because.join("; "));
+        }
+    }
     if !path.exists() {
         return Err(anyhow!("{}: no such file: {}", path.display(), if file == "trace.txt" {
             "not a whole capture".to_string()

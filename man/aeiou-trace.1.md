@@ -578,7 +578,11 @@ beginning or where a message of a stated length ended (pipelined requests in one
 (`requests.answers_not_seen`, its request kept as unanswered, and `requests_not_seen`; a
 warning), the answers after it still their own requests'. A process that connected and showed no head is
 noted. A log that fills drops what does not fit and counts it (a warning; capture again with a
-larger `--requests-buffer`). Not implemented yet: joining the requests to the system calls
+larger `--requests-buffer`). Requests lost to it, or not seen as above, leave
+`requests.complete` false with `requests.incomplete_because` saying why (since 2026-12-30), and
+so says the first line of `requests.jsonl`; `complete` is the trace's alone. `metrics` and
+`digest` repeat it as a warning and in their documents (`notes.capture_incomplete`), `export` in
+its header, and `compare` of either side. Not implemented yet: joining the requests to the system calls
 under them, and replaying them as an object namespace (brief items 49 and 61).
 
 **Anchors.** For each `--endpoint` given as an `http://` or `https://` URL, the tool sends an
@@ -1161,7 +1165,7 @@ of each node's trace and offset. A set's requests are not read as one: read a no
   `requests` (`source`, `shim` or `none`, and `why` when none; with the library: `library`,
   its `path` and `sha256`; `file`; `requests`, `answered`, `unanswered`,
   `responses_unpaired`, `heads_cut`, `heads_in_bodies`,
-  `answers_not_seen`, `requests_not_seen`; `log`, `requests.bin`'s `capacity`, `used`, `records`,
+  `answers_not_seen`, `requests_not_seen`; `complete`, and `incomplete_because` when false; `log`, `requests.bin`'s `capacity`, `used`, `records`,
   `dropped`, `dropped_bytes`, `torn`, `unreadable_bytes`; `processes`, `reached`, `forked`,
   `not_reached` (each `pid` and `exe`; null when the log filled, `not_reached_unknown` saying
   why), `connected_without_heads`; and `visible_calls`); and `anchors` (each `url`, `name`,
