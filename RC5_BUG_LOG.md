@@ -340,3 +340,12 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** G3's room is asked while a floor is to come, and G4's while floor-g4 is.
 - **Evidence:** Before: `all` ends 1, `floor-g4-1 needs 6374`. After: floor-2 runs, exit 0; G3's
   own lack is still refused.
+
+## 30. The B200 suite was done though its report across nodes was not in the results
+
+- **Where:** kit/b200.sh (ph_suite)
+- **Found by:** This review and reviewer sibtools, by reading
+- **Defect:** A failed copy from RESULTS_SHARED was passed over.
+- **Fix:** It fails the phase and says where the report is; so does a run that left no report.
+- **Evidence:** Before: exit 0 with `cp` failing. After: exit 1 with the place named; a good
+  copy is still done.

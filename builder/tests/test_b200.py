@@ -1548,6 +1548,27 @@ def test_compute_stops_at_the_first_request_the_engine_leaves_unanswered(load, e
         assert len(engine.seen) == n and "no answer in 1 s" in got["stopped"] and got["fit"] is None, got
 
 
+def test_a_report_of_the_run_across_nodes_that_is_not_copied_fails_the_suite(node):
+    """It is not in the tarball then, and the suite was done: nobody would have known, nor run it again."""
+    tmp, env = node
+    shared, cp, tool = tmp / "shared", tmp / "path" / "cp", tmp / "aeiou" / "bin" / "aeiou"
+    shared.mkdir()
+    env.update(HOSTS="n1 n2", RESULTS_SHARED=str(shared))
+    cp.write_text('#!/bin/sh\necho "cp: No space left on device" >&2; exit 1\n')
+    cp.chmod(0o755)
+    r = _sh(env, "suite")
+    log = (tmp / "out" / "suite" / "phase.log").read_text()
+    assert r.returncode == 1 and "suite: FAILED" in r.stderr and "it is in %s, aeiou-b200-run2-" % shared in log, log
+    cp.unlink()
+    was = tool.read_text()
+    tool.write_text(was.replace("exit 0; }\n", "exit 0; }\ncase \"$*\" in *\"--results %s\"*) exit 0 ;; esac\n" % shared, 1))
+    r = _sh(env, "suite")
+    assert r.returncode == 1 and "left no report in %s" % shared in (tmp / "out" / "suite" / "phase.log").read_text(), r.stderr
+    tool.write_text(was)
+    r = _sh(env, "suite")
+    assert r.returncode == 0 and len(list((tmp / "out" / "suite").glob("*/report.json"))) == 2, r.stderr
+
+
 def test_the_run_across_nodes_gives_up_on_one_that_has_gone(node):
     """ssh alone waits for a node that has gone for as long as TCP does, and asks a person for a password."""
     tmp, env = node

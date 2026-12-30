@@ -578,7 +578,8 @@ ph_suite() { # DIR: the case run by aeiou on this node's G3 directory, and acros
         x "$BIN/aeiou-launch" $on -- "$BIN/aeiou" run --workloads "$AEIOU/workloads" --case "$C" --replicas "$n" --seed 1 \
             --root "$s4" --results "$to"; r2=$?
         [ $r2 = 3 ] && r2=0
-        x cp -r "$to"-* "$d/"
+        if ! ls -d "$to"-* > /dev/null 2>&1; then [ "$DRY" = 1 ] || say "the run across $n nodes left no report in $RESULTS_SHARED"; [ "$DRY" = 1 ] || [ $r2 != 0 ] || r2=1
+        elif ! x cp -r "$to"-* "$d/"; then say "its report could not be copied into $d (is OUT full?): it is in $RESULTS_SHARED, $(basename "$to")-*"; [ $r2 != 0 ] || r2=1; fi
         [ $rc = 0 ] && rc=$r2
     fi
     return $rc
