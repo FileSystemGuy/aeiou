@@ -19591,6 +19591,15 @@ processes the script started (known by their start time); an engine that dies is
 client runs its sessions in eight processes, whose own CPU had been in the time to first token.
 `SUITE=0` leaves the suite out, for the short try. The phases' own estimates add to about 17 hours.
 
+**The kit after the RC3 review (2026-12-29; still run only against stand-ins).** What its numbers mean now:
+
+- A judged request has its time to first token from the moment it comes, whether or not its reply ends
+  before the run does; only one without a first token is missing.
+- A decode batch is timed only while all of its requests stream, from sixteen client processes, tokens
+  counted by vLLM's running usage (`continuous_usage_stats`; its server joins the tokens of a reader that
+  lags into one event, `vllm/v1/engine/output_processor.py`, 0.30.0), null with the reason when they never
+  did. In one process 1,024 requests had been 226 at once at most.
+
 **Brief item 101: the Scout case end to end under `aeiou run` (2026-12-29; GitHub issues 1 to 4 by
 russfellows, and two found while fixing them).** The case `QUICKSTART.md` walks through had been
 planned thousands of times and never run whole, and each fix uncovered the next failure. What was

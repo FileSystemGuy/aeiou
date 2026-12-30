@@ -317,13 +317,116 @@ def test_compute_measures_the_prefill_and_the_decode_and_shows_the_case_s(load, 
                     "--news", "64", "--batches", "1,3", "--repeats", "1", "--params", *map(str, PARAMS), "-o", str(out)])
     got = json.loads(out.read_text())
     assert rc == 0 and got["what"] == "compute" and set(got["fit"]) == {"prefill_a_ns", "prefill_b_ns", "prefill_c_fs"}
-    assert got["decode"]["3"] == {"requests": 3, "ok": 3, "median_ns": got["decode"]["3"]["median_ns"]}
+    three = got["decode"]["3"]                          # the stand-in's replies are three tokens, whatever is asked for
+    assert (three["requests"], three["ok"], three["median_ns"]) == (3, 3, None) and "ended at 3 tokens of the 259" in three["why"]
     assert got["case"]["prefill_b_ns"] == 2431 and got["case"]["decode_ns"] == 30_000_000
     held = [p for p in got["points"] if p.get("held")]
     assert held and held[0]["held"] == 1024 and held[0]["cached"] == 0
     # the context and the prompt after it share their first 1,024 tokens
     ctx, after = (b["prompt"] for _, b in engine.seen[3:5])
     assert after[:1024] == ctx and len(after) == 1024 + 64
+
+
+def _points(starts, tokens, step, joined=1):
+    """The points of requests that begin at `starts` (in steps) and stream `tokens` each from one engine, whose step
+    takes `step(n)` seconds with `n` of them streaming; `joined` tokens an event."""
+    got, t, k = [[] for _ in starts], 0.0, 0
+    while any(not p or p[-1][1] < tokens for p in got):
+        on = [i for i, s in enumerate(starts) if s <= k < s + tokens]
+        t += step(len(on))
+        for i in on:
+            n = k - starts[i] + 1
+            if n == 1 or n == tokens or n % joined == 0:
+                got[i].append((t, n))
+        k += 1
+    return got
+
+
+@pytest.mark.parametrize("joined", [1, 7])
+def test_a_batch_s_decode_is_timed_only_while_all_of_it_streams(load, joined):
+    """The engine's step grows with the streams it holds, and they begin one after another: the time a token is the full
+    batch's, not the few streams' that ran before and after; with no such time there is none, and the reason."""
+    step = lambda n: 0.010 + 0.020 * n / 8
+    got, longer = load.full_batch([(p, None) for p in _points(range(0, 160, 20), 264, step, joined)], 264)
+    assert got["median_ns"] == pytest.approx(30e6, rel=1e-6) and got["open_at_once"] == 8 and not longer and got["full_s"] > 1
+    got, longer = load.full_batch([(p, None) for p in _points(range(0, 480, 60), 264, step, joined)], 264)
+    assert got["median_ns"] is None and longer and got["open_at_once"] == 5 and "5 of 8 at once" in got["why"]
+    got, longer = load.full_batch([(p, None) for p in _points([0] * 7, 264, step)] + [([], "HTTP 500: no")], 264)
+    assert got["median_ns"] is None and not longer and got["ok"] == 7 and "1 of 8 requests failed: HTTP 500" in got["why"]
+    got, longer = load.full_batch([(p, None) for p in _points([0] * 8, 20, step)], 264)
+    assert got["median_ns"] is None and not longer and "ended at 20 tokens" in got["why"]
+
+
+def test_compute_s_decode_is_the_full_batch_s_as_the_engine_steps_it(load, tmp_path):
+    """Against an engine that gives every stream a token a step, its step longer the more it holds, and begins the
+    `k`-th request 40 k steps in, so the first reply of 264 tokens ends before the eighth begins: the replies are asked
+    for again, longer, and the decode is what the engine's own steps took with all eight."""
+    engine = _Stepper(8, 40)
+    out = tmp_path / "compute.json"
+    try:
+        load.main(["compute", "--url", engine.url, "--vocab", "5000", "--lengths", "", "--contexts", "", "--batches", "8", "-o", str(out)])
+    finally:
+        engine.stop()
+    got = json.loads(out.read_text())["decode"]["8"]
+    assert got["open_at_once"] == 8 and got["reply_tokens"] == 528 and got["ok"] == 8
+    assert got["median_ns"] / 1e9 == pytest.approx(engine.full_step(), rel=0.2)
+    few = sum(engine.steps[1]) / len(engine.steps[1])
+    assert got["median_ns"] / 1e9 > 1.5 * few                       # and not a stream's alone
+
+
+class _Stepper:
+    """An engine of one step at a time, `n` requests a batch: see the test above. Its events say the tokens so far, as
+    vLLM's do when asked to, and join two steps' tokens now and then."""
+
+    def __init__(self, n, apart):
+        self.n, self.apart, self.lock, self.streams, self.steps, self.over = n, apart, threading.Lock(), [], collections.defaultdict(list), False
+        me = self
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                assert body["stream_options"]["continuous_usage_stats"] is True
+                self.send_response(200)
+                self.end_headers()
+                s = dict(out=self.wfile, want=body["max_tokens"], sent=0, done=threading.Event())
+                with me.lock:
+                    s["place"] = len(me.streams)
+                    me.streams.append(s)
+                s["done"].wait()
+        self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.url = "http://127.0.0.1:%d" % self.srv.server_address[1]
+        for f in (self.srv.serve_forever, self.engine):
+            threading.Thread(target=f, daemon=True).start()
+
+    def engine(self):
+        k = 0
+        while not self.over:
+            with self.lock:
+                batch = [s for s in self.streams[-(len(self.streams) % self.n or self.n):] if s["sent"] < s["want"]] if self.streams else []
+            on = [s for s in batch if k >= s["place"] % self.n * self.apart]
+            t0 = time.monotonic()
+            time.sleep(0.001 + 0.002 * len(on))
+            for s in on:
+                s["sent"] += 1
+                if s["sent"] % 5 != 3 or s["sent"] == s["want"]:
+                    usage = {"prompt_tokens": 1, "completion_tokens": s["sent"]}
+                    s["out"].write(b"data: " + json.dumps({"choices": [{"text": "a"}], "usage": usage}).encode() + b"\n\n")
+                    if s["sent"] == s["want"]:
+                        s["out"].write(b"data: " + json.dumps({"choices": [], "usage": usage}).encode() + b"\n\ndata: [DONE]\n\n")
+                        s["done"].set()
+            if on:
+                self.steps[len(on)].append(time.monotonic() - t0)
+            k = k + 1 if batch else 0
+
+    def full_step(self):
+        return sum(self.steps[self.n]) / len(self.steps[self.n])
+
+    def stop(self):
+        self.over = True
+        self.srv.shutdown()
 
 
 def test_compute_with_no_answer_fits_nothing(load, tmp_path):

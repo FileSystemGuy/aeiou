@@ -802,3 +802,14 @@ user has accepted it.
 - **Fix:** The first token is noted as it comes, and each unfinished request has a row; only one
   without a first token is missing.
 - **Evidence:** Exit 1 and no p99 before; exit 0 with it after, against a stand-in engine.
+
+## 84. `b200_load.py compute` timed a decode batch that was never whole
+
+- **Where:** `b200_load.py`, `compute`; `B200.md`, `DESIGN_REVIEW.md`.
+- **Found by:** A stand-in engine whose step grows with its open streams.
+- **Defect:** One process could not send 1,024 requests before the first replies had ended: at
+  most 264 open at once, 16.5 to 18.3 ms reported for a step of 30, under `ok: 1024`.
+- **Fix:** 16 processes, the interval with every stream open timed alone, the number open
+  reported, and no median with the reason when the batch was not whole.
+- **Evidence:** 1,024 open at once, 63.3 ms reported and 62.95 by that engine's own log, after.
+  No GPU has run it.

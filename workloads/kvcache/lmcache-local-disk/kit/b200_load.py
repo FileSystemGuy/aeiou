@@ -6,7 +6,8 @@ constants, and its G1 can be judged against a real engine rather than the roofli
                             [--url http://127.0.0.1:8000] [--model NAME] [--set NAME=VALUE]... [--vocab 200000]
                             [--metrics-every 10] [--metrics-url URL]... [--drain-s 900] [--procs 8] -o OUT.jsonl
     python b200_load.py compute [--url ...] [--model NAME] [--lengths 1024,...] [--contexts 65536,...]
-                                [--news 1024,16384] [--batches 1,64,256,1024] [--repeats 3] [--params ...] -o OUT.json
+                                [--news 1024,16384] [--batches 1,64,256,1024] [--repeats 3] [--procs 16]
+                                [--params ...] -o OUT.json
     python b200_load.py summary OUT.jsonl... [--sla 4.0] [--alpha 0.5]
     python b200_load.py g1 VLLM.log --params CASE.params.json...
 
@@ -32,9 +33,15 @@ other requests' streams added 0.1 to 0.2 s to a first token at p99 at the case's
 
 `compute`: vLLM alone (no LMCache), its prefix cache on, one request at a time: each length's prefill (a prompt of new
 tokens, one output token), each context's prefill of new tokens after it (the context sent first and held in G1), and
-each batch's decode (that many requests at once, 256 output tokens each); the prefill fitted as the case states it,
+each batch's decode; the prefill fitted as the case states it,
 a + b·n + c·n·(k + n/2) for n new tokens after k held, by least squares, and the decode's time a token by batch, beside
-the case's own values when `--params` is given.
+the case's own values when `--params` is given. A batch's requests are shared among `--procs` processes (one Python
+process cannot read 1,024 streams as fast as they come, and had 226 of them open at most, 2026-12-29) and the decode is
+timed only while every one of them streams, from the last first token to the first last one: each request's tokens in
+that time, counted by the server's own running usage (vLLM joins tokens into one event for a reader that lags), and the
+median over the requests of the time a token. The replies are 256 tokens and one more a request of the batch, and are
+asked for again twice and four times as long when that left fewer than 32 tokens of the full batch; when it still did,
+or a request failed, `median_ns` is null and `why` says so. `open_at_once` is the most requests that streamed together.
 
 `summary`: each file's and the files' pooled judged time to first token, p50, p90, p99, and the p99's 95 % upper bound
 (`aeiou.catalog.bound_rank`, the runner's), against the SLA and alpha × SLA, the floor's share. A judged request with no
@@ -88,12 +95,18 @@ def prompt_json(frags, tokens):
     return '[' + ','.join(head) + ']'
 
 
-def stream(url, model, prompt, max_tokens, timeout=3600.0, began=None):
+COUNT = re.compile(rb'"completion_tokens":\s*(\d+)')
+NO_CHOICE = re.compile(rb'"choices":\s*\[\s*\]')
+
+
+def stream(url, model, prompt, max_tokens, timeout=3600.0, began=None, points=None):
     """One streamed completion: (seconds to the first token, seconds to the end, usage, error), timed from the send;
-    `began` is called with the first as it comes."""
+    `began` is called with the first as it comes. `points`, a list, is given (`time.monotonic()`, the tokens so far)
+    for each event that brings any, as the server counts them, else one an event."""
     u = urllib.parse.urlsplit(url)
     body = '{"model":%s,"prompt":%s,"max_tokens":%d,"ignore_eos":true,"temperature":0,"stream":true,' \
-           '"stream_options":{"include_usage":true}}' % (json.dumps(model), prompt, max(1, max_tokens))
+           '"stream_options":{"include_usage":true%s}}' % (json.dumps(model), prompt, max(1, max_tokens),
+                                                             '' if points is None else ',"continuous_usage_stats":true')
     t0 = time.monotonic()
     first, usage = None, None
     try:
@@ -105,6 +118,13 @@ def stream(url, model, prompt, max_tokens, timeout=3600.0, began=None):
         for line in r:
             if not line.startswith(b'data: '):
                 continue
+            if points is not None and b'[DONE]' not in line:
+                m, last = COUNT.search(line), points[-1][1] if points else 0
+                n = int(m.group(1)) if m else last + 1
+                if n > last:
+                    points.append((time.monotonic(), n))
+                if first is not None and not NO_CHOICE.search(line):
+                    continue
             if first is not None and b'"completion_tokens"' not in line and b'[DONE]' not in line:
                 continue                                # a later token: neither the first nor the usage, so not parsed
             data = line[6:].strip()
@@ -284,36 +304,51 @@ class Load:
         return self.counts
 
 
-def part(load, pipe, i, procs, t0, parent):
-    """Process `i` of `procs`: every `procs`-th session by arrival, on the clock `t0`; ended with its parent."""
+def child(work, i, pipe, parent):
+    """Process `i`: what `work(i)` returns sent to its parent; ended with it."""
     ctypes.CDLL(None).prctl(1, signal.SIGKILL, 0, 0, 0)     # PR_SET_PDEATHSIG
     if os.getppid() != parent:
         os._exit(1)
-    load.mine = load.mine[i::procs]
-    pipe.send(load.run(t0))
+    pipe.send(work(i))
+
+
+def in_processes(procs, work, begun=lambda: None):
+    """What `work(i)` returns in each of `procs` forked processes, None for one that ended without it; `begun()` is
+    called once they are started (it may start threads, which a fork must not copy)."""
+    ctx, parts, got = multiprocessing.get_context('fork'), [], []
+    for i in range(procs):
+        end, theirs = ctx.Pipe(duplex=False)
+        p = ctx.Process(target=child, args=(work, i, theirs, os.getpid()))
+        p.start()
+        theirs.close()
+        parts.append((p, end))
+    begun()
+    for p, end in parts:
+        try:
+            got.append(end.recv())
+        except EOFError:
+            got.append(None)
+        p.join()
+    return got
 
 
 def run_parts(load, procs, begun):
-    """The run in `procs` processes, `begun()` called once they are started (it may start threads, which a fork must
-    not copy): their counts summed; a process that ended without its counts is an error."""
-    ctx, t0, got = multiprocessing.get_context('fork'), time.monotonic(), []
-    for i in range(procs):
-        end, theirs = ctx.Pipe(duplex=False)
-        p = ctx.Process(target=part, args=(load, theirs, i, procs, t0, os.getpid()))
-        p.start()
-        theirs.close()
-        got.append((p, end))
-    begun()
+    """The run in `procs` processes on one clock, every `procs`-th session by arrival in each: their counts summed; a
+    process that ended without its counts is an error."""
+    t0 = time.monotonic()
+
+    def part(i):
+        load.mine = load.mine[i::procs]
+        return load.run(t0)
     counts, whole = dict(load.counts, unfinished=0), True
-    for p, end in got:
-        try:
-            for k, n in end.recv().items():
-                counts[k] += n
-        except EOFError:
+    for got in in_processes(procs, part, begun):
+        if got is None:
             counts['errors'] += 1
             whole = False
             print('b200_load.py: a process of the load ended before its sessions did', file=sys.stderr)
-        p.join()
+            continue
+        for k, n in got.items():
+            counts[k] += n
     if not whole:
         counts['judged_without_ttft'] = None        # what it had in flight has no row
     return counts
@@ -428,6 +463,63 @@ def ints(text):
     return [int(x) for x in text.split(',') if x]
 
 
+STEPS = 32                                          # the tokens a request must bring while the whole batch streams
+
+
+def full_batch(streams, asked):
+    """A batch's decode from its requests' (`stream`'s points, error), `asked` tokens each: the time a token while all
+    of them streamed, or None and why not (`longer` true when longer replies may do it)."""
+    n, good = len(streams), [p for p, err in streams if err is None and p]
+    ev, now, peak = sorted([(p[0][0], 1) for p in good] + [(p[-1][0], -1) for p in good]), 0, 0
+    for _, d in ev:
+        now += d
+        peak = max(peak, now)
+    out = dict(requests=n, ok=len(good), reply_tokens=asked, open_at_once=peak, full_s=None, median_ns=None)
+    if len(good) < n:
+        err = next((e for _, e in streams if e), 'no token streamed')
+        return dict(out, why='%d of %d requests failed: %s' % (n - len(good), n, err)), False
+    a, z, each = max(p[0][0] for p in good), min(p[-1][0] for p in good), []
+    for p in good:
+        q = [x for x in p if a <= x[0] <= z]
+        if len(q) < 2 or q[-1][1] - q[0][1] < STEPS:
+            short = min(p[-1][1] for p in good)
+            why = 'the replies ended at %d tokens of the %d asked for' % (short, asked) if short < asked else \
+                'the whole batch streamed together for fewer than %d tokens: %d of %d at once at most' % (STEPS, peak, n)
+            return dict(out, why=why), short >= asked
+        each.append((q[-1][0] - q[0][0]) / (q[-1][1] - q[0][1]))
+    return dict(out, full_s=round(z - a, 3), median_ns=round(sorted(each)[n // 2] * 1e9)), False
+
+
+def decode_of(a, b, body):
+    """The decode of `b` requests at once, each `body()`'s prompt, their replies made longer until all stream together."""
+    procs = min(max(1, a.procs), b, os.cpu_count() or 1)
+    for tokens in (256 + b, 2 * (256 + b), 4 * (256 + b)):
+        bodies = [body() for _ in range(b)]
+
+        def part(i):
+            got = []
+
+            def one(prompt):
+                points = []
+                err = stream(a.url, a.model, prompt, tokens, a.timeout, points=points)[3]
+                got.append((points, err))
+            ts = [threading.Thread(target=one, args=(x,)) for x in bodies[i::procs]]
+            for t in ts:
+                t.start()
+            for t in ts:
+                t.join()
+            return got
+        streams = []
+        for i, got in enumerate(in_processes(procs, part)):
+            streams += got if got is not None else [([], 'its process of the load ended')] * len(bodies[i::procs])
+        out, longer = full_batch(streams, tokens)
+        if not longer:
+            break
+    if out['median_ns'] is None:
+        print('b200_load.py: no decode at batch %d: %s' % (b, out['why']), file=sys.stderr)
+    return out
+
+
 def compute(a):
     salt = 'compute.%d' % time.time_ns()
     serial = itertools.count()
@@ -457,20 +549,8 @@ def compute(a):
                     pts.append((n, k_held, first))
     decode = {}
     for b in ints(a.batches):
-        got = []
-
-        def one():
-            first, took, usage, err = stream(a.url, a.model, prompt(1024)[1], 256, a.timeout)
-            n = (usage or {}).get('completion_tokens') or 0
-            got.append((took - first) / (n - 1) if first is not None and n > 1 else None)
-        ts = [threading.Thread(target=one) for _ in range(b)]
-        for t in ts:
-            t.start()
-        for t in ts:
-            t.join()
-        ok = sorted(x for x in got if x is not None)
-        decode[str(b)] = dict(requests=b, ok=len(ok), median_ns=round(ok[len(ok) // 2] * 1e9) if ok else None)
-        rows.append(dict(what='decode', batch=b, ok=len(ok)))
+        decode[str(b)] = decode_of(a, b, lambda: prompt(1024)[1])
+        rows.append(dict(what='decode', batch=b, ok=decode[str(b)]['ok']))
     f = fit_prefill(pts)
     out = dict(b200_load=1, what='compute', url=a.url, model=a.model, points=rows, decode=decode,
                fit=dict(prefill_a_ns=round(f[0] * 1e9), prefill_b_ns=round(f[1] * 1e9, 3), prefill_c_fs=round(f[2] * 1e15, 3)) if f else None)
@@ -524,6 +604,7 @@ def main(argv=None):
     c.add_argument('--news', default='1024,16384')
     c.add_argument('--batches', default='1,64,256,1024')
     c.add_argument('--repeats', type=int, default=3)
+    c.add_argument('--procs', type=int, default=16, help="processes a batch's requests are shared among")
     c.add_argument('--params', nargs='*', default=[], help="the case's parameter files, its constants shown beside")
     s = sub.add_parser('summary', help='the judged time to first token of runs')
     s.add_argument('rows', nargs='+')
