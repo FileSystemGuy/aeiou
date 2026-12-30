@@ -156,12 +156,25 @@ signal() { # NAME PID:BEGAN...
     for e in "$@"; do [ "$(born "${e%:*}")" != "${e#*:}" ] || kill "-$s" "${e%:*}" 2>/dev/null; done
 }
 
+# PID and every process under it ended, each held first, so that none starts another past the list
+end_all() { # PID
+    was=none; while is=$(tree "$1"); [ "$is" != "$was" ]; do was=$is; signal STOP $is; done
+    signal KILL $is
+}
+
 # the processes under DIR's vLLM and server kept in a file while each still runs, so that its workers, which hold the
 # GPUs, are known when it has died first
 family() { # DIR
     for q in vllm server; do
         p=$(pid_in "$1/$q.pid") && tree "$p" > "$1/$q.tree.new" && mv "$1/$q.tree.new" "$1/$q.tree"
     done
+}
+
+# a process whose id could not be kept (OUT is full) is one that nothing would stop: ended at once, and the engine with it
+unnoted() { # PID...
+    echo "b200.sh: a process id could not be written in $d (is OUT full?): what was started is ended" >&2
+    for q in "$@"; do end_all "$q"; done
+    exit 1
 }
 
 # the engine: LMCache's server (unless MODE is vllm) and vLLM on its connector, run in the foreground until ended
@@ -176,13 +189,14 @@ stack() { # MODE DIR
         # its metrics are on its HTTP server (0.5.5: nothing listens on --prometheus-port when this command starts it)
         lmcache server --host localhost --port "$SPORT" --http-host 127.0.0.1 --http-port "$PROM" --chunk-size 256 \
             --l1-size-gb "$G2_GB" --eviction-policy LRU $l2 $SERVER_ARGS > "$d/server.log" 2>&1 &
-        note "$d/server.pid" $!
+        note "$d/server.pid" $! || unnoted $!
+        srv=$!
         kv='{"kv_connector":"LMCacheMPConnector","kv_role":"kv_both","kv_connector_extra_config":{"lmcache.mp.host":"tcp://localhost","lmcache.mp.port":'"$SPORT"'}}'
     fi
     # shellcheck disable=SC2086
     vllm serve "$MODEL" --port "$PORT" --tensor-parallel-size 8 --max-model-len 1000000 --max-num-seqs 1024 \
         --enable-prompt-tokens-details ${kv:+--kv-transfer-config "$kv"} $VLLM_ARGS > "$d/vllm.log" 2>&1 &
-    note "$d/vllm.pid" $!
+    note "$d/vllm.pid" $! || unnoted $! ${srv:-}
     trap 'for f in vllm server; do q=$(pid_in "$d/$f.pid") && kill "$q" 2>/dev/null; done' TERM INT
     wait
 }
@@ -222,7 +236,10 @@ start() { # MODE DIR TRACED
     busy=; [ "$mode" = vllm ] || busy=$(listening "$SPORT" "$PROM" | tr '\n' ' ')
     [ -z "$busy" ] || { say "something already listens on port ${busy% }, LMCache's in this phase: end it or set SPORT or PROM"; return 1; }
     "$@" > "$d/stack.log" 2>&1 &
-    note "$d/stack.pid" $!
+    p=$!
+    if ! note "$d/stack.pid" $p; then
+        end_all $p; say "the engine's process id could not be written in $d (is OUT full?): it is ended"; return 1
+    fi
     t0=$(date +%s)
     while :; do
         family "$d"
@@ -312,7 +329,7 @@ begin() {
     mkdir -p "$OUT"
     [ "$DRY" = 1 ] && return 0
     q=$(pid_in "$OUT/driver.pid") && die "another b200.sh is running on $OUT (process $q): nothing started; end it with: sh b200.sh stop"
-    note "$OUT/driver.pid" $$
+    note "$OUT/driver.pid" $$ || die "OUT ($OUT) cannot be written: is it full? Nothing started"
     trap 'rm -f "$OUT/driver.pid"' EXIT
     trap 'trap "" TERM INT HUP; say "interrupted: stopping the phase and the engine"; halt; pack_results; exit 143' TERM INT HUP
     if [ -f "$OUT/work.pid" ] || ls "$OUT"/*/stack.pid > /dev/null 2>&1; then
@@ -321,8 +338,11 @@ begin() {
 }
 work() { # COMMAND...: in the background, waited for
     "$@" &
-    [ "$DRY" = 1 ] || note "$OUT/work.pid" $!
-    wait $!; back=$?
+    w=$!
+    if [ "$DRY" != 1 ] && ! note "$OUT/work.pid" $w; then
+        end_all $w; say "OUT ($OUT) cannot be written: is it full? The phase is ended"
+    fi
+    wait $w; back=$?
     rm -f "$OUT/work.pid"
     return $back
 }
@@ -351,8 +371,7 @@ load() { # DIR COMMAND...
     "$@" &
     l=$!; began=$(born "$l")
     while [ -n "$began" ] && [ "$(born "$l")" = "$began" ]; do
-        # shellcheck disable=SC2046
-        ended_in "$d" && { signal KILL $(tree "$l"); wait "$l"; return 1; }
+        ended_in "$d" && { end_all "$l"; wait "$l"; return 1; }
         sleep 2
     done
     # refused at every connection, a load may fail sooner than it is looked at: the engine's end is still the reason
@@ -445,6 +464,8 @@ lacks() { # NAME
             [ "$f" -ge "$SUITE_GB" ] || echo "G3_DIR has $f GB free, the suite needs $SUITE_GB GB, the case's G3 filled"
             one_fs "$OUT" "$G3_DIR" && echo "OUT is on G3_DIR's file system, the storage under test, where aeiou run refuses to write its report" ;;
     esac
+    case "$1" in corpus|compute|suite) n=1; [ "$1" != corpus ] || n=5
+        f=$(free_gb "$OUT"); [ "$f" -ge $n ] || echo "OUT has $f GB free, $1 needs $n" ;; esac
     case "$1" in floor-g4-*) n=$(tier_gb "$G4_GB"); f=$(room "$G4_DIR" "$n" "$G4" "$S4")
         [ "$f" -ge "$n" ] || echo "G4_DIR has $f GB free, $1 needs $n (or set G4_GB to at most $((f * 100 / 90)))" ;; esac
     case "$1" in floor-*) f=$(free_gb "$OUT")
@@ -720,6 +741,7 @@ check() {
     for p in $(listening $engines); do
         fail "something already listens on port $p, which the engine needs: end it, or set PORT (vLLM), SPORT (LMCache), or PROM (LMCache's HTTP server)"
     done
+    [ -f "$OUT/compute/DONE" ] || { why=$(lacks compute); [ -z "$why" ] || fail "$why"; }
     mem=$(mem_gb)
     todo=0; for f in $(floors); do [ -f "$OUT/$f/DONE" ] || todo=1; done     # G2 is the floor runs'
     if [ $todo = 0 ]; then :

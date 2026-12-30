@@ -1722,6 +1722,28 @@ def test_a_pack_cut_short_leaves_no_part_of_a_tarball(node):
     assert [x.name for x in pack.glob("*.part*")] == [other.name]
 
 
+@pytest.mark.parametrize("name", ["stack.pid", "vllm.pid", "server.pid"])
+def test_an_engine_whose_process_id_cannot_be_kept_is_ended(node, name):
+    """OUT full as an engine starts: with no file of its id nothing stopped it, the phase was done, `stop` did not find
+    it, and every later phase met its port and the GPUs' memory taken."""
+    tmp, env = node
+    mv = tmp / "path" / "mv"
+    mv.write_text('#!/bin/sh\ncase "$2" in */%s) echo "mv: No space left on device" >&2; exit 1 ;; esac\nexec /usr/bin/mv "$@"\n' % name)
+    mv.chmod(0o755)
+    r = _sh(dict(env, FAKE_WORKER="1", STALL_S="20"), "floor-1")
+    log = "".join((tmp / "out" / "floor-1" / f).read_text() for f in ("phase.log", "stack.log"))
+    assert "floor-1: FAILED" in r.stderr and "could not be written in" in log and not _left(tmp), (r.stderr, _left(tmp))
+
+
+def test_no_phase_starts_on_a_results_directory_without_room(node):
+    tmp, env = node
+    env.update(ROOM_S="0", CORPUS="0")
+    r = _sh(dict(env, FAKE_FREE_GB="0", FAKE_FREE_G3="9000", FAKE_FREE_G4="9000"), "compute")
+    assert r.returncode == 3 and "OUT has 0 GB free, compute needs 1" in r.stderr and not (tmp / "out" / "compute" / "vllm.log").exists(), r.stderr
+    r = _sh(dict(env, FAKE_FREE_GB="0", FAKE_FREE_G3="9000", FAKE_FREE_G4="9000"), "check")
+    assert r.returncode == 1 and "OUT has 0 GB free, compute needs 1" in r.stderr, r.stderr
+
+
 def test_a_model_s_directory_is_traced_and_one_with_a_blank_refused_by_the_check(node):
     """HF_HOME with a blank passed the check and failed every traced phase; a MODEL given as a directory was no root."""
     tmp, env = node

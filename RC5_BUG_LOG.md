@@ -367,3 +367,15 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** traces.jsonl and trace.jsonl are left out by their names.
 - **Evidence:** Before: the tarball holds try-1-corpus/traces.jsonl. After: the three run.jsonl
   and neither of the two.
+
+## 33. An engine whose process id could not be written ran on, and the phase was done
+
+- **Where:** kit/b200.sh (stack, unnoted, end_all, start, work, begin, lacks)
+- **Found by:** Review: a full OUT, in a small tmpfs
+- **Defect:** With no .pid file nothing stopped the engine, `stop` did not find it, and later
+  phases met its port taken.
+- **Fix:** What cannot be noted is ended with all under it, and the phase fails; corpus,
+  compute, and the suite ask for room on OUT (5, 1, and 1 GB) as the floors do.
+- **Evidence:** Before: floor-1 is done without stack.pid, and fails 26 s later with no such
+  reason without vllm.pid or server.pid. After: FAILED at once with the reason, nothing left,
+  for each of the 3.
