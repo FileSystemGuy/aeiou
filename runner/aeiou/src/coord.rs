@@ -515,7 +515,6 @@ fn recv(s: &mut TcpStream, idle: &mut dyn FnMut(Tick) -> Result<()>) -> Result<M
 struct Liveness {
     last: Instant,
     writer: Arc<Wire>,
-    peer: String,
 }
 
 impl Liveness {
@@ -525,7 +524,7 @@ impl Liveness {
         }
         let dead_after = timing().1;
         if self.last.elapsed() > dead_after {
-            bail!("{}: no message for {:?}", self.peer, dead_after);
+            bail!("no message for {dead_after:?}");
         }
         self.beat()
     }
@@ -543,7 +542,7 @@ impl Liveness {
                 return Ok(());
             }
         }
-        send(&self.writer, &Msg::Heartbeat).with_context(|| format!("{}: heartbeat", self.peer))
+        send(&self.writer, &Msg::Heartbeat).context("heartbeat")
     }
 }
 
@@ -712,13 +711,17 @@ impl Tcp {
         let reader = {
             let st = st.clone();
             let mut stream = stream;
-            let mut live = Liveness { last: Instant::now(), writer, peer: format!("coordinator {sock}") };
+            let mut live = Liveness { last: Instant::now(), writer };
             std::thread::Builder::new()
                 .name("coord-client".into())
                 .spawn(move || {
                     let _cpu = crate::counters::CountedThread;
-                    if let Err(e) = client_loop(&st, &mut stream, &mut live) {
-                        st.fail(st.writer.stall().map_or_else(|| format!("{e:#}"), |s| format!("{}: {s}", live.peer)));
+                    // the connection's own failure names its other end (RC3: "connection closed"
+                    // alone, when rank 0 died); a `Stop`'s reason names who it is of
+                    match client_loop(&st, &mut stream, &mut live) {
+                        Ok(None) => {}
+                        Ok(Some(reason)) => st.fail(reason),
+                        Err(e) => st.fail(format!("coordinator {sock}: {}", st.writer.stall().unwrap_or_else(|| format!("{e:#}")))),
                     }
                 })
                 .expect("spawn coordinator client thread")
@@ -846,7 +849,8 @@ impl Tcp {
     }
 }
 
-fn client_loop(st: &ClientState, stream: &mut TcpStream, live: &mut Liveness) -> Result<()> {
+/// A client's reader, to the `Result` (none) or a `Stop` (its reason).
+fn client_loop(st: &ClientState, stream: &mut TcpStream, live: &mut Liveness) -> Result<Option<String>> {
     loop {
         let m = recv(stream, &mut |t| live.tick(t))?;
         match m {
@@ -899,9 +903,9 @@ fn client_loop(st: &ClientState, stream: &mut TcpStream, live: &mut Liveness) ->
             Msg::Result { ok, fingerprint, error, stopped } => {
                 st.events.lock().unwrap().result = Some(End { ok, fingerprint, error, stopped });
                 st.ecv.notify_all();
-                return Ok(());
+                return Ok(None);
             }
-            Msg::Stop { reason } => bail!("{reason}"),
+            Msg::Stop { reason } => return Ok(Some(reason)),
             Msg::Heartbeat => {}
             Msg::Clock { seq } => send(&st.writer, &Msg::ClockReply { seq, t: unix_now() })?,
             other => bail!("unexpected message from the coordinator: {other:?}"),
@@ -1525,7 +1529,7 @@ fn serve(st: Arc<ServerState>, stream: TcpStream, peer: SocketAddr) {
             return;
         }
     };
-    let mut live = Liveness { last: Instant::now(), writer: writer.clone(), peer: peer.to_string() };
+    let mut live = Liveness { last: Instant::now(), writer: writer.clone() };
     let mut who = peer.to_string();
     let mut rank = None;
     let r = serve_loop(&st, hello, &mut stream, &writer, &mut live, &mut who, &mut rank);

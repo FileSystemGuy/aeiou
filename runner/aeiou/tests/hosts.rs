@@ -217,3 +217,26 @@ fn a_namespace_is_finished_when_its_slowest_host_is() {
     let d = read(&res.report());
     assert!((2.0..10.0).contains(&took(&d)), "{} to {}", d["started"], d["finished"]);
 }
+
+/// Rank 0's process gone: the others say whose connection closed, before the gate and in a run
+/// (RC3: "connection closed" alone).
+#[test]
+fn the_hosts_left_by_rank_0_name_the_coordinator() {
+    let dir = crate::common::tmpdir("hosts", "gone");
+    let ast = dir.join("w.ast.json");
+    std::fs::write(&ast, STEPS).unwrap();
+    for (at, ranks) in [("start gate", 2), ("connected as", 3)] {
+        let (root, port) = (dir.join(format!("root{ranks}")), free_port());
+        std::fs::create_dir(&root).unwrap();
+        // of three, the last never comes, so the gate stays shut
+        let mut hosts: Vec<Child> = (0..2).map(|r| start("run", &ast, &root, &["--replicas", "3", "--param", "steps=100000", "--param", "step_ns=10000000"], r, ranks, port)).collect();
+        let outs: Vec<_> = hosts.iter_mut().map(|c| until(c.stdout.take().unwrap(), at)).collect();
+        std::thread::sleep(Duration::from_millis(300));
+        hosts[0].kill().unwrap();
+        let (code, err) = ended(&mut hosts[1], Duration::from_secs(30));
+        assert_eq!(code, Some(1), "{err}");
+        assert!(err.contains(&format!("coordinator 127.0.0.1:{port}: ")), "{at}: {err}");
+        hosts[0].wait().unwrap();
+        outs.into_iter().for_each(|h| drop(h.join()));
+    }
+}

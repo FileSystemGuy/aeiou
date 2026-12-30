@@ -753,3 +753,12 @@ user has accepted it.
 - **Defect:** `--max-gap 2` refused it as written 4 s ago.
 - **Fix:** The slowest host's end.
 - **Evidence:** 0.038 s for a run of 2 s before, at least 2 s after.
+
+## 79. The hosts left by a dead rank 0 said only `connection closed`
+
+- **Where:** `coord.rs`, the client's reader.
+- **Found by:** Rank 0 killed at each stage.
+- **Defect:** Nothing said whose connection.
+- **Fix:** The coordinator's address is named.
+- **Evidence:** `run aborted: connection closed` before; `coordinator ADDR: connection closed`
+  after.

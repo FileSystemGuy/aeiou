@@ -1821,7 +1821,9 @@ building it is `DESIGN_REVIEW.md` §3.25.
   the run fails on every host naming the originating rank and reason. Every `Stop` is sent
   under the server's lock, which the server takes once more as it goes out of scope, so
   rank 0, exiting on its own client's `Stop`, cannot close the other hosts' sockets before
-  theirs is sent (2026-10-14: a host could read `connection closed` for the reason).
+  theirs is sent (2026-10-14: a host could read `connection closed` for the reason). A host whose
+  connection to rank 0 itself fails (its process died) says whose it was, `coordinator ADDR:
+  connection closed` (2026-12-29, RC3).
 - **`aeiou-launch`** (`runner/aeiou-launch`, POSIX sh): `aeiou-launch [-p PORT] [-f FILE]
   [HOST…] -- aeiou run|datagen|aeiou-datagen ARGS…` starts rank *i* on the *i*-th host over ssh with
   `--ranks`, `--rank`, and `--coordinator HOST0:PORT` (port 7311 by default) appended,
