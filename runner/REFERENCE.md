@@ -826,6 +826,14 @@ each is a recorded decision and the golden tests pin them.
   size is the end of the furthest write this actor issued to it through the same path at this
   position, as truncates and fallocates since change it (rule V4; the sum of the write lengths
   until 2026-11-03, `FS_API_SWEEP.md` S-19) (rule V4 guarantees a reader that uses `until_eof` on one is the writer).
+  Where the document lets another instance or another lane write the object too (`writers.rs`:
+  its name is one for several of them, and no condition leaves one of them to write), that is
+  only this walk's part of it, so a read that states its length and reaches past it returns what
+  it asks for, and where every instance writes the same object, and not all to one end (an offset,
+  a length, or a count that may differ between them, or an append), its size is refused, with the
+  path: `size`, `until_eof`, and `lseek` from `END` (2026-12-30, RC4: ior-hard's read-back on two
+  hosts or more, of another rank's blocks in the one file, was planned to return nothing past
+  the reader's own last block). It is the document's answer, the same on any number of hosts.
 - **A divisor named by a parameter** (contract 0.10, `DESIGN_REVIEW.md` §3.75). In `{id div
   files_per_directory:05}` the name is bound to the parameter's value when the model is built
   (`eval::bind_pattern`), so names, `dirs`, datagen's runs, and `--subset`'s rounding see the

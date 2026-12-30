@@ -454,6 +454,10 @@ checkers enforce.
   on such an object is allowed only through the handle binding those writes used, which pins
   it to the creator's position. Elsewhere a reader states its length. `fstat` results are
   never consumed by the abstract.
+  Where every instance writes the same object, each at offsets or lengths of its own or in append,
+  no instance knows its size, so the runner refuses
+  `size`, `until_eof`, and `lseek` from `END` on it, and a read that states its length returns
+  all of it (2026-12-30, RC4; `runner/REFERENCE.md` §2, "File positions").
 - **V5 Finite and timing-free by construction.** Every loop bound, width, repeat, and
   condition is an expression, and expressions have no inputs except the seed, the actor id,
   the site, indices, parameters, and dataset metadata. There is no clock, no completion order,

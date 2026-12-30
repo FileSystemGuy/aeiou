@@ -290,3 +290,25 @@ number is not here until the user has accepted it.
   below the one asked. No byte and no dataset id changes.
 - **Evidence:** The line is printed for an array with gaps, and not for full slots or without a
   ratio (`an_array_with_gaps_says_its_dedupe_ratio_is_below`).
+
+## 25. ior-hard's read-back on several hosts was planned to end at the reader's own last block, and the run stopped there
+
+- **Where:** vm.rs (reads, size_of, lseek END), new writers.rs, eval.rs Model::writers;
+  REFERENCE 2, schema/README V4
+- **Found by:** suite/standard-toy, ior_hard, and contest.py run on two and three local hosts,
+  against their dry runs.
+- **Defect:** The size of an as_written object was, for a walk, the end of its own furthest
+  write. On several hosts IO500's shift makes a rank read another rank's blocks in the one file,
+  past its own last: the dry run counted fewer bytes than are read and the run stopped with
+  'expected 0 bytes, got 47008', in ior_hard, suite, suite_extended, and the contest's aeiou
+  arm. The rule dates from 82bf0c09 (2026-09-30), reachable since ior_hard (2026-12-14).
+- **Fix:** Who writes an object is read off the document once a model: the same answer for every
+  instance and host count. A read that states its length and passes its walk's own writes, of an
+  object others write, returns all it asks for. size, until_eof, and lseek END are refused, with
+  the path, on an object every instance writes where an offset, length, or count may differ
+  between them, or that is appended to.
+- **Evidence:** tests/writers.rs, 5 tests failed with the classification off and pass now; 535
+  Rust tests of the area pass. ior_hard on 1, 2, 3 hosts under sync, io_uring, libaio,
+  posix-aio, and both suites under sync, io_uring, and posix-aio, exit 0 with the fingerprint of
+  dry-run --ranks N. The contest's own test on two hosts failed before, passes now. No committed
+  as_written case's plan moves at one host.

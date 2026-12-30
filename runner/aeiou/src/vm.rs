@@ -37,6 +37,7 @@ use crate::eval::*;
 use crate::pattern::FieldValue;
 use crate::rng::{labeled_key, position_key, Words};
 use crate::seq::{self, Seq};
+use crate::writers::Writers;
 
 // ---------------------------------------------------------------- ops and sinks
 
@@ -619,7 +620,7 @@ struct AtLink<'a> {
 struct FileState {
     pos: i64,
     size: Option<i64>,
-    as_written: bool,
+    as_written: Option<usize>,
     capped: bool,
     /// Opened with `APPEND`: where the next write goes, the end of the file as known.
     append: Option<i64>,
@@ -642,7 +643,7 @@ impl FileState {
 struct Target {
     path: Arc<str>,
     size: Option<i64>,
-    as_written: bool,
+    as_written: Option<usize>,
     seed: u64,
     /// For a dataset directory: the entries a `readdir` is expected to return, when computable.
     entries: Option<i64>,
@@ -866,7 +867,7 @@ struct IoSeq<'a> {
     size: Option<i64>,
     positioned: bool,
     expect: &'a [String],
-    as_written: bool,
+    as_written: Option<usize>,
     capped: bool,
     left: Left,
     /// A write's declared content (contract 0.41).
@@ -3812,7 +3813,8 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 None => return other(format!("dataset `{}` has no inventory", ds[*d].name())),
             },
             HVal::Object { size: Some(s), .. } => *s,
-            HVal::Object { path, .. } => match self.written.get(path) {
+            HVal::Object { ns, path, .. } => match self.written.get(path) {
+                Some(_) if model.writers(*ns) == Writers::Every => return others_write("size of", path),
                 Some(n) => *n,
                 None => return other(format!("size of as_written object `{path}`: no writes recorded at this position")),
             },
@@ -3852,19 +3854,19 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
         Ok(match &hv {
             HVal::Sample { ds: d, id } => {
                 let file = self.container_of(*d, *id);
-                Target { path: ds[*d].file_path(file, None)?, size: Some(self.file_size(*d, file)?), as_written: false, seed: ds[*d].dataset_seed(), entries: None, capped: false, content: None }
+                Target { path: ds[*d].file_path(file, None)?, size: Some(self.file_size(*d, file)?), as_written: None, seed: ds[*d].dataset_seed(), entries: None, capped: false, content: None }
             }
             HVal::File { ds: d, file } | HVal::Unit { ds: d, file, .. } | HVal::Column { ds: d, file, .. } => {
-                Target { path: ds[*d].file_path(*file, None)?, size: Some(self.file_size(*d, *file)?), as_written: false, seed: ds[*d].dataset_seed(), entries: None, capped: false, content: None }
+                Target { path: ds[*d].file_path(*file, None)?, size: Some(self.file_size(*d, *file)?), as_written: None, seed: ds[*d].dataset_seed(), entries: None, capped: false, content: None }
             }
-            HVal::Chunk { ds: d, file, k } => Target { path: ds[*d].file_path(*file, Some(*k))?, size: Some(ds[*d].chunk_size(*file, *k)?), as_written: false, seed: ds[*d].dataset_seed(), entries: None, capped: false, content: None },
-            HVal::Slot { ds: d, .. } | HVal::ArrayFile { ds: d } => Target { path: ds[*d].file_path(0, None)?, size: Some(ds[*d].file_size(0)?), as_written: false, seed: ds[*d].dataset_seed(), entries: None, capped: false, content: None },
-            HVal::Dir { ds: d, d: dir } => Target { path: ds[*d].dir_path(*dir)?, size: None, as_written: false, seed: ds[*d].dataset_seed(), entries: ds[*d].dir_entries(*dir), capped: false, content: None },
+            HVal::Chunk { ds: d, file, k } => Target { path: ds[*d].file_path(*file, Some(*k))?, size: Some(ds[*d].chunk_size(*file, *k)?), as_written: None, seed: ds[*d].dataset_seed(), entries: None, capped: false, content: None },
+            HVal::Slot { ds: d, .. } | HVal::ArrayFile { ds: d } => Target { path: ds[*d].file_path(0, None)?, size: Some(ds[*d].file_size(0)?), as_written: None, seed: ds[*d].dataset_seed(), entries: None, capped: false, content: None },
+            HVal::Dir { ds: d, d: dir } => Target { path: ds[*d].dir_path(*dir)?, size: None, as_written: None, seed: ds[*d].dataset_seed(), entries: ds[*d].dir_entries(*dir), capped: false, content: None },
             HVal::Inventory { ds: d } => {
                 let Some((path, size, capped)) = ds[*d].inventory() else { return other(format!("dataset `{}` has no inventory", ds[*d].name())) };
-                Target { path, size: Some(size), as_written: false, seed: ds[*d].dataset_seed(), entries: None, capped, content: None }
+                Target { path, size: Some(size), as_written: None, seed: ds[*d].dataset_seed(), entries: None, capped, content: None }
             }
-            HVal::Object { ns, path, size, ints } => Target { path: path.clone(), size: *size, as_written: size.is_none(), seed: self.model.namespaces[*ns].seed, entries: None, capped: false, content: self.model.namespaces[*ns].content.map(|_| (*ns, ints.clone())) },
+            HVal::Object { ns, path, size, ints } => Target { path: path.clone(), size: *size, as_written: size.is_none().then_some(*ns), seed: self.model.namespaces[*ns].seed, entries: None, capped: false, content: self.model.namespaces[*ns].content.map(|_| (*ns, ints.clone())) },
         })
     }
 
@@ -4830,7 +4832,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             return Ok(None);
         };
         let (seed, expect, positioned, as_written, capped, content) = (io.seed, io.expect, io.positioned, io.as_written, io.capped, io.content.clone());
-        if kind == OpKind::Write && as_written {
+        if kind == OpKind::Write && as_written.is_some() {
             let path = io.path.clone();
             self.add_written(path, off, len);
         }
@@ -4930,10 +4932,10 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 let t = self.target(file)?;
                 let append = flags.contains(&OpenFlag::APPEND);
                 let trunc = flags.contains(&OpenFlag::TRUNC);
-                if trunc && t.as_written {
+                if trunc && t.as_written.is_some() {
                     self.written.insert(t.path.clone(), 0);
                 }
-                let size = if t.as_written { self.written.get(&t.path).copied() } else { t.size };
+                let size = if t.as_written.is_some() { self.written.get(&t.path).copied() } else { t.size };
                 let append = append.then(|| size.unwrap_or(0));
                 self.open.insert(t.path.clone(), FileState { pos: 0, size, as_written: t.as_written, capped: t.capped, append, listed: false });
                 let aux = open_aux(flags, *mode);
@@ -4952,13 +4954,24 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     return other(format!("read: negative length {len}"));
                 }
                 let st = self.opened(&t.path, "read")?;
-                let size = if st.as_written { self.written.get(&t.path).copied() } else { st.size };
+                let size = if st.as_written.is_some() { self.written.get(&t.path).copied() } else { st.size };
                 let positioned = match offset {
                     Some(e) => Some(self.expr(e)?.as_int()?),
                     None => None,
                 };
                 let off = positioned.unwrap_or(st.pos);
                 past_end(OpKind::Read, off, len)?;
+                let count = match repeat {
+                    Some(Repeat::Count(n)) => self.expr(n)?.as_int()?,
+                    _ => 1,
+                };
+                let size = match (st.as_written, size) {
+                    // past this walk's own furthest write, what others may have written is not
+                    // known: the read returns what it asks for (RC4: ior-hard's read-back on
+                    // several hosts, of another rank's last block, was planned to return nothing)
+                    (Some(ns), Some(s)) if !matches!(repeat, Some(Repeat::UntilEof(_))) && off.saturating_add(len.saturating_mul(count)) > s && self.model.writers(ns) != Writers::One => None,
+                    _ => size,
+                };
                 if repeat.is_none() {
                     // the common case, without the sequence machinery
                     let bytes = expected(size, off, len);
@@ -4970,8 +4983,11 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 }
                 let left = match repeat {
                     None => Left::Count(1),
-                    Some(Repeat::Count(n)) => Left::Count(self.expr(n)?.as_int()?),
+                    Some(Repeat::Count(_)) => Left::Count(count),
                     Some(Repeat::UntilEof(_)) => {
+                        if st.as_written.is_some_and(|ns| self.model.writers(ns) == Writers::Every) {
+                            return others_write("until_eof on", &t.path);
+                        }
                         let Some(size) = size else {
                             return other(format!("until_eof on `{}`: size unknown (an as_written object needs the creating writes at this position)", t.path));
                         };
@@ -5000,11 +5016,11 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     None => 1,
                 };
                 // `APPEND` puts each write at the file's end, wherever the position is
-                let end = st.append.map(|e| if st.as_written { self.written.get(&t.path).copied().unwrap_or(e) } else { e });
+                let end = st.append.map(|e| if st.as_written.is_some() { self.written.get(&t.path).copied().unwrap_or(e) } else { e });
                 let off = positioned.or(end).unwrap_or(st.pos);
                 past_end(OpKind::Write, off, len)?;
                 if n == 1 {
-                    if st.as_written {
+                    if st.as_written.is_some() {
                         self.add_written(t.path.clone(), off, len);
                     }
                     if positioned.is_none() {
@@ -5023,10 +5039,11 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 let t = self.target(file)?;
                 let off = self.expr(offset)?.as_int()?;
                 let st = self.opened(&t.path, "lseek")?;
-                let size = if st.as_written { self.written.get(&t.path).copied() } else { st.size };
+                let size = if st.as_written.is_some() { self.written.get(&t.path).copied() } else { st.size };
                 let pos = match whence {
                     Whence::SET => Some(off),
                     Whence::CUR => st.pos.checked_add(off),
+                    Whence::END if st.as_written.is_some_and(|ns| self.model.writers(ns) == Writers::Every) => return others_write("lseek END on", &t.path),
                     Whence::END => match size {
                         Some(s) => s.checked_add(off),
                         None => return other(format!("lseek END on `{}`: size unknown", t.path)),
@@ -5092,7 +5109,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             Node::Truncate { file, len, expect } => {
                 let t = self.target(file)?;
                 let len = self.expr(len)?.as_int()?;
-                if t.as_written && len >= 0 {
+                if t.as_written.is_some() && len >= 0 {
                     self.written.insert(t.path.clone(), len);
                 }
                 self.emit(OpKind::Truncate, t, None, 0, len, 0, 0, expect, false)
@@ -5100,7 +5117,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             Node::Ftruncate { file, len, expect } => {
                 let t = self.target(file)?;
                 let len = self.expr(len)?.as_int()?;
-                if self.opened(&t.path, "ftruncate")?.as_written && len >= 0 {
+                if self.opened(&t.path, "ftruncate")?.as_written.is_some() && len >= 0 {
                     self.written.insert(t.path.clone(), len);
                 }
                 self.emit(OpKind::Ftruncate, t, None, 0, len, 0, 0, expect, false)
@@ -5113,7 +5130,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 };
                 let len = self.expr(len)?.as_int()?;
                 let bits = crate::ast::FallocFlag::mode(mode);
-                if self.opened(&t.path, "fallocate")?.as_written && off >= 0 && len >= 0 {
+                if self.opened(&t.path, "fallocate")?.as_written.is_some() && off >= 0 && len >= 0 {
                     self.fallocate_written(t.path.clone(), off, len, bits)?;
                 }
                 // the mode's bits: 0, the only mode before contract 0.14, hashes as it did
@@ -5163,6 +5180,11 @@ fn past_end(kind: OpKind, off: i64, len: i64) -> ER<i64> {
         Some(end) if off >= 0 => Ok(end),
         _ => other(format!("{}: offset {off} and length {len} reach outside 0 to 2^63-1", kind.name())),
     }
+}
+
+/// The size of an `as_written` object every instance writes: no walk knows the others' writes.
+fn others_write<T>(what: &str, path: &str) -> ER<T> {
+    other(format!("{what} `{path}`: every instance writes this as_written object, so its size is not known to one of them (V4): state the length or the offset"))
 }
 
 /// Bytes a read of `len` at `off` returns against a file of known `size`.

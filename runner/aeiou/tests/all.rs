@@ -53,3 +53,4 @@ mod plan;
 mod workers;
 mod indexed;
 mod sites;
+mod writers;

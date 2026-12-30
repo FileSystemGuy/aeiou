@@ -88,6 +88,7 @@ pub mod uring;
 pub mod usage;
 pub mod validate;
 pub mod vm;
+pub mod writers;
 
 use std::path::Path;
 

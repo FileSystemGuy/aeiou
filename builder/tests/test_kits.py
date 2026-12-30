@@ -16,6 +16,7 @@ import random
 import re
 import runpy
 import shutil
+import socket
 import struct
 import subprocess
 import sys
@@ -2631,6 +2632,12 @@ def test_vector_search_reads_what_an_unequal_split_leaves():
     assert [n - disk[0] for n in disk] == [0, 5, -3]
 
 
+def _free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
 def _contest():
     spec = importlib.util.spec_from_file_location("contest", CONTEST)
     m = importlib.util.module_from_spec(spec)
@@ -2887,8 +2894,10 @@ FAKE_MPIRUN = "#!/bin/sh\nshift 4\nexec \"$@\"\n"
 
 
 @pytest.mark.skipif(not RUNNER_BIN.exists(), reason="runner binary not built")
-def test_contest_runs_every_arm_and_reports_them(tmp_path, monkeypatch):
-    """A whole contest on this host: IO500 (a fake writing its result files), the unverified IO500
+@pytest.mark.parametrize("hosts", ["localhost", "localhost,127.0.0.1"])
+def test_contest_runs_every_arm_and_reports_them(tmp_path, monkeypatch, hosts):
+    """A whole contest on this host, and on two of its names (RC4: aeiou's arm stopped at ior-hard's
+    read-back on any two hosts): IO500 (a fake writing its result files), the unverified IO500
     (the fake rebuilt), and `aeiou run` of `suite` at the fake's counts; two rounds, the
     second in a rotated order; every phase's spread, the formulas, and the client's CPU."""
     c = _contest()
@@ -2911,8 +2920,9 @@ def test_contest_runs_every_arm_and_reports_them(tmp_path, monkeypatch):
     out = tmp_path / "out"
     try:
         rc = c.main(["--io500", str(src), "--config", str(ini), "--aeiou", str(RUNNER_BIN), "--ranks-per-host", "2",
-                     "--rounds", "2", "--mpirun", str(launcher), "--make", str(make), "-o", str(out)])
-        assert rc == 0
+                     "--rounds", "2", "--hosts", hosts, "--coordinator-port", str(_free_port()), "--mpirun", str(launcher),
+                     "--make", str(make), "-o", str(out)])
+        assert rc == 0, "\n".join(p.read_text()[-600:] for p in out.glob("round-*/aeiou/rank-*.log"))
         got = json.loads((out / "contest.json").read_text())
         assert got["meta"]["counts"] == {"transfers": 2, "xfer": 4096, "segments": 3, "easy_items": 2, "hard_items": 2, "reads": 2}
         assert [list(r) for r in got["rounds"]] == [["io500", "io500-unverified", "aeiou"], ["io500-unverified", "aeiou", "io500"]]

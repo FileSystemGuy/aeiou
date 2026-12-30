@@ -1406,6 +1406,8 @@ pub struct Model<'a> {
     pub param_dists: HashMap<usize, RDist<'a>>,
     /// The `trace` nodes' files (`Loaded::traces`); set by the caller after `build_model`.
     pub traces: HashMap<String, std::sync::Arc<crate::trace::TraceFile>>,
+    /// Each namespace's writers (`writers.rs`), read off the document at the first question.
+    pub writers: std::sync::OnceLock<Vec<crate::writers::Writers>>,
 }
 
 impl<'a> Model<'a> {
@@ -1418,6 +1420,11 @@ impl<'a> Model<'a> {
         if let Some(&i) = self.ds_index.get(name) {
             self.datasets[i].cap_inventory();
         }
+    }
+
+    /// Who may write the objects of namespace `ns`.
+    pub fn writers(&self, ns: usize) -> crate::writers::Writers {
+        self.writers.get_or_init(|| crate::writers::of(self))[ns]
     }
 
     pub fn namespace(&self, name: &str) -> Result<usize> {
@@ -1497,6 +1504,7 @@ pub fn build_model<'a>(ast: &'a Ast, cfg: &'a Config, params: &'a Params) -> Res
         ns_index: HashMap::new(),
         param_dists: HashMap::new(),
         traces: HashMap::new(),
+        writers: Default::default(),
     };
     let mut vm = crate::vm::Vm::new(&stub, "static", 0, cfg.replicas.max(1));
 
@@ -1674,7 +1682,7 @@ pub fn build_model<'a>(ast: &'a Ast, cfg: &'a Config, params: &'a Params) -> Res
     }
     drop(vm);
 
-    Ok(Model { ast, cfg, params, datasets, ds_index, namespaces, ns_index, param_dists, traces: HashMap::new() })
+    Ok(Model { ast, cfg, params, datasets, ds_index, namespaces, ns_index, param_dists, traces: HashMap::new(), writers: Default::default() })
 }
 
 #[cfg(test)]
