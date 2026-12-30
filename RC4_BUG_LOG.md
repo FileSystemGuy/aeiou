@@ -703,3 +703,13 @@ number is not here until the user has accepted it.
   carry their offsets.
 - **Evidence:** Passes after (a_copy_moves_the_positions_it_uses); before: writes at 4096, 8192,
   ... for 69632, 74728, ....
+
+## 55. Without -y, fchdir was ignored and later relative paths went to the old directory
+
+- **Where:** strace.rs, call
+- **Found by:** A hand-written trace without annotations.
+- **Defect:** Only the annotation was read, never the descriptor table.
+- **Fix:** The table's path is used; where there is none the directory is unknown, and what
+  follows is skipped and noted.
+- **Evidence:** Passes after (fchdir_without_annotations_moves_the_directory); before: b/t twice
+  and again, for b/t, a/t.

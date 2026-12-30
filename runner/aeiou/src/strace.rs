@@ -2469,8 +2469,18 @@ impl Tracer {
         }
         if name == "chdir" || name == "fchdir" {
             if ret == 0 && !a.is_empty() {
-                let p = if name == "chdir" { c_string(&a[0]) } else { fd_arg(&a[0]).1 };
-                if let Some(p) = p.filter(|p| !p.is_empty()) {
+                let p = if name == "chdir" {
+                    c_string(&a[0])
+                } else {
+                    let (fd, path) = fd_arg(&a[0]);
+                    path.or_else(|| fd.and_then(|fd| self.table(tid).borrow().get(&fd).and_then(|f| f.borrow().path())))
+                };
+                if name == "fchdir" && p.is_none() {
+                    // a directory the trace does not name (no `-y`, its open not shown): the empty
+                    // name, no directory known (`cwd_of`), so what follows is skipped and noted
+                    let r = self.name("");
+                    *self.cwds.entry(tid).or_default().borrow_mut() = Some(r);
+                } else if let Some(p) = p.filter(|p| !p.is_empty()) {
                     if !self.tables.contains_key(&tid) {
                         self.by_clone(tid);
                     }

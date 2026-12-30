@@ -1992,3 +1992,21 @@ fn a_copy_moves_the_positions_it_uses() {
     assert_eq!(got, [(1, 0), (1, 69632), (0, 65536), (1, 74728), (0, 70632), (1, 75729), (0, 70633), (1, 76030), (0, 71134), (0, 71135)]);
     assert_eq!(x[0]["notes"]["not_counted:copy_file_range"], json!(3), "{}", x[0]);
 }
+
+/// `fchdir` of a trace without `-y` goes where its descriptor was opened; of one the trace shows
+/// no open of, nowhere known, and what follows is left out and said, not placed in the old one.
+#[test]
+fn fchdir_without_annotations_moves_the_directory() {
+    let t = strace_of(&[
+        r#"openat(AT_FDCWD, "/d/a", O_RDONLY|O_DIRECTORY) = 3"#,
+        r#"chdir("/d/b") = 0"#,
+        r#"unlink("t") = 0"#,
+        r#"fchdir(3) = 0"#,
+        r#"unlink("t") = 0"#,
+        r#"fchdir(9) = 0"#,
+        r#"unlink("t") = 0"#,
+    ]);
+    let (x, _) = exported("fchdir", t.as_bytes(), "/d");
+    assert_eq!(x.iter().filter(|l| l["op"] == "unlink").map(|l| l["path"].clone()).collect::<Vec<_>>(), [json!("b/t"), json!("a/t")]);
+    assert_eq!(x[0]["notes"]["relative_paths_skipped"], json!(1), "{}", x[0]);
+}
