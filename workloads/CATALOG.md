@@ -487,7 +487,7 @@ Stable within ±0.02.
 
 ### `metadata`
 
-Metadata calls (open, close, stat, fstat, readdir, mkdir, rmdir, unlink, rename, ftruncate, fallocate) per data call (read, write). *(measured, case)*
+Metadata calls (open, close, stat, access, fstat, readdir, mkdir, rmdir, unlink, rename, truncate, ftruncate, fallocate) per data call (read, write). *(measured, case)*
 
 Stable within ±5 % or ±0.005.
 

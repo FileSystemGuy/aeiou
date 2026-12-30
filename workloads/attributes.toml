@@ -311,7 +311,7 @@ classes = [
 ]
 
 [attribute.metadata]
-meaning = "Metadata calls (open, close, stat, fstat, readdir, mkdir, rmdir, unlink, rename, ftruncate, fallocate) per data call (read, write)."
+meaning = "Metadata calls (open, close, stat, access, fstat, readdir, mkdir, rmdir, unlink, rename, truncate, ftruncate, fallocate) per data call (read, write)."
 source = "measured"
 level = "case"
 unit = "ratio"

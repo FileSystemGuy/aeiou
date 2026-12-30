@@ -47,6 +47,13 @@ def test_every_capture_pair_is_read_from_its_record():
 
 # ---------------------------------------------------------------- the measures
 
+def test_the_dictionary_names_the_metadata_calls_it_counts():
+    """CATALOG.md's glossary says of `metadata` which calls it counts: every one of METADATA (RC5: two were missing)."""
+    said = ATTRS["metadata"]["meaning"]
+    assert said[said.index("(") + 1:said.index(")")].split(", ") == list(catalog.METADATA)
+    assert said.endswith(f"({', '.join(catalog.DATA)}).")
+
+
 def test_weighted_median_is_by_bytes_not_by_count():
     # 1,000 header reads of 112 bytes and 16 reads of 128 MiB: half the bytes are in the large ones
     h = {"buckets": [[112, 1000], [134217728, 16]]}

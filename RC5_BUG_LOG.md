@@ -117,3 +117,12 @@ A fix that moves a published number is not here until the user has accepted it.
   too.
 - **Evidence:** Red: 2 tests failed (check exit 0, no word of the tolerance). Green: 2 passed;
   test_catalog.py 137 passed; the 30 committed runs under 3e5 ops re-measured, 0 differ.
+
+## 10. the dictionary's `metadata` left out two of the calls it counts
+
+- **Where:** workloads/attributes.toml, CATALOG.md
+- **Found by:** Review, this area: the glossary against catalog.METADATA
+- **Defect:** The words for `metadata` left out access and truncate, which the number counts.
+- **Fix:** Both named; CATALOG.md regenerated with --no-shapes. Words alone, no number.
+- **Evidence:** Red: the two lists differ at index 3. Green: 1 passed; the catalog's own checks
+  4 passed.
