@@ -196,3 +196,12 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** The file's key is hashed before the block's number is mixed in.
 - **Evidence:** Red: first touch 1 write for 2. Green. Committed shapes: every one but
   agentx-scout-b200 re-measured with the fixed runner, see the last section.
+
+## 17. `compare --tolerances` said an entry that matches a row matches none
+
+- **Where:** runner/aeiou/src/compare.rs (judge)
+- **Found by:** Review, this area: entries that overlap
+- **Defect:** An unseen entry behind a broader one, and an outside entry of a row not judged,
+  were noted as matching no row.
+- **Fix:** The note is held to the rows.
+- **Evidence:** Red: 5 notes for 2. Green; the compare tests pass.

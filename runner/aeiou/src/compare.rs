@@ -9,7 +9,7 @@
 //! the rows known to be outside. The rows, their wording, and the verdicts are the Python's of
 //! before the port (`tests/compare/`, the golden corpus).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
@@ -333,22 +333,13 @@ pub fn judge(rows: &[Row], a: &Value, b: &Value, docs: &[&Value], selfs: &[Value
     }
     let no_depth = docs.iter().find_map(|d| depthless(d));
     let (unseen, outside) = (entries(spec, "unseen"), entries(spec, "outside"));
-    let mut used: HashSet<(&str, usize)> = HashSet::new();
-    let mut listed = |key: &'static str, list: &[(&str, &str)], name: &str| -> Option<String> {
-        for (i, (metric, reason)) in list.iter().enumerate() {
-            if name.starts_with(metric) {
-                used.insert((key, i));
-                return Some(reason.to_string());
-            }
-        }
-        None
-    };
+    let listed = |list: &[(&str, &str)], name: &str| list.iter().find(|(m, _)| name.starts_with(m)).map(|(_, why)| why.to_string());
     let mut out = Vec::new();
     for r in rows {
         let name = r.metric.as_str();
         let allowed = tol[tolerance_class(name)] + spread.get(name).copied().unwrap_or(0.0);
         let judged = |allowed: Option<f64>, verdict: &'static str, note: String| Judged { row: r.clone(), allowed, verdict, note };
-        if let Some(why) = listed("unseen", &unseen, name) {
+        if let Some(why) = listed(&unseen, name) {
             out.push(judged(None, "unseen", why));
             continue;
         }
@@ -375,7 +366,7 @@ pub fn judge(rows: &[Row], a: &Value, b: &Value, docs: &[&Value], selfs: &[Value
             out.push(judged(None, "not judged", why.into()));
             continue;
         }
-        let why = listed("outside", &outside, name);
+        let why = listed(&outside, name);
         if dist <= allowed {
             out.push(judged(Some(allowed), "ok", if why.is_some() { "recorded as outside, now within".into() } else { String::new() }));
         } else {
@@ -384,8 +375,8 @@ pub fn judge(rows: &[Row], a: &Value, b: &Value, docs: &[&Value], selfs: &[Value
     }
     let mut stale: Vec<String> = Vec::new();
     for (key, list) in [("unseen", &unseen), ("outside", &outside)] {
-        for (i, (metric, _)) in list.iter().enumerate() {
-            if !used.contains(&(key, i)) {
+        for (metric, _) in list.iter() {
+            if !rows.iter().any(|r| r.metric.starts_with(metric)) {
                 stale.push(format!("{key}: `{metric}` matches no row"));
             }
         }
@@ -1114,6 +1105,17 @@ mod tests {
         assert_eq!(tolerance_class("extent reuse: partial re-reads / bytes read again"), "extent reuse");
         assert_eq!(tolerance_class("reuse: first touches / block reads"), "reuse");
         assert_eq!(tolerance_class("ops: read / all ops"), "ops");
+    }
+    /// An entry whose rows an earlier one of its list judges, or are not judged at all, still
+    /// matches rows, and no note says it matches none (2026-12-30, RC5).
+    #[test]
+    fn an_entry_that_matches_a_row_is_never_said_to_match_none() {
+        let row = |m: &str, d: Option<f64>| Row { metric: m.into(), a: "1".into(), b: "1".into(), distance: d };
+        let rows = [row("ops: read / all ops", Some(0.0)), row("ops: open", Some(0.0)), row("depth", None)];
+        let entry = |m: &str| json!({"metric": m, "reason": "r"});
+        let spec = json!({"unseen": [entry("ops"), entry("ops: open"), entry("mix")], "outside": [entry("depth"), entry("ops: read"), entry("fan-out")]});
+        let (_, notes) = judge(&rows, &json!({}), &json!({}), &[], &[], Some(&spec)).unwrap();
+        assert_eq!(notes, ["unseen: `mix` matches no row", "outside: `fan-out` matches no row"]);
     }
 
     #[test]
