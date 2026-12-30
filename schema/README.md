@@ -1030,7 +1030,7 @@ Reasoning in `DESIGN_REVIEW.md` §3.21.
   interposition test a shim could serve a fake one. That is the fraud domain: rules, the
   published dataset id, and the offline verifier, which takes the manifest as its input.
 
-**Namespace manifest (added 2026-09-30).** A run that creates objects leaves
+**Namespace manifest (added 2026-09-30).** A run that creates objects and reaches its plan's end leaves
 `.aeiou-namespace.json` at every namespace root it wrote (one per root, so namespaces sharing
 a root share it), written last and atomically. It carries the resolved definition of each
 namespace at the root (`pattern`, `fields`, `seed` with parameters substituted; `size` is

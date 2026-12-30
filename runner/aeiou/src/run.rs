@@ -3804,6 +3804,11 @@ impl Marks {
         self.0.iter_mut().for_each(|(_, c)| c.leave = Leave::Sign);
     }
 
+    /// The roots marked, as shown.
+    pub fn roots(&self) -> Vec<String> {
+        self.0.iter().map(|(_, c)| c.at().show_root()).collect()
+    }
+
     fn leave(&mut self, rel: &str, what: Leave) {
         self.0.iter_mut().filter(|(r, _)| r == rel).for_each(|(_, c)| c.leave = what);
     }

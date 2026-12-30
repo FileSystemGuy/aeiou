@@ -2982,8 +2982,16 @@ fn run_connected(
     // report when there are several hosts
     let verdict = |out: &mut dyn Write, report: &Report, finished: f64| -> Result<()> {
         marked.still_held()?;
-        for p in run::write_namespace_manifests(loaded, cfg, &opts, &opts, report, started, finished, Some(&mut marks.borrow_mut()))? {
-            writeln!(out, "namespace manifest {}", p.display())?;
+        if report.stats.stopped {
+            // short of its plan, it did not write all that a manifest would say is there: the
+            // marks stay in its place
+            for at in marks.borrow().roots() {
+                writeln!(out, "namespace root {at}: no manifest, the run stopped before its plan's end")?;
+            }
+        } else {
+            for p in run::write_namespace_manifests(loaded, cfg, &opts, &opts, report, started, finished, Some(&mut marks.borrow_mut()))? {
+                writeln!(out, "namespace manifest {}", p.display())?;
+            }
         }
         if let Some(w) = nothing(report) {
             writeln!(out, "WARNING: {w}")?;

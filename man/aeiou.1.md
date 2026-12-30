@@ -860,7 +860,8 @@ turns it off, and the last one on the line wins.
   host, one replica); elsewhere it is judged after the run. `stop` issues nothing more and lets what
   is in flight complete; `continue` runs to the end. Either way the failure is reported and
   judged: a would-be drop makes the run invalid (exit 1), the ceiling and a lost constraint
-  make it not pass (exit 3); a stopped run never passes, and its fingerprint is not judged.
+  make it not pass (exit 3); a stopped run never passes, its fingerprint is not judged, and it
+  leaves no `.aeiou-namespace.json`, not having written all that one would say is there.
   Default `stop`.
   For an abstract with no timeline, refused on the command line and passed over (with a
   warning) from the environment or a config file. *Layered.*

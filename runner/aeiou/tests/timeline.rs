@@ -668,10 +668,26 @@ fn the_lag_ceiling_stops_a_run_that_then_did_not_pass() {
     assert!(out.contains("certain failure: lane 0's lag reached") && out.contains("; the run stopped there"), "{out}");
     let ops: u64 = out.lines().find_map(|l| l.strip_prefix("ops ")).and_then(|l| l.split_whitespace().next()).unwrap().parse().unwrap();
     assert!(ops < 120, "stopped before the end: {ops} ops of 120\n{out}");
+    // what it wrote is not the namespace, so no manifest says it is, and a reader of it is refused
+    // at its start (RC5 review: it passed the check and died of the first file not there)
+    let kv = dir.join("stop/kv");
+    assert!(!kv.join(".aeiou-namespace.json").exists() && kv.join(".aeiou-namespace.started").exists(), "{out}");
+    assert!(out.contains("kv: no manifest, the run stopped before its plan's end"), "{out}");
+    let reader = dir.join("r.ast.json");
+    std::fs::write(&reader, json!({"ast": "0.36", "name": "r", "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 4096, "seed": 1, "input": true}},
+        "actors": {"gpu": {"count": 1, "body": [{"let": {"name": "f", "value": {"object": {"namespace": "kv", "fields": {"key": 39}}}}}, {"stat": {"file": rf("f")}}]}}}).to_string()).unwrap();
+    let read = |root: &str| {
+        let o = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou")).args(["run", reader.to_str().unwrap(), "--replicas", "1", "--no-drop-caches", "--root", dir.join(root).to_str().unwrap()]).output().unwrap();
+        (o.status.success(), String::from_utf8_lossy(&o.stderr).to_string())
+    };
+    let (ok, err) = read("stop");
+    assert!(!ok && err.contains("did not come to its end"), "{err}");
     let (code, out, err) = run("continue", &["--lag-ceiling", "0.000001", "--on-certain-failure", "continue"]);
     assert_eq!(code, Some(3), "{out}{err}");
     assert!(out.contains("by kind: open=40 close=40 write=40"), "{out}");
     assert!(!out.contains("the run stopped there"), "{out}");
+    let (ok, err) = read("continue");
+    assert!(ok, "{err}");
     let (code, _, err) = run("bad", &["--on-certain-failure", "maybe"]);
     assert_eq!(code, Some(2), "{err}");
     assert!(err.contains("--on-certain-failure maybe: stop or continue"), "{err}");

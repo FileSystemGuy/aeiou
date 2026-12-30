@@ -1236,7 +1236,11 @@ What runs where, and what is checked. The design reasoning is `DESIGN_REVIEW.md`
   (2026-12-14, brief item 88's A4, `DESIGN_REVIEW.md` §3.100 "Stage A4, the created paths"). At the end of a successful run the manifest
   is written for every ~~root this run created objects in (open with `CREAT`, `mkdir`, the
   destination of a `rename`; unlinked paths and rename sources dropped)~~ output namespace
-  root, with no list of the objects (manifest version 2).
+  root, with no list of the objects (manifest version 2). A run that stopped short of its plan
+  (`--on-certain-failure stop`) did not write all of it, so it writes none, says so (`namespace root
+  DIR: no manifest, the run stopped before its plan's end`), and leaves its mark: a run that reads the
+  root is refused, and the next that writes there is given `--clean-namespaces` as after one that died
+  (2026-12-30, RC5: the manifest said the namespace was whole, and its reader died of a missing file).
 - **Measurement.** Per-op latency histograms by kind (four buckets per octave; mean, p50,
   p99, max), per-phase ops, bytes, and I/O time, barrier count and wait, and per `take` the
   stall (time blocked) and the compute issued before the next take, kept per instance in

@@ -1675,3 +1675,15 @@ A fix that moves a published number is not here until the user has accepted it.
   holds a mark (one lookup more a root, before the gate).
 - **Evidence:** Test an_input_root_with_a_mark_is_not_whole fails on 0.10.1's binary, passes
   now. nsclean.py after: 8 of 8 kills leave no manifest, and the reader is refused.
+
+## 144. a run stopped short of its plan wrote the manifest of a whole namespace.
+
+- **Where:** runner/aeiou/src/main.rs, the verdict closure
+- **Found by:** Reviewer lifecycle, L7: ceil.py, --lag-ceiling
+- **Defect:** A run stopped short of its plan wrote the manifest of a whole namespace: 2 of 20
+  objects there, and its reader died of ENOENT.
+- **Fix:** A stopped run writes no manifest and says so; its mark stays, so a reader is refused
+  and the next writer uses --clean-namespaces. REFERENCE has no use that reads a stopped run's
+  objects.
+- **Evidence:** Test the_lag_ceiling_stops_a_run_that_then_did_not_pass, extended, fails on
+  0.10.1's binary, passes now.
