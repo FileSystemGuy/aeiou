@@ -30,7 +30,7 @@ use anyhow::{anyhow, Context, Result};
 use crate::backend::{Backend, ALIGN};
 use crate::eval::Model;
 use crate::run::{fill, issue_timed, round_out, AioReport, Ring, Shared};
-use crate::uring::{spread, Engine, Issued, Loop, Pool, TaskIo, EFD};
+use crate::uring::{spread, Engine, Issued, Loop, Pool, Stamps, TaskIo, EFD};
 use crate::vm::{Op, OpKind};
 
 /// `nr_events` of a loop's context unless `--aio-depth` says otherwise.
@@ -147,13 +147,14 @@ pub(crate) struct AioIo {
     /// Requests the kernel holds (the eventfd poll included).
     in_kernel: usize,
     in_flight: usize,
+    stamps: Stamps,
     /// The loop's eventfd, once a poll on it has been asked for.
     efd: RawFd,
     pub(crate) report: AioReport,
 }
 
 impl AioIo {
-    fn new(sh: &Shared) -> Result<Self> {
+    pub(crate) fn new(sh: &Shared) -> Result<Self> {
         let depth = if sh.opts.aio_depth == 0 { DEPTH } else { sh.opts.aio_depth };
         Self::open(depth, sh.backend(), sh.opts.buffer_bytes)
     }
@@ -176,6 +177,7 @@ impl AioIo {
             events: vec![IoEvent::default(); 256],
             in_kernel: 0,
             in_flight: 0,
+            stamps: Stamps::default(),
             efd: -1,
             report: AioReport { loops: 1, depth: depth as u64, ..Default::default() },
         })
@@ -218,6 +220,9 @@ impl AioIo {
 
     /// `io_submit` everything queued. A request the kernel refuses completes with that error.
     fn flush(&mut self) -> Result<()> {
+        // a wait for room in a full context is the op's: the application's `io_submit` would
+        // have met it too
+        self.stamps.now();
         let mut i = 0;
         while i < self.queue.len() {
             let ptrs: Vec<*mut Iocb> = self.queue[i..].iter_mut().map(|c| c as *mut Iocb).collect();
@@ -287,6 +292,10 @@ impl Engine for AioIo {
         Ok(())
     }
 
+    fn submitted(&mut self, each: &mut dyn FnMut(u64, Instant)) {
+        self.stamps.take(each);
+    }
+
     fn issue(&mut self, sh: &Shared, t: &mut TaskIo, op: &Op) -> Result<Issued> {
         let direct = sh.opts.backend.direct();
         t.started = Instant::now();
@@ -339,6 +348,7 @@ impl Engine for AioIo {
         };
         self.queue.push(Iocb { data: t.id as u64, opcode, fildes: f.as_raw_fd() as u32, buf, nbytes, offset, ..Default::default() });
         t.fd = Some(f);
+        self.stamps.queue(t.id as u64);
         self.in_flight += 1;
         self.report.in_flight_peak = self.report.in_flight_peak.max(self.in_flight as u64);
         Ok(Issued::Pending)

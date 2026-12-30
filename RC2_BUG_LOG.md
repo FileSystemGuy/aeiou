@@ -1429,3 +1429,14 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** Each body carries its group.
 - **Evidence:** The inner time was 143 µs of a true 173 ms under `sync` before; 173 ms after,
   under every backend.
+
+## 136. Under `io_uring` and `libaio` an op's latency held the making of the loop's later ops
+
+- **Where:** `runner/aeiou/src/uring.rs` and `aio.rs`, `Stamps`.
+- **Found by:** Review of where an op's clock starts.
+- **Defect:** Ops handed over together were stamped as each was made, so the first of a batch
+  paid for the runner's work on the rest.
+- **Fix:** The clock starts when the batch is handed to the kernel.
+- **Evidence:** An op was stamped 100 µs before it was handed over before; at it after. Such
+  runs report lower latencies than v0.10.0's. A completion that lands while the loop is busy is
+  still seen late, and the reference says so.

@@ -489,6 +489,11 @@ pub(crate) trait Engine {
     /// Submit what is queued, wait up to `timeout` for a completion, and append every
     /// completion that is ready as `(user_data, result)`.
     fn wait(&mut self, timeout: Duration, out: &mut Vec<(u64, i32)>) -> Result<()>;
+    /// Every request handed to the kernel since the last call, with the instant before the call
+    /// that handed it over: where its op's clock starts. What the loop does between making a
+    /// request and that call (the other tasks' steps, their writes' bytes) is aeiou's time, not
+    /// the op's (2026-12-29, RC2).
+    fn submitted(&mut self, _each: &mut dyn FnMut(u64, Instant)) {}
     /// As the loop ends, before it frees what its requests name (a read's buffer, a `statx`
     /// result, the eventfd's count): cancel the requests of tasks `ids` and the eventfd's
     /// read, and reap every completion still due. An AIO context needs nothing here: its
@@ -511,6 +516,33 @@ struct LoopIo {
     in_flight_peak: usize,
     /// The read on the loop's eventfd is in the kernel.
     efd_pending: bool,
+    stamps: Stamps,
+}
+
+/// When each request was handed to the kernel (`Engine::submitted`).
+#[derive(Default)]
+pub(crate) struct Stamps {
+    queued: Vec<u64>,
+    at: Vec<(u64, Instant)>,
+}
+
+impl Stamps {
+    pub(crate) fn queue(&mut self, id: u64) {
+        self.queued.push(id);
+    }
+
+    /// What is queued is being handed over now: called before the call that does it, so a wait
+    /// inside that call is the op's.
+    pub(crate) fn now(&mut self) {
+        if !self.queued.is_empty() {
+            let now = Instant::now();
+            self.at.extend(self.queued.drain(..).map(|id| (id, now)));
+        }
+    }
+
+    pub(crate) fn take(&mut self, each: &mut dyn FnMut(u64, Instant)) {
+        self.at.drain(..).for_each(|(id, at)| each(id, at));
+    }
 }
 
 impl Drop for LoopIo {
@@ -534,6 +566,7 @@ impl LoopIo {
                     return Ok(());
                 }
             }
+            self.stamps.now();
             self.ring.submit().context("io_uring_enter (submission queue full)")?;
         }
     }
@@ -584,6 +617,7 @@ impl Engine for LoopIo {
     fn wait(&mut self, timeout: Duration, out: &mut Vec<(u64, i32)>) -> Result<()> {
         let ts = types::Timespec::new().sec(timeout.as_secs()).nsec(timeout.subsec_nanos());
         let args = types::SubmitArgs::new().timespec(&ts);
+        self.stamps.now();
         let r = if timeout.is_zero() {
             // a timer is due already (a `compute` behind its deadline, `ActorState::pace`):
             // submit and reap without sleeping. An enter that waits, even for 0 ns, arms an
@@ -616,6 +650,10 @@ impl Engine for LoopIo {
             out.push((c.user_data(), c.result()));
         }
         Ok(())
+    }
+
+    fn submitted(&mut self, each: &mut dyn FnMut(u64, Instant)) {
+        self.stamps.take(each);
     }
 
     /// Put the op on the ring, or do it inline.
@@ -785,6 +823,13 @@ impl Engine for LoopIo {
             }
         };
         self.push(entry.user_data(t.id as u64))?;
+        // a poll thread that is awake (`SQPOLL`) takes the entry as it is put there, and
+        // `t.started` stands; a ring without one, or one asleep, waits for the loop's enter
+        if self.ring.params().is_setup_sqpoll() && !self.ring.submission().need_wakeup() {
+            t.started = Instant::now();
+        } else {
+            self.stamps.queue(t.id as u64);
+        }
         self.in_flight += 1;
         self.in_flight_peak = self.in_flight_peak.max(self.in_flight);
         Ok(Issued::Pending)
@@ -1096,7 +1141,7 @@ impl Loop<LoopIo> {
         ring.submitter().register_probe(&mut probe).context("io_uring probe")?;
         let supported: Vec<bool> = (0..=255u8).map(|c| probe.is_supported(c)).collect();
         let buf = sh.opts.buffer_bytes;
-        let io = LoopIo { ring, inline: sh.backend(), rbuf: Ring::new(buf), wbuf: Ring::new(buf), pool: Pool::new(buf), supported, in_flight: 0, in_flight_peak: 0, efd_pending: false };
+        let io = LoopIo { ring, inline: sh.backend(), rbuf: Ring::new(buf), wbuf: Ring::new(buf), pool: Pool::new(buf), supported, in_flight: 0, in_flight_peak: 0, efd_pending: false, stamps: Stamps::default() };
         Ok((Loop::with(sh, index, io)?, defaults))
     }
 }
@@ -1298,16 +1343,22 @@ impl<E: Engine> Loop<E> {
             };
             let mut cqes: Vec<(u64, i32)> = Vec::new();
             self.io.wait(timeout, &mut cqes)?;
+            // one instant for every completion found: judging one is not the next one's time
+            let found = Instant::now();
+            let (io, tasks) = (&mut self.io, &mut self.tasks);
+            io.submitted(&mut |id, at| tasks[id as usize].io.started = at);
             for (ud, res) in cqes {
                 if ud == EFD {
                     self.efd_posted = false;
                 } else {
-                    self.complete(ud as usize, Completion::Kernel(res)).map_err(|e| self.in_actor(ud as usize, e))?;
+                    self.complete(ud as usize, Completion::Kernel(res), found).map_err(|e| self.in_actor(ud as usize, e))?;
                 }
             }
             if self.objects.in_flight > 0 {
-                for (id, answer) in self.objects.take() {
-                    self.complete(id, Completion::Object(answer)).map_err(|e| self.in_actor(id, e))?;
+                let answers = self.objects.take();
+                let found = Instant::now();
+                for (id, answer) in answers {
+                    self.complete(id, Completion::Object(answer), found).map_err(|e| self.in_actor(id, e))?;
                 }
             }
             let now = Instant::now();
@@ -1359,10 +1410,10 @@ impl<E: Engine> Loop<E> {
         bail!("event loop {}: {} actor(s) wait on channels or trace order nothing will complete: {}", self.index, parked.len(), parked.join(", "));
     }
 
-    /// A completion for task `id`.
-    fn complete(&mut self, id: usize, c: Completion) -> Result<()> {
+    /// A completion for task `id`, found at `found`.
+    fn complete(&mut self, id: usize, c: Completion, found: Instant) -> Result<()> {
         let t = &mut self.tasks[id];
-        let ns = t.io.started.elapsed().as_nanos() as u64;
+        let ns = found.saturating_duration_since(t.io.started).as_nanos() as u64;
         let (io, objects, sh) = (&mut self.io, &mut self.objects, &self.sh);
         let done = |t: &mut TaskIo, op: &Op| match c {
             Completion::Kernel(res) => io.complete(sh, t, op, res),
@@ -2351,7 +2402,11 @@ impl<E: Engine> Loop<E> {
 
 #[cfg(test)]
 mod tests {
-    use super::{rw_len, Engine, WaitIo};
+    use super::{rw_len, Engine, Issued, TaskIo, WaitIo};
+    use crate::run::Shared;
+    use crate::vm::{Op, OpKind};
+    use anyhow::Result;
+    use std::os::fd::RawFd;
     use std::time::{Duration, Instant};
 
     #[test]
@@ -2417,5 +2472,126 @@ mod tests {
         w.wait(Duration::from_secs(5), &mut out).unwrap();
         assert_eq!(out, vec![(super::EFD, 0)]);
         unsafe { libc::close(efd) };
+    }
+
+    /// An engine that carries nothing to a kernel: every op but `access` (inline, as a ring does
+    /// it) is queued, handed over at the next wait, and answered 0 by it.
+    struct Fake {
+        queued: Vec<u64>,
+        stamps: super::Stamps,
+        /// Before a wait hands over what is queued.
+        before: Box<dyn FnMut()>,
+        /// Before an op is issued.
+        issuing: Box<dyn FnMut(&Op)>,
+        waits: usize,
+    }
+
+    impl Fake {
+        fn new() -> Self {
+            Fake { queued: Vec::new(), stamps: Default::default(), before: Box::new(|| ()), issuing: Box::new(|_| ()), waits: 0 }
+        }
+    }
+
+    impl Engine for Fake {
+        fn issue(&mut self, _: &Shared, t: &mut TaskIo, op: &Op) -> Result<Issued> {
+            (self.issuing)(op);
+            if op.kind == OpKind::Access {
+                return Ok(Issued::Done(Ok(0), 1));
+            }
+            t.started = Instant::now();
+            self.queued.push(t.id as u64);
+            self.stamps.queue(t.id as u64);
+            Ok(Issued::Pending)
+        }
+        fn complete(&mut self, _: &Shared, _: &mut TaskIo, op: &Op, _: i32) -> std::io::Result<i64> {
+            Ok(op.bytes)
+        }
+        fn in_flight(&self) -> usize {
+            self.queued.len()
+        }
+        fn post_wake(&mut self, _: RawFd, _: *mut u64) -> Result<()> {
+            Ok(())
+        }
+        fn wait(&mut self, timeout: Duration, out: &mut Vec<(u64, i32)>) -> Result<()> {
+            self.waits += 1;
+            (self.before)();
+            self.stamps.now();
+            if self.queued.is_empty() {
+                std::thread::sleep(timeout);
+            }
+            out.extend(self.queued.drain(..).map(|id| (id, 0)));
+            Ok(())
+        }
+        fn submitted(&mut self, each: &mut dyn FnMut(u64, Instant)) {
+            self.stamps.take(each);
+        }
+    }
+
+    /// `width` instances of one actor whose body is `body`, over a dataset `d` of one file.
+    fn doc(count: usize, body: &str) -> String {
+        format!(r#"{{"ast":"0.36","name":"t","datasets":{{"d":{{"pattern":"d/f{{id}}","layout":"whole","access":"indexed","count":1,"size":{{"const":4096}},"seed":7}}}},"actors":{{"a":{{"count":{count},"body":{body}}}}}}}"#)
+    }
+    const FILE: &str = r#"{"file":{"dataset":"d","id":0}}"#;
+
+    /// An op's clock starts as its request is handed to the kernel, not as the loop makes it
+    /// (RC2 review: with 32 writers on a loop, the first write's latency held the making of the
+    /// other 31's bytes: 57 ms where the same write alone took 2 ms).
+    #[test]
+    fn an_ops_clock_starts_when_the_ring_is_given_it() {
+        let root = std::env::temp_dir();
+        for backend in [crate::backend::BackendKind::Uring, crate::backend::BackendKind::LibAio] {
+            let sh = crate::testing::shared(&root, backend);
+            let path = format!("aeiou-stamp-{}", std::process::id());
+            std::fs::write(root.join(&path), [0u8; 4096]).unwrap();
+            let mut io: Box<dyn Engine> = match backend.uring() {
+                true => Box::new(super::Loop::new(sh.clone(), 0, None).unwrap().0.io),
+                false => Box::new(crate::aio::AioIo::new(&sh).unwrap()),
+            };
+            let task = |id: usize| {
+                let mut a = super::ActorState::new(&sh, "a", 0, false, None, 0);
+                a.opened(&sh, &path, 0, std::os::fd::OwnedFd::from(std::fs::File::open(root.join(&path)).unwrap()).into());
+                TaskIo { id, a, cpath: None, cpath2: None, statx: Box::new(unsafe { std::mem::zeroed() }), buf: None, fd: None, round: None, started: Instant::now() }
+            };
+            // one more than the ring's queue holds, which is submitted when it is full
+            let n = if backend.uring() { 1025 } else { 3 };
+            let op = Op { len: 4096, bytes: 4096, ..crate::testing::op(OpKind::Read, &path) };
+            let mut tasks: Vec<TaskIo> = (0..n).map(task).collect();
+            for t in &mut tasks {
+                assert!(matches!(io.issue(&sh, t, &op).unwrap(), Issued::Pending));
+            }
+            let made = Instant::now();
+            let (mut at, mut out) = (std::collections::BTreeMap::new(), Vec::new());
+            while out.len() < n {
+                io.wait(Duration::from_millis(50), &mut out).unwrap();
+                io.submitted(&mut |id, t| assert!(at.insert(id, t).is_none(), "{id} handed over twice"));
+            }
+            assert_eq!(at.len(), n, "{backend:?}");
+            let late: Vec<u64> = at.iter().filter(|(_, t)| **t >= made).map(|(id, _)| *id).collect();
+            let want: Vec<u64> = if backend.uring() { vec![1024] } else { vec![0, 1, 2] };
+            assert_eq!(late, want, "{backend:?}: handed over by the wait, the clocks start there");
+            for (ud, res) in out {
+                assert_eq!(io.complete(&sh, &mut tasks[ud as usize], &op, res).unwrap(), 4096);
+            }
+            std::fs::remove_file(root.join(&path)).unwrap();
+        }
+    }
+
+    /// And the loop counts from there: the 100 ms the loop itself takes before it hands four
+    /// ops over is in none of them.
+    #[test]
+    fn a_loop_counts_an_op_from_its_submission() {
+        let sh = crate::testing::shared(std::path::Path::new("/nonexistent"), crate::backend::BackendKind::Uring);
+        let m = crate::testing::model(&doc(4, &format!(r#"[{{"stat":{{"file":{FILE}}}}}]"#)), 1);
+        let given = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let g = given.clone();
+        let mut l = super::Loop::with(sh.clone(), 0, Fake { before: Box::new(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            g.lock().unwrap().get_or_insert(Instant::now());
+        }), ..Fake::new() }).unwrap();
+        l.run(m, (0..4).map(|i| ("a", i, 4)).collect()).unwrap();
+        let since = given.lock().unwrap().unwrap().elapsed();
+        let h = sh.stats.lock().unwrap().lat[&OpKind::Stat].clone();
+        assert_eq!(h.count, 4);
+        assert!(h.max <= since.as_nanos() as u64, "an op of {} ns, handed over {since:?} before the loop's end", h.max);
     }
 }

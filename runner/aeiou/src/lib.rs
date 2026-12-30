@@ -81,6 +81,8 @@ pub mod space;
 pub mod state;
 pub mod sites;
 pub mod strace;
+#[cfg(test)]
+mod testing;
 pub mod trace;
 pub mod uring;
 pub mod usage;

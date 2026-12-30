@@ -1971,8 +1971,15 @@ and the kernel behaviour found on the way, is `DESIGN_REVIEW.md` §3.29.
   of which is parked on its channels, sub-actors, or trace order, whatever the loop's other
   instances do (2026-10-15, RC1 review: an instance stuck so while another of its loop
   waited at a barrier it had to reach hung both, since the waiter kept the loop from looking).
-- **Stall and latency** are measured as under `sync`: an op from SQE push to CQE (queueing
-  in the SQ included, as the application sees it), a `take` from park to wake.
+- **Stall and latency** are measured as under `sync`: an op from ~~SQE push to CQE (queueing
+  in the SQ included, as the application sees it)~~ the `io_uring_enter` that hands its SQE to
+  the kernel (`io_submit`'s first try under `libaio`; under `SQPOLL` the push, the poll thread
+  awake) to the instant the loop finds its completion, one instant for all it finds in a turn;
+  a `take` from park to wake. What the loop does between making a request and that call, the
+  other tasks' steps and their writes' bytes, is aeiou's time and no op's (2026-12-29, RC2:
+  it was in the latency of every op the loop had made before, so 32 writers on one loop
+  measured the making of each other's bytes). A completion that lands while the loop is
+  busy is still found late, and that wait is in the op's latency: `--threads` spreads it.
 - ~~**Not done**, deliberately, as the A/B knobs of `NAPKIN_MATH.md` §8.5: fixed files and
   buffers, `SQPOLL`, `SINGLE_ISSUER`/`DEFER_TASKRUN`, `IORING_SETUP_ATTACH_WQ`,
   `IORING_REGISTER_IOWQ_MAX_WORKERS`, op linking. And the per-backend counters (io-wq
