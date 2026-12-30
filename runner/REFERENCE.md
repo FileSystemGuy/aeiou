@@ -397,7 +397,10 @@ each is a recorded decision and the golden tests pin them.
   all the same). An op that needs its file there and does not expect `ENOENT` (an `open` that does
   not create, an `unlink`, a `stat`, and the like) waits for the submitted body that is to make it;
   one that expects `ENOENT` goes and has its answer. A body does not begin while an eviction lane
-  begun before it is still to unlink, not expecting `ENOENT`, a file it makes. These waits are the
+  begun before it is still to unlink, not expecting `ENOENT`, a file it makes. No such wait
+  closes on itself, whatever the waiting lane holds: a maker is a submitted body, which only
+  issues ops (an `acquire` in one is refused, V36, and a `take` in any timeline, V30), and a body
+  and an eviction lane wait only for those begun before them. These waits are the
   walk's, functions of the clocks fed, so a log replays them; a walk nobody feeds has none, and
   no plan moved. The executor adds no lag to a fed op (`Record::fed`): its plan already
   holds what the run did; nor to its lane's forks, submissions, joins, and measured groups

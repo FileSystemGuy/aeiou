@@ -615,6 +615,118 @@ fn a_load_waits_for_the_file_it_opens_unless_it_expects_enoent() {
     }
 }
 
+/// A lane that waits for a name waits for a submitted body, which only issues ops: it takes no
+/// resource, and its turn on its worker lane comes from bodies submitted before it. So a lane may
+/// hold the one unit of a resource, with others waiting for it, and the maker behind another
+/// lane's slow body on the one worker lane, and the run goes on; what could close the circle, a
+/// maker that acquires or takes, no checker accepts.
+#[test]
+fn a_lane_that_waits_for_a_name_may_hold_what_others_wait_for() {
+    use aeiou::vm::OpKind;
+    let sub = |body: Vec<Value>| json!({"parallel": {"index": format!("p{}", crate::common::gname()), "width": 1, "join": false, "body": body}});
+    let acquire = json!({"acquire": {"resource": "slot", "n": 1, "hold": "s"}});
+    let release = json!({"release": {"hold": "s"}});
+    let load = |j: i64| vec![json!({"open": {"file": chunk_file(j, 0), "flags": ["RDONLY"]}}), json!({"read": {"file": chunk_file(j, 0), "len": 1}}), json!({"close": {"file": chunk_file(j, 0)}})];
+    // lane 1's body has the worker lane first; lane 2 holds the slot, its own body behind that one,
+    // and loads what the body is to make; lane 1 wants the slot, then lane 2's chunk
+    let one = [vec![compute(json!(1))], store_file(1), vec![compute(json!(9)), acquire.clone()], load(0), vec![release.clone()]].concat();
+    let two = [vec![acquire.clone(), compute(json!(5))], store_file(0), load(0), vec![release.clone()]].concat();
+    let text = files_doc(Value::Null, json!([sub(one), sub(two)])).replace("\"lanes\":3", "\"lanes\":1");
+    let mut v: Value = serde_json::from_str(&text).unwrap();
+    v["actors"]["gpu"]["body"][0]["timeline"]["resources"] = json!([{"name": "slot", "capacity": 1}]);
+    let ops = run_strictly(model_of(v.to_string()), "gpu", 1000);
+    let made: Vec<i64> = ops.iter().filter(|o| o.record.kind == OpKind::Rename).map(|o| o.completed).collect();
+    let loads: Vec<i64> = ops.iter().filter(|o| o.record.kind == OpKind::Open && o.record.aux & (1 << 3) == 0).map(|o| o.issued).collect();
+    assert_eq!((made.len(), loads.len()), (2, 2));
+    // lane 2 loads once the second body has made its file, lane 1 once lane 2 has given the slot back
+    assert_eq!(loads[0], made[1]);
+    assert!(loads[1] > loads[0], "{loads:?}");
+    // and a real run ends on every backend, with the ops of a dry run given its log
+    let dir = crate::common::tmpdir("fed", "holds");
+    let ast = dir.join("t.ast.json");
+    std::fs::write(&ast, v.to_string()).unwrap();
+    let out = |args: &[&str]| std::process::Command::new("timeout").arg("60").arg(env!("CARGO_BIN_EXE_aeiou")).args(args).output().unwrap();
+    let fp = |o: &std::process::Output| String::from_utf8_lossy(&o.stdout).lines().find(|l| l.starts_with("fingerprint ")).map(str::to_string);
+    for posix in ["io_uring", "libaio", "sync", "posix-aio", "mmap"] {
+        let root = dir.join(posix);
+        let res = crate::common::results("fed-holds", posix);
+        std::fs::create_dir_all(&root).unwrap();
+        let r = out(&["run", ast.to_str().unwrap(), "--replicas", "1", "--root", root.to_str().unwrap(), "--posix", posix, "--results", res.prefix().to_str().unwrap()]);
+        assert!(r.status.success(), "{posix}: {}", String::from_utf8_lossy(&r.stderr));
+        let again = out(&["dry-run", ast.to_str().unwrap(), "--replicas", "1", "--order", res.run().to_str().unwrap()]);
+        assert!(fp(&r).is_some() && fp(&again) == fp(&r), "{posix}: {}", String::from_utf8_lossy(&again.stderr));
+    }
+    // a maker that would wait is refused
+    for (what, rule) in [(acquire, "a `acquire` in a `submit` body"), (json!({"take": {"channel": "c"}}), "a `take` inside a timeline")] {
+        let mut v = v.clone();
+        v["actors"]["gpu"]["body"][0]["timeline"]["body"][0]["parallel"]["body"][2]["submit"]["body"].as_array_mut().unwrap().insert(0, what);
+        let e = format!("{:#}", aeiou::load_str(&v.to_string()).err().expect("refused"));
+        assert!(e.contains(rule), "{e}");
+    }
+}
+
+/// Random timelines of lanes that hold a resource, store chunks, and load them, over few worker
+/// and eviction lanes, small caches, timed eviction and eviction at a store, each op's latency
+/// drawn: every run ends, no op finds its file missing, and its log replays it.
+#[test]
+fn runs_that_wait_for_names_all_end() {
+    use aeiou::vm::OpKind;
+    let mut waited = 0;                             // loads issued as the body that makes their file ends
+    for seed in 0..300u64 {
+        let mut x = 0x9e37_79b9_7f4a_7c15u64.wrapping_mul(seed + 1);
+        let mut r = |n: u64| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x >> 20) % n
+        };
+        let (kind, cap) = (r(3), 1 + r(3));
+        let mut lanes = Vec::new();
+        for l in 0..2 + r(3) {
+            let mut b = vec![compute(json!(r(60)))];
+            for s in 0..2 + r(5) {
+                let (id, j) = (format!("{l}_{s}"), r(4) as i64);
+                let held = r(2) == 0;
+                if held {
+                    b.push(json!({"acquire": {"resource": "slot", "n": 1, "hold": format!("h{id}")}}));
+                }
+                b.push(json!({"store": {"cache": "t", "taken": format!("t{id}"), "keys": {"index": format!("j{id}"), "from": j, "count": 1, "key": chunk(json!({"index": format!("j{id}")}))}}}));
+                b.push(json!({"loop": {"index": format!("i{id}"), "to": {"len": format!("t{id}")}, "body": [store_file(j)[1].clone()]}}));
+                if r(2) == 0 {
+                    b.push(compute(json!(r(200))));
+                }
+                // evicted since, a chunk's file may be gone; with no eviction it is there or on its way
+                let mut open = json!({"open": {"file": chunk_file(j, 0), "flags": ["RDONLY"]}});
+                if kind != 0 {
+                    open["open"]["expect"] = json!(["ENOENT"]);
+                }
+                b.extend([open, json!({"read": {"file": chunk_file(j, 0), "len": 1}}), json!({"close": {"file": chunk_file(j, 0)}})]);
+                if held {
+                    b.push(json!({"release": {"hold": format!("h{id}")}}));
+                }
+            }
+            lanes.push(json!({"parallel": {"index": format!("w{l}"), "width": 1, "join": r(2) == 0, "body": b}}));
+        }
+        let evict = match kind {
+            0 => Value::Null,
+            1 => json!({"capacity": cap}),
+            _ => json!({"evict": {"every": 20 + r(100), "when": {"ge": [{"entries": "t"}, 1]}, "count": cap}}),
+        };
+        let mut v: Value = serde_json::from_str(&files_doc(evict, json!(lanes))).unwrap();
+        let tl = &mut v["actors"]["gpu"]["body"][0]["timeline"];
+        tl["resources"] = json!([{"name": "slot", "capacity": 1}]);
+        tl["workers"][0]["lanes"] = json!(1 + r(3));
+        let text = v.to_string().replace("\"n\":2}", "\"n\":4}");
+        let ops = run_strictly_at(model_of(text), "gpu", |o| {
+            let h = (o.seq + 1).wrapping_mul(seed.wrapping_mul(2) + 0x9e37_79b9_7f4a_7c15) >> 40;
+            (h % if o.kind == OpKind::Write { 900 } else { 30 }) as i64
+        });
+        waited += ops.iter().filter(|o| o.record.kind == OpKind::Open && o.record.expect.is_empty())
+            .filter(|o| ops.iter().any(|m| m.record.kind == OpKind::Rename && m.record.path2.as_ref() == Some(&o.record.path) && m.completed == o.issued)).count();
+    }
+    assert!(waited > 100, "{waited}");
+}
+
 /// The KV abstracts on storage whose writes are slower than G3's turnover, G2 larger than G3 so
 /// its staging does not stop the run first: G3's evictions come with stores still queued, and
 /// no unlink of either adapter finds its file missing.
