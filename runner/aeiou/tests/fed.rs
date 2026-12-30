@@ -1014,7 +1014,7 @@ fn the_dry_run_and_the_run_state_the_demand() {
         let root3 = dir.join(format!("{posix}-3"));
         std::fs::create_dir_all(&root3).unwrap();
         let bad = out(&["run", a, "--replicas", "1", "--root", root3.to_str().unwrap(), "--posix", posix, "--results", log.to_str().unwrap(), "--expect-demand", "0123456789abcdef"]);
-        assert!(!bad.status.success() && String::from_utf8_lossy(&bad.stderr).contains("does not match the expected 0123456789abcdef"), "{posix}");
+        assert!(!bad.status.success() && String::from_utf8_lossy(&bad.stderr).contains("does not match the expected 0123456789abcdef"), "{posix}: {}", String::from_utf8_lossy(&bad.stderr));
     }
     // an abstract with no `demand` prints no such line
     let plain = dir.join("p.ast.json");
