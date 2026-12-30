@@ -231,6 +231,38 @@ def test_a_read_through_dot_dot_or_a_link_is_judged_by_the_file_it_reaches(tmp_p
         hook("open", (path, "r", 0))
 
 
+@pytest.mark.parametrize("read, why", [
+    ("len(os.listdir('/etc'))", "a listing of /etc is denied"), ("len(list(os.scandir('/etc')))", "a listing of /etc is denied"),
+    ("sum(1 for _ in __import__('pathlib').Path('/etc').glob('*'))", "of /etc is denied"),
+    ("len(os.listdir('..'))", "a listing of {parent} is denied"),
+    ("os.path.getsize('/etc/passwd')", "os.stat of /etc/passwd is denied"), ("int(os.path.exists('/etc/passwd'))", "of /etc/passwd is denied"),
+    ("os.lstat('../w2.txt').st_size", "os.lstat of {parent}/w2.txt is denied"), ("os.statvfs('/etc').f_blocks", "os.statvfs of /etc is denied"),
+    ("os.statvfs('.').f_blocks % 7 + os.statvfs('/').f_blocks", "os.statvfs of / is denied"),
+    ("os.cpu_count()", "os.cpu_count is not available"), ("len(os.sched_getaffinity(0))", "os.sched_getaffinity is not available"),
+    ("os.sysconf('SC_PHYS_PAGES')", "os.sysconf is not available"), ("len(os.uname().nodename)", "os.uname is not available"),
+    ("len(__import__('platform').node())", "platform.uname is not available"),
+])
+def test_what_the_host_holds_and_is_stays_out_of_an_abstract(tmp_path, read, why):
+    """`--twice` builds both on one host, so neither build differs: a parameter counted from a data
+    directory, or taken from the CPUs, was written with `built_twice_identical` (RC5)."""
+    (tmp_path / "in").mkdir()
+    (tmp_path / "w2.txt").write_text("5")
+    script = _script(tmp_path / "in", f"w.param('n', {read})")
+    r = _cli(["--hermetic", "--twice", "-o", tmp_path, script], cwd=tmp_path)
+    assert r.returncode == 1 and why.format(parent=tmp_path) in r.stderr, r.stderr
+    assert not (tmp_path / "w.ast.json").exists()
+
+
+def test_a_script_may_look_at_and_list_what_it_may_read(tmp_path):
+    (tmp_path / "sizes").mkdir()
+    (tmp_path / "sizes" / "a.csv").write_text("12345")
+    script = _script(tmp_path, "from pathlib import Path\nhere = Path(__file__).resolve().parent\n"
+                               "w.param('n', len(list((here / 'sizes').glob('*.csv'))) + len(os.listdir('sizes')) + os.path.getsize('sizes/a.csv'))")
+    r = _cli(["--hermetic", "--twice", "-o", tmp_path, script], cwd=tmp_path)
+    assert r.returncode == 0, r.stderr
+    assert json.loads((tmp_path / "w.ast.json").read_text())["params"]["n"]["default"] == 7
+
+
 def test_a_script_cannot_read_beside_its_directory(tmp_path):
     (tmp_path / "in").mkdir()
     (tmp_path / "outside.txt").write_text("5")

@@ -1024,3 +1024,17 @@ A fix that moves a published number is not here until the user has accepted it.
   documentation is corrected, and a test now builds the example.
 - **Evidence:** Three tests failed before and pass after; test_misuse.py and test_man.py pass
   (82); every committed script still builds to its AST.
+
+## 88. aeiou-build --hermetic let an abstract take its numbers from the build host
+
+- **Where:** builder/aeiou/hermetic.py
+- **Found by:** Seventeen scripts, each reading one fact of the host into a parameter, built
+  with --hermetic --twice.
+- **Defect:** Only opens were judged. A count of the files in any directory, a file's size, the
+  file system's blocks, the number of CPUs, the memory, and the host's name all built, and since
+  both builds of --twice run on one host the abstract was recorded as built twice identical.
+- **Fix:** A listing is judged by the path as an open is, so are os.stat, lstat, access,
+  readlink, and statvfs, and the functions that describe the host are refused by name.
+- **Evidence:** Fourteen parameters refused by new tests, all of which built before; a script
+  may still list and measure its own directory; test_hermetic.py and test_man.py pass (77); all
+  26 committed abstracts build hermetically, twice, to the same hashes.

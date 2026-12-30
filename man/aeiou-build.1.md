@@ -62,8 +62,8 @@ and `ns` are units).
 
   Build each script in a fresh, isolated child: `python -s -B` with a scrubbed environment
   (`PATH`, `PYTHONHASHSEED`, and `LANG` and `LC_ALL` set to `C.UTF-8`, only) and audit hooks that deny sockets, subprocesses,
-  every write, and reads outside the interpreter, its packages, the schema, and the script's
-  directory. Clocks, entropy, and the unseeded `random` and `numpy.random` entry points
+  every write, and reads, listings, and looks (`stat`) outside the interpreter, its packages,
+  the schema, and the script's directory. The host's CPUs, memory, load, and name, clocks, entropy, and the unseeded `random` and `numpy.random` entry points
   raise `HermeticViolation`. The child returns the document on stdout; the parent validates
   it again and writes it.
 - **--twice**

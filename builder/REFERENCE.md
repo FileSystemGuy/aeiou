@@ -484,7 +484,10 @@ force-include; 2026-12-29: before that a release's `aeiou-build` refused every s
   (`PATH`, `PYTHONHASHSEED`, and `LANG` and `LC_ALL` set to `C.UTF-8`, only) and PEP 578 audit hooks that deny sockets,
   subprocesses, every write, and reads outside the interpreter, its packages, the schema,
   the script's directory, and its class's shared module (a path judged by the file it reaches, a
-  `..` or a link in it worked out, since 2026-12-29: `../x` had been read). Clocks (every `time.*` clock, `clock_gettime` included, `os.times`,
+  `..` or a link in it worked out, since 2026-12-29: `../x` had been read), and, since 2026-12-30,
+  looks at and listings of a path outside them (`os.stat`, `os.path.exists`, `os.listdir`, a
+  `glob`), which had let a count of the build host's files into an abstract. What describes the
+  host (`os.cpu_count`, `sched_getaffinity`, `sysconf`, `getloadavg`, `uname`), clocks (every `time.*` clock, `clock_gettime` included, `os.times`,
   `resource.getrusage`, `datetime.now`), entropy (`os.urandom`, `uuid`),
   and the unseeded `random` / `numpy.random` entry points (every module-level draw, and a
   generator made without a seed) are replaced with functions that raise `HermeticViolation`. The child returns the AST on stdout; the parent validates it again
