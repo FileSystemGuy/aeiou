@@ -1206,3 +1206,18 @@ fn an_open_s_ops_are_ordered_by_its_files_new_name() {
         assert_eq!(code, Some(0), "{posix}: {out}");
     }
 }
+
+/// A mapping's read (`mapped`) is not held to its length: the file ends inside it.
+#[test]
+fn a_mapped_read_past_the_files_end_replays() {
+    let lines = r#"
+{"aeiou_trace":1,"lanes":1}
+{"lane":0,"op":"open","fd":0,"path":"in","flags":["RDONLY"]}
+{"lane":0,"op":"read","fd":0,"offset":0,"len":12288,"ret":12288,"mapped":true}
+{"lane":0,"op":"read","fd":0,"offset":12288,"len":4096,"ret":4096,"mapped":true}
+{"lane":0,"op":"close","fd":0}
+"#;
+    for (posix, code, out, _d) in runs("mapped", lines, |r| std::fs::write(r.join("in"), vec![7u8; 10000]).unwrap(), &[]) {
+        assert_eq!(code, Some(0), "{posix}: {out}");
+    }
+}

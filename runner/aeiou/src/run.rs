@@ -1926,11 +1926,18 @@ impl ActorState {
         }
     }
 
-    pub(crate) fn settle_line(&mut self, op: &Op, ctx: &OpCtx, r: std::io::Result<i64>, ns: u64) -> Result<()> {
+    /// A mapping's read (`mapped`) that ends inside its range ended with its file, and is done.
+    pub(crate) fn settle_line(&mut self, op: &Op, mapped: bool, ctx: &OpCtx, r: std::io::Result<i64>, ns: u64) -> Result<()> {
         if let (Ok(_), Some(e)) = (&r, op.expect.first()) {
             *self.st.unreproduced_errors.entry(format!("{} {e}", op.kind.name())).or_insert(0) += 1;
         }
-        self.settle(op, ctx, r, ns)
+        match r {
+            Ok(n) if mapped && (0..op.bytes).contains(&n) && n != crate::uring::rw_len(op.bytes) => {
+                self.record(op, ctx, ns, n as u64);
+                Ok(())
+            }
+            r => self.settle(op, ctx, r, ns),
+        }
     }
 
     pub(crate) fn settle(&mut self, op: &Op, ctx: &OpCtx, r: std::io::Result<i64>, ns: u64) -> Result<()> {
@@ -4429,20 +4436,20 @@ impl Runner {
         let key: Arc<str> = Arc::from(o.path);
         let table = &tables.opens;
         tables.before(tf, g, o.path, &self.sh.aborted)?;
-        let r = self.trace_issue(o, b.oid, table, ctx, &key);
+        let r = self.trace_issue(&b, table, ctx, &key);
         tables.after(tf, g);
         r
     }
 
-    fn trace_issue(&mut self, o: &Op, oid: Option<usize>, table: &OpenTable, ctx: &OpCtx, key: &Arc<str>) -> Result<()> {
-        let b_oid = oid;
+    fn trace_issue(&mut self, b: &crate::trace::Built, table: &OpenTable, ctx: &OpCtx, key: &Arc<str>) -> Result<()> {
+        let (o, b_oid) = (&b.op, b.oid);
         match o.kind {
             OpKind::Open => {
                 let oid = b_oid.expect("an open has its id");
                 let (r, ns) = issue_timed(&mut *self.be, &self.sh, &mut self.a, &mut self.rbuf, &mut self.wbuf, o);
                 // the descriptor belongs to the table, not to this lane's own files
                 table.publish(oid, self.a.fds.own.remove(key));
-                self.a.settle_line(o, ctx, r, ns)
+                self.a.settle_line(o, b.mapped, ctx, r, ns)
             }
             OpKind::Close => {
                 let oid = b_oid.expect("a close has its id");
@@ -4456,12 +4463,12 @@ impl Runner {
                     drop(last);
                     let (r, ns) = issue_timed(&mut *self.be, &self.sh, &mut self.a, &mut self.rbuf, &mut self.wbuf, o);
                     self.a.fds.own.remove(key);
-                    return self.a.settle_line(o, ctx, r, ns);
+                    return self.a.settle_line(o, b.mapped, ctx, r, ns);
                 }
                 let t = Instant::now();
                 let r = last.map_or(Ok(()), crate::backend::close).map(|_| 0);
                 let ns = t.elapsed().as_nanos() as u64;
-                self.a.settle_line(o, ctx, r, ns)
+                self.a.settle_line(o, b.mapped, ctx, r, ns)
             }
             _ => match b_oid {
                 Some(oid) => {
@@ -4470,11 +4477,11 @@ impl Runner {
                     let (r, ns) = issue_timed(&mut *self.be, &self.sh, &mut self.a, &mut self.rbuf, &mut self.wbuf, o);
                     self.a.fds.own.remove(key);
                     table.release(oid, o.path)?;
-                    self.a.settle_line(o, ctx, r, ns)
+                    self.a.settle_line(o, b.mapped, ctx, r, ns)
                 }
                 None => {
                     let (r, ns) = issue_timed(&mut *self.be, &self.sh, &mut self.a, &mut self.rbuf, &mut self.wbuf, o);
-                    self.a.settle_line(o, ctx, r, ns)
+                    self.a.settle_line(o, b.mapped, ctx, r, ns)
                 }
             },
         }
@@ -4524,7 +4531,7 @@ impl Runner {
         for (b, r) in built.iter().zip(results) {
             if let Err(e) = r.and_then(|(r, ns, st)| {
                 self.a.st.merge(&st);
-                self.a.settle_line(&b.op, ctx, r, ns)
+                self.a.settle_line(&b.op, b.mapped, ctx, r, ns)
             }) {
                 keep_cause(&mut cause, e);
             }

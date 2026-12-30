@@ -638,3 +638,16 @@ number is not here until the user has accepted it.
   trace's renames.
 - **Evidence:** Passes after (an_open_s_ops_are_ordered_by_its_files_new_name); before:
   posix-aio run failed, the read got 0 of 4096 bytes.
+
+## 49. A mapping longer than its file made the replay refuse the application's own data
+
+- **Where:** strace.rs (mmap), export.rs (mapping), trace.rs (LineOp::Read, index), run.rs
+  (settle_line), uring.rs; REFERENCE 13
+- **Found by:** A 10000-byte file mapped with 12288.
+- **Defect:** The export held the mapping's read to its whole range, which a file may end inside
+  of.
+- **Fix:** The read is marked `mapped`, its ret stops at the size where the trace knows it, no
+  input is held to it, and the run takes the bytes there are.
+- **Evidence:** Passes after (a_mapped_read_past_the_files_end_replays,
+  a_mapping_s_read_ends_at_the_files_end); before: ret 12288, 8192, 4096 for 12288, 50, 0,
+  unmarked.

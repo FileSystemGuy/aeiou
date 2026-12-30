@@ -91,7 +91,9 @@ pub enum LineOp {
     /// descriptor's first use (`Header::missing_opens`); run as any open.
     Open { fd: usize, path: String, flags: Vec<OpenFlag>, #[serde(default)] mode: Option<u32>, #[serde(default)] synthesized: bool, #[serde(default)] ret: Ret },
     Close { fd: usize, #[serde(default)] ret: Ret },
-    Read { fd: usize, #[serde(default)] offset: Option<i64>, len: i64, #[serde(default)] ret: Ret },
+    /// `mapped`: an `mmap` of the range (`mmap_as_read`), which a file may end inside of; the run
+    /// takes what is there (2026-12-30).
+    Read { fd: usize, #[serde(default)] offset: Option<i64>, len: i64, #[serde(default)] ret: Ret, #[serde(default)] mapped: bool },
     Write { fd: usize, #[serde(default)] offset: Option<i64>, len: i64, #[serde(default)] ret: Ret },
     Lseek { fd: usize, offset: i64, whence: Whence, #[serde(default)] ret: Ret },
     Fstat { fd: usize, #[serde(default)] ret: Ret },
@@ -507,12 +509,12 @@ impl TraceFile {
                                 *e = (*e).max(end.saturating_add(from));
                             }
                         }
-                        LineOp::Read { offset, ret, .. } => {
+                        LineOp::Read { offset, ret, mapped, .. } => {
                             let off = offset.unwrap_or(pos[fd]);
                             let end = off.checked_add(ret.count().max(0)).ok_or_else(|| past("read's end"))?;
                             // a read that returned nothing (at or past the end) says the file
                             // was no longer than its offset, not that it was at least that long
-                            if let Some(o) = of[fd].as_ref().filter(|o| ret.count() > 0 && wrote.get(*o).is_none_or(|w| end > *w)) {
+                            if let Some(o) = of[fd].as_ref().filter(|o| ret.count() > 0 && !mapped && wrote.get(*o).is_none_or(|w| end > *w)) {
                                 let e = extent.entry(o.clone()).or_insert(0);
                                 *e = (*e).max(end);
                             }
@@ -722,7 +724,7 @@ impl TraceFile {
                 Op { kind: OpKind::Open, path: p, path2: None, offset: 0, len: 0, bytes: 0, aux, expect: ret.expect(), positioned: false, seed: 0, capped: false, content: None }
             }
             LineOp::Close { fd, ret } => Op { kind: OpKind::Close, path: path(fd), path2: None, offset: 0, len: 0, bytes: 0, aux: 0, expect: ret.expect(), positioned: false, seed: 0, capped: false, content: None },
-            LineOp::Read { fd, offset, len, ret } => {
+            LineOp::Read { fd, offset, len, ret, .. } => {
                 let off = offset.unwrap_or_else(|| cur(*fd));
                 Op { kind: OpKind::Read, path: path(fd), path2: None, offset: off, len: *len, bytes: ret.count().max(0), aux: 0, expect: ret.expect(), positioned: offset.is_some(), seed: 0, capped: false, content: None }
             }
@@ -752,7 +754,7 @@ impl TraceFile {
         };
         // `index` walked the same ops in the same order and refused an overflow
         let pos_after = op.fd().and_then(|fd| moved(op, cur(fd)).expect("index checked every position"));
-        Built { op: built, oid, pos_after }
+        Built { op: built, oid, pos_after, mapped: matches!(op, LineOp::Read { mapped: true, .. }) }
     }
 }
 
@@ -774,6 +776,8 @@ pub struct Built<'c> {
     pub op: Op<'c>,
     pub oid: Option<usize>,
     pub pos_after: Option<i64>,
+    /// A mapping's read: fewer bytes than its range are the file's end (`LineOp::Read`).
+    pub mapped: bool,
 }
 
 

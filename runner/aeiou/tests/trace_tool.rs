@@ -1854,3 +1854,29 @@ fn a_path_the_trace_found_there_is_no_create() {
     let (x, _) = exported("creates", t.as_bytes(), "/d");
     assert_eq!(x[0]["creates"], json!(["latest.tmp", "new"]));
 }
+
+fn at_us(i: usize) -> String {
+    format!("10 1700000000.{:06}", i * 1000)
+}
+
+/// `calls`, each with a thread, a time, and a duration, as strace prints them.
+fn strace_of(calls: &[&str]) -> String {
+    calls.iter().enumerate().map(|(i, c)| format!("{} {c} <0.000010>\n", at_us(i))).collect()
+}
+
+/// A mapping longer than its file (page-rounded, or a reservation) reads no more than the file
+/// holds (2026-12-30, RC4): clipped where the trace knows the size, and marked where it does not.
+#[test]
+fn a_mapping_s_read_ends_at_the_files_end() {
+    let t = strace_of(&[
+        r#"openat(AT_FDCWD</d>, "in", O_RDONLY) = 3</d/in>"#,
+        r#"mmap(NULL, 12288, PROT_READ, MAP_SHARED, 3</d/in>, 0) = 0x7f0000000000"#,
+        r#"openat(AT_FDCWD</d>, "out", O_RDWR|O_CREAT|O_TRUNC, 0644) = 4</d/out>"#,
+        r#"write(4</d/out>, ""..., 50) = 50"#,
+        r#"mmap(NULL, 8192, PROT_READ, MAP_SHARED, 4</d/out>, 0) = 0x7f0000010000"#,
+        r#"mmap(NULL, 4096, PROT_READ, MAP_SHARED, 4</d/out>, 4096) = 0x7f0000020000"#,
+    ]);
+    let (x, _) = exported("mapped", t.as_bytes(), "/d");
+    let maps: Vec<_> = x.iter().filter(|l| l["op"] == "read").map(|l| (l["len"].clone(), l["ret"].clone(), l["mapped"].clone())).collect();
+    assert_eq!(maps, [(json!(12288), json!(12288), json!(true)), (json!(8192), json!(50), json!(true)), (json!(4096), Value::Null, json!(true))]);
+}

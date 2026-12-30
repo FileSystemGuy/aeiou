@@ -178,7 +178,7 @@ line in the order the calls returned, a lane per traced task, opens by id, paths
 to the one `--root`. A sequential read or write on an open that more than one lane used is
 written positioned at the offset the trace shows it used, as is every read and write on an
 open whose `O_APPEND` write went to a known end of the file; an `mmap` of a file range is one
-positioned `read` of the range; a call the schema has no op for is dropped and counted by
+positioned `read` of the range (`"mapped": true`), as much of it as the file holds; a call the schema has no op for is dropped and counted by
 name in the header's `notes`. An `O_PATH` open (a handle on the path that moves no data) and an
 `O_TMPFILE` one (an unnamed file in the directory it names) are left out and noted
 (`not_exported:open:O_PATH`), never written as an open of the file or the directory, and the

@@ -113,6 +113,8 @@ pub struct Event {
     pub ops: Option<Vec<Member>>,
     /// The position a sequential read or write was at (the exporter's own).
     pub at: Option<i64>,
+    /// A read that is an `mmap` of the range (`trace::LineOp::Read`).
+    pub mapped: bool,
 }
 
 fn esc(s: &str, out: &mut Vec<u8>) {
@@ -180,6 +182,9 @@ impl Event {
         }
         if !self.ret.is_null() {
             let _ = write!(out, r#","ret":{}"#, self.ret);
+        }
+        if self.mapped {
+            out.extend_from_slice(br#","mapped":true"#);
         }
         out.push(b'}');
     }
@@ -549,6 +554,12 @@ impl Exporter {
             at: Some(offset),
             ..Default::default()
         };
+        self.event(when, e);
+    }
+
+    /// An `mmap` of a range as one read of it, `n` bytes of it the file's as far as the trace knows.
+    pub fn mapping(&mut self, when: When, oid: usize, offset: i64, length: i64, n: i64) {
+        let e = Event { op: "read", fd: Some(oid), len: Some(length), ret: ret_of(json!(n), None), offset: Some(offset), at: Some(offset), mapped: true, ..Default::default() };
         self.event(when, e);
     }
 
@@ -953,13 +964,13 @@ impl FileMetrics {
                     }
                 }
             }
-            LineOp::Read { fd, offset, len, ret: r } => self.data(lane, R, *fd, *offset, *len, &ret(r))?,
+            LineOp::Read { fd, offset, len, ret: r, .. } => self.data(lane, R, *fd, *offset, *len, &ret(r))?,
             LineOp::Write { fd, offset, len, ret: r } => self.data(lane, W, *fd, *offset, *len, &ret(r))?,
             LineOp::Submit { ops } => {
                 *self.m.m.fan_out.entry(ops.len() as u64).or_insert(0) += 1;
                 for sub in ops {
                     match sub {
-                        LineOp::Read { fd, offset, len, ret: r } => self.data(lane, R, *fd, *offset, *len, &ret(r))?,
+                        LineOp::Read { fd, offset, len, ret: r, .. } => self.data(lane, R, *fd, *offset, *len, &ret(r))?,
                         LineOp::Write { fd, offset, len, ret: r } => self.data(lane, W, *fd, *offset, *len, &ret(r))?,
                         _ => bail!("a `submit` member that is not a read or a write"),
                     }

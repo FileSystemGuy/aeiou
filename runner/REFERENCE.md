@@ -3064,7 +3064,10 @@ Lines: a header, then one op per line in the order the calls returned.
   more than one lane used is written positioned at the offset the trace shows it used,
   since the lanes' interleaving decided it; the header's notes count the rewrites
   (`shared_positions_resolved`). An `mmap` of a file range is one positioned `read` of the
-  range (`mmap_as_read`; the faults inside it are not in an `strace`). Calls the schema has
+  range, marked `"mapped":true` (`mmap_as_read`; the faults inside it are not in an `strace`).
+  A mapping may pass its file's end (one rounded to pages, a reservation), so its `ret` stops
+  at the size where the trace knows it, the root check holds no input to it, and the run takes
+  the bytes there are (2026-12-30: it was held to the whole range). Calls the schema has
   no op for are dropped and counted by name. ~~A `truncate(2)` by path was one of them~~
   (until 2026-11-02, `DESIGN_REVIEW.md` §3.92): it is a `truncate` line with its `path` and
   `len`, and a `fallocate` carries its `mode` by flag name (`"mode":["KEEP_SIZE","PUNCH_HOLE"]`,

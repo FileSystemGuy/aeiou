@@ -2776,9 +2776,12 @@ impl Tracer {
             }
             let Some(oid) = self.oid_or_note(Some(&f), "mmap", when)? else { return Ok(()) };
             let (Some(length), Some(off)) = (int0(&a[1]), int0(&a[5])) else { return Ok(()) };
+            let size = f.borrow().size().and_then(|s| s.get());
             let ex = self.export.as_mut().unwrap();
             ex.note("mmap_as_read", 1);
-            ex.data(when, "read", oid, off, length, true, length, None);
+            // the file's own end where the trace knows it: a mapping may pass it
+            let n = size.map_or(length, |s| (s - off).clamp(0, length));
+            ex.mapping(when, oid, off, length, n);
             return Ok(());
         }
         if name == "io_setup" {
