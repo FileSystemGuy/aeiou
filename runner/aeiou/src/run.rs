@@ -1680,7 +1680,7 @@ impl ActorState {
             step: None,
             compute_from: None,
             spans: Vec::new(),
-            phase_cpu: !sh.opts.backend.event_loop(),
+            phase_cpu: !sh.opts.event_loop(),
             cur_phase: None,
             cur_cpu: (0, 0),
         }
@@ -4764,5 +4764,17 @@ mod tests {
         let inst = Arc::new(Instance { channels: Mutex::new(HashMap::new()), fork: AtomicU64::new(0), loaders: Mutex::new(Vec::new()), watch: Arc::new(Watch::new("a#0".into())) });
         let e = format!("{:#}", Runner::new(sh, inst, "a", 0, true, None).timeline(m, "a", 0, 1).unwrap_err());
         assert!(e.contains("this actor's 5th") && e.contains("5.00 MiB, past the 4.00 MiB of memory available"), "{e}");
+    }
+
+    /// A phase's CPU is its actors' threads'; on event loops, `--s3 async`'s included, a thread
+    /// is many actors' and none is said (RC2 review: only the POSIX API was asked).
+    #[test]
+    fn no_phase_cpu_on_an_event_loop() {
+        use crate::backend::{BackendKind, S3Api};
+        for (backend, s3, own) in [(BackendKind::Sync, S3Api::Blocking, true), (BackendKind::Uring, S3Api::Blocking, false), (BackendKind::Sync, S3Api::Async, false)] {
+            let mut sh = crate::testing::shared(std::path::Path::new("/nonexistent"), backend);
+            Arc::get_mut(&mut sh).unwrap().opts.s3 = s3;
+            assert_eq!(ActorState::new(&sh, "a", 0, true, None, 0).phase_cpu, own, "{backend:?} {s3:?}");
+        }
     }
 }

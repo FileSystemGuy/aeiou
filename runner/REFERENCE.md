@@ -2717,7 +2717,7 @@ instances [{template, actor, elapsed_ns, takes, stall_ns, compute_ns, take_recor
   one phase's ops to the next's goes to the earlier phase, a barrier's wait and a compute's
   sleep cost none. Where an instance has a thread of its own (`sync`, `posix-aio`, `mmap`, and
   their sub-actors); an event loop's thread is every instance's, so under `io_uring` and
-  `libaio` the fields are absent. The text's phase line ends `cpu=USER+SYS s`.
+  `libaio`, and any run under `--s3 async` (2026-12-29), the fields are absent. The text's phase line ends `cpu=USER+SYS s`.
 - **The bytes made for writes (2026-12-14, brief item 88's stage A4; `DESIGN_REVIEW.md` §3.100,
   "Stage A4, the generator").** `fill` is what aeiou spent making writes' buffers, the bytes
   (the positional payload generated, a declared content copied) and the CPU time, summed over

@@ -1545,3 +1545,11 @@ from the tag. A fix that moves a published number is not here until the user has
   writing into buffers let go.
 - **Fix:** It is an error like another: the others are told, and the requests waited for.
 - **Evidence:** The panic left `run` before; an error, with nothing in flight, after.
+
+## 148. Under `--s3 async` a phase's CPU was reported from a thread many instances share
+
+- **Where:** `runner/aeiou/src/run.rs`.
+- **Found by:** Review of the CPU numbers.
+- **Defect:** The thread's clock was read as if it were the instance's own.
+- **Fix:** It is left out there, as for the event loops.
+- **Evidence:** A number that was not the phase's before; none after.
