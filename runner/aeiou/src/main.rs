@@ -117,9 +117,25 @@ struct Tee {
     on: bool,
     held: Vec<u8>,
     file: Option<std::fs::File>,
+    /// Where it goes, and why a write of it was refused, the first: the text is not whole.
+    path: PathBuf,
+    lost: Option<String>,
 }
 
-static TEE: std::sync::Mutex<Tee> = std::sync::Mutex::new(Tee { on: false, held: Vec::new(), file: None });
+impl Tee {
+    fn put(&mut self, buf: &[u8]) {
+        if let (None, Some(Err(e))) = (&self.lost, self.file.as_mut().map(|f| f.write_all(buf))) {
+            self.lost = Some(format!("{}: {e}: what this host printed from there on may be missing", self.path.display()));
+        }
+    }
+}
+
+/// Why this host's text is not whole, when it is not.
+fn tee_lost() -> Option<String> {
+    TEE.lock().unwrap_or_else(|p| p.into_inner()).lost.clone()
+}
+
+static TEE: std::sync::Mutex<Tee> = std::sync::Mutex::new(Tee { on: false, held: Vec::new(), file: None, path: PathBuf::new(), lost: None });
 
 /// The run's directory, once it is known.
 static RUN_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
@@ -141,10 +157,10 @@ fn tee_to(dir: &Path, file: &str) -> Result<()> {
     let _ = RUN_DIR.set(dir.to_path_buf());
     let _ = RUN_FLUSH.set(datagen::Flush::open(dir).context("--results")?);
     let mut t = TEE.lock().unwrap_or_else(|p| p.into_inner());
-    let mut f = std::fs::File::create(dir.join(file)).with_context(|| format!("--results: {}", dir.join(file).display()))?;
-    f.write_all(&t.held)?;
-    t.held = Vec::new();
-    t.file = Some(f);
+    t.path = dir.join(file);
+    t.file = Some(std::fs::File::create(&t.path).with_context(|| format!("--results: {}", t.path.display()))?);
+    let held = std::mem::take(&mut t.held);
+    t.put(&held);
     Ok(())
 }
 
@@ -153,10 +169,8 @@ fn tee(buf: &[u8]) {
     if !t.on {
         return;
     }
-    match t.file.as_mut() {
-        Some(f) => {
-            let _ = f.write_all(buf);
-        }
+    match t.file {
+        Some(_) => t.put(buf),
         None => t.held.extend_from_slice(buf),
     }
 }
@@ -1743,11 +1757,17 @@ fn run_cmd(a: RunCmd, config: Option<&Path>) -> Result<()> {
     if let Some(path) = report_path(a.rank) {
         // a run that did not pass is a valid run: its report has the verdicts, and no error
         let error = r.as_ref().err().filter(|e| e.downcast_ref::<run::DidNotPass>().is_none()).map(|e| format!("{e:#}"));
+        if let Some(why) = tee_lost() {
+            doc.header.entry("results").or_insert_with(|| serde_json::json!({}))["text_lost"] = why.into();
+        }
         match (doc.write(&path, error.as_deref()), &r) {
             (Ok(()), _) => writeln!(stdout(), "report {}", path.display())?,
             (Err(e), Ok(())) => return Err(e),
             (Err(e), Err(_)) => aeiou::eprintln_or_drop!("aeiou run: {e:#}"),
         }
+    }
+    if let Some(why) = tee_lost() {
+        aeiou::eprintln_or_drop!("aeiou run: WARNING: --results: {why}");
     }
     r
 }

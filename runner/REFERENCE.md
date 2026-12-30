@@ -2778,7 +2778,8 @@ with `--series`, `rank-R.series.jsonl`; and, with several hosts, `gate.token` an
 (NFS and FUSE tell a full or failed storage there), and before the report the directory's file
 system is flushed (`syncfs`, on a descriptor opened as the directory was made; the report itself
 by `fsync`): an error of either is the run's, exit 1 and in the report (2026-12-30, RC4 review: a
-run whose report or order log was lost ended 0). The gate's check, on every host before any op: with several hosts, rank 0 writes
+run whose report or order log was lost ended 0). A line of `rank-R.txt` the storage refuses is a
+warning at the end, and `results.text_lost` in the report, not the run's failure. The gate's check, on every host before any op: with several hosts, rank 0 writes
 a random token in `gate.token` and gives its value and the directory with `Welcome`; each host
 reads the token back (another or none: the directory is not shared, the run refused), checks
 the directory apart from the storage under test, and writes its verdict in `rank-R.ready`;

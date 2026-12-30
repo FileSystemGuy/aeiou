@@ -532,3 +532,16 @@ number is not here until the user has accepted it.
   end, a FUSE file system whose closes take 50 ms, 80 files by 16 actors on one loop, two runs
   each: 4.06 and 4.11 s before, 0.27 s after; mean write latency 67 to 90 ms before, 0.5 ms
   after; same fingerprint.
+
+## 41. A run's text file rank-R.txt stopped at a write the storage refused, and nothing said so
+
+- **Where:** runner/aeiou/src/main.rs (Tee, tee_to, run_cmd)
+- **Found by:** Round 4 review of what aeiou does when the storage fails: a FUSE passthrough
+  that fails chosen calls, strace's inject, and LD_PRELOAD, against the real binary. exit 0 with
+  a 19-byte text file and no message.
+- **Defect:** The error of each write to the text file was thrown away, and a failure of the
+  first, held text ended the run with an error that named no file.
+- **Fix:** The first refused write is kept and reported as a warning on stderr and as
+  results.text_lost in the report. It does not fail the run.
+- **Evidence:** faults::a_text_file_cut_short_is_said fails each of the run's writes in turn.
+  Before: nothing on stderr. After: pass.

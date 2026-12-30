@@ -333,3 +333,36 @@ fn a_killed_datagens_temporary_manifest_goes_with_the_next() {
     let o = make(&other);
     assert!(o.status.code() == Some(1) && left.exists() && err(&o).contains("not empty"), "{}", err(&o));
 }
+
+/// `rank-R.txt` is all the host printed, or the run says it is not: a write of it refused is a
+/// warning at the end and in the report, whichever line it was (nothing said so).
+#[test]
+fn a_text_file_cut_short_is_said() {
+    let dir = tmpdir("faults", "text");
+    let ast = dir.join("toy.ast.json");
+    std::fs::write(&ast, json!({"ast": "0.36", "name": "toy", "actors": {"a": {"count": 1, "body": [{"compute": {"ns": 1}}]}}}).to_string()).unwrap();
+    std::fs::create_dir_all(dir.join("root")).unwrap();
+    let mut said = 0;
+    // the calls of the main thread in turn: its lines, each to the terminal and to the text, and
+    // the files of the run's directory
+    for k in 1..60 {
+        let res = crate::common::results("faults", "text");
+        let o = faulty(&[&format!("write:error=ENOSPC:when={k}")], None).arg("run").arg(&ast).arg("--root").arg(dir.join("root")).args(["--replicas", "1", "--posix", "sync", "--no-drop-caches", "--clean-namespaces", "--results"]).arg(res.prefix()).output().unwrap();
+        if !o.status.success() {
+            continue;
+        }
+        let run = res.run();
+        let text = std::fs::read(run.join("rank-0.txt")).unwrap();
+        if text == o.stdout {
+            continue;
+        }
+        assert!(err(&o).contains("rank-0.txt") && err(&o).contains("No space left on device"), "write {k}: {}", err(&o));
+        let report = read(&run.join("report.json"));
+        if !report["results"]["text_lost"].as_str().unwrap_or("").contains("No space left on device") {
+            // the last line, the report's own, comes after it is written
+            assert!(o.stdout.starts_with(&text) && String::from_utf8_lossy(&o.stdout[text.len()..]).starts_with("report "), "write {k}: {report:#}");
+        }
+        said += 1;
+    }
+    assert!(said > 5, "{said} lines of the text were refused");
+}
