@@ -426,3 +426,14 @@ A fix that moves a published number is not here until the user has accepted it.
   named at a limit of 3 s in 4 s. Tests: 4 commands that hang, G4 gone in the middle of `all`, a
   slow packing that is waited for. This commit also mends the short try's test, which 6d26cf5a
   had broken.
+
+## 38. A B200 phase without vLLM's KV cache size was done like any other
+
+- **Where:** kit/b200.sh (ph_compute, ph_floor, left_out), kit/B200.md
+- **Found by:** Fixing pass: what a done phase may be without
+- **Defect:** G1's real size is what the runs are to settle; when vLLM's log did not give it,
+  only the phase's own log said so.
+- **Fix:** The phase stays done, since vllm.log is kept, and `status` and the exit status (3)
+  say what it is without.
+- **Evidence:** Before: exit 0. After: exit 3 and `done, but:` in the status. vLLM 0.30.0's log
+  line is read in its source: the pattern matches it.

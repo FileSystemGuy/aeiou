@@ -549,7 +549,7 @@ FAILED=0; SKIPPED=0; UNPACKED=0
 outcome() { [ $FAILED$UNPACKED = 00 ] || return 1; [ $SKIPPED = 0 ] || return 3; }
 failed() { mkdir -p "$d"; echo "$1" > "$d/FAILED"; say "$name: FAILED: $1"; FAILED=1; }     # before it began, and why
 # a part of the phase in DIR not run, and why: the phase is done, and `status` says what it is without
-left_out() { say "suite: $2"; [ "$DRY" = 1 ] || echo "$2" >> "$1/LEFT_OUT"; } # DIR WHY
+left_out() { say "$(basename "$1"): $2"; [ "$DRY" = 1 ] || echo "$2" >> "$1/LEFT_OUT"; } # DIR WHY
 
 # run phase NAME (about HOURS long) as FUNC ARGS, once: DONE, FAILED, or SKIPPED in OUT/NAME/
 phase() { # NAME HOURS FUNC ARGS...
@@ -588,7 +588,7 @@ ph_compute() { # DIR
     start vllm "$1" 0 || return 1
     load "$1" "$PY" "$KIT/b200_load.py" compute --url "http://127.0.0.1:$PORT" --model "$MODEL" --params $PARAMS $COMPUTE_ARGS -o "$1/compute.json"; rc=$?
     stop_in "$1"
-    x "$PY" "$KIT/b200_load.py" g1 "$1/vllm.log" --params $PARAMS > "$1/g1.json" || say "vLLM's log gives no KV cache size: g1.json is without it"
+    x "$PY" "$KIT/b200_load.py" g1 "$1/vllm.log" --params $PARAMS > "$1/g1.json" || left_out "$1" "vLLM's log gives no KV cache size: g1.json is without it"
     return $rc
 }
 
@@ -606,7 +606,7 @@ ph_floor() { # SEED SOURCE MODE DIR: a run of the case's sessions on an engine w
     load "$d" "$PY" "$KIT/b200_load.py" run --params $PARAMS --seed "$seed" $trace --url "http://127.0.0.1:$PORT" --model "$MODEL" \
         --metrics-url "http://127.0.0.1:$PROM/metrics" $LOAD_ARGS -o "$d/run.jsonl"; rc=$?
     stop_in "$d" || return 1
-    x "$PY" "$KIT/b200_load.py" g1 "$d/vllm.log" --params $PARAMS > "$d/g1.json" || say "vLLM's log gives no KV cache size: g1.json is without it"
+    x "$PY" "$KIT/b200_load.py" g1 "$d/vllm.log" --params $PARAMS > "$d/g1.json" || left_out "$d" "vLLM's log gives no KV cache size: g1.json is without it"
     whole "$d/cap" || return 1                      # the trace is what the phase is for
     roots="--root $G3"; [ "$mode" = g4 ] && roots="$roots --root $G4"
     # shellcheck disable=SC2086

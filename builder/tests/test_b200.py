@@ -1764,6 +1764,18 @@ def test_a_tier_that_cannot_be_emptied_fails_the_phases_that_use_it_and_no_other
     assert r.returncode == 0 and (tmp / "out" / "floor-g4-1" / "DONE").exists(), r.stderr
 
 
+def test_a_g1_that_vllm_s_log_did_not_give_is_in_the_status(node):
+    """G1's real size is one of the things a floor is for; without it the phase was done, with a line in its own log."""
+    tmp, env = node
+    v = tmp / "path" / "vllm"
+    was = v.read_text()
+    assert "KV cache size" in was
+    v.write_text(was.replace("KV cache size", "KV cache memory"))
+    r = _sh(env, "compute")
+    assert r.returncode == 3 and "compute: done" in r.stderr, r.stderr
+    assert re.search(r"compute +done, but: vLLM's log gives no KV cache size", _sh(env, "status").stderr)
+
+
 def test_the_exit_status_and_status_say_what_was_skipped_failed_or_left_out(node):
     tmp, env = node
     env.update(SEEDS="1", CORPUS="0", ROOM_S="0")
