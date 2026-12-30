@@ -3099,7 +3099,11 @@ impl<'a> Checker<'a> {
                 } else {
                     self.err(&bp, format!("table: `{name}` is no parameter array (V52)"));
                 }
-                None
+                // its length by the value in effect, as a list's (RC2)
+                match self.param_value(name) {
+                    Some(PValue::Array(a)) => Some(a.len()),
+                    _ => None,
+                }
             }
             Bounds::List(l) => {
                 let mut lits = Vec::new();

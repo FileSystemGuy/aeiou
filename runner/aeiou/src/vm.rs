@@ -2892,6 +2892,10 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             if let Some(e) = disorder(list) {
                 return other(e);
             }
+            // the checkers refuse it on the document and on the values given
+            if let Some(v) = t.values.as_ref().filter(|v| v.len() != list.len()) {
+                return other(format!("table: `values` holds {} for the {} of `{what}`; a value an entry (V52)", v.len(), list.len()));
+            }
         }
         let chosen = if exact {
             list.binary_search(&at).ok()

@@ -1614,6 +1614,9 @@ class Check:
                 self.array(b, "table", p + [what], numbers=True)
             else:
                 self.err(p + [what], f"table: `{b}` is no parameter array (V52)")
+            # its length by the value in effect, as a list's (RC2)
+            v = self.param_value(b) if b in self.params else None
+            n = len(v) if isinstance(v, list) else None
         else:
             lits = []
             for i, e in enumerate(b):

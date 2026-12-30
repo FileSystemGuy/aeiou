@@ -187,6 +187,9 @@ fn a_table_is_refused_where_its_lookup_is_not_one() {
     refused(table(k(), ("from", json!([1, 2])), Some(json!([1])), Some(json!(0))), json!({}), "a value a bound");
     refused(table(k(), ("from", json!([1, 2])), Some(json!([1, 2])), None), json!({}), "`else`");
     refused(table(k(), ("keys", json!([1, 2])), None, None), json!({}), "`else`");
+    // a parameter array's length is judged as a list's (RC2): a longer one had panicked the walk
+    refused(table(k(), ("from", json!("edges")), Some(json!([1, 2])), Some(json!(0))), json!({"edges": {"default": [1, 3, 5]}}), "`values` holds 2 for 3 bounds");
+    refused(table(k(), ("keys", json!("edges")), Some(json!([1, 2, 3, 4])), Some(json!(0))), json!({"edges": {"default": [1, 3, 5]}}), "`values` holds 4 for 3 keys");
     refused(table(k(), ("from", json!([1, 2])), None, Some(json!(0))), json!({}), "never misses");
     refused(table(k(), ("from", json!([{"index": "k"}])), None, None), json!({}), "literal or a parameter");
     refused(table(k(), ("from", json!("nope")), None, None), json!({}), "parameter array");
@@ -195,4 +198,12 @@ fn a_table_is_refused_where_its_lookup_is_not_one() {
     let p = json!({"edges": {"default": [5, 3], "unit": "count"}});
     let o = aeiou().args(["dry-run", write(&t, &doc("0.43", 3, table(k(), ("from", json!("edges")), None, None), json!(false), p)).to_str().unwrap(), "--replicas", "1"]).output().unwrap();
     assert!(!o.status.success() && out(&o).contains("not in order"), "{}", out(&o));
+    // and one of another length than `values`, given on the command line
+    let p = json!({"edges": {"default": [1, 3], "unit": "count"}});
+    let f = write(&t, &doc("0.43", 3, table(k(), ("from", json!("edges")), Some(json!([1, 2])), Some(json!(0))), json!(false), p));
+    for (given, ok) in [("edges=[1,2]", true), ("edges=[1,3,5]", false), ("edges=[1]", false)] {
+        let o = aeiou().args(["dry-run", f.to_str().unwrap(), "--replicas", "1", "--param", given]).output().unwrap();
+        assert_eq!(o.status.success(), ok, "{given}: {}", out(&o));
+        assert!(ok || (o.status.code() == Some(1) && out(&o).contains("a value a bound (V52)")), "{given}: {}", out(&o));
+    }
 }

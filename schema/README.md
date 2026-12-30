@@ -768,7 +768,9 @@ given again, as for any other parameter~~ (until contract 0.13) a required param
   operations and the contract's complex operations"). A `table` has one of `from` and `keys`,
   a parameter array or a list of integer literals and parameters, in order (`from` not
   decreasing, `keys` increasing; a literal list's order refused by the checkers, a parameter's
-  at the run); `values`, if any, one a bound or key, of one kind; an `else` where a miss can be
+  at the run); `values`, if any, one a bound or key (since 2026-12-29 a parameter array's length
+  too, by its default and again by the value a run is given; before, a longer array was a panic of
+  the runner), of one kind; an `else` where a miss can be
   (`keys`, or `from` with `values`) and none where it cannot (`from` without them). A miss at
   the run with no `else` cannot be, and the runner's check of it is an error.
 - **V48 A content** (added 2026-12-14, contract 0.41; `DESIGN_REVIEW.md` §3.100, "Contract

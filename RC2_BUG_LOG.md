@@ -1013,3 +1013,12 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** Both checkers descend into every operand.
 - **Evidence:** 11 documents the rule refuses were accepted by both before; refused by both
   after, held by 12 cases of `refusals.json`.
+
+## 90. A `table` over a parameter array longer than its `values` panicked the runner
+
+- **Where:** `schema/check.py`, `check_table`; `validate.rs`, `table`; `vm.rs`.
+- **Found by:** Review of rule V52.
+- **Defect:** An array given by a parameter was not measured against the values.
+- **Fix:** Its default is judged by the check and the value given again at the run; what is left
+  is an error of the run.
+- **Evidence:** Both checkers accepted and the run panicked before; refused after.
