@@ -1313,6 +1313,19 @@ def test_a_pack_that_fails_says_so_and_a_file_that_grows_does_not_fail_it(node):
     assert not list((tmp / "out" / "pack").glob("*.part*")) and next((tmp / "out" / "pack").glob("SHA256SUMS-*")).read_text() == sums
 
 
+def test_a_day_whose_results_were_never_packed_does_not_end_well(node):
+    """What is sent back was not there, and `all` ended with 0."""
+    tmp, env = node
+    env.update(SEEDS="1", CORPUS="0", SUITE="0")
+    tar = tmp / "path" / "tar"
+    tar.write_text('#!/bin/sh\ncase "$*" in *b200-results*) [ -f %s/ok ] || exit 2 ;; esac\nexec /usr/bin/tar "$@"\n' % tmp)
+    tar.chmod(0o755)
+    r = _sh(env, "all")
+    assert r.returncode == 1 and "floor-g4-1: done" in r.stderr and "packing the results failed" in r.stderr, r.stderr
+    (tmp / "ok").write_text("")
+    assert _sh(env, "floor-2").returncode == 0              # the last packing holds the earlier phases' too
+
+
 def test_results_on_the_storage_under_test_are_said_before_anything_runs(node):
     """`aeiou run` refuses to write its report on the file system it measures: the suite, skipped with the reason, and
     not failed at its gate hours later; the check says so at once."""

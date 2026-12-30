@@ -481,9 +481,9 @@ aside() { # DIR
     fi
 }
 
-# how this b200.sh ends: 1 when a phase failed, else 3 when one was skipped or left a part out, else 0
-FAILED=0; SKIPPED=0
-outcome() { [ $FAILED = 0 ] || return 1; [ $SKIPPED = 0 ] || return 3; }
+# how this b200.sh ends: 1 when a phase failed or the results are not packed as they last stood, else 3 when one was skipped or left a part out, else 0
+FAILED=0; SKIPPED=0; UNPACKED=0
+outcome() { [ $FAILED$UNPACKED = 00 ] || return 1; [ $SKIPPED = 0 ] || return 3; }
 failed() { mkdir -p "$d"; echo "$1" > "$d/FAILED"; say "$name: FAILED: $1"; FAILED=1; }     # before it began, and why
 # a part of the phase in DIR not run, and why: the phase is done, and `status` says what it is without
 left_out() { say "suite: $2"; [ "$DRY" = 1 ] || echo "$2" >> "$1/LEFT_OUT"; } # DIR WHY
@@ -513,7 +513,7 @@ phase() { # NAME HOURS FUNC ARGS...
     if work "$@" "$d" >> "$log" 2>&1; then date -u +%Y-%m-%dT%H:%M:%SZ > "$d/DONE"; say "$name: done"; [ ! -f "$d/LEFT_OUT" ] || SKIPPED=1
     else rc=$?; echo "$rc" > "$d/FAILED"; say "$name: FAILED ($rc), see $d/phase.log"; FAILED=1; fi
     clear_tiers
-    pack_results
+    pack_results; UNPACKED=$?
 }
 
 ph_corpus() { # DIR

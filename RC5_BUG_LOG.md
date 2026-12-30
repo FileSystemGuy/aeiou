@@ -349,3 +349,11 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** It fails the phase and says where the report is; so does a run that left no report.
 - **Evidence:** Before: exit 0 with `cp` failing. After: exit 1 with the place named; a good
   copy is still done.
+
+## 31. b200.sh all ended with 0 when the results were never packed
+
+- **Where:** kit/b200.sh (phase, outcome), kit/B200.md
+- **Found by:** Review: a tar that fails
+- **Defect:** The status of pack_results was unused.
+- **Fix:** The last packing's status counts in the exit status: 1.
+- **Evidence:** Before: exit 0. After: exit 1, and 0 again once a later packing works.
