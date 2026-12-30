@@ -38,7 +38,7 @@ use serde_json::{json, Map, Value};
 use crate::export::{self, FileMetrics, Opener, TRACE_FORMAT};
 use crate::metrics::LogHist;
 use crate::objectlog;
-use crate::odds::{ln_fact, ln_touch_all, normal_below, p_passes, rate_of, MANY_PATHS};
+use crate::odds::{ln_fact, ln_touch_all, normal_below, p_passes, p_shuffled, rate_of, MANY_PATHS};
 use crate::strace;
 use crate::trace::Line;
 
@@ -1869,10 +1869,21 @@ fn pair_stats<'a>(seqs: impl IntoIterator<Item = &'a Vec<u32>>, ranks: &HashMap<
     (pairs, asc, one, steps)
 }
 
+/// The pairs past which a shuffle is no longer in doubt: an order of another kind makes one of
+/// `p_shuffled`'s chances small long before.
+const MANY_PAIRS: i64 = 40;
+
+/// The chance below which an order is no shuffle's: far below `P_REFUTE`, since what else it is
+/// the trace does not say.
+const P_ORDERED: f64 = 1e-4;
+
 /// The verdict of pairs: `sequential` when nine in ten step by one step (`step`, 1 a scan of
-/// the set, more a lane's share of a scan split among lanes), `permuted` when half ascend and
-/// few step by one, else `other`.
-fn order_verdict(out: &mut Value, (pairs, asc, one, steps): (i64, i64, i64, BTreeMap<i64, i64>)) {
+/// the set, more a lane's share of a scan split among lanes); `other` where a shuffle all but
+/// never makes the ascents, the turns, or the commonest step they have (`p_shuffled`, less than
+/// `P_ORDERED`); `permuted` where it does so `P_REFUTE` of the time or more, or the pairs are
+/// more than `MANY_PAIRS`; else undecided (RC5: until then a share of ascents near a half was a
+/// shuffle, as two scans in turn have, and any share was near it below ten pairs).
+fn order_verdict(out: &mut Value, (pairs, asc, one, steps): (i64, i64, i64, BTreeMap<i64, i64>), p: impl FnOnce() -> f64) {
     let ratio = |x: i64| if pairs > 0 { json!(x as f64 / pairs as f64) } else { Value::Null };
     out["pairs"] = json!(pairs);
     out["ascending"] = ratio(asc);
@@ -1882,17 +1893,22 @@ fn order_verdict(out: &mut Value, (pairs, asc, one, steps): (i64, i64, i64, BTre
         out["settles"] = json!("at least 8 consecutive touches within one pass");
         return;
     }
-    let (a, s) = (asc as f64 / pairs as f64, one as f64 / pairs as f64);
     // the commonest step, the smallest among equals
     let (step, n) = steps.iter().fold((0i64, 0i64), |best, (&k, &c)| if c > best.1 { (k, c) } else { best });
     if n as f64 / pairs as f64 >= 0.9 {
         out["verdict"] = json!("sequential");
         out["step"] = json!(step);
-    } else if (a - 0.5).abs() <= 3.0 * (0.25 / pairs as f64).sqrt() && s < 0.2 {
+        return;
+    }
+    let p = p();
+    if p < P_ORDERED {
+        out["verdict"] = json!("other");
+        out["note"] = json!("neither a scan (steps of one) nor a permutation (its ascents, its turns, or a step it repeats are not a shuffle's): interleaved scans, or a sort the trace does not show");
+    } else if p >= P_REFUTE || pairs > MANY_PAIRS {
         out["verdict"] = json!("permuted");
     } else {
-        out["verdict"] = json!("other");
-        out["note"] = json!("neither a scan (steps of one) nor a permutation (half the pairs ascending): interleaved scans, or a sort the trace does not show");
+        out["verdict"] = json!("undecided");
+        out["settles"] = json!(format!("more than {MANY_PAIRS} consecutive touches within the passes: a shuffle makes ascents, turns, or a repeated step like these with probability {}", fmt_g(p, 2)));
     }
 }
 
@@ -1903,10 +1919,11 @@ fn order_verdict(out: &mut Value, (pairs, asc, one, steps): (i64, i64, i64, BTre
 fn order_of(lanes: &[Vec<u32>], merged: &[Vec<u32>], ranks: &HashMap<u32, i64>) -> Value {
     let own: Vec<Vec<u32>> = lanes.iter().flat_map(|l| epochs_of(l)).collect();
     let mut out = json!({});
-    order_verdict(&mut out, pair_stats(&own, ranks));
+    let ranked = |v: &[Vec<u32>]| p_shuffled(&v.iter().map(|e| e.iter().map(|p| ranks[p]).collect()).collect::<Vec<_>>());
+    order_verdict(&mut out, pair_stats(&own, ranks), || ranked(&own));
     out["lanes"] = json!(lanes.len());
     let mut m = json!({});
-    order_verdict(&mut m, pair_stats(merged, ranks));
+    order_verdict(&mut m, pair_stats(merged, ranks), || ranked(merged));
     for k in ["settles", "note"] {
         m.as_object_mut().unwrap().remove(k);
     }
@@ -4063,6 +4080,38 @@ mod tests {
                 let reads: Vec<(u32, String)> = at.iter().map(|&(_, i)| (100 + (i % 4) as u32, format!("s/{:04}.bin", ids[i]))).collect();
                 assert_ne!(first_set(&reads)["selection"]["verdict"], "choose", "{n} files, seed {seed}");
             }
+        }
+    }
+
+    /// A set's order is `permuted` only where no order of another kind shows, and never `other`
+    /// for a shuffle too short to judge (RC5, 2026-12-30): a reverse scan of ten files and two
+    /// scans in turn were `permuted`, and one shuffle of ten files in five was `other`.
+    #[test]
+    fn an_order_is_permuted_only_where_no_other_shows() {
+        let order = |ids: &[usize]| first_set(&ids.iter().map(|i| (100, format!("s/{i:04}.bin"))).collect::<Vec<_>>())["order"].clone();
+        for n in 9..=40usize {
+            let down: Vec<usize> = (0..n).rev().collect();
+            assert_eq!(order(&down)["verdict"], "other", "{n} files, down: {}", order(&down));
+            let odd: Vec<usize> = (0..n).step_by(2).chain((1..n).step_by(2)).collect();
+            assert_ne!(order(&odd)["verdict"], "permuted", "{n} files, every other: {}", order(&odd));
+            let h = n / 2;
+            let two: Vec<usize> = (0..h).flat_map(|i| [i, h + i]).collect();
+            let zigzag: Vec<usize> = (0..h).flat_map(|i| [i, 2 * h - 1 - i]).collect();
+            if 2 * h > 9 {
+                assert_ne!(order(&two)["verdict"], "permuted", "{n} files, two scans in turn: {}", order(&two));
+                assert_ne!(order(&zigzag)["verdict"], "permuted", "{n} files, from both ends: {}", order(&zigzag));
+            }
+        }
+        let long: Vec<usize> = (0..200).flat_map(|i| [i, 200 + i]).collect();
+        assert_eq!(order(&long)["verdict"], "other");
+        for n in [9usize, 10, 12, 16, 24, 40, 300] {
+            let mut of = std::collections::BTreeMap::new();
+            for seed in 0..200 {
+                let o = order(&shuffled((0..n).collect(), &mut numbers(77 + seed)));
+                *of.entry(o["verdict"].as_str().unwrap().to_string()).or_insert(0) += 1;
+            }
+            assert!(of.get("other").copied().unwrap_or(0) <= 2 && !of.contains_key("sequential"), "{n} files shuffled: {of:?}");
+            assert!(of["permuted"] >= if n >= 41 { 198 } else { 150 }, "{n} files shuffled: {of:?}");
         }
     }
 

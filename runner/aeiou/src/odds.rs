@@ -77,9 +77,155 @@ pub(crate) fn p_passes(lens: &[usize], d: usize) -> f64 {
     (ways - k as f64 * (d as f64).ln() - ln_touch_all(k, d)).exp().min(1.0)
 }
 
+/// The most touches whose ascents and turns are counted exactly.
+const EXACT: usize = 64;
+
+/// The chance of a count no likelier than this one, by its distribution.
+fn two_sided(p: &[f64], at: usize) -> f64 {
+    p.iter().filter(|&&x| x <= p[at] * (1.0 + 1e-9)).sum()
+}
+
+/// The same by the normal curve, `half` a step in from it.
+fn two_sided_normal(x: f64, mean: f64, var: f64) -> f64 {
+    if var <= 0.0 { 1.0 } else { (2.0 * normal_below(-((x - mean).abs() - 0.5).max(0.0) / var.sqrt())).min(1.0) }
+}
+
+fn sum_of(a: &[f64], b: &[f64]) -> Vec<f64> {
+    let mut out = vec![0.0; a.len() + b.len() - 1];
+    for (i, x) in a.iter().enumerate() {
+        for (j, y) in b.iter().enumerate() {
+            out[i + j] += x * y;
+        }
+    }
+    out
+}
+
+/// The chances of 0 to m-1 ascents in a shuffle of m (the Eulerian numbers).
+fn ascents(m: usize) -> Vec<f64> {
+    let mut p = vec![1.0f64];
+    for n in 2..=m {
+        let at = |k: usize| p.get(k).copied().unwrap_or(0.0);
+        p = (0..n).map(|k| ((k + 1) as f64 * at(k) + if k > 0 { (n - k) as f64 * at(k - 1) } else { 0.0 }) / n as f64).collect();
+    }
+    p
+}
+
+/// The chances of 0 to m-2 turns, a touch above both its neighbours or below both, in a
+/// shuffle of m (André's numbers of alternating runs, one more than the turns).
+fn turns(m: usize) -> Vec<f64> {
+    let mut p = vec![1.0f64]; // of 2
+    for n in 3..=m {
+        let at = |r: i64| if r >= 0 { p.get(r as usize).copied().unwrap_or(0.0) } else { 0.0 };
+        // runs r+1: (r+1) R(n-1, r+1) + 2 R(n-1, r) + (n-r-1) R(n-1, r-1)
+        p = (0..n as i64 - 1).map(|r| ((r + 1) as f64 * at(r) + 2.0 * at(r - 1) + (n as i64 - r - 1) as f64 * at(r - 2)) / n as f64).collect();
+    }
+    p
+}
+
+/// The least chance, under a shuffle of each of these passes, of the pairs that ascend, of the
+/// turns, and of the commonest step, up or down, taken as often: a scan either way, scans in
+/// turn, blocks, and a walk from both ends each make one of them small. A pass is a list of
+/// ranks, no two the same; its steps are counted among its own.
+pub(crate) fn p_shuffled(passes: &[Vec<i64>]) -> f64 {
+    let (mut up, mut turned, mut steps) = (0usize, 0usize, std::collections::HashMap::<i64, u64>::new());
+    let mut lens = vec![];
+    for p in passes.iter().filter(|p| p.len() >= 2) {
+        let mut own: Vec<usize> = (0..p.len()).collect();
+        own.sort_unstable_by_key(|&i| p[i]);
+        let mut rank = vec![0i64; p.len()];
+        for (r, &i) in own.iter().enumerate() {
+            rank[i] = r as i64;
+        }
+        let deltas: Vec<i64> = rank.windows(2).map(|w| w[1] - w[0]).collect();
+        up += deltas.iter().filter(|&&s| s > 0).count();
+        turned += deltas.windows(2).filter(|w| (w[0] > 0) != (w[1] > 0)).count();
+        for s in deltas {
+            *steps.entry(s).or_insert(0) += 1;
+        }
+        lens.push(p.len());
+    }
+    if lens.is_empty() {
+        return 1.0;
+    }
+    let (p_up, p_turn) = if lens.iter().sum::<usize>() <= EXACT {
+        let of = |f: fn(usize) -> Vec<f64>| lens.iter().fold(vec![1.0], |a, &m| sum_of(&a, &f(m)));
+        (two_sided(&of(ascents), up), two_sided(&of(turns), turned))
+    } else {
+        let sum = |f: fn(f64) -> f64| lens.iter().map(|&m| f(m as f64)).sum::<f64>();
+        let long = |f: fn(f64) -> f64| lens.iter().filter(|&&m| m > 2).map(|&m| f(m as f64)).sum::<f64>();
+        (
+            two_sided_normal(up as f64, sum(|m| (m - 1.0) / 2.0), sum(|m| (m + 1.0) / 12.0)),
+            two_sided_normal(turned as f64, long(|m| 2.0 * (m - 2.0) / 3.0), long(|m| if m < 4.0 { 2.0 / 9.0 } else { (16.0 * m - 29.0) / 90.0 })),
+        )
+    };
+    // a step of s is one of m-|s| pairs of ranks, each side by side with chance 1/m: about a
+    // Poisson count, and the chance that any step's reaches the commonest's is under their sum
+    let c = steps.values().copied().max().unwrap_or(0);
+    let p_step = if c < 3 {
+        1.0
+    } else {
+        lens.sort_unstable();
+        let most = *lens.last().unwrap();
+        // the passes longer than s: how many, and the sum of 1/m over them
+        let (mut n, mut inv, mut i) = (lens.len() as f64, lens.iter().map(|&m| 1.0 / m as f64).sum::<f64>(), 0);
+        let mut sum = 0.0;
+        for s in 1..most {
+            while lens[i] <= s {
+                (n, inv, i) = (n - 1.0, inv - 1.0 / lens[i] as f64, i + 1);
+            }
+            sum += 2.0 * poisson_from(n - s as f64 * inv, c);
+            if sum >= 1.0 {
+                break;
+            }
+        }
+        sum.min(1.0)
+    };
+    p_up.min(p_turn).min(p_step)
+}
+
+/// The chance of a Poisson count of `c` or more (a bound of it, close where it is small).
+fn poisson_from(rate: f64, c: u64) -> f64 {
+    let next = rate / (c + 1) as f64;
+    if rate <= 0.0 {
+        0.0
+    } else if next >= 1.0 {
+        1.0
+    } else {
+        ((c as f64 * rate.ln() - rate - ln_fact(c)).exp() / (1.0 - next)).min(1.0)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every order of a few, counted out.
+    fn orders(n: usize) -> Vec<Vec<i64>> {
+        if n == 0 {
+            return vec![vec![]];
+        }
+        orders(n - 1).into_iter().flat_map(|p| (0..n).map(move |i| {
+            let mut q = p.clone();
+            q.insert(i, n as i64 - 1);
+            q
+        })).collect()
+    }
+
+    #[test]
+    fn the_counts_of_a_shuffle_are_those_of_every_order() {
+        for n in 2..=7 {
+            let all = orders(n);
+            let of = |f: &dyn Fn(&[i64]) -> usize, len: usize| {
+                let mut c = vec![0.0; len];
+                all.iter().for_each(|p| c[f(p)] += 1.0 / all.len() as f64);
+                c
+            };
+            let up = of(&|p| p.windows(2).filter(|w| w[1] > w[0]).count(), n);
+            let turn = of(&|p| p.windows(3).filter(|w| (w[1] > w[0]) != (w[2] > w[1])).count(), n - 1);
+            assert!(up.iter().zip(ascents(n)).all(|(a, b)| (a - b).abs() < 1e-12) && ascents(n).len() == n, "{n}: {up:?}");
+            assert!(turn.iter().zip(turns(n)).all(|(a, b)| (a - b).abs() < 1e-12) && turns(n).len() == n - 1, "{n}: {turn:?}");
+        }
+    }
 
     #[test]
     fn the_chance_of_passes_is_that_of_every_draw() {

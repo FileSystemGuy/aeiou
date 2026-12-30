@@ -30,6 +30,8 @@
 //! open (the note `opens_not_closed` gone, its template's `opens` 4, not 5).
 //! And for RC5 (2026-12-30), a verdict decided only where chance would not give the like 5 % of the
 //! time: `digest-d7c0e334` (two files read twice, `consume`, now undecided).
+//! For an order that is a shuffle's or not: `digest-95d1d6f8` (the note's words) and `digest-e5755746`
+//! (nineteen reads in a shuffled order, `other` for four steps of one, now `permuted`).
 //! One thing the
 //! port does differently: a template's ops with equal counts are listed by name in the report,
 //! where the Python listed them in the order they first appeared, which a JSON object read back

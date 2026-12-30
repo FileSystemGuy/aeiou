@@ -1129,7 +1129,10 @@ touches decide: every path touched equally often, or once less where the last pa
 short, is `consume` with its `overlap` when a draw with replacement touches its paths that evenly
 less than 5 % of the time, and `undecided` when it may, or when the touches are too even for a
 draw and still show no pass; anything else is `choose`); `order` within a pass, `sequential`, `permuted`, or
-`other` (*since 2026-12-17, `IO500_REGISTER.md` G24:* each lane's, over its own passes and the
+`other` (*since 2026-12-30, RC5:* `permuted` where a shuffle makes as few or as many ascents,
+as few or as many turns, and as common a step 5 % of the time or more, or past 40 pairs;
+`other` where it makes them less than once in 10,000, and undecided between, so scans in turn
+and an order from both ends, half of whose pairs ascend, are no shuffle; *since 2026-12-17, `IO500_REGISTER.md` G24:* each lane's, over its own passes and the
 paths' natural order, with its `step`, the merged order shown beside it, and the set's
 `shares` among its lanes); `size` per open, `constant`, `per-path`, or `drawn`. `open`: every undecided verdict
 as a question in the application's terms, its candidates, what settles it, and the

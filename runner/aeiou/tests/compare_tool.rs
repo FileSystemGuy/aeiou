@@ -67,9 +67,15 @@ fn reads<'a>(pid: u32, paths: &'a [String], seek: bool) -> Vec<(u32, &'a str, bo
 
 /// A fixed shuffle (by a multiplicative hash of the index): an order the digest calls permuted.
 fn shuffled(paths: &[String]) -> Vec<String> {
-    let mut idx: Vec<usize> = (0..paths.len()).collect();
-    idx.sort_by_key(|i| (*i as u64).wrapping_mul(2654435761) & 0xffff_ffff);
-    idx.into_iter().map(|i| paths[i].clone()).collect()
+    let mut v = paths.to_vec();
+    let mut x = 88172645463325252u64;
+    for i in (1..v.len()).rev() {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        v.swap(i, (x >> 16) as usize % (i + 1));
+    }
+    v
 }
 
 fn compare(a: &str, b: &str, extra: &[&str]) -> (i32, String, String) {

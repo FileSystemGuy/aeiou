@@ -94,7 +94,7 @@
     "kind": "set",
     "order": {
      "ascending": 0.0,
-     "note": "neither a scan (steps of one) nor a permutation (half the pairs ascending): interleaved scans, or a sort the trace does not show",
+     "note": "neither a scan (steps of one) nor a permutation (its ascents, its turns, or a step it repeats are not a shuffle's): interleaved scans, or a sort the trace does not show",
      "pairs": 29,
      "step_of_one": 0.0,
      "verdict": "other"

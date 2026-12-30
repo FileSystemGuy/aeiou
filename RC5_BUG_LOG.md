@@ -1072,3 +1072,18 @@ A fix that moves a published number is not here until the user has accepted it.
   after, by files and touches: 2/4 36 % to 0, 2/6 16 to 3.5 %, 3/6 7 to 1 %, 4/8 6 to 0.7 %, 6/9
   5 to 0.7 %. Real epochs over 100 and 1,000 files, in 1 and 4 lanes: every rate as before. One
   golden digest updated.
+
+## 91. Scans in turn, and a scan from the end, were called a shuffle
+
+- **Where:** runner/aeiou/src/digest.rs, order_verdict; odds.rs, p_shuffled
+- **Found by:** A review of the round trip abstract to run to trace to digest to abstract:
+  digests of known orders.
+- **Defect:** An order was `permuted` when about half of its steps ascend. Two scans in turn, a
+  zigzag, and an order from both ends have that too and were called a shuffle every time; and
+  true shuffles of 9 to 11 files were called `other` in 22 to 26 % of traces.
+- **Fix:** The ascents, the turns, and the commonest step are each compared with a shuffle's:
+  `permuted` where a shuffle makes them 5 % of the time or more, or past 40 pairs, `other` below
+  one in 10,000, undecided between.
+- **Evidence:** The unit test failed before and passes after. Zigzags and scans in turn over 9
+  to 40 files: called a shuffle 100 % before, never after; true shuffles: permuted 92 to 98 %,
+  undecided otherwise, never other. Two golden digests updated.

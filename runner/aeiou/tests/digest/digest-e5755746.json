@@ -84,10 +84,9 @@
     "kind": "set",
     "order": {
      "ascending": 0.5,
-     "note": "neither a scan (steps of one) nor a permutation (half the pairs ascending): interleaved scans, or a sort the trace does not show",
      "pairs": 18,
      "step_of_one": 0.2222222222222222,
-     "verdict": "other"
+     "verdict": "permuted"
     },
     "phase": null,
     "projection": {

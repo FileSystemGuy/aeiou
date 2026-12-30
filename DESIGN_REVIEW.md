@@ -7979,7 +7979,8 @@ this side's departure from the user's plan, not a decision of the user's.
   the 28 touches of the npy capture that is 126 files. **Order** within a pass: the share of
   adjacent pairs ascending in the sorted order and the share with a step of exactly one;
   `sequential` at 90 % steps of one, `permuted` when the ascending share is within three
-  standard errors of one half, `other` otherwise (interleaved scans, a sort the trace does not
+  standard errors of one half (superseded 2026-12-30, RC5: where a shuffle would make its
+  ascents, turns, and commonest step), `other` otherwise (interleaved scans, a sort the trace does not
   show), undecided under eight pairs. **Size**: bytes per open `constant`, `per-path` (a
   repeated path always moves the same bytes), `drawn` (it does not), undecided with no repeat.
 - *The open list.* Every undecided verdict as an item: the behavioral question, the candidate
