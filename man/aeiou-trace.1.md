@@ -688,7 +688,8 @@ log is an ordinary trace file: the `trace` node runs it against the declared end
 - **The capture's requests** (`requests.jsonl`, written by `capture --requests shim`; FILES).
   Each request is named as the S3 REST API names it from its method, path, query, and headers
   (`GetObject`, `PutObjectPart`, `ListObjectsV2`, ...), its bucket the path's first segment,
-  or the host's first label under an `s3.` host (virtual-hosted style); a GET is placed by
+  or the host's first label under an `s3.` host (virtual-hosted style), the `x-id` some SDKs add
+  to the query left aside; a GET is placed by
   the response's `Content-Range`, else the request's `Range`, as MinIO's are; a request never
   answered is left out and counted under `requests_unanswered`. A lane is a client thread
   (`pid/tid`); a request's end is when its response's head arrived, the body's end not seen

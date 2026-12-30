@@ -713,3 +713,14 @@ number is not here until the user has accepted it.
   follows is skipped and noted.
 - **Evidence:** Passes after (fchdir_without_annotations_moves_the_directory); before: b/t twice
   and again, for b/t, a/t.
+
+## 56. DELETEs and listings of SDKs that add x-id to the query were left out
+
+- **Where:** objectlog.rs, library_request
+- **Found by:** Synthetic requests.jsonl records; the SDKs' habit is from knowledge, not a
+  capture.
+- **Defect:** A bucket listing and a DELETE were matched only with an empty query.
+- **Fix:** `x-id` is dropped from the query before the request is named; other sub-resources are
+  as they were.
+- **Evidence:** Passes after (an_x_id_changes_no_request); before: no unlink for DELETE
+  /b/k?x-id=DeleteObject.

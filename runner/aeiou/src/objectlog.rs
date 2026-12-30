@@ -284,6 +284,8 @@ fn library_request(doc: &Value, no: usize) -> Result<Option<Request>> {
     let req = |k: &str| doc["request"].get(k).and_then(Value::as_str);
     let resp = |k: &str| doc["response"].get(k).and_then(Value::as_str);
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    // the API's name some SDKs add to every target (`x-id=DeleteObject`) asks for nothing
+    let query = &query.split('&').filter(|p| p.split('=').next() != Some("x-id")).collect::<Vec<_>>().join("&");
     let path = unquote(path.split('#').next().unwrap_or(""), false);
     let host = req("host").unwrap_or("");
     let name = host.rsplit_once(':').map_or(host, |(h, p)| if p.bytes().all(|c| c.is_ascii_digit()) { h } else { host });

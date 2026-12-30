@@ -2010,3 +2010,20 @@ fn fchdir_without_annotations_moves_the_directory() {
     assert_eq!(x.iter().filter(|l| l["op"] == "unlink").map(|l| l["path"].clone()).collect::<Vec<_>>(), [json!("b/t"), json!("a/t")]);
     assert_eq!(x[0]["notes"]["relative_paths_skipped"], json!(1), "{}", x[0]);
 }
+
+/// The API's name an SDK adds to every target (`x-id`) names nothing else.
+#[test]
+fn an_x_id_changes_no_request() {
+    let rec = |m: &str, t: &str, status: u32| format!("{}\n", json!({"start": 1.0, "end": 1.5, "pid": 7, "tid": 8, "method": m, "target": t, "request": {"host": "127.0.0.1:9000"}, "status": status, "response": {"content-length": "5"}}));
+    let of = |tag: &str, log: String| {
+        let (x, _) = exported(tag, log.as_bytes(), "b");
+        x
+    };
+    let head = "{\"aeiou_requests\":1}\n";
+    let with = [rec("DELETE", "/b/k?x-id=DeleteObject", 204), rec("GET", "/b?x-id=ListObjects", 200), rec("GET", "/b/k?x-id=GetObject&partNumber=1", 200), rec("DELETE", "/b/k?tagging&x-id=DeleteObjectTagging", 204), rec("DELETE", "/b/k?versionId=3&x-id=DeleteObject", 204)].concat();
+    let without = [rec("DELETE", "/b/k", 204), rec("GET", "/b", 200), rec("GET", "/b/k?partNumber=1", 200), rec("DELETE", "/b/k?tagging", 204), rec("DELETE", "/b/k?versionId=3", 204)].concat();
+    let (a, b) = (of("x-id", format!("{head}{with}")), of("no-x-id", format!("{head}{without}")));
+    assert_eq!(a, b);
+    assert_eq!(b[1]["op"], json!("unlink"));
+    assert_eq!(b[0]["notes"]["requests_not_exported:DELETE?tagging"], json!(1));
+}
