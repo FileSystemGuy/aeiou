@@ -125,8 +125,13 @@ pub fn sets_for(name: &str) -> Vec<aeiou::eval::ParamSet> {
 /// The same as `--param NAME=VALUE` arguments, for every old default `given` (NAME=VALUE) does not name,
 /// and `--params-file` of the old `tp`.
 pub fn safetensors_args(given: &[&str]) -> Vec<String> {
-    let path = std::env::temp_dir().join(format!("aeiou-safetensors-tp-{}.params.json", std::process::id()));
-    std::fs::write(&path, SAFETENSORS_TP).unwrap();
+    // written once a process: another test of it may be reading the file
+    static FILE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    let path = FILE.get_or_init(|| {
+        let path = std::env::temp_dir().join(format!("aeiou-safetensors-tp-{}.params.json", std::process::id()));
+        std::fs::write(&path, SAFETENSORS_TP).unwrap();
+        path
+    });
     SAFETENSORS.iter().filter(|(k, _)| !given.iter().any(|g| g.split_once('=').map(|(n, _)| n) == Some(*k)))
         .flat_map(|(k, v)| ["--param".to_string(), format!("{k}={v}")])
         .chain(["--params-file".to_string(), path.display().to_string()]).collect()

@@ -920,3 +920,12 @@ user has accepted it.
 - **Evidence:** Seed 1124 failed at the first try before; it and 14 random sets pass after, each
   planned again from its log to the run's fingerprint. Scout and both tiered cases keep
   fingerprint and demand.
+
+## 96. Tests sharing one process rewrote a parameter file another was reading
+
+- **Where:** `runner/aeiou/tests/common/mod.rs`, `safetensors_args`.
+- **Found by:** One failure of `report::` under `cargo test`: `not JSON: EOF`.
+- **Defect:** Each call truncated and wrote the same path.
+- **Fix:** Written once a process.
+- **Evidence:** By reading: neither the old nor the new failed in 25 repeats. nextest, a process
+  a test, never met it.
