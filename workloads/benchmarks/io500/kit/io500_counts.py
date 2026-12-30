@@ -20,7 +20,8 @@ wear-out), so a count is the largest:
 - md-workbench (G15): its `Args:` line (`md-workbench.c`), `-P` and `-I` the counts IO500 passed
   (from mdtest-easy-write's rate unless its configuration sets them; md-workbench is never
   stonewalled, `-t=0.0`), `-G` the signature its timestamp words carry, the same in all three
-  phases; the ranks from `Nodemap:`, a character a rank. A later phase's file is read first;
+  phases; the ranks from `Nodemap:`, a character a rank. A later phase's file is read first.
+  More items a round than objects precreated are refused (no order makes them there to read);
 - a find (pfind's CSV, `find-easy.csv`, `find-hard.csv`, `find.csv`): the counts of the writes
   whose tree it walks, mdtest-easy's, mdtest-hard's, or all four's;
 - ior-rnd4K-easy-read (`ior_easy_rnd4k`, G11): ior-easy's counts, whose files it reads, and as
@@ -40,6 +41,10 @@ import re
 import sys
 
 UNITS = {"bytes": 1, "KiB": 1 << 10, "MiB": 1 << 20, "GiB": 1 << 30, "TiB": 1 << 40}
+
+
+MDW_ORDER = ("an item past those precreated is one another rank creates in the same round, in no order with its read, so aeiou's "
+             "run stops at the first that is not there; filesPerProc must be at most precreatePerSet")
 
 
 class Refused(Exception):
@@ -174,6 +179,9 @@ def counts(res):
     got, ranks = writes(res)
     if not got:
         raise Refused(f"{res}: no ior-easy, ior-hard, mdtest-easy, mdtest-hard, or mdworkbench result file")
+    mdw = got.get("md_workbench")
+    if mdw and mdw["per_round"] > mdw["precreate"]:
+        raise Refused(f"{res}: md-workbench ran {mdw['per_round']} items a set a round (-I) of {mdw['precreate']} precreated (-P): {MDW_ORDER}")
     for csv, ast, needs in FINDS:
         if (res / csv).is_file():
             lacking = [k.replace("_", "-") for k in needs if k not in got]
@@ -191,7 +199,6 @@ def counts(res):
     if all(k in got for k in STANDARD):
         got["suite"] = {**got["find"], "reads": got["ior_easy_rnd4k"]["reads"]}
         if all(k in got for k in SUITES["suite_extended"]):
-            mdw = got["md_workbench"]
             got["suite_extended"] = {**got["suite"], "precreate": mdw["precreate"], "per_round": mdw["per_round"]}
     if len(set(ranks.values())) > 1:
         a, b = sorted(set(ranks.values()))[:2]

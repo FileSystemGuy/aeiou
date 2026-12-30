@@ -349,6 +349,8 @@ def unfollowed(cfg, extended, ranks):
     check("mdtest-hard", "files-per-dir", lambda v: int(v) == 0, "it makes every item in one directory")
     if "mdworkbench" in parents:
         check("mdworkbench", "waitingTime", lambda v: float(v) == 0, "it never waits between operations")
+        check("mdworkbench", "filesPerProc", lambda v: int(v) <= int(cfg.get("mdworkbench", "precreatePerSet", fallback=v)),
+              io500_counts.MDW_ORDER)
     for s in (p for p in phases if p in FIND):
         check(s, "external-script", lambda v: False, "it walks as pfind does, and is sized from pfind's result file")
         check(s, "nproc", lambda v: int(v) == ranks, f"every one of its ranks walks, {ranks} here")

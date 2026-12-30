@@ -2426,6 +2426,21 @@ def test_io500_counts_writes_md_workbenchs_counts_and_signature(tmp_path):
     assert r.returncode == 1 and "4 and 8 ranks" in r.stderr
 
 
+def test_io500_counts_refuses_more_md_workbench_items_a_round_than_objects_precreated(tmp_path, monkeypatch, capsys):
+    """An item past `precreate` is one another rank creates in the same round, with no order between them: md-workbench
+    warns and counts errors, aeiou's run stops at the first object not there. Refused here and, before any arm, by the
+    contest's extended mode; equal counts, IO500's own, pass."""
+    res = _results(tmp_path / "results", {"mdworkbench-create.txt": MDW % (3, 5, "-1")})
+    r, _ = _counts(tmp_path, res)
+    assert r.returncode == 1 and "5 items a set a round (-I) of 3 precreated (-P)" in r.stderr, r.stderr
+    config = f"[global]\ndatadir = {tmp_path / 'data'}\n[mdworkbench]\nprecreatePerSet = 3\nfilesPerProc = %d\n"
+    rc, ran = _contest_main(tmp_path, monkeypatch, config % 5, "--mode", "extended")
+    assert (rc, ran) == (1, []) and "[mdworkbench] filesPerProc = 5: the aeiou arm" in capsys.readouterr().err
+    c = _contest()
+    (tmp_path / "x.ini").write_text(config % 3)
+    assert c.unfollowed(c.read_ini(tmp_path / "x.ini"), True, 2) == []
+
+
 def test_io500_counts_gives_each_find_that_ran_the_counts_of_the_writes_before_it(tmp_path):
     """A find walks the tree the writes left: find-easy mdtest-easy's, find-hard mdtest-hard's,
     find all four phases'. Its parameters are those counts, written when its result file is there

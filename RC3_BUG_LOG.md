@@ -278,3 +278,13 @@ user has accepted it.
 - **Fix:** The table is refused, naming the tensor and the dimension. The abstract's own half
   moves published ids and waits for the user.
 - **Evidence:** Exit 0 before; refused after.
+
+## 28. md-workbench counts no run can do passed the counts helper and the contest
+
+- **Where:** `workloads/benchmarks/io500/kit/`; `md-workbench/README.md`.
+- **Found by:** Odd but legal parameters of every mechanism.
+- **Defect:** With more objects a round than were created first, the run ends in ENOENT in its
+  bench phase, hours in for a contest.
+- **Fix:** Both scripts refuse such counts, and the README states the limit. The dry run still
+  plans them: refusing there would move published ids.
+- **Evidence:** `precreate 3, per_round 5` was written before, is refused after.

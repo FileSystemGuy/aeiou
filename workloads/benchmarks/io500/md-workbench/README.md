@@ -38,7 +38,7 @@ the ranks, D5). The phases (`-O=1`, so a set's objects go to its neighbours):
   `rank << 32 | signature + i` (contract 0.41's `word`), the `signature` IO500's `-G`.
 - **Scaling**: by `precreate`, `per_round`, and the ranks; a set holds `precreate` objects
   throughout the bench. IO500 sets both counts from mdtest-easy-write's rate unless its
-  configuration gives them (F21).
+  configuration gives them (F21). Keep `per_round` at or below `precreate` (Limits).
 
 Generated: its class's README, [`benchmarks/io500`](../README.md), and every case side by side, [`CATALOG.md`](../../../CATALOG.md); each case's `shape.json` and `DESCRIPTION.md` beside it.
 
@@ -81,6 +81,12 @@ buffered `sync`.
   md-workbench writes a bench's object with those of the rank its name carries. Bytes differ,
   never their count or place.~~ Since contract 0.42 (2026-12-15, G13) every object carries the
   timestamp words of the rank its name holds, md-workbench's `writeRank`, by a content's `field`.
+- `per_round` above `precreate` cannot be run, and nothing in the abstract refuses it (the contract
+  has no bound on a parameter, 2026-12-29): an item past the precreated ones is an object another
+  rank creates in the same round, in no order with its read. The dry run plans it; `aeiou run` stops in
+  `mdworkbench-bench` with a `stat mdworkbench/RANK_SET/file-N: No such file or directory`.
+  md-workbench itself warns of it and counts errors, and IO500 then marks the run invalid.
+  `../kit/io500_counts.py` and `../kit/contest.py` refuse such counts.
 - IO500's drop of caches before a phase is not here (the capture ran with `drop-caches = FALSE`);
   the `suite` step adds IO500's loop.
 - The neighbour rule at any rank count beyond 4, and on several hosts, is read from
