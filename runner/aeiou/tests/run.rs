@@ -976,6 +976,33 @@ fn a_corpus_larger_than_the_free_space_is_refused_before_anything_is_written() {
     assert!(lines.len() == 1 && lines[0].starts_with("space: IGNORED: dataset(s) `big`"), "{lines:?}");
 }
 
+/// A resume needs no room for what the killed datagen wrote past its last note, which it writes over
+/// in place (RC5 review: a corpus that fitted was refused, 50 MiB to write and 20 free with 44 of
+/// its 50 files there); a file past the mark, which no datagen was given, is not counted.
+#[test]
+fn a_resume_counts_what_is_there_already() {
+    let text = r#"{"ast": "0.36", "name": "t",
+        "datasets": {"d": {"layout": "whole", "access": "map", "pattern": "d/f_{id}", "count": 20, "size": {"const": 8192}, "seed": 1}},
+        "actors": {"a": {"body": [{"stat": {"file": {"file": {"dataset": "d", "id": 0}}}}]}}}"#;
+    let loaded: &'static aeiou::Loaded = Box::leak(Box::new(aeiou::load_str(text).unwrap()));
+    let cfg: &'static Config = Box::leak(Box::new(config(1, 1, &[])));
+    let params: &'static Params = Box::leak(Box::new(Params::new(&loaded.ast, cfg).unwrap()));
+    let model: &'static Model<'static> = Box::leak(Box::new(build_model(&loaded.ast, cfg, params).unwrap()));
+    let root = tmpdir("unnoted");
+    let opts = DatagenOpts { root: root.clone(), endpoints: Default::default(), writers: 1, dedupe: 1, compress: 1, datasets: vec![], rank: 0, ranks: 1, progress: std::time::Duration::from_secs(30), resume: None, resize: None, settle: None, sigint: false, ignore_space: false, state: None };
+    aeiou::datagen::datagen(loaded, cfg, params, model, &opts, None, &mut std::io::sink()).unwrap();
+    let mut m = aeiou::payload::Manifest::read(&root.join("d")).unwrap();
+    let there = |m: &aeiou::payload::Manifest| aeiou::datagen::written_unnoted(&model.datasets[0], m, &|n| root.join(n)).unwrap();
+    m.state = "writing".into();
+    m.progress = serde_json::json!({"unfinished": [[5, 20]], "claimed": 10, "claimed_to": 12});
+    std::fs::File::options().write(true).open(root.join("d/f_6")).unwrap().set_len(4096).unwrap();
+    std::fs::remove_file(root.join("d/f_7")).unwrap();
+    // ids 5, 8, 9, 10, 11 whole and half of 6
+    assert_eq!(there(&m), 5 * 8192 + 4096);
+    m.progress["claimed_to"] = serde_json::Value::Null;
+    assert_eq!(there(&m), 0);
+}
+
 /// The arrival that completes a generation releases it and returns at once: it used to wait
 /// the 50 ms poll first, with no one left to wake it, so every barrier of a single-host run
 /// cost 50 ms (2,000 barriers of 8 GPUs took 105 s; DESIGN_REVIEW §3.71 point 4).

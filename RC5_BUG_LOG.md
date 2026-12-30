@@ -1700,3 +1700,14 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Evidence:** Tests a_datagen_killed_at_its_start_is_no_obstacle and
   object::of_datagens_begun_together_at_a_prefix_one_writes fail on 0.10.1's binary, pass now.
   s3ns.py: 8 of 8 rounds wrong before, none after.
+
+## 146. a --resume was refused for space it did not need.
+
+- **Where:** runner/aeiou/src/datagen.rs check_space, written_unnoted
+- **Found by:** Reviewer lifecycle, L9: space.py, a tmpfs of 64 MiB
+- **Defect:** A --resume counted what the killed datagen had written past its last note as still
+  to come, and refused a corpus that fits (50 MiB to write, 20 free).
+- **Fix:** Where it would not fit otherwise, the sizes on disk of the unfinished files up to the
+  mark are taken off.
+- **Evidence:** Test a_resume_counts_what_is_there_already: fails with the count made 0, passes
+  with it. space.py after: 7.23 MiB to write, 21.22 free, exit 0.

@@ -1848,7 +1848,7 @@ pub fn check_space(loaded: &crate::Loaded, model: &Model<'_>, opts: &DatagenOpts
             Some(m) if opts.resize.is_none() => m.progress["bytes_written"].as_u64().unwrap_or(0),
             Some(m) => m.provenance["bytes_written"].as_u64().unwrap_or(0),
         };
-        let need = p.bytes.saturating_sub(have);
+        let mut need = p.bytes.saturating_sub(have);
         if need == 0 {
             continue;
         }
@@ -1856,7 +1856,15 @@ pub fn check_space(loaded: &crate::Loaded, model: &Model<'_>, opts: &DatagenOpts
             lines.push(format!("space: dataset `{name}`: {} to write to {}; an object store reports no free space, not checked", human_bytes(need), store.show(&rest)));
             continue;
         }
-        add(0, name, &opts.endpoints.path(&opts.root, &rel), need)?;
+        let root = opts.endpoints.path(&opts.root, &rel);
+        // what a killed datagen wrote past its last note is written over in place; looked for only
+        // where the answer hangs on it
+        if let (Some(m), None) = (&opts.resume, &opts.resize) {
+            if need > free_space(&root)?.1 {
+                need = need.saturating_sub(written_unnoted(meta, m, &|n| opts.endpoints.path(&opts.root, n))?);
+            }
+        }
+        add(0, name, &root, need)?;
     }
     for (name, dir, need) in state.iter().filter(|s| s.2 > 0) {
         add(1, name, dir, *need)?;
@@ -1876,6 +1884,28 @@ pub fn check_space(loaded: &crate::Loaded, model: &Model<'_>, opts: &DatagenOpts
         }
     }
     Ok(lines)
+}
+
+/// The bytes on disk of the files of `meta` that `m`, its unfinished manifest, does not count as
+/// written: of the ids a datagen may have been given, those up to its mark (`progress.claimed_to`).
+pub fn written_unnoted(meta: &DsMeta<'_>, m: &Manifest, path: &dyn Fn(&str) -> PathBuf) -> Result<u64> {
+    use std::os::unix::fs::MetadataExt;
+    let mark = m.progress["claimed_to"].as_i64();
+    let mut n = 0;
+    for (a, b) in m.unfinished() {
+        let (a, b) = match (meta, mark, m.state == payload::STATE_SHRINKING) {
+            (DsMeta::Array { .. }, ..) => (a, b),
+            (_, None, _) => continue,
+            (_, Some(k), true) => (a.max(k), b),
+            (_, Some(k), false) => (a, b.min(k)),
+        };
+        for id in a..b {
+            for name in names(meta, id)? {
+                n += std::fs::symlink_metadata(path(&name)).map_or(0, |m| m.len().min(m.blocks() * 512));
+            }
+        }
+    }
+    Ok(n)
 }
 
 /// The device and the bytes `statvfs` reports available to an unprivileged writer at `path`,

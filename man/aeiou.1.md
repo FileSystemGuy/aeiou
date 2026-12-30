@@ -523,7 +523,7 @@ turns it off, and the last one on the line wins.
 
   Before anything is written, rank 0 sums the bytes still to write per file system of the
   directory roots (the projection **dry-run** prints, less what a resumed or resized
-  manifest says is there) and refuses when they exceed what `statvfs` reports available
+  manifest says is there, and what a killed datagen wrote past its last note) and refuses when they exceed what `statvfs` reports available
   there; a line `space:` gives each sum and the free space, and warns above 90% of it or
   for an object root, which reports none. This flag writes anyway (for a system under test
   that stores less than it is sent, by deduplicating or compressing), the line then

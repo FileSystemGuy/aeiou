@@ -1778,7 +1778,9 @@ Brief item 88, stage A1 (`DESIGN_REVIEW.md` §3.100, "Contract 0.41 proposed" an
   store), so a datagen refused anyway is never told to free space first, rank 0 sums the
   bytes still to write (`datagen::check_space`: each dataset's
   projection, `project.rs`, exact and unrounded, less the `bytes_written` a resumed manifest's
-  progress or a resized one's provenance records) per file system of the directory roots
+  progress or a resized one's provenance records, and, of a resumed one that would not fit else, less what
+  the files of its unfinished ids up to the mark already take on disk, which are written over in place (2026-12-30,
+  RC5: a corpus that fitted was refused)) per file system of the directory roots
   (by `st_dev` of the root or its nearest existing ancestor) and refuses when a sum exceeds
   `f_bavail × f_frsize`; it prints a `space:` line per file system, warns above 90%
   (`SPACE_WARN`), and for an object root, which has no free space to ask, says it is not
