@@ -313,8 +313,8 @@ anywhere moves no draw, below.)
 
 **Callouts, the run's clock, and content (contract 0.41, 2026-12-14; brief item 88).**
 `c.hook(name, scope="instance")` calls out `sync` (sync(2)) or `drop_caches` (what `aeiou run
---drop-caches` does) here, by each instance, once a host (`"host"`), or once for the run on rank
-0 (`"run"`), a command the person running may bind in its place (`aeiou run --hook
+--drop-caches` does) here, by each instance, once a host (`"host"`), or once for the run on
+instance 0's host (`"run"`), a command the person running may bind in its place (`aeiou run --hook
 NAME=COMMAND`). `clock()` is the run's clock in nanoseconds from its start (0 in a dry run), and
 `c.emit(name, value, reduce)` reports `value` as `result.emit.NAME`, reduced over every
 instance and host by `"min"`, `"max"`, `"sum"`, or `"hist"`; a clock's value reaches only an

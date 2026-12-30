@@ -1893,11 +1893,11 @@ impl ActorState {
     }
 
     /// Whether this instance, come to a hook of `scope`, calls it out (`hook::claims`).
-    pub(crate) fn claims(&mut self, scope: crate::ast::HookScope, rank: i64) -> bool {
+    pub(crate) fn claims(&mut self, scope: crate::ast::HookScope, opts: &RunOpts) -> bool {
         if scope != crate::ast::HookScope::Instance {
             self.st.hook_seq += 1;
         }
-        crate::hook::claims(scope, self.st.hook_seq, rank)
+        crate::hook::claims(scope, self.st.hook_seq, (opts.rank + opts.rank_rotate).rem_euclid(opts.ranks.max(1)) == 0)
     }
 
     /// Hook `name`, called out for this instance, ended.
@@ -1912,11 +1912,11 @@ impl ActorState {
     /// A `hook` or an `emit` (contract 0.41): a hook called out here where this instance claims it
     /// (an event loop calls one out on a thread of its own, `uring.rs`), an emit's value kept
     /// under its name.
-    pub(crate) fn callout(&mut self, c: &Control, ctx: &OpCtx, rank: i64) -> Result<()> {
+    pub(crate) fn callout(&mut self, c: &Control, ctx: &OpCtx, opts: &RunOpts) -> Result<()> {
         match *c {
             Control::Hook { name, scope } => {
-                if self.claims(scope, rank) {
-                    self.called(name, crate::hook::call(name, &crate::hook::Place { instance: ctx.actor, rank }))?;
+                if self.claims(scope, opts) {
+                    self.called(name, crate::hook::call(name, &crate::hook::Place { instance: ctx.actor, rank: opts.rank }))?;
                 }
             }
             Control::Emit { name, value, reduce, instant } => {
@@ -2818,7 +2818,7 @@ impl Sink<'static, 'static> for Runner {
                 }
                 self.a.computed(ns);
             }
-            Control::Hook { .. } | Control::Emit { .. } => self.a.callout(&c, ctx, self.sh.opts.rank)?,
+            Control::Hook { .. } | Control::Emit { .. } => self.a.callout(&c, ctx, &self.sh.opts)?,
             Control::Barrier { scope } => {
                 if !self.a.main {
                     bail!("barrier `{scope}` inside a sub-actor is not supported");

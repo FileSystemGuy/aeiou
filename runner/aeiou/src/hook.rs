@@ -7,7 +7,8 @@
 //!
 //! A hook of `instance` scope is called by each instance where it stands. One of `host` or
 //! `run` scope stands between two barriers of its scope (`vm::hook_barrier`), and between them
-//! the first instance of the host to come to it, on rank 0 alone for `run`, calls it out.
+//! the first instance of the host to come to it calls it out, for `run` on the host of instance
+//! 0 alone: rank 0, but under `--rank-rotate`.
 
 use anyhow::{bail, Context, Result};
 use std::collections::BTreeMap;
@@ -70,12 +71,13 @@ pub struct Calls {
 
 /// Whether this instance calls out a hook of `scope` that is its `seq`-th of a host or run
 /// scope: always for an instance's, the first instance of the host to come for a host's, and
-/// for the run's that instance on rank 0 alone.
-pub fn claims(scope: crate::ast::HookScope, seq: u64, rank: i64) -> bool {
+/// for the run's that instance on the `first` host alone, instance 0's, which always has one
+/// (RC5: on rank 0, which under `--rank-rotate` may have none: nobody called it, in silence).
+pub fn claims(scope: crate::ast::HookScope, seq: u64, first: bool) -> bool {
     use crate::ast::HookScope::*;
     match scope {
         Instance => true,
-        Run if rank != 0 => false,
+        Run if !first => false,
         _ => {
             let mut c = CLAIMED.lock().unwrap();
             if *c < seq {
@@ -135,13 +137,13 @@ mod tests {
     }
 
     #[test]
-    fn the_first_instance_of_a_host_claims_a_host_hook_and_rank_0_alone_a_run_hook() {
-        assert!(claims(HookScope::Instance, 0, 3));
-        assert!(!claims(HookScope::Run, 1_000_001, 1));
-        assert!(claims(HookScope::Host, 1_000_001, 1));
-        assert!(!claims(HookScope::Host, 1_000_001, 1));
-        assert!(claims(HookScope::Run, 1_000_002, 0));
-        assert!(!claims(HookScope::Run, 1_000_002, 0));
+    fn the_first_instance_of_a_host_claims_a_host_hook_and_the_first_host_alone_a_run_hook() {
+        assert!(claims(HookScope::Instance, 0, false));
+        assert!(!claims(HookScope::Run, 1_000_001, false));
+        assert!(claims(HookScope::Host, 1_000_001, false));
+        assert!(!claims(HookScope::Host, 1_000_001, false));
+        assert!(claims(HookScope::Run, 1_000_002, true));
+        assert!(!claims(HookScope::Run, 1_000_002, true));
     }
 
     #[test]

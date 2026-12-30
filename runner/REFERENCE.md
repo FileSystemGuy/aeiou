@@ -1345,7 +1345,9 @@ Brief item 88, stage A1 (`DESIGN_REVIEW.md` §3.100, "Contract 0.41 proposed" an
   scope (`host`, `global`; `vm::hook_barrier`), the callout, and the barrier again, so every
   sink runs it between barriers it already has, the `io_uring` loop's included; between them
   each instance counts the host and run hooks it has passed, and the first instance of the
-  host to come to its k-th claims it (`hook::claims`), on rank 0 alone for `run`. `aeiou run`
+  host to come to its k-th claims it (`hook::claims`), for `run` on the host of instance 0
+  alone, which is rank 0 but under `--rank-rotate` (2026-12-30, RC5: on rank 0, which so rotated may
+  hold no instance, and the hook was then called by nobody, unsaid). `aeiou run`
   refuses such a hook in a `parallel` or `loader` as it refuses a barrier there
   (`barrier_scopes`). The callout runs on the instance's thread, and under the event
   loops on a thread of its own, whose end wakes the loop: the instance alone waits for it

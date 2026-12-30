@@ -171,6 +171,32 @@ fn two_hosts_call_out_a_run_hook_on_rank_0_and_put_instants_on_its_clock() {
     }
 }
 
+/// A `run` hook is called out once whichever hosts hold the instances: under `--rank-rotate`, with
+/// more hosts than instances, rank 0 holds none (RC5: nobody called it, and nothing said so).
+#[test]
+fn a_run_hook_is_called_out_where_instance_0_is() {
+    for posix in ["sync", "io_uring"] {
+        let t = crate::common::tmpdir("callouts", &format!("rotated-{posix}"));
+        let root = t.join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        let ast = write(&t, &doc(&[("sync", "run")]));
+        let log = t.join("run.log");
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let children: Vec<_> = (0..3).map(|rank| {
+            let mut c = aeiou();
+            c.args(["run", ast.to_str().unwrap(), "--replicas", "1", "--no-drop-caches", "--posix", posix, "--rank-rotate", "1"])
+                .args(["--ranks", "3", "--rank", &rank.to_string(), "--coordinator", &format!("127.0.0.1:{port}")])
+                .arg("--root").arg(&root).arg("--hook").arg(format!("sync=echo $AEIOU_HOOK_RANK $AEIOU_HOOK_INSTANCE >> {}", log.display()));
+            c.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap()
+        }).collect();
+        for c in children {
+            let o = c.wait_with_output().unwrap();
+            assert!(o.status.success(), "{}", out(&o));
+        }
+        assert_eq!(lines(&log), ["2 0"], "{posix}");
+    }
+}
+
 #[test]
 fn host_ranks_enters_the_plan_and_the_dry_run_reads_no_clock() {
     let t = crate::common::tmpdir("callouts", "plan");

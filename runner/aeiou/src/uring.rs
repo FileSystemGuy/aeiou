@@ -1970,15 +1970,14 @@ impl<E: Engine> Loop<E> {
                         }
                         // contract 0.41: this instance alone waits for its callout (RC4)
                         Control::Hook { name, scope } => {
-                            let rank = sh.opts.rank;
-                            if t.io.a.claims(scope, rank) {
-                                self.hooks.call(id, name, crate::hook::Place { instance: ctx.actor, rank })?;
+                            if t.io.a.claims(scope, &sh.opts) {
+                                self.hooks.call(id, name, crate::hook::Place { instance: ctx.actor, rank: sh.opts.rank })?;
                                 self.hooked += 1;
                                 t.wait = Wait::Hook;
                                 return Ok(());
                             }
                         }
-                        Control::Emit { .. } => t.io.a.callout(&c, &ctx, sh.opts.rank)?,
+                        Control::Emit { .. } => t.io.a.callout(&c, &ctx, &sh.opts)?,
                         Control::Barrier { scope } => {
                             if !t.io.a.main {
                                 bail!("barrier `{scope}` inside a sub-actor is not supported");

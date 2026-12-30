@@ -892,7 +892,7 @@ turns it off, and the last one on the line wins.
   `AEIOU_HOOK_INSTANCE`, `AEIOU_HOOK_RANK`, and, with **--results**, `AEIOU_HOOK_RUN_DIR` in
   its environment; one that fails fails the run. A hook of the abstract's `host` scope is
   called once a host, between two barriers of its instances; one of `run` scope once, on
-  rank 0, between two barriers of every instance. A name the abstract never calls out is
+  the host of instance 0 (rank 0, but under **--rank-rotate**), between two barriers of every instance. A name the abstract never calls out is
   refused. Repeatable. An identity option, from the command line alone: the report records
   each command and its SHA-256, and every host must bind the same. Whether, where, and on what
   terms a submission may bind a hook is a benchmark's rules' (`WGRulesToDo.md` item 53).

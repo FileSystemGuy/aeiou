@@ -1495,7 +1495,7 @@ class Cursor:
         (what `aeiou run --drop-caches` does), each name's generic meaning the runner's and a
         command the person running may bind in its place (`--hook NAME=COMMAND`). `scope`:
         `instance`, each instance where it stands; `host`, once a host, every instance waiting
-        for it; `run`, once, on rank 0. Issues no op; never in a timeline."""
+        for it; `run`, once, on the host of instance 0. Issues no op; never in a timeline."""
         if name not in ("drop_caches", "sync"):
             raise BuildError(f"hook `{name}`: no such hook; this contract's are `drop_caches`, `sync` (V47)")
         if scope not in ("instance", "host", "run"):

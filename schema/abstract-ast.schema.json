@@ -2722,7 +2722,7 @@
                 "host",
                 "run"
               ],
-              "description": "Who calls out: each instance where it stands (`instance`), once a host with every instance of the host waiting for it (`host`), or once for the run, on rank 0, with every instance waiting (`run`)."
+              "description": "Who calls out: each instance where it stands (`instance`), once a host with every instance of the host waiting for it (`host`), or once for the run, on the host of instance 0, with every instance waiting (`run`)."
             }
           },
           "description": "Contract 0.41 (rule V47): a callout at this point, a vendor's or a technology's (a sync, a cache drop), named by what it must do. Issues no op of the abstract and is in neither fingerprint; its time is in its phase's. Never inside a timeline; with scope `host` or `run`, never inside a `parallel`, a `loader`, or a `submit` (as a `barrier`)."

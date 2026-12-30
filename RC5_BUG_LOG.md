@@ -82,3 +82,13 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Evidence:** Before: the new test finds no warning on one host. After: 3 releases warned of
   on one host and on two. Three counts in two tests of cov_c3.rs held the old rule and were
   changed.
+
+## 7. A run hook was called out by nobody when rank 0 held no instance
+
+- **Where:** hook.rs (claims), run.rs, uring.rs
+- **Found by:** Hooks tried under --rank-rotate, 1 instance on 3 hosts
+- **Defect:** The hook was left to rank 0's first instance; rotated, rank 0 may have none, and
+  the run passed with its sync never made.
+- **Fix:** The host of instance 0 calls it: rank 0 in every run not rotated.
+- **Evidence:** Before: the new test's log is empty. After: one call, on rank 2, under sync and
+  io_uring.
