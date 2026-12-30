@@ -75,16 +75,22 @@ def _child_main(argv=None):
         roots = [a.schema_dir] if a.schema_dir else []
         lib = class_lib(script)
         hermetic.install(script, extra_read_roots=roots + ([lib] if lib else []))
+    # the abstracts alone go to the parent: whatever the script prints is standard error's
+    to_parent = os.fdopen(os.dup(sys.stdout.fileno()), "w", encoding="utf-8")
+    os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
     out = {}
     try:
-        made = _run_script(script)
-        for wl in made:
-            out[wl.name] = wl.build()
+        try:
+            made = _run_script(script)
+            for wl in made:
+                out[wl.name] = wl.build()
+        finally:
+            sys.stdout.flush()
     except BuildError as e:   # the parent shows the last lines of stderr: make the last one the reason
         print(f"BuildError: {e}", file=sys.stderr)
         sys.exit(1)
-    sys.stdout.write(json.dumps(out, allow_nan=False))   # insertion order kept for the on-disk rendering
-    sys.stdout.flush()
+    to_parent.write(json.dumps(out, allow_nan=False))   # insertion order kept for the on-disk rendering
+    to_parent.close()
 
 
 def _spawn_child(script: pathlib.Path, hermetic: bool, hashseed: int) -> dict:
@@ -185,13 +191,18 @@ def main(argv=None) -> int:
                 else:
                     print(f"ok   {path.name}  sha256={digest[:16]}…")
                 continue
-            out_dir.mkdir(parents=True, exist_ok=True)
-            path.write_text(emit.render(ast, prov), encoding="utf-8")
+            try:
+                out_dir.mkdir(parents=True, exist_ok=True)
+                path.write_text(emit.render(ast, prov), encoding="utf-8")
+            except OSError as e:
+                print(f"FAIL {script.name}: {path}: {e.strerror}", file=sys.stderr)
+                status = 1
+                continue
             from .validate import op_counts
             ops = " ".join(f"{k}={v}" for k, v in op_counts(ast).items())
             print(f"wrote {path}  sha256={digest[:16]}…  ops: {ops}")
         if not a.check:
-            status = max(status, _relock([out_dir / f"{n}.ast.json" for n in asts]))
+            status = max(status, _relock([p for n in asts if (p := out_dir / f"{n}.ast.json").is_file()]))
     return status
 
 

@@ -3320,3 +3320,34 @@ def test_the_packages_own_example_builds(tmp_path):
     script.write_text(textwrap.dedent(text))
     r = _run_cli(["--hermetic", "-o", tmp_path, script])
     assert r.returncode == 0 and (tmp_path / "file_per_sample.ast.json").exists(), r.stderr
+
+
+A_SCRIPT = "from aeiou import Workload\nw = Workload('good')\nwith w.actor('a') as a:\n    a.compute(1)\nif __name__ == '__main__':\n    w.write()\n"
+
+
+def test_an_output_that_cannot_be_written_is_one_line(tmp_path):
+    """RC3 review: `-o` naming a file, or a directory that takes no file, was a traceback."""
+    script = tmp_path / "a.py"
+    script.write_text(A_SCRIPT)
+    a_file = tmp_path / "file"
+    a_file.write_text("")
+    taken = tmp_path / "taken"
+    (taken / "good.ast.json").mkdir(parents=True)
+    for out in (a_file, taken):
+        r = _run_cli([script, "-o", out])
+        assert (r.returncode, r.stdout) == (1, ""), r.stdout
+        assert re.fullmatch(rf"FAIL a\.py: {re.escape(str(out))}/good\.ast\.json: (File exists|Is a directory)\n", r.stderr), r.stderr
+
+
+@pytest.mark.parametrize("flags", [(), ("--twice",), ("--hermetic",)])
+def test_a_script_that_prints_builds(tmp_path, flags):
+    """RC3 review: an isolated build's abstracts are read from the child's standard output, which
+    a script's own `print` was mixed into: `JSONDecodeError`. And of one that fails, the reason is
+    still the last line shown."""
+    script = tmp_path / "a.py"
+    script.write_text("print('hello')\n" + A_SCRIPT + "print('bye')\n")
+    r = _run_cli([*flags, script])
+    assert r.returncode == 0 and "wrote " in r.stdout, r.stderr
+    script.write_text("print('hello')\nraise ValueError('the reason')\n")
+    r = _run_cli([*flags, script])
+    assert r.returncode == 1 and r.stderr.rstrip().splitlines()[-1].endswith("the reason"), r.stderr

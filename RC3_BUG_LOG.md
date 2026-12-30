@@ -859,3 +859,12 @@ user has accepted it.
 - **Fix:** Documented, from about 20,000 chunks for this case; a change of the abstract would
   move published ids.
 - **Evidence:** 28 counted of 739 written at 7 chunks; equal from 6,000 up at seeds 1 to 3.
+
+## 90. `aeiou-build`'s `-o` that takes no file was a traceback, and a script that prints failed `--twice`
+
+- **Where:** `builder/aeiou/cli.py`, the build.
+- **Found by:** The documented commands run with ordinary mistakes.
+- **Defect:** `FileExistsError` with its stack; a script's own output was read as the abstract
+  under `--twice` and `--hermetic`: `JSONDecodeError`.
+- **Fix:** One line for the first; the script's output is kept apart.
+- **Evidence:** Both before; 4 new cases pass after.
