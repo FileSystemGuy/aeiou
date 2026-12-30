@@ -1207,6 +1207,50 @@ def test_agentx_records_the_sessions_it_read_when_asked_for_more(tmp_path, corpu
     assert json.loads(out.read_text())["traces"] == 1
 
 
+def _small_corpus(tmp_path, *sessions):
+    """A corpus of sessions given as their requests' (seconds, blocks): each a main agent's one prompt that grows."""
+    p = tmp_path / "small.jsonl"
+    p.write_text("".join(json.dumps({"block_size": 64, "hash_id_scope": "local", "requests": [
+        {"t": t, "in": 64 * n, "out": 5, "api_time": 0.5, "think_time": 1.0, "model": "m", "type": "n", "hash_ids": list(range(n))} for t, n in s]}) + "\n"
+        for s in sessions))
+    return p
+
+
+def test_agentx_fits_a_small_corpus_and_says_what_one_too_small_lacks(tmp_path):
+    """A corpus no chain of which is cut, one of fewer sessions than classes, or whose last session holds the last class's
+    share alone: each divided by zero (RC5). What cannot be fitted is said in a line."""
+    out = tmp_path / "o.json"
+    grows = ((0, 10), (5, 20), (10, 30), (20, 40))
+    corpus = _small_corpus(tmp_path, grows, grows, (), grows)
+    r = _agentx("fit", corpus, "-o", out)
+    assert r.returncode == 0, r.stderr
+    assert values_of(json.loads(out.read_text()))["trim"] == {"const": 0}
+    r = _agentx("sessions", corpus, "-o", out)                    # eight classes asked, three sessions with a request
+    assert r.returncode == 0 and "sessions 3 in 3 classes" in r.stdout, r.stdout + r.stderr
+    assert [c["weight"] for c in json.loads(out.read_text())["classes"]] == [1, 1, 1]
+    r = _agentx("sessions", _small_corpus(tmp_path, grows, grows, [(i, 50 + i) for i in range(40)]), "--classes", 3, "-o", out)
+    assert r.returncode == 0 and [c["weight"] for c in json.loads(out.read_text())["classes"]] == [3], r.stderr
+    out.unlink()
+    for what, sessions, said in (("fit", [((0, 10),)], "no request goes on from another of its chain"), ("fit", [()], "no request"),
+                                 ("reference", [()], "no request"), ("sessions", [()], "no request"),
+                                 ("sessions", [((0, 10),)], "no request of a main agent extends a prompt")):
+        r = _agentx(what, _small_corpus(tmp_path, *sessions), "-o", out)
+        assert r.returncode == 1 and r.stderr.startswith("agentx.py: ") and said in r.stderr and not out.exists(), (what, sessions, r.stderr)
+
+
+def test_gaps_says_what_a_corpus_too_small_to_train_on_lacks(tmp_path, monkeypatch, capsys):
+    """One session left the held-out half's training empty, and gaps of one label had no logarithm (RC5: tracebacks)."""
+    gp = _kit(monkeypatch, "gaps")
+    req = lambda t, n, kind: {"t": t, "in": n, "out": 1, "api_time": 1.0, "model": "m", "input_types": [kind]}
+    both = [req(0, 10, "text"), req(3, 20, "tool_result"), req(300, 30, "text")]
+    corpus = tmp_path / "c.jsonl"
+    for sessions in ([both], [both[:2]] * 4, [both[:1]] * 4, [both, both[:2]]):
+        corpus.write_text("".join(json.dumps({"id": i, "requests": s}) + "\n" for i, s in enumerate(sessions)))
+        with pytest.raises(SystemExit, match="gaps.py: .* a human's and a tool's"):
+            gp.main(["train", str(corpus), "-o", str(tmp_path / "g.json")])
+        assert not (tmp_path / "g.json").exists()
+
+
 def test_agentx_needs_its_outputs():
     for args in (("fit", "x"), ("reference", "x"), ("log", "x"), ("sessions", "x"), ("holds", "x")):
         r = _agentx(*args)

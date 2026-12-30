@@ -943,3 +943,11 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Defect:** The option's number was written down unread
 - **Fix:** The smaller of the two is written
 - **Evidence:** The test failed before (100 == 2), passes after; 9 tests passed
+
+## 80. agentx.py and gaps.py ended a small corpus in a division by zero
+
+- **Where:** workloads/kvcache/lmcache-local-disk/kit/agentx.py and gaps.py
+- **Found by:** Corpora of one to three sessions, of one label, and with no reply
+- **Defect:** Ratios over an empty class, an empty held-out half, or a single label
+- **Fix:** Empty classes are left out, and what cannot be fitted is refused by name
+- **Evidence:** Tests failed before (ZeroDivisionError, ValueError), pass after; 27 tests passed

@@ -85,6 +85,8 @@ def train(rows_):
     """Naive Bayes on the gap's bin: each bin labelled by the larger of prior × the bin's smoothed
     likelihood under each label. Returns {"bins": {bin: label}, "counts": {bin: [human, tool]}}."""
     prior = collections.Counter(y for _, y, _ in rows_)
+    if len(prior) < 2:
+        raise ValueError("%d gaps, %s, to train on" % (len(rows_), "all " + "".join(prior) + "'s" if prior else "none"))
     cnt = collections.defaultdict(collections.Counter)
     for _, y, g in rows_:
         cnt[str(bin_of(g))][y] += 1
@@ -129,8 +131,11 @@ def main(argv=None):
     ap.add_argument("-o", "--out", required=True)
     a = ap.parse_args(argv)
     r = rows(a.corpus)
-    table = train(r)
-    table.update(source=SOURCE, gaps=len(r), human=sum(1 for _, y, _ in r if y == "human"), evaluated=evaluate(r))
+    try:
+        table = train(r)
+        table.update(source=SOURCE, gaps=len(r), human=sum(1 for _, y, _ in r if y == "human"), evaluated=evaluate(r))
+    except ValueError as e:
+        raise SystemExit("gaps.py: %s: %s: the whole corpus and each half of its sessions need a human's and a tool's" % (a.corpus, e)) from None
     with open(a.out, "w") as f:
         f.write("{\n" + ",\n".join(" %s: %s" % (json.dumps(k), json.dumps(v)) for k, v in table.items()) + "\n}\n")
     e = table["evaluated"]

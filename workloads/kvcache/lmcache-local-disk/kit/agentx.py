@@ -687,6 +687,10 @@ def fit(a):
                 trim.append(r["prev_in"] + r["prev_out"] - r["kept"])
                 inn.append(max(0, r["inp"] - r["kept"]))
                 growth.append((r["inp"] - r["kept"], inn[-1]))
+    if not rows:
+        raise SystemExit("agentx.py: %s: no request to fit" % a.corpus)
+    if not inn or not think:
+        raise SystemExit("agentx.py: %s: no request goes on from another of its chain: there is no growth or think time to fit" % a.corpus)
     cont = n_cont = sum(1 for r in rows if not r["first"])
     rewrite = len(trim) / max(1, n_cont)
     n = len(rows)
@@ -708,7 +712,8 @@ def fit(a):
               "side_kind": {"empirical": {"values": [0, 1, 2], "weights": [side_kinds[0], side_kinds[1], side_kinds[2]]}},
               "side_turns": shares(rest or [1], a.turn_bins),
               "turn_in": shares(inn, a.bins), "first_in": shares(first, a.bins), "turn_out": shares(out, a.bins), "think": shares(think, a.bins),
-              "trim": {"mixture": [{"weight": round(1 - rewrite, 4), "dist": {"const": 0}}, {"weight": round(rewrite, 4), "dist": shares(trim, a.bins)}]}}
+              "trim": {"mixture": [{"weight": round(1 - rewrite, 4), "dist": {"const": 0}}, {"weight": round(rewrite, 4), "dist": shares(trim, a.bins)}]}
+              if trim else {"const": 0}}
     if sent is not None:                           # the replay's sessions are its slots, served back to back; keep is the engine's
         keep, pheld = [], {0: [], 1: []}
         base = bases(rows, whole, a.chunk_tokens)
@@ -763,6 +768,8 @@ def sessions_read(a):
 def reference(a):
     rows, shared = walk(a.corpus, a.traces, a.chunk_tokens, a.context)
     n = len(rows)
+    if not n:
+        raise SystemExit("agentx.py: %s: no request to count" % a.corpus)
     stored, hit, inp = [r["stored"] for r in rows], [r["hit"] for r in rows], [r["inp"] for r in rows]
     ref = {"corpus": a.corpus.rsplit("/", 1)[-1], "traces": sessions_read(a),
            "chunk_tokens": a.chunk_tokens, "context": a.context, "requests": n, "chains": len({r["chain"] for r in rows}),
@@ -850,6 +857,7 @@ def sessions(a):
         for ti, line in enumerate(f):
             if SUB is not None and ti % 2 != SUB: continue
             d = json.loads(line); fl = []; flatten(d['requests'], fl)
+            if not fl: continue
             s = dict(ti=ti, n=len(fl), inn=[r['in'] for _, r in fl], steps=collections.defaultdict(collections.Counter), rate=collections.defaultdict(list), fresh=collections.defaultdict(list),
                      keepT=collections.defaultdict(list), keepD=collections.defaultdict(list), cutnew=collections.defaultdict(list), turns=collections.defaultdict(list), step2=collections.Counter(), t2=[], rw=collections.defaultdict(list), cutnewT=collections.defaultdict(list), small=0)
             rm = 0; store = set(); subseen = False; prof = []; sp0 = shared_prefix(fl, CT // BL); lastk = {}; tips = collections.defaultdict(list); grp = collections.defaultdict(list); deltas = collections.defaultdict(list); wr = 0; idx = collections.Counter()
@@ -973,12 +981,16 @@ def sessions(a):
             for i_, d_ in prof: PROF[i_ * 10 // max(1, len(M))].append(d_)
             s['n_batch'] = len(bs); s['maxin'] = max(s['inn'])
             sess.append(s)
+    if not sess:
+        raise SystemExit("agentx.py: %s: no request to fit" % a.corpus)
+    if not any(PROF.values()) or not sum(sum(v) for v in PROF.values()):
+        raise SystemExit("agentx.py: %s: no request of a main agent extends a prompt before it: there is no growth to fit" % a.corpus)
     by = sorted(sess, key=lambda x: x['mean'])
     W = sum(x['n'] for x in sess); bins, cur, acc = [], [], 0
     for x in by:
         cur.append(x); acc += x['n']
         if acc >= W * (len(bins) + 1) / K and len(bins) < K - 1: bins.append(cur); cur = []
-    bins.append(cur)
+    if cur: bins.append(cur)                        # none is left when the last session filled a class: fewer classes than asked
     def mix(v):
         c = collections.Counter()
         for x in v: c.update(x)
@@ -1009,7 +1021,7 @@ def sessions(a):
         f = (lambda x: math.log(max(0.05, x))) if lg else (lambda x: x)
         m = sum(map(f, v)) / max(1, len(v)); acc = collections.defaultdict(list)
         for x, p in zip(v, pos): acc[pb(p)].append(f(x))
-        return [((math.exp(sum(acc[j]) / len(acc[j]) - m) if lg else sum(acc[j]) / len(acc[j]) / m) if acc[j] else 1.0) for j in range(len(PE))]
+        return [((math.exp(sum(acc[j]) / len(acc[j]) - m) if lg else sum(acc[j]) / len(acc[j]) / m) if acc[j] and (lg or m) else 1.0) for j in range(len(PE))]
     PO = opening(GL['out_main'], POS['out'], False)
     GL['out_main'] = [x / PO[pb(p)] for x, p in zip(GL['out_main'], POS['out'])]
     PG = opening([x for w in BAND for t in BAND[w] for x in t], [p for w in BANDP for t in BANDP[w] for p in t], True)
@@ -1039,7 +1051,7 @@ def sessions(a):
     with open(a.out, 'w') as f_:
         json.dump(dict(classes=C, glob=G), f_)
     def count(o): return 1 if not isinstance(o, (dict, list)) else sum(count(v) for v in (o.values() if isinstance(o, dict) else o))
-    print('sessions %d in %d classes; generator numbers (without the shared grid): %d' % (len(sess), K, count(C) + count(G) - len(GRID)))
+    print('sessions %d in %d classes; generator numbers (without the shared grid): %d' % (len(sess), len(C), count(C) + count(G) - len(GRID)))
 
 
 def life(a):
