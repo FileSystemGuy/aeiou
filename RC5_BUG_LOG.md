@@ -1559,3 +1559,13 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Defect:** The buffer, which the flag leaves alone, was read again.
 - **Fix:** Only the bytes are counted.
 - **Evidence:** Red with the unfixed library: 11 answers logged for each request. Green: one.
+
+## 134. How the library can meet the application's own limits was not written
+
+- **Where:** man/aeiou-trace.1.md, CAPTURE.md
+- **Found by:** Review
+- **Defect:** Ulimit -v, mlockall with ulimit -l, and a strict seccomp filter can fail the
+  application under the capture.
+- **Fix:** Documented, with what to do. No check added: what the application will set itself is
+  not known before it starts.
+- **Evidence:** Documentation; the man tests.

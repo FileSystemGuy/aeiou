@@ -32,6 +32,11 @@ was not there read the trace.
 - Put the capture directory (`-o`) on a disk local to the node, outside every root. A trace
   grows by hundreds of megabytes a minute on a busy job; written to the storage under test,
   it is load on it, and written under a root, it traces itself. The checks refuse both.
+- An application that sets itself limits may need the object-request library kept small or left
+  out: its log (`--requests-buffer`, 256 MiB) is mapped into every process, which counts under
+  `ulimit -v` and under a `mlockall` with `ulimit -l`, and it asks `gettid` and `getpid`, which a
+  strict seccomp filter may not allow. If the application fails only under the capture, try
+  `--requests-buffer 16MiB`, then `--requests none`.
 - Under strace the trace slows the application: strace stops each traced thread at each
   traced call (88 µs a call on the measurements of §3.96, with `--seccomp-bpf`). A capture
   under strace is for the shape of the workload, never for its speed. The eBPF source costs

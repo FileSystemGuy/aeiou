@@ -556,7 +556,12 @@ a disk that fills never reaches the application through it) that each process ma
 request costs no system call the trace would show; what the trace shows of it is each
 process's start: `openat`, `fstat`, `mmap`, and `close` of `requests.bin` (named to it by
 `AEIOU_CAPTURE_LOG`), and the dynamic loader's open of the library, outside every `--root`, so
-no reader counts them. A head keeps its request line, with a presigned URL's signature,
+no reader counts them. Three limits of the application's own can turn that against it: the log
+is that much more of each process's address space, so under a `ulimit -v` its own allocations may
+fail, and a `mlockall` locks it too, and fails past `ulimit -l` (a smaller `--requests-buffer`
+helps both); and a thread under a seccomp filter that ends it at any call not on its list must have
+`gettid` and `getpid` there, which the library asks at a thread's first request and a socket's
+close. `--requests none` leaves the library out. A head keeps its request line, with a presigned URL's signature,
 credential, and token redacted, as in a redirect's `Location`, and only the headers that
 describe the request, each by its whole name (`Host`, `Range`, `Content-Length`,
 `Content-Range`, `Content-Type`, `ETag`, the conditionals, and of the `x-amz-` ones the copy's
