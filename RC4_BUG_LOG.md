@@ -998,3 +998,16 @@ number is not here until the user has accepted it.
 - **Evidence:** a_stop_ends_a_host_whose_store_does_not_answer: a held read and part stayed
   until killed at 60 s before; reads, parts, and listings under both APIs, rank 0 gone, and a
   datagen's file and part end after.
+
+## 80. A completion whose answer was lost failed the run though the object was made
+
+- **Where:** object.rs, done_before, RangedService, Upload::finish, send_parts; REFERENCE 16
+- **Found by:** A proxy that passes the CompleteMultipartUpload on and drops its answer, or
+  answers 500.
+- **Defect:** The completion sent again is answered 404 NoSuchUpload, since the first was done,
+  and the op or the datagen failed; an answer cut in its body was not sent again at all.
+- **Fix:** After a 404 to a second sending the object is looked at and taken when it is this
+  upload's: its size, its parts, a date not before the upload was begun.
+- **Evidence:** a_completion_whose_answer_was_lost_is_done: NoSuchUpload before; reset, 500, and
+  a cut body pass after under both APIs and in a datagen, and an older object of the name still
+  fails.

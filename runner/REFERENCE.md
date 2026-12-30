@@ -3834,7 +3834,11 @@ retries `object_store` made. ~~Not counted: a `200` whose body holds an error, w
 (RC3), from the answer's body as `object_store` reads it: a `GET` whose body breaks off, which
 it resumes with a new ranged `GET` (`body`), and a `200` whose text holds an error, which it
 sends again for `CompleteMultipartUpload`, `CopyObject`, and `DeleteObjects` (`200 SlowDown`,
-`200 InternalError`). Refusing to retry was weighed
+`200 InternalError`). A completion sent again after its answer was lost, broke off, or was a 5xx is answered 404
+`NoSuchUpload` when the store had done it: the object is then looked at (one `HEAD`), and the op
+is done when it is this upload's, by its size, the parts its ETag counts, and a date not before
+the upload was begun by the server's clock (`done_before`; 2026-12-30, RC4: the run failed).
+Refusing to retry was weighed
 and rejected: an idle connection the server closed is a transport error any long run meets,
 and failing the run on it would measure luck.
 

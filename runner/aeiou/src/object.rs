@@ -722,6 +722,8 @@ mod imp {
         multi: Option<Box<dyn MultipartUpload>>,
         /// Parts sent (or being sent): S3 takes at most `MAX_PARTS`.
         parts: u64,
+        /// When the multipart upload was begun.
+        begun: std::time::Instant,
     }
 
     impl Upload {
@@ -770,6 +772,7 @@ mod imp {
                     return Err(error(libc::EFBIG, format!("{}: over {max} bytes, S3's limit of {} parts per upload in parts of {} MiB; a larger --object-part-mib uploads it", self.show, super::MAX_PARTS, self.part >> 20)));
                 }
                 if self.multi.is_none() {
+                    self.begun = std::time::Instant::now();
                     self.multi = Some(begin(&self.s3, &self.key, &self.show).await?);
                 }
                 let up = self.multi.as_mut().expect("started");
@@ -793,6 +796,10 @@ mod imp {
             }
             match self.multi.as_mut().expect("started").complete().await {
                 Ok(_) => {
+                    self.multi = None;
+                    Ok(())
+                }
+                Err(e) if done_before(&e, &self.s3, &self.key, self.written, self.parts, self.begun).await => {
                     self.multi = None;
                     Ok(())
                 }
@@ -956,6 +963,67 @@ mod imp {
 
     impl std::error::Error for RangeNotSatisfiable {}
 
+    /// The uploads whose completion failed in a way `object_store` sends again, by id.
+    static UNSURE: std::sync::Mutex<std::collections::BTreeSet<String>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+    fn unsure(id: &Option<String>) {
+        if let Some(id) = id {
+            UNSURE.lock().unwrap().insert(id.clone());
+        }
+    }
+
+    /// The answer 404 to a completion sent again: the store has no such upload, because the first
+    /// one did it and its answer was lost, or because the upload is gone.
+    #[derive(Debug)]
+    struct NoSuchUpload {
+        /// The server's clock at the answer (its `Date`), in seconds of 1970.
+        now: Option<i64>,
+        body: String,
+    }
+
+    impl std::fmt::Display for NoSuchUpload {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "404 Not Found to a completion sent again: {}", self.body)
+        }
+    }
+
+    impl std::error::Error for NoSuchUpload {}
+
+    /// The seconds of 1970 of an HTTP `Date` (`Sun, 06 Nov 1994 08:49:37 GMT`).
+    fn http_date(s: &str) -> Option<i64> {
+        let mut w = s.split(' ').skip(1);
+        let day = w.next()?.parse().ok()?;
+        let m = w.next()?;
+        let month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"].iter().position(|x| *x == m)? as i64 + 1;
+        let year = w.next()?.parse().ok()?;
+        let mut t = w.next()?.split(':').map(|x| x.parse::<i64>().ok());
+        Some(crate::objectlog::days_from_civil(year, month, day) * 86400 + t.next()?? * 3600 + t.next()?? * 60 + t.next()??)
+    }
+
+    /// The completion that failed with `e` had been done: `e` is a 404 to its second sending, and
+    /// the object at `key` is the one this upload makes, by its size, by the parts its ETag counts
+    /// where it is of S3's form, and by its date, not before the upload was begun (AWS dates an
+    /// object by its upload's beginning) by the server's own clock. Else the object is another's,
+    /// or an older one, and the upload is lost.
+    async fn done_before(e: &object_store::Error, s3: &AmazonS3, key: &Path, size: u64, parts: u64, begun: std::time::Instant) -> bool {
+        let mut at: Option<&(dyn std::error::Error + 'static)> = Some(e);
+        let lost = loop {
+            match at {
+                Some(x) => match x.downcast_ref::<NoSuchUpload>() {
+                    Some(l) => break l,
+                    None => at = x.source(),
+                },
+                None => return false,
+            }
+        };
+        let Ok(m) = s3.head(key).await else { return false };
+        let local = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+        // both dates are in whole seconds
+        let from = lost.now.unwrap_or_else(local) - begun.elapsed().as_secs() as i64 - 2;
+        let counted = m.e_tag.as_deref().and_then(|t| t.trim_matches('"').rsplit_once('-')).and_then(|(_, n)| n.parse::<u64>().ok());
+        m.size == size && counted.is_none_or(|n| n == parts) && m.last_modified.timestamp() >= from
+    }
+
     /// object_store's own HTTP client, with a 416 answered as an error of a type of ours: the
     /// crate keeps the status of its errors in a type it does not export, so this is the one
     /// structural way to tell a 416 from a 404 or a 5xx. The body is read first, as the crate
@@ -1027,7 +1095,8 @@ mod imp {
                 let delete = req.method().as_str() == "DELETE" || (req.method().as_str() == "POST" && req.uri().query() == Some("delete"));
                 // the requests whose 200 may hold an error, by which it sends them again
                 let copies = req.headers().contains_key("x-amz-copy-source");
-                let completes = req.method().as_str() == "POST" && req.uri().query().is_some_and(|q| q.starts_with("uploadId=") || q == "delete");
+                let id = req.uri().query().and_then(|q| q.strip_prefix("uploadId=")).filter(|_| req.method().as_str() == "POST").map(str::to_string);
+                let completes = id.is_some() || req.method().as_str() == "POST" && req.uri().query() == Some("delete");
                 let r = match self.0.execute(req).await {
                     Ok(r) => r,
                     Err(e) => {
@@ -1041,6 +1110,7 @@ mod imp {
                             _ => None,
                         };
                         if let Some(c) = cause {
+                            unsure(&id);
                             super::count_retry(c.to_string());
                         }
                         if delete && matches!(e.kind(), K::Timeout | K::Interrupted) {
@@ -1051,12 +1121,35 @@ mod imp {
                 };
                 let status = r.status();
                 if status.is_server_error() || status.as_u16() == 429 || status.as_u16() == 408 {
+                    unsure(&id);
                     super::count_retry(status.as_u16().to_string());
                 }
                 if status.is_success() {
-                    let (head, body) = r.into_parts();
+                    let (head, mut body) = r.into_parts();
+                    if id.is_some() {
+                        // S3 answers a completion 200 and goes on with it: `object_store` fails an
+                        // answer that breaks off there, where one that never came is sent again
+                        body = match body.bytes().await {
+                            Ok(b) => {
+                                if ["InternalError", "SlowDown"].iter().any(|w| b.windows(w.len()).any(|x| x == w.as_bytes())) {
+                                    unsure(&id);
+                                }
+                                b.into()
+                            }
+                            Err(e) => {
+                                unsure(&id);
+                                super::count_retry("body".to_string());
+                                return Err(object_store::client::HttpError::new(K::Request, e));
+                            }
+                        };
+                    }
                     let seen = (copies || completes).then(Vec::new);
                     return Ok(object_store::client::HttpResponse::from_parts(head, object_store::client::HttpResponseBody::new(Watched { body, seen })));
+                }
+                if status.as_u16() == 404 && id.as_ref().is_some_and(|id| UNSURE.lock().unwrap().remove(id)) {
+                    let now = r.headers().get("date").and_then(|d| d.to_str().ok()).and_then(http_date);
+                    let body = r.into_body().bytes().await.map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+                    return Err(object_store::client::HttpError::new(object_store::client::HttpErrorKind::Unknown, NoSuchUpload { now, body }));
                 }
                 if status.as_u16() != 416 {
                     return Ok(r);
@@ -1295,7 +1388,7 @@ mod imp {
         /// An upload of the object at `rest`, in parts of `--object-part-mib`; nothing is
         /// sent until a part fills or the handle closes.
         pub fn upload(&self, rest: &str) -> io::Result<Upload> {
-            Ok(Upload { s3: self.s3.clone(), key: self.key(rest)?, show: self.show(rest), part: super::part_size() as usize, buf: None, written: 0, multi: None, parts: 0 })
+            Ok(Upload { s3: self.s3.clone(), key: self.key(rest)?, show: self.show(rest), part: super::part_size() as usize, buf: None, written: 0, multi: None, parts: 0, begun: std::time::Instant::now() })
         }
 
         /// `DELETE` (a missing key is no error, as S3 has it).
@@ -1388,10 +1481,10 @@ mod imp {
             }
             let key = self.key(rest)?;
             // held as a run's upload is, so one dropped on the way (`block`) is aborted
-            let mut up = Upload { s3: self.s3.clone(), key, show, part: part as usize, buf: None, written: 0, multi: None, parts: 0 };
+            let mut up = Upload { s3: self.s3.clone(), key, show, part: part as usize, buf: None, written: 0, multi: None, parts: 0, begun: std::time::Instant::now() };
             block(async {
                 up.multi = Some(begin(&up.s3, &up.key, &up.show).await?);
-                let r = send_parts(up.multi.as_mut().expect("begun").as_mut(), size, part, &up.show, &mut make).await;
+                let r = send_parts(up.multi.as_mut().expect("begun").as_mut(), size, part, &up.show, &mut make, Some((&up.s3, &up.key, up.begun))).await;
                 up.multi = None;
                 r
             })
@@ -1412,8 +1505,9 @@ mod imp {
     /// The parts of an object of `size` bytes, `part` bytes each, made by `make(at, len)`,
     /// sent in order through `up` and completed; on any error (the store's, or `make`'s) the
     /// upload is aborted, so the store keeps no parts of it and no object is made, and the
-    /// error is the one that stopped it.
-    async fn send_parts(up: &mut dyn MultipartUpload, size: u64, part: u64, show: &str, make: &mut dyn FnMut(u64, u64) -> anyhow::Result<Vec<u8>>) -> anyhow::Result<()> {
+    /// error is the one that stopped it. `to`: where it goes and when it was begun, for a
+    /// completion whose answer was lost (`done_before`).
+    async fn send_parts(up: &mut dyn MultipartUpload, size: u64, part: u64, show: &str, make: &mut dyn FnMut(u64, u64) -> anyhow::Result<Vec<u8>>, to: Option<(&AmazonS3, &Path, std::time::Instant)>) -> anyhow::Result<()> {
         let r = async {
             let mut at = 0u64;
             while at < size {
@@ -1421,7 +1515,11 @@ mod imp {
                 up.put_part(PutPayload::from(make(at, len)?)).await.map_err(|e| io_err(show, e))?;
                 at += len;
             }
-            up.complete().await.map(|_| ()).map_err(|e| anyhow::Error::from(io_err(show, e)))
+            match (up.complete().await, to) {
+                (Ok(_), _) => Ok(()),
+                (Err(e), Some((s3, key, begun))) if done_before(&e, s3, key, size, size.div_ceil(part), begun).await => Ok(()),
+                (Err(e), _) => Err(anyhow::Error::from(io_err(show, e))),
+            }
         }
         .await;
         if r.is_err() {
@@ -1481,7 +1579,7 @@ mod imp {
         }
 
         fn send(fake: &mut Fake, size: u64, part: u64) -> anyhow::Result<()> {
-            block(send_parts(fake, size, part, "s3://b/k", &mut |_, len| Ok(vec![0; len as usize])))
+            block(send_parts(fake, size, part, "s3://b/k", &mut |_, len| Ok(vec![0; len as usize]), None))
         }
 
         /// A part that cannot be made (a container writer that drifted from its layout, a
@@ -1494,7 +1592,7 @@ mod imp {
         fn a_write_takes_the_part_buffers_it_needs_and_they_are_filled_again() {
             let n = super::super::part_size() as usize;
             let s3 = AmazonS3Builder::new().with_bucket_name("b").with_region("us-east-1").with_endpoint("http://127.0.0.1:9").with_allow_http(true).build().unwrap();
-            let mut up = Upload { s3, key: Path::from("k"), show: "s3://b/k".into(), part: n, buf: None, written: 0, multi: None, parts: 0 };
+            let mut up = Upload { s3, key: Path::from("k"), show: "s3://b/k".into(), part: n, buf: None, written: 0, multi: None, parts: 0, begun: std::time::Instant::now() };
             let pooled = || POOL.with(|p| p.lock().unwrap().iter().map(|v| v.as_ptr() as usize).collect::<Vec<_>>());
             up.fill(0, 4096, &mut |_, b| b.fill(7)).unwrap();
             let first = up.buf.as_ref().unwrap().v.as_ptr() as usize;
@@ -1533,7 +1631,7 @@ mod imp {
         #[test]
         fn a_part_that_cannot_be_made_aborts_the_upload() {
             let mut bad = Fake::default();
-            let e = block(send_parts(&mut bad, 25, 10, "s3://b/k", &mut |at, len| if at == 10 { anyhow::bail!("the writer made 13 bytes, the layout predicts 25") } else { Ok(vec![0; len as usize]) })).unwrap_err();
+            let e = block(send_parts(&mut bad, 25, 10, "s3://b/k", &mut |at, len| if at == 10 { anyhow::bail!("the writer made 13 bytes, the layout predicts 25") } else { Ok(vec![0; len as usize]) }, None)).unwrap_err();
             assert!(e.to_string().contains("the layout predicts 25"), "{e}");
             assert_eq!(*bad.log.lock().unwrap(), ["part 1 10", "abort"]);
         }
@@ -1563,7 +1661,7 @@ mod imp {
             let log = Arc::new(Mutex::new(Vec::new()));
             let part = 5usize << 20;
             let fake = Fake { log: log.clone(), parts: super::super::MAX_PARTS - 1, ..Fake::default() };
-            let mut up = Upload { s3, key: Path::from("k"), show: "s3://b/k".into(), part, buf: None, written: 0, multi: Some(Box::new(fake)), parts: super::super::MAX_PARTS - 1 };
+            let mut up = Upload { s3, key: Path::from("k"), show: "s3://b/k".into(), part, buf: None, written: 0, multi: Some(Box::new(fake)), parts: super::super::MAX_PARTS - 1, begun: std::time::Instant::now() };
             // part 10,000 goes out
             block(up.send(Parts(vec![PutPayload::from(vec![0; 1])]))).unwrap();
             assert_eq!(*log.lock().unwrap(), ["part 10000 1"]);

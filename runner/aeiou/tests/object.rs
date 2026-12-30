@@ -1786,6 +1786,57 @@ fn completes(line: &str) -> bool {
     line.starts_with("POST ") && line.contains("?uploadId=")
 }
 
+/// A `CompleteMultipartUpload` the store did and whose answer was lost, broke off, or was a 500, is sent
+/// again and answered 404 `NoSuchUpload`: the object is there, so the op, or the datagen's file,
+/// is done (RC4 review: one connection broken at that moment failed the run). A 404 with no
+/// object of this upload behind it is still the op's error.
+#[test]
+fn a_completion_whose_answer_was_lost_is_done() {
+    let m = minio("a_completion_whose_answer_was_lost_is_done");
+    let dir = tmpdir("lost");
+    let ast = on_objects(&dir, "lost", &put_object(11 << 20));
+    let once = |act: fn() -> Act| {
+        let n = std::sync::atomic::AtomicUsize::new(0);
+        move |line: &str, _: &str| if completes(line) && n.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0 { act() } else { Act::Pass }
+    };
+    for s3 in ["blocking", "async"] {
+        for (how, act, cause) in [("reset", (|| Act::Lose) as fn() -> Act, "request"), ("500", || Act::Fail, "500"), ("cut", || Act::Cut, "body")] {
+            let (url, lines) = reading_proxy(&m, once(act));
+            let at = format!("lost-{s3}-{how}");
+            let (o, _) = run_at(&m, &url, &dir, &ast, &at, &["--replicas", "1", "--s3", s3, "--object-part-mib", "5"]);
+            let out = ok(&o);
+            assert!(out.lines().any(|l| l == format!("object retries 1  ({cause} ×1)")), "{at}: {out}");
+            assert_eq!(lines.lock().unwrap().iter().filter(|l| completes(l)).count(), 2, "{at}");
+            let head = String::from_utf8_lossy(&curl(&m, &format!("/bench/{at}/f0"), &["-I"]).stdout).to_ascii_lowercase();
+            assert!(head.contains(&format!("content-length: {}", 11 << 20)), "{head}");
+        }
+        // the upload gone before its completion (someone aborted it): the object of that name is an
+        // older one, of the same size and as many parts, and is not taken for this upload's
+        let twice = on_objects(&dir, "twice", &format!(r#"{0}, {{"compute": {{"ns": 3500000000}}}}, {0}"#, put_object(11 << 20)));
+        let (n, server, secret) = (std::sync::atomic::AtomicUsize::new(0), m.url.clone(), m.secret.clone());
+        let (url, _) = reading_proxy(&m, move |line, _| {
+            if !completes(line) || n.fetch_add(1, std::sync::atomic::Ordering::Relaxed) != 1 {
+                return Act::Pass;
+            }
+            assert!(curl_at(&server, &secret, line.split(' ').nth(1).unwrap(), &["-X", "DELETE"]).status.success());
+            Act::Say("<Error><Code>InternalError</Code></Error>")
+        });
+        let at = format!("lost-{s3}-gone");
+        let (o, _) = run_at(&m, &url, &dir, &twice, &at, &["--replicas", "1", "--s3", s3, "--object-part-mib", "5"]);
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(!o.status.success() && err.contains("NoSuchUpload"), "{at}: {err}");
+        assert!(curl(&m, &format!("/bench/{at}/f0"), &["-I"]).status.success());
+    }
+    // a datagen's file
+    let (url, _) = reading_proxy(&m, once(|| Act::Lose));
+    let ast = object_variant("file_per_sample", &["train"], &dir);
+    let mut c = Command::new(env!("CARGO_BIN_EXE_aeiou"));
+    c.args(["datagen", ast.to_str().unwrap(), "--root", dir.join("root").to_str().unwrap(), "--endpoint", "train=s3://bench/lostgen"]);
+    c.args(crate::common::file_per_sample_args()).args(["--param", "samples=1", "--param", "sample_median=40000000"]);
+    c.env_remove("AEIOU_CONFIG").env("AWS_ENDPOINT_URL", &url).env("AWS_ACCESS_KEY_ID", USER).env("AWS_SECRET_ACCESS_KEY", &m.secret).env("AWS_REGION", "us-east-1").env("AWS_ALLOW_HTTP", "true");
+    ok(&c.output().unwrap());
+}
+
 /// A store that takes a request and never answers it holds the op, and a stop still ends the
 /// host: Ctrl-C, or another host's failure, whichever API the run uses, in the listing before the
 /// gate and in a datagen too (RC4 review: under `--s3 blocking`, and in every datagen, the host
