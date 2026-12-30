@@ -1080,3 +1080,12 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** It is, as in the runner.
 - **Evidence:** Four documents the runner refuses passed check.py before; the same message at
   the same path after.
+
+## 97. An f-string over a symbolic value put its repr in the abstract, one name for every iteration
+
+- **Where:** `builder/aeiou/nodes.py`, `__str__` and `__format__`.
+- **Found by:** Review of what the builder does with a name built by Python.
+- **Defect:** A node had Python's default text, so `f"run{i}"` was one file for every iteration,
+  said by nothing.
+- **Fix:** It is an error that says the value is symbolic and has no text at build time.
+- **Evidence:** A file named `run<Index …>` before; refused after.

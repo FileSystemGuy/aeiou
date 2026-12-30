@@ -86,6 +86,15 @@ def test_python_control_flow_over_symbolic_values_is_refused():
         range(P.n)
     with pytest.raises(TypeError, match="ceil_div"):
         P.n / 2
+    # an f-string held the repr, and every iteration of a loop wrote one file (RC2)
+    ns = w.namespace("runs", pattern="runs/{r}", fields={"r": "str"}, size=1, seed=1)
+    with w.actor("text") as a:
+        with a.loop("i", 3) as i:
+            for make in (lambda: ns.object(r=f"run{i}"), lambda: ns.object(r=f"run{i:04}"), lambda: ns.object(r="run%s" % i),
+                         lambda: a.phase(f"step {i}").__enter__(), lambda: str(P.n)):
+                with pytest.raises(TypeError, match="no text at build time"):
+                    make()
+            assert repr(i) == "<Index {'index': 'i'}>"
 
 
 def test_callables_and_foreign_objects_do_not_enter_nodes():

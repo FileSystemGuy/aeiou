@@ -3,7 +3,7 @@
 Every value an abstract computes at run time is a node here, never a Python number. Arithmetic
 and comparison operators on nodes build more nodes (`Op`), so `step % P.sync_every == 0` is a
 formula, not a boolean. A node has no truth value, cannot be iterated, and cannot be converted
-to an int: Python control flow over a node is a TypeError that tells the author to use the
+to an int or a string: Python control flow over a node is a TypeError that tells the author to use the
 cursor's `loop` / `when` instead (GRAMMAR_OPTIONS.md Option D, "the one discipline").
 
 `ast()` on any node returns the externally tagged JSON form of schema/abstract-ast.schema.json.
@@ -86,6 +86,16 @@ class Node:
         raise TypeError(f"{self!r} is symbolic; it has no value at build time")
 
     __float__ = __index__ = __int__
+
+    # an f-string would hold the node's repr: one literal name for every iteration (RC2)
+    def __str__(self):
+        raise TypeError(f"{self!r} is symbolic and has no text at build time: in a string it would be one literal for "
+                        f"every iteration; give the node itself where the name is made (a namespace's field, a phase's "
+                        f"name), or print its repr()")
+
+    def __format__(self, spec):
+        return str(self)
+
     __hash__ = object.__hash__
 
     def __repr__(self):

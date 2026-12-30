@@ -402,7 +402,9 @@ fitted draws are these (since 2026-11-15; its AST hash unchanged).
 Python control flow runs at build time and generates *structure*; cursor control flow runs at
 execution time and generates *iterations*. A symbolic value has no truth value, cannot be
 iterated, and cannot be converted to an int: `for j in P.batch`, `if step % 500 == 0`, and
-`range(P.steps)` raise a `TypeError` naming `cursor.loop` / `cursor.when`. Python loops are
+`range(P.steps)` raise a `TypeError` naming `cursor.loop` / `cursor.when`. Nor has it text:
+`f"run{i}"` raises one too (since 2026-12-29; it had put the node's repr in the abstract, one
+name for every iteration), and `repr()` prints it. Python loops are
 still the right tool for generating four similar actors, a `choose` from a table, or the seven
 fixed syscalls of a Python `open()`. The lint refuses three or more identical statements in a
 row (a hand-unrolled iteration); `Workload(..., lint=False)` allows it.
