@@ -421,6 +421,30 @@ fn a_lock_sets_and_locks_the_identity_options() {
     assert!(code == 2 && err.contains("--posix io_uring: the lock toy/job freezes every identity option, posix at the abstract's sync"), "{err}");
 }
 
+/// The options block and the report's `layers` say an identity option's value is the lock's
+/// when it is, and the command line's when typed, the default's value included (RC2 review, C14).
+#[test]
+fn a_locks_identity_options_are_shown_as_its_own() {
+    let t = tree(json!({"k": {"default": 2}}), json!({"run": {"seed": {"default": 7}, "time_scale": {"default": 0}, "posix": {"locked": "sync"}}}));
+    std::fs::create_dir_all(&t.root).unwrap();
+    let r = t.root.display().to_string();
+    let (code, out, err) = t.aeiou("datagen", &["--root", &r]);
+    assert_eq!(code, 0, "{err}");
+    let source = |out: &str, name: &str| line(out, &format!("  {name} = ")).rsplit_once("  [").unwrap().1.trim_end_matches(']').to_string();
+    assert_eq!(source(&out, "seed"), "case toy/job");
+    let res = crate::common::results("cases", "sources");
+    let (code, out, err) = t.aeiou("run", &["--replicas", "1", "--root", &r, "--results", res.prefix().to_str().unwrap()]);
+    assert_eq!(code, 0, "{err}");
+    for (name, want) in [("seed", "case toy/job"), ("posix", "case toy/job"), ("time-scale", "case toy/job"), ("cache", "default"), ("write-compress", "default"), ("replicas", "cli")] {
+        assert_eq!(source(&out, name), want, "{name}: {out}");
+    }
+    assert!(line(&out, "  time-scale = ").starts_with("  time-scale = 0 ") && line(&out, "  seed = ").starts_with("  seed = 7 "), "{out}");
+    let report: Value = serde_json::from_str(&std::fs::read_to_string(res.run().join("report.json")).unwrap()).unwrap();
+    assert_eq!(report["layers"]["options"]["seed"], json!({"value": 7, "source": "case toy/job"}));
+    let (_, out, _) = t.aeiou("dry-run", &["--replicas", "1", "--seed", "0"]);
+    assert_eq!((source(&out, "seed").as_str(), out.contains("seed 0  replicas 1")), ("cli", true), "{out}");
+}
+
 /// An identity option a lock marks required is asked for by its flag, all at once, and is not
 /// in the workload id, as a required parameter is (RC2 review, C3).
 #[test]

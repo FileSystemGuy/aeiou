@@ -305,8 +305,9 @@ turns it off, and the last one on the line wins.
   `case.lock.json`; none or several are refused with every match listed. The lock's run
   becomes the bottom layer of the parameters: a parameter file or `--param` may replace a
   default and must give a required value, and never replaces a locked one. Its identity
-  options are the run's where the command line gives none, and one the lock locks (or its
-  rules freeze) is refused when given otherwise.
+  options are the run's where the command line gives none, one the lock locks (or its
+  rules freeze) is refused when given otherwise, and one it requires must be given
+  (**dry-run** and **datagen**, which have no flag for the others, ask for `--seed` alone).
 - **--case-file** *PATH*
 
   A use case by its lock's path, no search: what a driver that keeps its own locks passes.

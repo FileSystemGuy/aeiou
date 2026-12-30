@@ -1327,3 +1327,11 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Defect:** The run went on without it to its dataset.
 - **Fix:** It is a usage error that names the flag.
 - **Evidence:** Exit 1 at the dataset before; exit 2 naming the option after.
+
+## 125. An option taken from the lock was shown as if it had been typed
+
+- **Where:** `runner/aeiou/src/options.rs`.
+- **Found by:** Review of the options block.
+- **Defect:** Its layer was printed `cli`.
+- **Fix:** It is printed `case NAME`, in the block and in the report.
+- **Evidence:** `[cli]` before, `[case toy/job]` after.

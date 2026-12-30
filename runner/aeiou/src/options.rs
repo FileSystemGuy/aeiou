@@ -53,6 +53,8 @@ pub enum Source {
     Cli,
     Env(String),
     Config(PathBuf),
+    /// The value of the use case's lock, by the lock's name: below every layer, above the default.
+    Case(String),
     Default,
 }
 
@@ -62,6 +64,7 @@ impl Source {
             Source::Cli => "cli".into(),
             Source::Env(n) => format!("env {n}"),
             Source::Config(p) => format!("config {}", p.display()),
+            Source::Case(n) => format!("case {n}"),
             Source::Default => "default".into(),
         }
     }
@@ -450,12 +453,19 @@ impl Layers {
     pub fn pass_over(&mut self, name: &str, why: &str) -> bool {
         let Some(i) = self.entries.iter().position(|e| e.name == name) else { return false };
         match self.entries[i].source.clone() {
-            Source::Cli | Source::Default => false,
+            Source::Cli | Source::Case(_) | Source::Default => false,
             s => {
                 self.entries.remove(i);
                 self.warnings.push(format!("--{name} from {} is not used: {why}", s.describe()));
                 true
             }
+        }
+    }
+
+    /// An option resolved already that no layer gave, whose value is the use case's lock's.
+    pub fn from_case(&mut self, name: &str, value: &dyn Show, lock: &str) {
+        if let Some(e) = self.entries.iter_mut().find(|e| e.name == name && e.source == Source::Default) {
+            (e.shown, e.value, e.source) = (value.shown(), value.json(), Source::Case(lock.to_string()));
         }
     }
 

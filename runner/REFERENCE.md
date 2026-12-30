@@ -3284,6 +3284,9 @@ options (cli > env > config > default)
   WARNING: AEIOU_BOGUS is set and is no option of any subcommand; ignored
 ```
 
+An identity option whose value is the use case's lock's, no layer giving one (§17), shows
+`[case NAME]` (RC2 review, 2026-12-29: `[cli]`, or `[default]` for a layered one).
+
 A refusal or cross-check of a layered option says which layer set it when that was not the
 command line: `--aio-depth 0: a context needs room for a request (--aio-depth from config
 /etc/aeiou.toml)`, `--rank 3 of --ranks 2: … (--rank from env AEIOU_RANK)`; a value the

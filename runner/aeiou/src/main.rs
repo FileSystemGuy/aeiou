@@ -302,6 +302,17 @@ fn case_requires(miss: &mut Missing, case: Option<&Case>, name: &str, given: boo
     }
 }
 
+/// The entries of the identity options whose value is the lock's, no layer giving one: the
+/// block and the report say `case NAME` of them (RC2 review, C14: `cli`, or `default`).
+fn case_sources(l: &mut Layers, case: Option<&Case>, values: &[(&str, &dyn aeiou::options::Show)]) {
+    let Some(c) = case else { return };
+    for (name, value) in values {
+        if matches!(c.run.run.get(*name), Some((_, Some(_)))) {
+            l.from_case(&name.replace('_', "-"), *value, &c.lock.name);
+        }
+    }
+}
+
 /// The values an identity option's flag refuses, for `run` (the flag's, or the lock's) and for
 /// a `dry-run`, which has the lock's alone (RC2 review, C2).
 fn check_identity(write_compress: u64, time_scale: f64, stale_window: f64, l: &Layers) -> Result<()> {
@@ -910,14 +921,15 @@ fn resolve_run(mut a: RunCmd, config: Option<&Path>) -> Result<(RunOptions, Laye
     for (name, given) in [("seed", a.run.seed.is_some()), ("posix", a.posix.is_some()), ("cache", a.cache.is_some()), ("s3", a.s3.is_some())] {
         case_requires(&mut miss, c, name, given);
     }
+    let given = [a.run.seed.is_some(), a.posix.is_some(), a.cache.is_some(), a.s3.is_some()];
     a.run.seed = Some(case_option(c, "seed", a.run.seed, Some(0))?.unwrap_or(0));
     a.posix = case_option(c, "posix", a.posix.take(), None)?;
     a.cache = case_option(c, "cache", a.cache.take(), None)?;
     a.s3 = case_option(c, "s3", a.s3.take(), None)?;
-    l.fixed("seed", &a.run.seed.unwrap_or(0), a.run.seed != Some(0))?;
-    l.fixed("posix", &a.posix.clone().unwrap_or_else(|| "the abstract's".into()), a.posix.is_some())?;
-    l.fixed("cache", &a.cache.clone().unwrap_or_else(|| "the abstract's".into()), a.cache.is_some())?;
-    l.fixed("s3", &a.s3.clone().unwrap_or_else(|| "the abstract's".into()), a.s3.is_some())?;
+    l.fixed("seed", &a.run.seed.unwrap_or(0), given[0])?;
+    l.fixed("posix", &a.posix.clone().unwrap_or_else(|| "the abstract's".into()), given[1])?;
+    l.fixed("cache", &a.cache.clone().unwrap_or_else(|| "the abstract's".into()), given[2])?;
+    l.fixed("s3", &a.s3.clone().unwrap_or_else(|| "the abstract's".into()), given[3])?;
     l.fixed("subset", &a.subset, a.subset || a.no_subset)?;
     l.fixed("expect-fingerprint", &a.expect_fingerprint, a.expect_fingerprint.is_some())?;
     l.fixed("expect-demand", &a.expect_demand, a.expect_demand.is_some())?;
@@ -991,6 +1003,20 @@ fn resolve_run(mut a: RunCmd, config: Option<&Path>) -> Result<(RunOptions, Laye
         hooks: aeiou::hook::parse(&a.hooks).map_err(|e| usage::err(format!("{e:#}")))?,
         case,
     };
+    case_sources(
+        &mut l,
+        o.case.as_ref(),
+        &[
+            ("seed", &o.run.seed),
+            ("posix", &o.posix),
+            ("cache", &o.cache),
+            ("s3", &o.s3),
+            ("write_compress", &o.write_compress),
+            ("time_scale", &o.time_scale),
+            ("stale_window", &o.stale_window),
+            ("rank_rotate", &o.rank_rotate),
+        ],
+    );
     for (name, v) in [("write-compress", o.write_compress.to_string()), ("time-scale", o.time_scale.to_string()), ("stale-window", o.stale_window.to_string()), ("rank-rotate", o.rank_rotate.to_string())] {
         l.show_default(name, v);
     }
@@ -1313,7 +1339,8 @@ fn datagen_on(mut a: DatagenArgs, config: Option<&Path>, server: &mut Option<Ser
     l.fixed("replicas", &a.replicas, a.replicas != 1)?;
     case_requires(&mut miss, case.as_ref(), "seed", a.seed.is_some());
     let seed = case_option(case.as_ref(), "seed", a.seed, Some(0))?.unwrap_or(0);
-    l.fixed("seed", &seed, seed != 0)?;
+    l.fixed("seed", &seed, a.seed.is_some())?;
+    case_sources(&mut l, case.as_ref(), &[("seed", &seed)]);
     l.fixed("dedupe", &a.dedupe, a.dedupe != 1)?;
     l.fixed("compress", &a.compress, a.compress != 1)?;
     l.fixed("dataset", &a.datasets, !a.datasets.is_empty())?;
@@ -2971,7 +2998,8 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
     // the seed alone: a dry run has no flag for the others, which its id leaves out
     case_requires(&mut miss, case.as_ref(), "seed", a.run.seed.is_some());
     let seed = case_option(case.as_ref(), "seed", a.run.seed, Some(0))?.unwrap_or(0);
-    l.fixed("seed", &seed, seed != 0)?;
+    l.fixed("seed", &seed, a.run.seed.is_some())?;
+    case_sources(&mut l, case.as_ref(), &[("seed", &seed)]);
     l.fixed("st-blksize", &a.st_blksize, !a.st_blksize.is_empty())?;
     l.fixed("gpu", &a.gpu, a.gpu.is_some())?;
     l.fixed("steps", &a.steps, a.steps.is_some())?;
