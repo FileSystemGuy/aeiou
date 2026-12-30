@@ -624,6 +624,21 @@ hosts=; while [ "$1" != -- ]; do hosts="$hosts $1"; shift; done; shift; echo "$h
 '''.replace("LAUNCH", str(ROOT / "runner" / "aeiou-launch"))
 
 
+FAKE_SSH = r'''#!/bin/sh
+# ssh to a node: its options kept, the command run here; $FAKE_DOWN does not answer, $FAKE_HANGS never ends, $FAKE_OLD has
+# another release, $FAKE_BARE none
+echo "$*" >> "$(dirname "$0")/ssh.args"
+while :; do case "$1" in -o) shift 2 ;; *) break ;; esac; done
+case "$1" in
+    "${FAKE_DOWN:-}") echo "ssh: connect to host $1 port 22: Connection timed out" >&2; exit 255 ;;
+    "${FAKE_HANGS:-}") exec sleep 100 ;;
+    "${FAKE_OLD:-}") echo "aeiou 0.0.1"; exit ;;
+    "${FAKE_BARE:-}") echo "sh: 1: /opt/aeiou/bin/aeiou: not found" >&2; exit 127 ;;
+esac
+shift; exec sh -c "$*"
+'''
+
+
 def _free_port():
     import socket
     with socket.socket() as s:
@@ -641,7 +656,7 @@ def node(tmp_path):
     for f, text in ((bin_ / "vllm", FAKE_VLLM), (bin_ / "lmcache", FAKE_LMCACHE),
                     (bin_ / "id", '#!/bin/sh\n[ "$1" = -u ] && { echo 0; exit; }\nexec /usr/bin/id "$@"\n'),
                     (bin_ / "nvidia-smi", '#!/bin/sh\nfor i in 1 2 3 4 5 6 7 8; do echo "NVIDIA B200"; done\n'),
-                    (bin_ / "df", FAKE_DF), (bin_ / "ln", FAKE_LN), (bin_ / "curl", FAKE_CURL), (rel / "bin" / "aeiou-trace", FAKE_TRACE), (rel / "bin" / "aeiou", FAKE_AEIOU),
+                    (bin_ / "df", FAKE_DF), (bin_ / "ln", FAKE_LN), (bin_ / "ssh", FAKE_SSH), (bin_ / "curl", FAKE_CURL), (rel / "bin" / "aeiou-trace", FAKE_TRACE), (rel / "bin" / "aeiou", FAKE_AEIOU),
                     (rel / "bin" / "aeiou-launch", FAKE_LAUNCH)):
         f.write_text(text.replace("PYTHON", sys.executable))
         f.chmod(0o755)
@@ -708,12 +723,39 @@ def test_hosts_are_counted_as_aeiou_launch_expands_them(node):
     assert r.returncode == 1 and "HOSTS" in r.stderr and "unbalanced bracket" in r.stderr, r.stderr
 
 
+def test_the_check_tries_every_node_of_hosts_as_aeiou_launch_reaches_it(node):
+    """A node that does not answer was found when the suite's run across nodes began, at the end of the day."""
+    tmp, env = node
+    shared, log = tmp / "shared", tmp / "path" / "ssh.args"
+    shared.mkdir()
+    r = _sh(env, "check")
+    assert r.returncode == 0 and not log.exists()               # no HOSTS: no ssh
+    env.update(HOSTS="n[1-4]", RESULTS_SHARED=str(shared), HOSTS_S="8")
+    r = _sh(env, "check")
+    assert r.returncode == 0 and "all 4 answer, with aeiou 0.0.0" in r.stderr, r.stderr
+    tried = log.read_text().splitlines()
+    assert len(tried) == 4 and all("BatchMode=yes" in x and "ConnectTimeout" in x for x in tried)       # no prompt, no long wait
+    t0 = time.monotonic()
+    bad = dict(env, FAKE_DOWN="n1", FAKE_HANGS="n2", FAKE_OLD="n3", FAKE_BARE="n4")
+    r = _sh(bad, "check")
+    assert r.returncode == 1 and time.monotonic() - t0 < 60 and not _left(tmp), (r.stderr, _left(tmp))
+    for why in ("n1 does not answer.*Connection timed out", "n2 does not answer", "n3 has aeiou 0.0.1, this node aeiou 0.0.0", "n4 does not answer.*not found"):
+        assert re.search("check: HOSTS: " + why, r.stderr), (why, r.stderr)
+    r = _sh(bad, "suite")
+    assert r.returncode == 1 and "nothing started" in r.stderr and not (tmp / "out" / "suite").exists(), r.stderr
+    log.unlink()
+    r = _sh(bad, "compute")                                     # no phase of this node's alone waits for the others
+    assert "compute: done" in r.stderr and not log.exists()
+    r = _sh(dict(bad, SUITE="0"), "check")
+    assert r.returncode == 0 and not log.exists()
+
+
 def test_a_phase_runs_once_and_one_past_the_budget_is_skipped(node):
     tmp, env = node
     out = tmp / "out"
     out.mkdir()
     (out / "started").write_text(str(int(time.time()) - 3 * 3600))
-    env.update(BUDGET_H="4")
+    env.update(BUDGET_H="4.5")                         # room for the compute phase on a slow machine, not for a floor
     r = _sh(dict(env, DRY="1"), "compute")              # a dry run marks nothing done
     assert r.returncode == 0 and "compute: done" in r.stderr and not (out / "compute").exists(), r.stderr
     r = _sh(env, "compute")

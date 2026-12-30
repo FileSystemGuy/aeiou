@@ -896,3 +896,14 @@ user has accepted it.
   refuses names it does not know, values that are no number, and files not there.
 - **Evidence:** Taken, or refused after the engine's start, before; refused with nothing started
   after.
+
+## 94. `b200.sh check` never tried the nodes in HOSTS
+
+- **Where:** `kit/b200.sh`; `B200.md`; `tests/test_b200.py`.
+- **Found by:** The same: an unreachable node showed at the end of the suite phase.
+- **Defect:** `check` said all was well.
+- **Fix:** `aeiou-launch` asks each node for its `aeiou --version`, with no prompt and a time
+  limit; the silent ones and those of another version are named. A test of the budget that
+  failed on a slow machine has a wider one.
+- **Evidence:** Exit 0 before, each node named after, through a stand-in for ssh; no real ssh
+  was used.

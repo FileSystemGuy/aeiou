@@ -304,6 +304,25 @@ mem_gb() {
 # HOSTS as aeiou-launch expands them (`n[1-4]` is four nodes), one a line by rank: its ssh replaced by echo, nothing run
 nodes() { ( set -f; AEIOU_RSH=echo "$BIN/aeiou-launch" $HOSTS -- true ) | sort -t ' ' -k 1.2n | sed -n 's/^\[[0-9]* \([^]]*\)\] .*/\1/p'; }
 
+# Each node of HOSTS asked by aeiou-launch for its release's version, over an ssh that asks nobody for anything: said for
+# each one that does not answer in HOSTS_S seconds, or with this node's version; 1 when there is one
+answer() { # NODE...
+    want=$("$BIN/aeiou" --version); n=0; off=0
+    got=$(AEIOU_RSH=${AEIOU_RSH:-ssh -o BatchMode=yes -o ConnectTimeout=10} timeout -k 5 "${HOSTS_S:-40}" \
+        "$BIN/aeiou-launch" "$@" -- sh -c '"$0" --version' "$BIN/aeiou" 2>&1 < /dev/null)
+    for h in "$@"; do
+        is=$(printf '%s\n' "$got" | awk -v p="[$n $h] " 'index($0, p) == 1 {l = substr($0, length(p) + 1)} END {print l}')
+        case "$is" in
+            "$want") ;;
+            "aeiou "*) off=1; say "check: HOSTS: $h has $is, this node $want" ;;
+            *) off=1; say "check: HOSTS: $h does not answer: ${is:-nothing in ${HOSTS_S:-40} s}" ;;
+        esac
+        n=$((n + 1))
+    done
+    [ $off = 1 ] || say "check: HOSTS: all $n answer, with $want"
+    return $off
+}
+
 free_gb() { df -P -B1000000000 "$1" | awk 'NR==2{print $4}'; }        # GB of 10^9 free where DIR is
 
 # What a phase needs, in GB of 10^9. LMCache's max_capacity_gb is in 2^30 bytes and it evicts from 0.8 of it, checked
@@ -511,11 +530,18 @@ checks() {
     for s in $SEEDS; do is_seed "$s" || fail "SEEDS has $s: give whole numbers with spaces between, as \"1 2 3\""; done
     [ -z "$HOSTS" ] || [ -z "$RESULTS_SHARED" ] || [ -d "$RESULTS_SHARED" ] || fail "RESULTS_SHARED is not a directory: $RESULTS_SHARED"
     case "$G3_DIR$G4_DIR$OUT$AEIOU$RESULTS_SHARED" in *[[:space:]]*) fail "white space in G3_DIR, G4_DIR, OUT, AEIOU, or RESULTS_SHARED: use paths without" ;; esac
-    for t in curl tar awk; do command -v $t > /dev/null || fail "$t is not on PATH"; done
+    for t in curl tar awk timeout; do command -v $t > /dev/null || fail "$t is not on PATH"; done
     for t in aeiou aeiou-trace aeiou-launch; do [ -x "$BIN/$t" ] || fail "$BIN/$t not found: set AEIOU to the unpacked release"; done
     if [ -n "$HOSTS" ] && [ -x "$BIN/aeiou-launch" ]; then
         on=$(nodes 2>/dev/null | tr '\n' ' ')
-        if [ -n "$on" ]; then say "check: HOSTS is $(echo $on | wc -w) nodes: ${on% }"
+        if [ -n "$on" ]; then
+            say "check: HOSTS is $(echo $on | wc -w) nodes: ${on% }"
+            ask=0                                   # only before the run across them, and as root, whose keys ssh will use
+            case "$cmd" in check|all) [ "$SUITE" = 0 ] || ask=1 ;; suite) ask=1 ;; esac
+            [ "$DRY" != 1 ] && [ "$(id -u)" = 0 ] && [ -x "$BIN/aeiou" ] || ask=0
+            # shellcheck disable=SC2086
+            [ $ask = 0 ] || answer $on ||
+                fail "HOSTS has nodes the suite cannot run on: ssh from here, as root, must reach each without a password, the same release at $AEIOU"
         else fail "HOSTS ($HOSTS): $(nodes 2>&1 | head -1)"; fi
     fi
     "$PY" -c 'import vllm, lmcache, aeiou' 2>/dev/null || fail "$PY cannot import vllm, lmcache, and aeiou (the release's wheel)"
