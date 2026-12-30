@@ -478,8 +478,8 @@ dict. The Rust validator must reject everything they reject.
   subprocesses, every write, and reads outside the interpreter, its packages, the schema,
   the script's directory, and its class's shared module. Clocks (every `time.*` clock, `clock_gettime` included, `os.times`,
   `resource.getrusage`, `datetime.now`), entropy (`os.urandom`, `uuid`),
-  and the unseeded `random` / `numpy.random` entry points are replaced with functions that
-  raise `HermeticViolation`. The child returns the AST on stdout; the parent validates it again
+  and the unseeded `random` / `numpy.random` entry points (every module-level draw, and a
+  generator made without a seed) are replaced with functions that raise `HermeticViolation`. The child returns the AST on stdout; the parent validates it again
   and writes the file.
 - **A class's shared module (2026-12-14, brief item 88's A5, `IO500_REGISTER.md` G16).** A
   script at `CLASS/MECHANISM/SCRIPT.py` may import from `CLASS/lib/`, when there is one: the

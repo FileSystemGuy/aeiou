@@ -12,6 +12,7 @@ import os
 import pathlib
 import random
 import resource
+import secrets
 import subprocess
 import sys
 import time
@@ -36,7 +37,8 @@ def _stubbing():
         import numpy.random as npr
     except ImportError:
         npr = None
-    saved = [(m, dict(vars(m))) for m in (time, os, uuid, random, datetime, resource) + ((npr,) if npr else ())]
+    saved = [(m, dict(vars(m))) for m in (time, os, uuid, random, datetime, resource)
+             + ((npr, npr.mtrand, npr.bit_generator) if npr else ())]
     cls = [(c, {k: c.__dict__[k] for k in ("__init__", "random", "getrandbits", "randbytes") if k in c.__dict__})
            for c in (random.Random, random.SystemRandom)]
     hermetic._stub_entropy_and_clocks()
@@ -76,7 +78,8 @@ def test_every_clock_is_denied(stubbed, read):
 def test_entropy_and_unseeded_draws_are_denied_and_seeded_ones_work(stubbed):
     for draw in (lambda: os.urandom(4), lambda: uuid.uuid4(), lambda: uuid.uuid1(), lambda: random.randint(1, 9),
                  lambda: random.random(), lambda: random.shuffle([1, 2]), lambda: random.Random(),
-                 lambda: random.SystemRandom().random()):
+                 lambda: random.SystemRandom().random(), lambda: secrets.randbits(8), lambda: secrets.token_bytes(8),
+                 lambda: random.getstate()):
         with pytest.raises(HermeticViolation):
             draw()
     if hasattr(os, "getrandom"):
@@ -85,9 +88,19 @@ def test_entropy_and_unseeded_draws_are_denied_and_seeded_ones_work(stubbed):
     assert random.Random(7).random() == random.Random(7).random()
     npr = stubbed
     if npr is not None:
-        for draw in (lambda: npr.rand(), lambda: npr.default_rng(), lambda: npr.seed(1)):
+        for draw in (lambda: npr.rand(), lambda: npr.default_rng(), lambda: npr.seed(1), lambda: npr.exponential(1.0),
+                     lambda: npr.standard_normal(), lambda: npr.ranf(), lambda: npr.sample(), lambda: npr.get_state(),
+                     lambda: npr.mtrand.gamma(1.0), lambda: npr.PCG64(), lambda: npr.SFC64(), lambda: npr.Philox(),
+                     lambda: npr.MT19937(), lambda: npr.default_rng(npr.PCG64()), lambda: npr.RandomState(),
+                     lambda: npr.SeedSequence()):
             with pytest.raises(HermeticViolation):
                 draw()
+        # none of the module's functions is left, whatever this numpy has
+        assert not [n for n in npr.__all__ if n[0].islower() and not getattr(npr, n).__name__.startswith("denied_")
+                    and n != "default_rng"]
+        assert npr.RandomState(7).randint(1 << 30, size=3).tolist() == [327741615, 976413892, 128500249]    # as unstubbed
+        assert npr.RandomState(npr.PCG64(7)).exponential() == npr.RandomState(npr.PCG64(7)).exponential()
+        assert npr.Generator(npr.PCG64(7)).random() == npr.Generator(npr.PCG64(7)).random()
         assert npr.default_rng(7).integers(1 << 30) == npr.default_rng(7).integers(1 << 30)
     # what an abstract may use is untouched
     assert datetime.datetime(2026, 1, 1).year == 2026 and os.getpid() > 0

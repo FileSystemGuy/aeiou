@@ -137,6 +137,7 @@ def _stub_entropy_and_clocks():
     resource.getrusage = _deny("resource.getrusage")   # CPU time
     os.urandom = _deny("os.urandom")
     os.getrandom = _deny("os.getrandom")
+    random._urandom = _deny("os.urandom")              # `random`'s own name for it, which `secrets.randbits` calls
     uuid.uuid1 = _deny("uuid.uuid1")
     uuid.uuid4 = _deny("uuid.uuid4")
 
@@ -154,7 +155,7 @@ def _stub_entropy_and_clocks():
     for name in ("random", "randint", "randrange", "choice", "choices", "shuffle", "sample", "uniform",
                  "gauss", "getrandbits", "seed", "betavariate", "expovariate", "gammavariate",
                  "lognormvariate", "normalvariate", "paretovariate", "triangular", "vonmisesvariate",
-                 "weibullvariate", "randbytes", "binomialvariate"):
+                 "weibullvariate", "randbytes", "binomialvariate", "getstate"):
         if hasattr(random, name):
             setattr(random, name, _deny(f"random.{name} (module-level, unseeded)"))
     # `secrets` (imported by numpy.random) constructs a SystemRandom at import: let it exist,
@@ -172,10 +173,28 @@ def _stub_entropy_and_clocks():
 
     if npr is None:
         return
-    for name in ("seed", "random", "rand", "randn", "randint", "choice", "shuffle", "permutation",
-                 "uniform", "normal", "random_sample", "bytes", "lognormal", "zipf"):
-        if hasattr(npr, name):
-            setattr(npr, name, _deny(f"numpy.random.{name} (module-level, unseeded)"))
+    # every function of the module is a method of its one RandomState, seeded from entropy, or an
+    # alias of one (`ranf`, `sample`): found by that, not from a list, which had left
+    # `exponential` and most others open (RC2)
+    for mod in (npr, npr.mtrand):
+        for name in dir(mod):
+            if name in ("ranf", "sample") or not name.startswith("_") and callable(getattr(npr.RandomState, name, None)):
+                setattr(mod, name, _deny(f"numpy.random.{name} (module-level, unseeded)"))
+    unseeded_state = npr.RandomState
+
+    class RandomState(unseeded_state):
+        """Of a seed alone. The base makes its generator unseeded and then seeds it, which the
+        denial below refuses, so it is given one to seed: the same state."""
+        def __init__(self, seed=None):
+            if seed is None:
+                raise HermeticViolation("numpy.random.RandomState() without a seed is not available under --hermetic")
+            made = hasattr(seed, "capsule")            # a bit generator, seeded where it was made
+            super().__init__(seed if made else npr.MT19937(0))
+            if not made:
+                self.seed(seed)
+    npr.RandomState = npr.mtrand.RandomState = RandomState
+    # where every generator made without a seed (`PCG64()`, `SeedSequence()`) gets one
+    npr.bit_generator.randbits = _deny("numpy.random's seed from entropy (a generator made without a seed)")
     orig_rng = npr.default_rng
 
     def default_rng(seed=None, *a, **k):

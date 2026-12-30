@@ -1115,3 +1115,12 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Defect:** It compared the first build's workloads with the second's, and not the other way.
 - **Fix:** The two sets of names are compared.
 - **Evidence:** Exit 0 before; "not reproducible", with both lists, after.
+
+## 101. `--hermetic` left most of numpy's unseeded draws open, and `secrets.randbits`
+
+- **Where:** `builder/aeiou/hermetic.py`.
+- **Found by:** Review against the functions numpy's global generator has.
+- **Defect:** A few were named and the rest forgotten, so a build could differ from the next.
+- **Fix:** Every function of that generator is closed, and the other sources of entropy found.
+- **Evidence:** `numpy.random.exponential` built before; refused after, and seeded draws give
+  the numbers they gave.
