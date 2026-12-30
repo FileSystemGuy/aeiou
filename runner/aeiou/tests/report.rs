@@ -376,6 +376,56 @@ fn a_percentile_is_never_over_the_maximum_and_says_what_it_is() {
     assert!(o.status.success() && out.contains("its bucket's lower edge, at most a fifth under the true one):"), "{out}");
 }
 
+/// RC5 review: an array's sizes above its slot are cut to it, as the contract says, and no command
+/// said so: an index of 300,000-byte lists was written and read at 262,144 a list.
+#[test]
+fn an_array_whose_sizes_pass_its_slot_is_told() {
+    let dir = tmpdir("slot");
+    let ast = dir.join("a.ast.json");
+    let mix = |w: i64| serde_json::json!({"mixture": [{"weight": 1, "dist": {"const": 9}}, {"weight": w, "dist": {"const": 80}}]});
+    for (n, (size, want)) in [
+        (serde_json::json!({"const": 64}), ""),
+        (serde_json::json!({"const": 65}), "may be 65 bytes"),
+        (serde_json::json!({"uniform": {"lo": 1, "hi": 65}}), ""),
+        (serde_json::json!({"uniform": {"lo": 1, "hi": 66}}), "may be 65 bytes"),
+        (serde_json::json!({"lognormal": {"median": 20, "sigma": 0.5, "max": 64}}), ""),
+        (serde_json::json!({"lognormal": {"median": 20, "sigma": 0.5, "max": 70}}), "may be 70 bytes"),
+        (serde_json::json!({"normal": {"mean": 20, "sd": 1}}), "have no bound above"),
+        (serde_json::json!({"normal": {"mean": 20, "sd": 0}}), ""),
+        (serde_json::json!({"empirical": {"values": [3, 90], "weights": [1, 1]}}), "may be 90 bytes"),
+        (mix(1), "may be 80 bytes"),
+        (mix(0), ""),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let f = serde_json::json!({"file": {"dataset": "d", "id": 0}});
+        let doc = serde_json::json!({"ast": "0.36", "name": "a", "params": {},
+            "datasets": {"d": {"layout": "array", "access": "indexed", "pattern": "d/all", "count": 4, "slot": 64, "size": size, "seed": 1}},
+            "actors": {"gpu": {"body": [{"open": {"file": f, "flags": ["RDONLY"]}}, {"read": {"file": f, "len": 1}}, {"close": {"file": f}}]}}});
+        std::fs::write(&ast, doc.to_string()).unwrap();
+        let root = dir.join(format!("r{n}"));
+        for cmd in ["dry-run", "datagen", "run"] {
+            let mut c = Command::new(env!("CARGO_BIN_EXE_aeiou"));
+            c.arg(cmd).arg(&ast);
+            if cmd != "datagen" {
+                c.args(["--replicas", "1"]);
+            }
+            if cmd != "dry-run" {
+                c.arg("--root").arg(&root);
+            }
+            if cmd == "run" {
+                c.arg("--no-drop-caches");
+            }
+            let (ok, text, err) = out(&mut c);
+            assert!(ok, "{cmd} {size}: {err}");
+            let text = text + &err;
+            assert_eq!(text.contains(&format!("WARNING: dataset d: its sizes {want}")), !want.is_empty(), "{cmd} {size}: {text}");
+            assert_eq!(text.contains("is cut to the slot"), !want.is_empty(), "{cmd} {size}: {text}");
+        }
+    }
+}
+
 /// RC4 review: a run whose parameters leave nothing to do (`batch=-3`, `steps=0`) ended, and its dry
 /// run too, as any other, "read 0 B" the only sign. An abstract of metadata alone is no such case.
 #[test]

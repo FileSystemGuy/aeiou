@@ -1096,6 +1096,9 @@ summed over instances. Histograms of bytes use quarter-octave buckets.
 `WARNING: no op was issued` and `WARNING: no read and no write was issued` (`planned`, of a dry run)
 say that the parameters in effect leave the workload nothing to do, as a step count or a batch of
 0 does. The abstract declares no bound for them, so the run is not refused.
+`WARNING: dataset NAME: its sizes may be N bytes`, or `have no bound above` (a run, a dry run, and a
+datagen), says that an array's sizes in effect can pass its `slot`, to which the contract cuts them:
+the files and the reads are then smaller than the parameters say. Give a larger slot, or a `max`.
 
 In the order printed, each line where the run has it. With several hosts each host prints its own
 report, and rank 0 the sum of all under `--- all N hosts`, whose fingerprint is the one to compare.

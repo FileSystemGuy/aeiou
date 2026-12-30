@@ -1104,6 +1104,29 @@ impl<'a> DsMeta<'a> {
         }
     }
 
+    /// The warning of an `array` whose sizes may pass its slot, which cuts them to it
+    /// (`sample_size`; RC5 review: an index of larger lists ran at the slot's size, with no word).
+    pub fn cut_to_slot(&self) -> Option<String> {
+        /// The greatest value a draw may take, infinite with no bound above; `None` for what is no size.
+        fn greatest(d: &RDist) -> Option<f64> {
+            match d {
+                RDist::Const(v) => v.as_f64().ok(),
+                RDist::Uniform { hi, .. } => Some(*hi as f64 - 1.0),
+                RDist::Uniform64 => Some(f64::INFINITY),
+                RDist::Normal { mean: x, sd: s, min, max } | RDist::Lognormal { median: x, sigma: s, min, max } => {
+                    Some(clamp(if *s == 0.0 { *x } else { f64::INFINITY }, *min, *max))
+                }
+                RDist::Empirical { values, .. } => values.iter().filter_map(|v| v.as_f64().ok()).reduce(f64::max),
+                RDist::Mixture { arms, .. } => arms.iter().filter(|(w, _)| *w > 0.0).filter_map(|(_, d)| greatest(d.as_ref()?)).reduce(f64::max),
+                RDist::Zipf { .. } | RDist::Hotset { .. } => None,
+            }
+        }
+        let DsMeta::Array { name, slot, size, .. } = self else { return None };
+        let most = greatest(size).filter(|m| m.round() > *slot as f64)?;
+        let may = if most.is_finite() { format!("may be {most:.0} bytes") } else { "have no bound above".into() };
+        Some(format!("WARNING: dataset {name}: its sizes {may}, and one above its slot of {slot} bytes is cut to the slot: what is written and read is then less than the parameters say"))
+    }
+
     /// The size draw of id `id` of a files dataset, at any id, the count's or beyond, and 0
     /// for a draw below 0: what the payload's dedupe sets are formed by
     /// (`payload::Units`), so no file's bytes depend on the count.

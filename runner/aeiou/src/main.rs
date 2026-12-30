@@ -2235,6 +2235,9 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
     if let Some(line) = storage_line(&loaded.ast, cfg, |of| reported.get(of).map_or("", |r| r.1)) {
         writeln!(out, "{line}")?;
     }
+    for w in model.datasets.iter().filter_map(|d| d.cut_to_slot()) {
+        writeln!(out, "{w}")?;
+    }
     let mut known = std::collections::BTreeMap::new();
     if let (Some(c), Some(view)) = (&a.case, &view) {
         for line in &view.lines {
@@ -3535,6 +3538,9 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
     }
     for p in projections {
         dryrun::write_projection(&mut out, p)?;
+    }
+    for w in model.datasets.iter().filter_map(|d| d.cut_to_slot()) {
+        writeln!(out, "{w}")?;
     }
     if let Some((path, e)) = &emitted {
         writeln!(out, "emitted trace {}: {} line(s) on {} lane(s), {} open(s)", path.display(), e.lines, e.lanes, e.opens)?;

@@ -471,3 +471,15 @@ A fix that moves a published number is not here until the user has accepted it.
   replay.
 - **Evidence:** faults::a_failed_call_is_told_as_it_is failed on the unfixed binary with "a
   short read, 99 of 50 bytes" and passes; area tests 148 of 148.
+
+## 42. An array's sizes above its slot were cut to it with no word.
+
+- **Where:** runner/aeiou/src/eval.rs DsMeta::cut_to_slot, main.rs, datagen.rs
+- **Found by:** A faiss index of 300,000-byte lists planned at 262,144 bytes a list.
+- **Defect:** The contract clamps an array's sizes to its slot, and no command said that the
+  values in effect pass it.
+- **Fix:** A dry run, a datagen, and a run warn when a size in effect can pass the slot. Not
+  refused, since the clamp is the contract's.
+- **Evidence:** report::an_array_whose_sizes_pass_its_slot_is_told (eleven sizes, three
+  commands) failed on the unfixed binary and passes; no vector-search case, the only ones with
+  arrays, warns; area tests 148 of 148.

@@ -627,7 +627,8 @@ runner's evaluation, and V16 the runner's at `aeiou run`; every other rule, V1 t
   the runner's rounding, unsaturated (2026-10-15); a `min` or `max` with an operand not a
   number, and a `mixture` with an arm of positive weight whose least value is not finite, are
   no finite number either, whatever the order of operands and arms (2026-10-15). An
-  `array`'s sizes are clamped to `[0, slot]` and are exempt. Judged on the parameter defaults, and by the runner again on
+  `array`'s sizes are clamped to `[0, slot]` and are exempt (the runner warns of a size in effect
+  that can pass the slot, 2026-12-30, RC5). Judged on the parameter defaults, and by the runner again on
   the values in effect (as V3); what the document does not show (a bound through `div`, say)
   the runner refuses when it draws it, naming the dataset and the sample.
 - **V26 a channel is declared by the actor** (added 2026-10-15, contract 0.10, no committed

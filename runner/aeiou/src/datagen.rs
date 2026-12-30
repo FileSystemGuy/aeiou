@@ -2109,6 +2109,9 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
         plans.push(Plan { meta, name, root, object, container, share, owner, present, work, desc, queue, book: Mutex::new(Book { last: None, mark }), before, from, carry, remove, objects, track: Track::default(), flushes: Default::default(), mode: Mode::sharing(&halt) });
     }
     for p in &plans {
+        if let Some(w) = p.meta.cut_to_slot().filter(|_| rank == 0) {
+            writeln!(log, "{w}")?;
+        }
         let w = p.work.iter().map(|(a, b)| b - a).sum::<i64>();
         if let (Some(c0), true, DsMeta::Files { spf, .. }) = (p.from, opts.resize.is_some(), p.meta) {
             let n = p.meta.count();
