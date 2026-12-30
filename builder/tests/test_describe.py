@@ -264,3 +264,23 @@ def test_a_loop_of_no_iterations_is_described_as_one():
         assert d.gist([loop]) == ""
     assert d.gist([{"loop": {"index": "i", "from": 5, "to": 5, "body": [STAT]}}]) == ""
     assert d.gist([{"parallel": {"index": "i", "width": 0, "body": [STAT]}}]) == ""
+
+
+def test_a_loop_s_start_and_step_are_in_the_paragraph_and_the_account():
+    """The paragraph dropped both: every rank of IO500's find was said to walk every tree."""
+    d = D(datasets={"d": {"pattern": "d/{id div 10}/{id}", "layout": "whole", "access": "map", "count": 100, "size": 1, "seed": 1}})
+
+    def said(**a):
+        loop = [{"loop": {"index": "i", "body": [STAT], **a}}]
+        return d.gist(loop), d.body(loop)[0]
+    assert said(to=10) == ("10 times: stat", "- 10 times, `i` = 0 to 9:")
+    assert said(to=10, **{"from": 0}) == ("10 times: stat", "- 10 times, `i` = 0 to 9:")
+    assert said(to=1)[0] == "once: stat"
+    assert said(to=10, **{"from": 2}) == ("for each `i` from 2 below 10: stat", "- For `i` from 2 while below 10:")
+    assert said(to=10, step=3) == ("for each `i` from 0 below 10 in steps of 3: stat", "- For `i` from 0 while below 10, in steps of 3:")
+    assert said(to=10, step=4, **{"from": {"actor": "id"}}) == ("for each `i` from `actor id` below 10 in steps of 4: stat",
+                                                               "- For `i` from `actor id` while below 10, in steps of 4:")
+    assert said(to={"param": "hosts"}) == ("for each `i` below `hosts`: stat", "- For `i` from 0 while below `hosts`:")
+    # a dataset's directories, all of them or from one on
+    assert said(to={"dirs": "d"}) == ("for each of the 10 directories of `d`: stat", "- For each of the 10 directories `i` of `d`:")
+    assert said(to={"dirs": "d"}, **{"from": 3}) == ("for each `i` from 3 below 10: stat", "- For `i` from 3 while below 10 (`dirs(d)`):")

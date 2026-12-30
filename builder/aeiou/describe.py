@@ -1008,16 +1008,18 @@ class Describer:
             inner = self.gist(a["body"])
             if not inner:
                 return ""
-            to = a["to"]
+            to, start, step = a["to"], a.get("from"), a.get("step")
             n = self.const(to)
-            if isinstance(to, dict) and "dirs" in to:
+            if isinstance(to, dict) and "dirs" in to and start is None and step is None:       # as `loop_head`
                 return f"for each of the {_num(n) + ' ' if n is not None else ''}directories of `{to['dirs']}`: {inner}"
-            if a.get("from") is None and a.get("step") is None and isinstance(n, int):
+            first = 0 if start is None else self.const(start)
+            if first == 0 and step is None and isinstance(n, int):
                 return f"{_times(n)}: {inner}" if n > 0 else ""
-            first = self.const(a["from"]) if "from" in a else 0
             if isinstance(n, int) and isinstance(first, int) and first >= n:
                 return ""
-            return f"for each `{a['index']}` below {self.bare(to, 'count')}: {inner}"
+            rng = "" if start is None and step is None else f" from {self.bare(0 if start is None else start, 'count')}"
+            by = f" in steps of {self.bare(step, 'count')}" if step is not None else ""
+            return f"for each `{a['index']}`{rng} below {self.bare(to, 'count')}{by}: {inner}"
         if k == "parallel":
             if self.const(a["width"]) == 0:
                 return ""

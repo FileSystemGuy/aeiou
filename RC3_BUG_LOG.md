@@ -551,3 +551,12 @@ user has accepted it.
 - **Defect:** Two committed descriptions had it.
 - **Fix:** `0 times, so nothing of this here`.
 - **Evidence:** A new test, and the two descriptions.
+
+## 57. A description's paragraph dropped a loop's start and step
+
+- **Where:** `builder/aeiou/describe.py`, `node_gist`.
+- **Found by:** The describer's prose held against what the abstract does.
+- **Defect:** `find`'s said that each of its four ranks walks all four trees, where each walks
+  one.
+- **Fix:** Both are said; seven descriptions and the catalog's text made again, no number.
+- **Evidence:** A new test, and the seven.
