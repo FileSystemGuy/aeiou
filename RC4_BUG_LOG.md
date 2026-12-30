@@ -1089,3 +1089,17 @@ number is not here until the user has accepted it.
   old binary, libaio still running after 20 s four times and exit 101 everywhere else; after the
   fix it passes on five documents and on two hosts. Whole aeiou test package: 1102 run, 1099
   passed; the 3 that failed need the user's sudo password (capture_ebpf ... as_root).
+
+## 87. A trace's submit members were in no count of its threads
+
+- **Where:** limits.rs, trace.rs (TraceFile::members), run.rs (trace_group)
+- **Found by:** A run of 600 threads that the limits line called 6 (review area races, finding
+  4).
+- **Defect:** A member of a submit has a thread of its own under a blocking backend, but the
+  limits check, the report's threads and their peak counted the lanes alone; the check also left
+  out the actor's own thread.
+- **Fix:** The check counts the actor, the lanes and every lane's widest submit; the report
+  counts the members started.
+- **Evidence:** Limits the_estimate_holds_a_trace_s_submit_members: 2 for 63 before, 63 after,
+  and 70 threads started in the report. Whole aeiou test package: 1102 run, 1099 passed; the 3
+  that failed need the user's sudo password (capture_ebpf ... as_root).

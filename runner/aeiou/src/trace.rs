@@ -563,6 +563,13 @@ impl TraceFile {
         Ok(())
     }
 
+    /// The most `submit` members in flight at once, a thread each under a blocking backend: every
+    /// lane at its widest.
+    pub fn members(&self) -> usize {
+        let wide = |i: &usize| if let LineOp::Submit { ops } = &self.lines[*i].op { ops.len() } else { 0 };
+        self.lanes.iter().map(|l| l.iter().map(wide).max().unwrap_or(0)).sum()
+    }
+
     pub fn lanes(&self) -> usize {
         self.lanes.len()
     }

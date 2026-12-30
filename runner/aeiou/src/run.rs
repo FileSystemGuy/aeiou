@@ -4726,6 +4726,7 @@ impl Runner {
         for b in &built {
             self.a.check_align(&self.sh, &b.op)?;
         }
+        self.a.st.threads += built.len() as u64;
         let sh = self.sh.clone();
         let (template, actor) = (self.a.template, self.a.actor);
         let results: Vec<Result<(std::io::Result<i64>, u64, Stats)>> = std::thread::scope(|s| {
@@ -4735,6 +4736,7 @@ impl Runner {
                 .map(|(j, b)| {
                     let sh = sh.clone();
                     let started = std::thread::Builder::new().spawn_scoped(s, move || -> Result<(std::io::Result<i64>, u64, Stats)> {
+                        let _live = Live::new(&sh);
                         let mut be = sh.backend();
                         let mut a = ActorState::new(&sh, template, actor, false, None, 0);
                         let (mut rbuf, mut wbuf) = (Ring::new(ALIGN), Ring::new(ALIGN));

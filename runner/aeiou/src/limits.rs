@@ -103,7 +103,8 @@ impl<'e> Walk<'e> {
                 Close,
                 Other,
                 Fork(ForkKind<'a>),
-                /// A `trace` node: its lanes are threads at once, its peak of open descriptors.
+                /// A `trace` node: its lanes and their `submit`s' members are threads at once beside
+                /// the actor's own, its peak of open descriptors, its ops.
                 Trace(u64, u64, u64),
             }
             let step = match vm.next()? {
@@ -119,14 +120,14 @@ impl<'e> Walk<'e> {
                 }
                 Some(Event::Control(..)) | Some(Event::Span(_)) => continue,
                 Some(Event::Fork(k)) => Step::Fork(k),
-                Some(Event::Trace(t, _)) => Step::Trace(t.lanes() as u64, t.peak_open, t.ops),
+                Some(Event::Trace(t, _)) => Step::Trace((t.lanes() + t.members()) as u64, t.peak_open, t.ops),
             };
             match step {
                 Step::End => break,
-                Step::Trace(lanes, files, ops) => {
+                Step::Trace(threads, files, ops) => {
                     self.left = self.left.saturating_sub(ops);
                     peak.files = peak.files.max(own + beside.files + files);
-                    peak.threads = peak.threads.max(lanes + beside.threads);
+                    peak.threads = peak.threads.max(1 + threads + beside.threads);
                 }
                 Step::Open => {
                     self.left -= 1;

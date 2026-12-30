@@ -2683,6 +2683,9 @@ host: tasks peak 36  open files peak 31  io-wq workers peak 0  …
   expects to fail (counted as open).
 - **Threads.** Under the thread-per-actor backends a context is a thread (sub-actor 0 of
   a `parallel` runs on the forking thread, §4), so the same walk gives the thread count.
+  A `trace`'s are its lanes and, since each member of a `submit` has a thread, every lane's
+  widest `submit` (2026-12-30, RC4: the lanes alone, so a run of 600 threads passed as 6),
+  beside the actor's own.
   Under the event-loop backends it is the loop count. A `timeline`'s contexts are its executor
   lanes, a thread each from 250 ms before its first op to its end (2026-12-29, RC2: the whole
   timeline was one context, and the line said 5 threads where the run used 1,041), as planned:

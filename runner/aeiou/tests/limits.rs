@@ -356,3 +356,38 @@ fn a_thread_the_kernel_refuses_ends_the_run_and_names_the_limit() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// A `submit` of a trace starts a thread a member under a blocking backend: the threads line and
+/// the check before the gate hold each lane's widest (RC4: "threads ~6" of a run of 600).
+#[test]
+fn the_estimate_holds_a_trace_s_submit_members() {
+    use sha2::Digest;
+    let dir = tmpdir("submit");
+    let group = |n: i64| serde_json::json!((0..n).map(|i| serde_json::json!({"op": "read", "fd": 0, "offset": i * 512, "len": 512, "ret": 512})).collect::<Vec<_>>());
+    let lines = [
+        serde_json::json!({"aeiou_trace": 1, "lanes": 2, "lines": 5, "opens": 1}),
+        serde_json::json!({"lane": 0, "t": 0, "dur": 1, "op": "open", "fd": 0, "path": "a", "flags": ["RDONLY"]}),
+        serde_json::json!({"lane": 0, "t": 2, "dur": 1, "op": "submit", "ops": group(40)}),
+        serde_json::json!({"lane": 0, "t": 4, "dur": 1, "op": "submit", "ops": group(7)}),
+        serde_json::json!({"lane": 1, "t": 4, "dur": 1, "op": "submit", "ops": group(20)}),
+        serde_json::json!({"lane": 0, "t": 6, "dur": 1, "op": "close", "fd": 0}),
+    ];
+    let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+    std::fs::write(dir.join("t.jsonl"), &text).unwrap();
+    let sha: String = sha2::Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+    let ast = dir.join("t.ast.json");
+    std::fs::write(&ast, serde_json::json!({"ast": "0.36", "name": "t", "actors": {"a": {"count": 1, "body": [{"trace": {"file": "t.jsonl", "sha256": sha}}]}}}).to_string()).unwrap();
+    let loaded: &'static aeiou::Loaded = Box::leak(Box::new(aeiou::load(&ast).unwrap()));
+    let cfg: &'static Config = Box::leak(Box::new(config(1, 0, &[])));
+    let params: &'static Params = Box::leak(Box::new(Params::new(&loaded.ast, cfg).unwrap()));
+    let model: &'static mut Model<'static> = Box::leak(Box::new(build_model(&loaded.ast, cfg, params).unwrap()));
+    model.traces = loaded.traces.clone();
+    let root = dir.join("root");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("a"), vec![0u8; 40 * 512]).unwrap();
+    // the actor, its two lanes, and each lane's widest group
+    assert_eq!(limits::estimate(model, &opts(&root, BackendKind::Sync)).unwrap().contexts, 1 + 2 + 40 + 20);
+    let r = run::run(model, opts(&root, BackendKind::Sync)).unwrap();
+    assert_eq!(r.stats.threads, 1 + 2 + 40 + 7 + 20, "every thread started");
+    assert!(r.threads_peak > 1 + 2, "a member beside the actor and the lanes: {}", r.threads_peak);
+}
