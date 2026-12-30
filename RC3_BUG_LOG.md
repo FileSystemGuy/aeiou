@@ -261,3 +261,11 @@ user has accepted it.
 - **Fix:** Refused before any arm with the aeiou arm; without it the phases that ran are
   counted.
 - **Evidence:** Three new tests fail before and pass after.
+
+## 26. `io500_counts.py` took ior-easy's transfer size from a line IOR rounds
+
+- **Where:** `workloads/benchmarks/io500/kit/` `io500_counts.py` `_xfer`; `IO500_REGISTER.md`.
+- **Found by:** The counts held against IOR's options.
+- **Defect:** `2500k` was read back as 2,558,525 bytes.
+- **Fix:** IOR's own `-t` in the same file; a rounded size without it is refused.
+- **Evidence:** `2558525 == 2560000` fails before, passes after.

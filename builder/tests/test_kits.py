@@ -2371,6 +2371,24 @@ def test_io500_counts_writes_each_phases_parameters_from_its_result_files(tmp_pa
     assert "--replicas 4" in r.stdout
 
 
+def test_io500_counts_takes_ior_easys_transfer_size_exactly(tmp_path):
+    """IOR prints a size above 1 MiB and no multiple of it to two decimals (utilities.c HumanReadable): the size is its
+    command line's `-t`, and without that line a rounded one is refused, never made of the rounded number."""
+    command = "Command line        : ./ior --dataPacketType=timestamp -g -k -e -o /d/ior-easy/ior_file_easy -t %s -b 9920000m -F -w -a POSIX\n"
+
+    def xfer(name, command, printed):
+        res = _results(tmp_path / name, {"ior-easy-write.txt": command + IOR_EASY_WRITE.replace(": 2 MiB", f": {printed}")})
+        r, out = _counts(tmp_path, res)
+        return values_of(json.loads((out / "ior_easy.params.json").read_text()))["xfer"] if r.returncode == 0 else r.stderr
+
+    assert xfer("k", command % "2500k", "2.44 MiB") == 2500 << 10
+    assert xfer("b", command % "1100000", "1.05 MiB") == 1100000
+    assert xfer("m", command % "2M", "2 MiB") == 2 << 20
+    assert xfer("none", "", "1 MiB") == 1 << 20
+    assert "xfersize 2.44 MiB is rounded" in xfer("rounded", "", "2.44 MiB")
+    assert "-t 2m" in xfer("other", command % "2m", "4 MiB")                    # not the size the run says it had
+
+
 def test_io500_counts_takes_mdtests_count_from_a_later_phase_before_the_write(tmp_path):
     """The stat, read, and delete phases run the count the write left in the status file, whatever
     their `-n`; the write's CSV is read only when none of them ran."""

@@ -10,7 +10,8 @@ writes `ior_easy.params.json`, `ior_hard.params.json`, `mdtest_easy.params.json`
 wear-out), so a count is the largest:
 
 - IOR: the write phase's `stonewalling pairs accessed min: A max: B` (`ior.c` 1932), B a rank's
-  transfers (ior-easy) or segments (ior-hard); ior-easy's transfer size from its `xfersize`;
+  transfers (ior-easy) or segments (ior-hard); ior-easy's transfer size from the `-t`
+  of its command line (its `xfersize` line is rounded to two decimals when it is no multiple of 1 MiB);
 - mdtest: a phase's CSV (`--saveRankPerformanceDetails`), its row `all,ITEMS` the count the phase
   ran (`mdtest.c` 1478): a later phase's first, the count the stat, read, and delete phases take
   from the status file, else the write's, the largest after the wear-out (1228); the ranks from
@@ -38,7 +39,7 @@ import pathlib
 import re
 import sys
 
-UNITS = {"bytes": 1, "KiB": 1 << 10, "MiB": 1 << 20, "GiB": 1 << 30}
+UNITS = {"bytes": 1, "KiB": 1 << 10, "MiB": 1 << 20, "GiB": 1 << 30, "TiB": 1 << 40}
 
 
 class Refused(Exception):
@@ -100,8 +101,23 @@ def ior(res, phase):
     pairs = int(_one(t, r"stonewalling pairs accessed min: \d+ max: (\d+)", name, "'stonewalling pairs accessed'").group(1))
     if phase == "ior-hard":
         return ranks, {"segments": pairs}
-    x = _one(t, r"^xfersize\s*:\s*([\d.]+) (\w+)", name, "'xfersize'")
-    return ranks, {"transfers": pairs, "xfer": int(float(x.group(1)) * UNITS[x.group(2)])}
+    return ranks, {"transfers": pairs, "xfer": _xfer(t, name)}
+
+
+def _xfer(t, name):
+    """The transfer size of an IOR result file, in bytes: the `-t` of its command line, which must be the size its
+    `xfersize` line says; without a command line that line's own, unless IOR rounded it (`HumanReadable`: two
+    decimals above 1 MiB when it is no multiple of the unit)."""
+    printed, unit = _one(t, r"^xfersize\s*:\s*([\d.]+) (\w+)", name, "'xfersize'").groups()
+    m = re.search(r"^Command line\s*:.*\s-t[ =](\d+)([kKmMgG]?)(?=\s|$)", t, re.M)
+    if m:
+        size = int(m.group(1)) << {"": 0, "k": 10, "m": 20, "g": 30}[m.group(2).lower()]
+        if f"{size / UNITS[unit]:.2f}" != f"{float(printed):.2f}":
+            raise Refused(f"{name}: its command line's -t {m.group(1)}{m.group(2)} is not its xfersize {printed} {unit}")
+        return size
+    if "." in printed:
+        raise Refused(f"{name}: xfersize {printed} {unit} is rounded, and no `Command line` with a -t gives the size in bytes")
+    return int(printed) * UNITS[unit]
 
 
 def mdtest(res, phase):

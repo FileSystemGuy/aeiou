@@ -277,7 +277,7 @@ the host's runtime, with a two-line `mpicc` over them; then IO500's own `prepare
   2026-12-14**: `workloads/benchmarks/io500/kit/io500_counts.py RESULTS_DIR -o OUT_DIR` writes the
   four mechanisms' parameter files from what stays: IOR's write `.txt`, its line `stonewalling
   pairs accessed min: A max: B` (`ior.c` 1932), B a rank's transfers or segments, and ior-easy's
-  `xfersize`; mdtest's `.csv` (`--saveRankPerformanceDetails`), its row `all,ITEMS` the count
+  `xfersize` (its command line's `-t` since 2026-12-29: IOR rounds the printed size); mdtest's `.csv` (`--saveRankPerformanceDetails`), its row `all,ITEMS` the count
   the phase ran (`mdtest.c` 1478: the worn-out maximum in the write, 1228, the status file's
   count in the later phases, 1299), a later phase's first; never mdtest's `N tasks, M files`,
   printed at its start with the configured `-n` (2668). Checked on two stonewalled toy runs
