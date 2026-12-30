@@ -1462,3 +1462,36 @@ fn an_objects_bytes_are_made_before_its_writes_clocks_and_counted() {
         assert!(whole == curl(&m, "/bench/blocking/f0", &[]).stdout, "--s3 {s3}: other bytes than under blocking");
     }
 }
+
+/// A key that ends in `/` (the "folder" a console makes) is the directory it marks: the root's
+/// own is no object of it, neither refused nor counted by a listing, and one below it, which the
+/// engine cannot name and so cannot delete, is refused by name rather than reported emptied
+/// (RC3 review: `mk/` was read as `mk/mk`, counted, and "emptied" with nothing deleted).
+#[test]
+fn a_folder_marker_is_the_directory_it_marks() {
+    let m = minio("a_folder_marker_is_the_directory_it_marks");
+    let dir = tmpdir("marker");
+    let mark = |key: &str| assert!(curl(&m, &format!("/bench/{key}"), &["-X", "PUT"]).status.success());
+    let ast = on_objects(&dir, "mk", &put_object(4096));
+    mark("mk/");
+    ok(&run_at(&m, &m.url, &dir, &ast, "mk", &["--replicas", "1"]).0);
+    // the object of that run goes, the marker stays, and the run that empties the root passes
+    let out = ok(&run_at(&m, &m.url, &dir, &ast, "mk", &["--replicas", "1", "--clean-namespaces"]).0);
+    assert!(out.contains("namespace root o/ emptied"), "{out}");
+    // a marker below the root
+    mark("deep/sub/");
+    refused(&run_at(&m, &m.url, &dir, &ast, "deep", &["--replicas", "1"]).0, "namespace `o` root s3://bench/deep is not empty (1 objects, e.g. s3://bench/deep/sub)");
+    refused(&run_at(&m, &m.url, &dir, &ast, "deep", &["--replicas", "1", "--clean-namespaces"]).0, "s3://bench/deep/sub is still there after its DELETE");
+
+    // a dataset's directories marked: datagen takes the root, and the walk counts what it holds
+    let ast = object_variant("file_per_sample", &["train"], &dir);
+    let ast = ast.to_str().unwrap();
+    let params = ["--param", "samples=1300", "--param", "steps=2", "--param", "workers=1", "--param", "step_time=0"];
+    let root = dir.join("root");
+    let at = ["--root", root.to_str().unwrap(), "--endpoint", "train=s3://bench/marked"];
+    mark("marked/");
+    ok(&aeiou(Some(&m), &[&["datagen", ast][..], &at, &params].concat()));
+    mark("marked/00000/");
+    let out = ok(&aeiou(Some(&m), &[&["run", ast, "--replicas", "1"][..], &at, &params].concat()));
+    assert!(out.contains("readdir=1"), "{out}");
+}

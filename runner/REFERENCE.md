@@ -3525,7 +3525,7 @@ sample), and `aeiou datagen`.
 | `read` at the effective offset | one `GET` of `bytes=off-(off+len-1)` streamed into the actor's buffer ring (one copy, from the HTTP client's buffers); a range over the end is a short read, a start at or past it the server's 416, a read of 0 bytes |
 | `access` (contract 0.42) | `HEAD`, as `stat`: `ENOENT` for a missing object, any mode found when it is there (a store has no permissions to ask) |
 | `stat`, `fstat` | `HEAD`; a 404 is followed by a `LIST` below the key, size 0 when it finds one (a directory), `ENOENT` otherwise. `fstat` of a handle being written is its written size, sent nothing; `stat` of an object not yet closed is `ENOENT`, as the store has none |
-| `readdir` | `LIST` with the delimiter `/` (`list_with_delimiter`, every page): objects plus common prefixes, names beginning `.aeiou` not counted |
+| `readdir` | `LIST` with the delimiter `/` (`list_with_delimiter`, every page): objects plus common prefixes, names beginning `.aeiou` not counted, nor the directory's own marker, a key that ends in `/` as a console's "Create folder" makes (2026-12-29, RC3) |
 | `lseek`, `fadvise`, `fsync`, `fdatasync` | none (an upload is durable at its `close`; a seek away from the end shows at the next write) |
 | `ioctl` | none; `TCGETS` is `ENOTTY`, as for a regular file |
 | `unlink` | `DELETE` of the key (2026-12-29, RC3: until then a bulk `DeleteObjects` of one key, `POST /BUCKET?delete`, `object_store`'s own choice, which not every store implements and `objectlog.rs` reads as no unlink); a missing key is no error, as S3 has it, so an `expect: [ENOENT]` is never used. A handle open for writing on the path (the actor's, or one it inherited) is marked, and its close makes no object |
@@ -3544,7 +3544,10 @@ the store's message.
 `--clean-namespaces`, deletes them in batches (`DeleteObjects`, `delete_stream`), leaving the keys of a
 dataset or an input namespace placed below it, through the namespace's endpoint or its own in
 the same bucket (endpoints are compared by server and bucket and their full keys, never by
-store: each has its own); there is nothing to create. The namespace manifest is one `PUT` of
+store: each has its own); there is nothing to create. The root's own marker (`PREFIX/`) is the root,
+not an object in it: neither refused nor deleted. A marker below it is a key `object_store`
+cannot name (its `Path` drops the last `/`), so the root is listed again after the deletes and
+a run is refused, naming it, when one is left (2026-12-29, RC3: the root was reported emptied). The namespace manifest is one `PUT` of
 `.aeiou-namespace.json` at the prefix after the run (`NamespaceManifest::write_object`),
 atomic as the rename into place is for a directory, and a run reading the namespace as
 `input` `GET`s it (`read_object`) for the same checks (V14, V15, `--max-gap`). The objects a

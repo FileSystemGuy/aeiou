@@ -340,3 +340,13 @@ user has accepted it.
 - **Fix:** The bytes are made before the clock starts, and counted.
 - **Evidence:** Such a write of 1 MiB: 232 us before, 1 us after. That a group's lateness holds
   it was read, not tested, on S3.
+
+## 34. A folder marker in a bucket was read as an object of another name
+
+- **Where:** `runner/aeiou/src/object.rs`, `list_dir`, `keys_below`; `run.rs`.
+- **Found by:** Review of the object engine against a real MinIO, a bucket with what a console's
+  Create folder makes.
+- **Defect:** `PREFIX/` was listed under a wrong name, `--clean-namespaces` said emptied and
+  left it, and `readdir` counted it, which failed a run on a right corpus.
+- **Fix:** It is the directory it marks; one below a namespace's root is refused by name.
+- **Evidence:** `is not empty (1 objects, e.g. .../mk/mk)` before; passes after.

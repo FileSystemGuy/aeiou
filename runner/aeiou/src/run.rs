@@ -3293,6 +3293,12 @@ pub fn prepare_namespaces(ast: &Ast, root: &(impl Place + ?Sized), clean: bool) 
                     bail!("namespace `{name}` root {} is not empty ({} objects, e.g. {}); pass --clean-namespaces to empty it", store.show(&rest), stale.len(), store.show(&stale[0]));
                 }
                 store.delete_all(&stale)?;
+                // a key that ends in `/` below the root lists under a name the engine cannot
+                // delete it by, and a delete of a missing key is no error
+                let gone: std::collections::HashSet<String> = stale.into_iter().collect();
+                if let Some(k) = store.keys_below(&rest)?.iter().find(|k| gone.contains(*k)) {
+                    bail!("namespace `{name}` root {}: {} is still there after its DELETE, so the root is not empty: a key that ends in `/`, a folder a console made, is one the object engine cannot name; delete it with the store's own tools", store.show(&rest), store.show(k));
+                }
                 cleaned.push(rel.clone());
             }
             continue;

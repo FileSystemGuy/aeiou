@@ -1004,12 +1004,24 @@ mod imp {
         object_store::RetryConfig { backoff: object_store::BackoffConfig::default(), max_retries: 10, retry_timeout: std::time::Duration::from_secs(180) }
     }
 
-    /// Some object below `key` other than one whose last component starts with `except`.
-    async fn any_below(s3: &AmazonS3, key: &Path, except: Option<&str>) -> io::Result<bool> {
+    /// The listed object `o` is the marker of the directory `key` itself: a key that ends in `/`,
+    /// what a console's "Create folder" puts, whose `Path` is its name without the `/`. It is the
+    /// directory and nothing in it (2026-12-29, RC3 review); no other object below `key` can have
+    /// `key`'s own name.
+    fn marks(key: &Path, o: &Path) -> bool {
+        o == key
+    }
+
+    /// Some object below `key` other than one whose last component starts
+    /// with `except`; `marker` counts `key`'s own marker, which makes it a directory that exists.
+    async fn any_below(s3: &AmazonS3, key: &Path, except: Option<&str>, marker: bool) -> io::Result<bool> {
         let prefix = if key.as_ref().is_empty() { None } else { Some(key) };
         let mut list = s3.list(prefix);
         while let Some(o) = list.next().await {
             let o = o.map_err(|e| io_err(key.as_ref(), e))?;
+            if !marker && marks(key, &o.location) {
+                continue;
+            }
             match except {
                 Some(x) if o.location.filename().is_some_and(|f| f.starts_with(x)) => continue,
                 _ => return Ok(true),
@@ -1094,7 +1106,7 @@ mod imp {
                 match s3.head(&key).await {
                     Ok(m) => Ok(m.size as i64),
                     Err(object_store::Error::NotFound { .. }) => {
-                        if any_below(&s3, &key, None).await? { Ok(0) } else { Err(error(libc::ENOENT, format!("{show}: no such object"))) }
+                        if any_below(&s3, &key, None, true).await? { Ok(0) } else { Err(error(libc::ENOENT, format!("{show}: no such object"))) }
                     }
                     Err(e) => Err(io_err(&show, e)),
                 }
@@ -1110,20 +1122,20 @@ mod imp {
                 let prefix = if key.as_ref().is_empty() { None } else { Some(&key) };
                 let l = s3.list_with_delimiter(prefix).await.map_err(|e| io_err(&show, e))?;
                 let hidden = |p: &Path| p.filename().is_some_and(|f| f.starts_with(".aeiou"));
-                Ok(l.objects.iter().filter(|o| !hidden(&o.location)).count() + l.common_prefixes.iter().filter(|p| !hidden(p)).count())
+                Ok(l.objects.iter().filter(|o| !hidden(&o.location) && !marks(&key, &o.location)).count() + l.common_prefixes.iter().filter(|p| !hidden(p)).count())
             })
         }
 
         /// Is there any key below `rest`?
         pub fn non_empty(&self, rest: &str) -> io::Result<bool> {
             let key = self.key(rest)?;
-            block(any_below(&self.s3, &key, None))
+            block(any_below(&self.s3, &key, None, false))
         }
 
         /// `non_empty`, but for objects named `except…` (a manifest another rank wrote).
         pub fn non_empty_except(&self, rest: &str, except: &str) -> io::Result<bool> {
             let key = self.key(rest)?;
-            block(any_below(&self.s3, &key, Some(except)))
+            block(any_below(&self.s3, &key, Some(except), false))
         }
 
         /// The whole object, or `None` when there is none.
@@ -1180,6 +1192,9 @@ mod imp {
                 let mut l = self.s3.list(prefix);
                 while let Some(m) = l.next().await {
                     let m = m.map_err(|e| io_err(&self.show(rest), e))?;
+                    if marks(&key, &m.location) {
+                        continue;
+                    }
                     let k = m.location.as_ref();
                     out.push(k.strip_prefix(strip.as_str()).unwrap_or(k).to_string());
                 }
