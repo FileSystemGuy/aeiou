@@ -1681,7 +1681,9 @@ building it is `DESIGN_REVIEW.md` §3.25.
   the sender refuses a larger one with its size, and that is the run's failure on every host.
 - **Configuration check.** `Hello` carries ~~a SHA-256 over~~ the run's identity document
   (the abstract's hash, seed, G, the resolved parameters, the dataset ids, the backend, the
-  mmap mode, the rotation, the time scale, the write compression, `--drop-caches`), compared
+  mmap mode, the rotation, the time scale, the write compression, `--drop-caches`, and, since 2026-12-29 (RC2),
+  the version of aeiou, as a datagen's and a capture's identity does: hosts of two versions are
+  refused, both versions and hosts named), compared
   by its canonical SHA-256 and, when that differs, field by field, so the refusal names what
   differs (`seed 2 differs from rank 0's 1`, a parameter as `params.name`; 2026-10-04,
   `DESIGN_REVIEW.md` §3.60); the host's options block (§14) with every option's value and

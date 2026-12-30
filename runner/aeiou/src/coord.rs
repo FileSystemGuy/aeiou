@@ -970,8 +970,8 @@ struct SBar {
 #[derive(Default)]
 struct SState {
     conns: BTreeMap<i64, Arc<Wire>>,
-    /// The first host's identity (its rank, the canonical hash, the document).
-    identity: Option<(i64, String, Value)>,
+    /// The first host's identity (its rank, its name, the canonical hash, the document).
+    identity: Option<(i64, String, String, Value)>,
     /// The ranks whose `Hello` was accepted: what the accept loop counts (a connection that
     /// never sends one is no host).
     said_hello: HashSet<i64>,
@@ -1472,10 +1472,20 @@ fn serve(st: Arc<ServerState>, stream: TcpStream, peer: SocketAddr) {
     st.cv.notify_all();
 }
 
-/// The fields of `mine` that differ from rank `r0`'s `theirs`, one line each; `params` is
-/// compared parameter by parameter.
-fn identity_differences(mine: &Value, theirs: &Value, r0: i64) -> Vec<String> {
+/// The version of aeiou a host runs, in every identity: two versions may issue other ops, or
+/// say other things to each other, for one abstract (RC2: they were merged in silence).
+pub const VERSION: &str = "aeiou_version";
+
+/// The fields of `mine` that differ from rank `r0`'s (host `name0`) `theirs`, one line each;
+/// `params` is compared parameter by parameter.
+fn identity_differences(mine: &Value, theirs: &Value, r0: i64, name0: &str) -> Vec<String> {
     let mut out = Vec::new();
+    if mine[VERSION] != theirs[VERSION] {
+        let v = |x: &Value| x[VERSION].as_str().unwrap_or("of an unknown version").to_string();
+        out.push(format!("it runs aeiou {} and rank {r0} ({name0}) runs aeiou {}; run one version on every host", v(mine), v(theirs)));
+        // what else differs may only be what the one says and the other does not
+        return out;
+    }
     let keys: std::collections::BTreeSet<&String> = mine.as_object().into_iter().chain(theirs.as_object()).flat_map(|o| o.keys()).collect();
     for k in keys {
         let (a, b) = (&mine[k], &theirs[k]);
@@ -1512,7 +1522,7 @@ fn serve_loop(st: &ServerState, hello: Msg, stream: &mut TcpStream, writer: &Arc
             Some(format!("{who}: rank {rank} is out of range or already connected"))
         } else {
             match &s.identity {
-                Some((r0, h0, id0)) if *h0 != hash => Some(format!("{who}: not the same run: {}", identity_differences(&identity, &id0.clone(), *r0).join("; "))),
+                Some((r0, name, h0, id0)) if *h0 != hash => Some(format!("{who}: not the same run: {}", identity_differences(&identity, id0, *r0, name).join("; "))),
                 _ => None,
             }
         };
@@ -1523,7 +1533,7 @@ fn serve_loop(st: &ServerState, hello: Msg, stream: &mut TcpStream, writer: &Arc
             bail!("{e}");
         }
         if s.identity.is_none() {
-            s.identity = Some((rank, hash, identity));
+            s.identity = Some((rank, host.clone(), hash, identity));
         }
         s.said_hello.insert(rank);
         st.cv.notify_all();

@@ -1746,3 +1746,29 @@ fn an_array_files_progress_is_live() {
     assert!(!partial.is_empty(), "no window while the file was written: {}", o.1);
     assert!(partial.iter().any(|l| !l.contains(" 0 B written") && l.contains(" s left")), "{partial:?}");
 }
+
+/// A host that runs another version of aeiou is refused, by a `run` and a `datagen` alike, and
+/// the reason names both versions and both hosts.
+#[test]
+fn a_host_of_another_version_is_refused() {
+    let root = tmpdir("version");
+    let ast = crate::common::file_per_sample_as_it_was();
+    let o = Command::new(env!("CARGO_BIN_EXE_aeiou")).arg("datagen").arg(&ast).arg("--root").arg(&root).args(["--param", "samples=100"]).output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let other = tmpdir("version-dg");
+    for (cmd, root) in [("run", &root), ("datagen", &other)] {
+        // the first host, by hand, runs 0.0.1
+        let server = Server::start("127.0.0.1:0", 2).unwrap();
+        let mut r0 = std::net::TcpStream::connect(server.addr).unwrap();
+        put(&mut r0, &serde_json::json!({"Hello": {"rank": 0, "ranks": 2, "host": "old", "identity": {"aeiou_version": "0.0.1"}, "layers": {}, "participants": [], "facts": null}}).to_string());
+        read_welcome(&mut r0);
+        let o = Command::new(env!("CARGO_BIN_EXE_aeiou"))
+            .arg(cmd).arg(&ast).args(["--replicas", "2", "--param", "samples=100", "--param", "batch=4", "--param", "steps=2", "--root"]).arg(root)
+            .args(["--ranks", "2", "--rank", "1", "--coordinator", &server.addr.to_string()])
+            .output().unwrap();
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(o.status.code(), Some(1), "{cmd}: {err}");
+        let what = format!("): not the same run: it runs aeiou {} and rank 0 (old) runs aeiou 0.0.1; run one version on every host", env!("CARGO_PKG_VERSION"));
+        assert!(err.contains("rank 1 (") && err.contains(&what), "{cmd}: {err}");
+    }
+}

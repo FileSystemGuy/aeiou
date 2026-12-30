@@ -594,3 +594,14 @@ from the tag. A fix that moves a published number is not here until the user has
   took it for a failure.
 - **Fix:** Every host treats it as rank 0 does, and prints why it ended.
 - **Evidence:** Exit codes 3 and 1 before, 3 and 0 after.
+
+## 52. Hosts running different versions of aeiou were merged in silence
+
+- **Where:** `runner/aeiou/src/coord.rs`, `identity_differences`; `main.rs`; `capture.rs`.
+- **Found by:** Review of what the hosts compare before the gate.
+- **Defect:** The version was not in the identity, so an old binary left on one node was part of
+  the result.
+- **Fix:** It is, for a run, a datagen, and a capture; the refusal names both versions and
+  hosts.
+- **Evidence:** `a_host_of_another_version_is_refused` fails before and passes after, the other
+  version a made-up one.

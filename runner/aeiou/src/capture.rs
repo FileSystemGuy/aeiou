@@ -1196,7 +1196,7 @@ pub fn run(o: Opts) -> Result<i32> {
     if o.ranks > 1 {
         let addr = o.coordinator.as_deref().expect("checked");
         let server = if o.rank == 0 { Some(Server::start(addr, o.ranks)?) } else { None };
-        let identity = json!({"capture_id": o.capture_id, "check": o.check_only});
+        let identity = json!({(crate::coord::VERSION): env!("CARGO_PKG_VERSION"), "capture_id": o.capture_id, "check": o.check_only});
         for c in checks.iter_mut() {
             c.node = Some(format!("rank {} ({host})", o.rank));
         }

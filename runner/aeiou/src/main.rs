@@ -1321,7 +1321,7 @@ fn datagen_cmd(mut a: DatagenArgs, config: Option<&Path>) -> Result<()> {
     let mut tcp = match (&coordinator, &op) {
         (Some(addr), Some((flag, n, at))) if early && further => {
             // the same change of the same root on every host; the manifest is rank 0's
-            let identity = serde_json::json!({"op": &flag[2..], "count": n, "root": at});
+            let identity = serde_json::json!({(aeiou::coord::VERSION): env!("CARGO_PKG_VERSION"), "op": &flag[2..], "count": n, "root": at});
             let t = Tcp::connect(addr, rank, ranks, &aeiou::run::hostname(), &identity, &l.json(), &[], Arc::new(AtomicBool::new(false)))?;
             writeln!(stdout(), "coordinator {}: connected as rank {} of {}  identity {}…", t.addr, rank, ranks, &aeiou::canon::sha256_hex(&identity)[..16])?;
             Some(t)
@@ -1448,6 +1448,7 @@ fn datagen_cmd(mut a: DatagenArgs, config: Option<&Path>) -> Result<()> {
         tcp = match &coordinator {
             Some(addr) if ranks > 1 => {
                 let identity = serde_json::json!({
+                    (aeiou::coord::VERSION): env!("CARGO_PKG_VERSION"),
                     "ast_sha256": loaded.sha256,
                     "replicas": cfg.replicas, "tp": aeiou::eval::scale_of(&loaded.ast, &cfg).tp, "pp": aeiou::eval::scale_of(&loaded.ast, &cfg).pp, "gpus": aeiou::eval::scale_of(&loaded.ast, &cfg).gpus(),
                     "params": aeiou::payload::params_json(&loaded.doc, &cfg, &params)?,
@@ -2214,6 +2215,7 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
         Some(addr) if a.ranks > 1 => {
             let dataset_ids: Vec<&str> = checks.iter().map(|c| c.id.as_str()).collect();
             let mut identity = serde_json::json!({
+                (aeiou::coord::VERSION): env!("CARGO_PKG_VERSION"),
                 "ast_sha256": loaded.sha256,
                 "seed": cfg.seed,
                 "replicas": cfg.replicas, "tp": aeiou::eval::scale_of(&loaded.ast, &cfg).tp, "pp": aeiou::eval::scale_of(&loaded.ast, &cfg).pp, "gpus": aeiou::eval::scale_of(&loaded.ast, &cfg).gpus(),

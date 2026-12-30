@@ -614,7 +614,7 @@ def _main(a, ap: usage.Parser) -> int:
         if a.rank == 0:
             server = coord.Server(a.coordinator, a.ranks)
             print(f"coordinator listening on {server.addr}", flush=True)
-        identity = {"ast_sha256": sha, "replicas": a.replicas, "tp": int(values.get("tp", 1)), "pp": int(values.get("pp", 1)),
+        identity = {"aeiou_version": __version__, "ast_sha256": sha, "replicas": a.replicas, "tp": int(values.get("tp", 1)), "pp": int(values.get("pp", 1)),
                     "gpus": values["gpus"], "params": values, "dedupe": a.dedupe, "compress": a.compress,
                     "datasets": a.dataset}
         client = coord.Client(a.coordinator, a.rank, a.ranks, host, identity, layers.json())
