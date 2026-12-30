@@ -597,8 +597,24 @@ mod hooks {
         outgoing(fd, call, |r, c| seen(c, Data::One(bytes(buf, r))))
     }
 
+    /// Whether a receive that returned `r` under `flags` put new bytes in its buffer: a peek's are
+    /// read again, and of those `MSG_TRUNC` discards (`tcp(7)`) only the count is known.
+    fn whole(fd: c_int, r: ssize_t, flags: c_int) -> bool {
+        if flags & (libc::MSG_PEEK | libc::MSG_TRUNC) == libc::MSG_TRUNC && r > 0 && is_socket(fd) {
+            if let Some(n) = on_fd(fd) {
+                n.add(rec::RECEIVED, r as usize);
+            }
+        }
+        flags & (libc::MSG_PEEK | libc::MSG_TRUNC) == 0
+    }
+
     /// A socket's incoming call, after it: the head it read.
     macro_rules! inward {
+        ($fd:expr, $buf:expr, $r:expr, $flags:expr) => {
+            if whole($fd, $r, $flags) {
+                inward!($fd, $buf, $r);
+            }
+        };
         ($fd:expr, $buf:expr, $r:expr) => {
             if $r > 0 && is_socket($fd) {
                 let e = errno();
@@ -800,37 +816,28 @@ mod hooks {
     #[no_mangle]
     pub unsafe extern "C" fn recv(fd: c_int, buf: *mut c_void, n: size_t, flags: c_int) -> ssize_t {
         let r = real!(recv, fn(c_int, *mut c_void, size_t, c_int) -> ssize_t).unwrap()(fd, buf, n, flags);
-        // a peek reads the same bytes again
-        if flags & libc::MSG_PEEK == 0 {
-            inward!(fd, buf, r);
-        }
+        inward!(fd, buf, r, flags);
         r
     }
 
     #[no_mangle]
     pub unsafe extern "C" fn __recv_chk(fd: c_int, buf: *mut c_void, n: size_t, buflen: size_t, flags: c_int) -> ssize_t {
         let r = real!(__recv_chk, fn(c_int, *mut c_void, size_t, size_t, c_int) -> ssize_t).unwrap()(fd, buf, n, buflen, flags);
-        if flags & libc::MSG_PEEK == 0 {
-            inward!(fd, buf, r);
-        }
+        inward!(fd, buf, r, flags);
         r
     }
 
     #[no_mangle]
     pub unsafe extern "C" fn recvfrom(fd: c_int, buf: *mut c_void, n: size_t, flags: c_int, addr: *mut sockaddr, len: *mut socklen_t) -> ssize_t {
         let r = real!(recvfrom, fn(c_int, *mut c_void, size_t, c_int, *mut sockaddr, *mut socklen_t) -> ssize_t).unwrap()(fd, buf, n, flags, addr, len);
-        if flags & libc::MSG_PEEK == 0 {
-            inward!(fd, buf, r);
-        }
+        inward!(fd, buf, r, flags);
         r
     }
 
     #[no_mangle]
     pub unsafe extern "C" fn __recvfrom_chk(fd: c_int, buf: *mut c_void, n: size_t, buflen: size_t, flags: c_int, addr: *mut sockaddr, len: *mut socklen_t) -> ssize_t {
         let r = real!(__recvfrom_chk, fn(c_int, *mut c_void, size_t, size_t, c_int, *mut sockaddr, *mut socklen_t) -> ssize_t).unwrap()(fd, buf, n, buflen, flags, addr, len);
-        if flags & libc::MSG_PEEK == 0 {
-            inward!(fd, buf, r);
-        }
+        inward!(fd, buf, r, flags);
         r
     }
 
@@ -851,7 +858,7 @@ mod hooks {
     #[no_mangle]
     pub unsafe extern "C" fn recvmsg(fd: c_int, msg: *mut msghdr, flags: c_int) -> ssize_t {
         let r = real!(recvmsg, fn(c_int, *mut msghdr, c_int) -> ssize_t).unwrap()(fd, msg, flags);
-        if r > 0 && flags & libc::MSG_PEEK == 0 && is_socket(fd) && !msg.is_null() {
+        if whole(fd, r, flags) && r > 0 && is_socket(fd) && !msg.is_null() {
             let e = errno();
             match Guard::enter() {
                 Some(_g) => seen_vec(Call::on_socket(rec::RECEIVED, fd, None, None), (*msg).msg_iov, (*msg).msg_iovlen, r as usize),

@@ -404,3 +404,14 @@ int f = memfd_create(\"f\", 0); if (f > s || dup2(f, s) != s || write(s, H(\"fil
 return 0; }";
     assert_eq!(alike("closed", body), ["GET /k0 HTTP/1.1", "GET /k1 HTTP/1.1", "GET /kept HTTP/1.1", "GET /k2 HTTP/1.1"]);
 }
+
+/// A client that discards each answer's body with `MSG_TRUNC`, which leaves the buffer as it
+/// was, the answer's head in it: no answer more, and the next head is where it is due.
+#[test]
+fn a_receive_that_discards_its_bytes_is_no_answer_again() {
+    let body = "static char z[40000]; int main(void) { start(); int c, s = conn(&c); char b[4096]; const char *a = \"HTTP/1.1 200 OK\\r\\nContent-Length: 40000\\r\\n\\r\\n\"; int n = strlen(a);\n\
+for (int i = 0; i < 3; i++) { if (send(s, H(\"k\"), 28, 0) != 28 || send(c, a, n, 0) != n || send(c, z, sizeof z, 0) != sizeof z || recv(s, b, n, 0) != n) return 1;\n\
+struct iovec v = {b, 4096}; struct msghdr m = {.msg_iov = &v, .msg_iovlen = 1}; for (int left = sizeof z; left > 0;) { v.iov_len = left < 4096 ? left : 4096; int r = left % 3 ? recv(s, b, v.iov_len, MSG_TRUNC) : recvmsg(s, &m, MSG_TRUNC); if (r <= 0) return 2; left -= r; } }\n\
+printf(\"%.15s\\n\", b); return 0; }";
+    assert_eq!(alike("discard", body), ["GET /k HTTP/1.1", "HTTP/1.1 200 OK"].repeat(3));
+}

@@ -1551,3 +1551,11 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** The three are hooked.
 - **Evidence:** The test's program, unfixed: GET /file logged after each; fixed: never.
   close_range with CLOEXEC still a socket.
+
+## 133. A receive with MSG_TRUNC logged the last answer again
+
+- **Where:** capture-shim lib.rs whole
+- **Found by:** Review (c/trunc.c)
+- **Defect:** The buffer, which the flag leaves alone, was read again.
+- **Fix:** Only the bytes are counted.
+- **Evidence:** Red with the unfixed library: 11 answers logged for each request. Green: one.
