@@ -1348,3 +1348,14 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** An annotation that is no path ends at a `>` that no `-` precedes.
 - **Evidence:** a_socket_s_arrow_does_not_end_its_annotation failed before for that reason,
   passes after (area run 636 passed, 0 failed; capture_ebpf 24 passed).
+
+## 115. a statx of a descriptor with no path was not counted, and a memfd's name was taken for a file.
+
+- **Where:** strace.rs, call and not_counted
+- **Found by:** Strace and eBPF captures of one program making every call both readers know,
+  compared with each other and with the kernel's answers
+- **Defect:** `statx(fd, NULL, AT_EMPTY_PATH)`, taken since Linux 6.11, was not counted, and a
+  memfd's name was taken for a file under the root.
+- **Fix:** The first is an fstat, the second is no file.
+- **Evidence:** a_statx_of_no_path_is_an_fstat_and_a_memfd_is_no_file failed before for that
+  reason, passes after (area run 636 passed, 0 failed; capture_ebpf 24 passed).

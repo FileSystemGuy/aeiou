@@ -2285,3 +2285,17 @@ fn a_socket_s_arrow_does_not_end_its_annotation() {
         assert_eq!((&r["offset"], &r["len"]), (&json!(30), &json!(10)), "{sock}: {r}");
     }
 }
+
+/// `statx` of a descriptor with no path at all (`NULL`, Linux 6.11) is an `fstat`, as with `""`;
+/// and a `memfd_create`'s name is no path in the working directory (RC5).
+#[test]
+fn a_statx_of_no_path_is_an_fstat_and_a_memfd_is_no_file() {
+    let t = strace_of(&[
+        r#"openat(AT_FDCWD</d>, "a", O_RDONLY) = 3</d/a>"#,
+        r#"statx(3</d/a>, NULL, AT_STATX_SYNC_AS_STAT|AT_EMPTY_PATH, STATX_SIZE, {stx_size=1}) = 0"#,
+        r#"memfd_create("a", 0) = 4</memfd:a>(deleted)"#,
+    ]);
+    let (x, _) = exported("statx-null", t.as_bytes(), "/d");
+    assert_eq!(x.iter().filter(|l| l["op"] == "fstat").count(), 1, "{x:?}");
+    assert_eq!(x[0]["notes"].get("not_counted:memfd_create"), None, "{}", x[0]);
+}

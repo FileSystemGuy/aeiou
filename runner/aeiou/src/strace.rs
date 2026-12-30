@@ -1330,6 +1330,8 @@ impl Tracer {
         let hit = match name {
             "io_uring_setup" => self.format == 0,
             "sync" => true,
+            // a name of no file
+            "memfd_create" => false,
             _ if MAPPING_CALLS.contains(&name) => self.on_a_root_mapping(name, a),
             _ => self.names_a_root_path(tid, a),
         };
@@ -3120,7 +3122,9 @@ impl Tracer {
                 return Ok(());
             }
             let arg = c_string(&a[pi]);
-            if (name == "statx" || name == "newfstatat") && arg.as_deref() == Some("") {
+            // Linux 6.11 takes no path at all there too
+            let none = a[pi] == "NULL" && a.iter().any(|x| x.contains("AT_EMPTY_PATH"));
+            if (name == "statx" || name == "newfstatat") && (none || arg.as_deref() == Some("")) {
                 // AT_EMPTY_PATH: the descriptor itself
                 let (fd, mut path) = fd_arg(&a[0]);
                 if path.is_none() {
