@@ -18,7 +18,8 @@
 #   PY        a Python with vllm, lmcache, and the release's aeiou wheel installed (default python3)
 #   MODEL     (default RedHatAI/Llama-4-Scout-17B-16E-Instruct-FP8-dynamic; gated: HF_TOKEN, or the model already cached)
 #   HF_HOME, HF_TOKEN     Hugging Face's cache and token, for vLLM (default root's own ~/.cache/huggingface, and none)
-#   G2_GB, G3_GB, G4_GB   LMCache's L1 (G2) and its two adapters' capacities (defaults 490, 7680, 7680: the case's)
+#   G2_GB, G3_GB, G4_GB   LMCache's L1 (G2) and its two adapters' capacities, in 2^30 bytes as LMCache takes them (defaults 490, 7152, 7152:
+#             the case's 526 GB and 7.68 TB)
 #   SEEDS     the floor's seeds, the first run early and the rest last (default "1 2 3 4 5 6")
 #   BUDGET_H  hours this node may be used, 0 for no limit (default 0): a phase that would not fit is skipped
 #   CORPUS    1 to download the AgentX corpus and run its own sessions too (default 1); CORPUS_URL its address
@@ -48,7 +49,7 @@ PY=${PY:-python3}
 MODEL=${MODEL:-RedHatAI/Llama-4-Scout-17B-16E-Instruct-FP8-dynamic}
 OUT=${OUT:-$HOME/aeiou-b200}
 G3_DIR=${G3_DIR:-}; G4_DIR=${G4_DIR:-}
-G2_GB=${G2_GB:-490}; G3_GB=${G3_GB:-7680}; G4_GB=${G4_GB:-7680}
+G2_GB=${G2_GB:-490}; G3_GB=${G3_GB:-7152}; G4_GB=${G4_GB:-7152}
 SEEDS=${SEEDS:-1 2 3 4 5 6}
 BUDGET_H=${BUDGET_H:-0}
 CORPUS=${CORPUS:-1}

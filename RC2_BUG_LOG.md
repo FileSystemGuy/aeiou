@@ -1188,3 +1188,11 @@ from the tag. A fix that moves a published number is not here until the user has
   better.
 - **Fix:** They are counted and said beside the number.
 - **Evidence:** Two tests fail before and pass after.
+
+## 109. `b200.sh` gave LMCache a G3 of 8.25 TB where the case's is 7.68 TB
+
+- **Where:** `kit/b200.sh`.
+- **Found by:** Walking the kit against the case's parameters.
+- **Defect:** A size in GB was handed to a setting in GiB.
+- **Fix:** It is converted.
+- **Evidence:** 7680 before, 7152 after.

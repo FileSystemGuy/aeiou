@@ -514,6 +514,11 @@ def test_compute_and_a_floor_start_the_engine_measure_and_stop_it(node):
     rows = [json.loads(x) for x in (out / "floor-g4-1" / "run.jsonl").read_text().splitlines()]
     assert rows[0]["sessions"] == 1 and "summary" in rows[-1]
     server = (out / "floor-g4-1" / "server.log").read_text()
+    # the case's tiers: LMCache's capacities are in 2^30 bytes (`fs_native`'s and L1's, 0.5.5's source)
+    vals = {k: v["default"] for f in PARAMS for k, v in json.loads(f.read_text())["params"].items()}
+    assert 490 << 30 == vals["g2_bytes"]
+    gb = [json.loads(x)["max_capacity_gb"] for x in re.findall(r"--l2-adapter (\{.*?\}\})", server)]
+    assert len(gb) == 2 and all(0 <= vals["g3_bytes"] - (g << 30) < 1 << 30 for g in gb), gb
     assert "aeiou-b200-g3" in server and "aeiou-b200-g4-" in server and "--l1-size-gb 490" in server
     assert "LMCacheMPConnector" in (out / "floor-g4-1" / "vllm.log").read_text()
     calls = (tmp / "aeiou" / "bin" / "calls").read_text().split("\n")
