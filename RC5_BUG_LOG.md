@@ -1626,3 +1626,15 @@ A fix that moves a published number is not here until the user has accepted it.
   again under it.
 - **Evidence:** Test of_two_runs_of_one_state_one_marks_it: fails with claims not respected,
   passes with them. run_race.py after: 8 pairs, one runs and one is refused in each.
+
+## 140. a datagen reset a state while the run that had marked it was still at work.
+
+- **Where:** runner/aeiou/src/state.rs Marked::still_held, at_work; main.rs run_connected
+- **Found by:** Reviewer lifecycle, L3: run_race.py, a datagen during a run
+- **Defect:** A datagen reset a state while the run that marked it was still at work; what the
+  run changed afterwards stayed under a complete manifest.
+- **Fix:** The run holds the claim to its end, so datagen refuses and names it. A run whose
+  claim was taken over by hand is invalid and marks the root dirty again. No op is added between
+  the gate and the last op.
+- **Evidence:** Test a_state_is_not_reset_under_a_live_run fails on 0.10.1's binary (the datagen
+  succeeds), passes now.

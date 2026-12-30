@@ -1901,7 +1901,12 @@ Brief item 88, stage A1 (`DESIGN_REVIEW.md` §3.100, "Contract 0.41 proposed" an
   datagen fail, its manifest left `writing`. *A run* takes the claim of each state root it marks
   before it writes there, and reads the manifest and the marker once more under it (of two runs begun
   together on one state, the one that failed took back the other's marker, and the state that run
-  changed passed as clean): a refusal names the other. Whatever begins `.aeiou-claim` is no entry of a root.
+  changed passed as clean): a refusal names the other. It holds the claim until every host has ended,
+  so no datagen resets a state under a live run (one did, and what the run changed after it stayed
+  under a `complete` manifest); a run whose claim was taken over by hand while it lived is invalid
+  and marks the root dirty again. This adds to a run, at each state root and before the gate, the
+  claim's file and link and that second read of two files, and after its last op the claim's removal:
+  between the two the run asks the storage under test for nothing it did not before. Whatever begins `.aeiou-claim` is no entry of a root.
 - **Containers** are written by the Python side: `aeiou-datagen` (`builder/REFERENCE.md` §6)
   writes every dataset that has a format class, with the same names, sizes, payload, and
   manifest form (its `format` block records the class and writer library); ~~`aeiou datagen`

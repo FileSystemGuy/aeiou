@@ -2951,6 +2951,8 @@ fn run_connected(
     if let Some(roots) = STATE_ROOTS.get() {
         aeiou::state::less_gone(roots, &mut report.stats.mutations);
     }
+    // (every host its own; rank 0 the shared roots again once every host has ended)
+    marked.still_held()?;
     let finished = started + since.elapsed().as_secs_f64();
     doc.finished = Some(finished);
     let nothing = |r: &Report| {
@@ -2980,6 +2982,7 @@ fn run_connected(
     // the verdict: manifests for what was written and the fingerprint check, on the merged
     // report when there are several hosts
     let verdict = |out: &mut dyn Write, report: &Report, finished: f64| -> Result<()> {
+        marked.still_held()?;
         for p in run::write_namespace_manifests(loaded, cfg, &opts, &opts, report, started, finished)? {
             writeln!(out, "namespace manifest {}", p.display())?;
         }

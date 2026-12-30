@@ -1459,13 +1459,17 @@ pub fn check(loaded: &crate::Loaded, cfg: &Config, model: &Model<'_>, place: &Pl
             Found::Unknown(n) => bail!("{}", unknown(&dir, n)),
             // a shared root's marker is rank 0's to judge, as rank 0 alone writes it: another
             // host may come to its check after rank 0 has marked it for this very run
-            Found::Manifest { dirty: Some(d), m } if !(rank != 0 && m["shared"] == true) => bail!(
-                "state root {}: changed by the run in {}, and not reset since: run `aeiou datagen` with this abstract and these options to reset it",
-                dir.display(),
-                d["run"].as_str().unwrap_or("an unnamed directory")
-            ),
+            Found::Manifest { dirty: Some(d), m } if !(rank != 0 && m["shared"] == true) => {
+                at_work(&dir)?;
+                bail!(
+                    "state root {}: changed by the run in {}, and not reset since: run `aeiou datagen` with this abstract and these options to reset it",
+                    dir.display(),
+                    d["run"].as_str().unwrap_or("an unnamed directory")
+                )
+            }
             Found::Manifest { m, .. } => {
                 if m["status"] != "complete" {
+                    at_work(&dir)?;
                     bail!("state root {}: its datagen did not finish ({}): run `aeiou datagen` again", dir.display(), m["status"]);
                 }
                 if m["aeiou_state"].as_u64().unwrap_or(1) < FORMAT && shares_names(model)? {
@@ -1505,6 +1509,15 @@ pub fn check(loaded: &crate::Loaded, cfg: &Config, model: &Model<'_>, place: &Pl
     Ok(out)
 }
 
+/// Refuse a root another run or a datagen is at work on, by its claim: what else its manifest or
+/// marker says of it is of the moment.
+fn at_work(dir: &Path) -> Result<()> {
+    match crate::claim::in_use(&At::Dir(dir.to_path_buf()), CLAIM).with_context(|| format!("state root {}", dir.display()))? {
+        Some(why) => bail!("state root {}: {why}", dir.display()),
+        None => Ok(()),
+    }
+}
+
 /// The changes of names a run gives the gate after it, by the state it began from: a name an
 /// instance's own history leaves alive and another's removed later (the manifest's `gone`) was not
 /// there, so it is not a change made before the run.
@@ -1531,8 +1544,12 @@ pub struct Marked<'r> {
     pub roots: Vec<&'r Root>,
     /// The empty roots given a manifest, which goes too.
     empties: Vec<&'r Root>,
-    /// The roots' claims (`claim.rs`), each taken before anything is written there.
+    /// The roots' claims (`claim.rs`), each taken before anything is written there and held to the
+    /// run's end.
     claims: Vec<Claim>,
+    /// The marker, and whether the gate opened.
+    marker: Value,
+    began: bool,
 }
 
 impl Marked<'_> {
@@ -1540,12 +1557,32 @@ impl Marked<'_> {
     pub fn started(&mut self) {
         self.roots.clear();
         self.empties.clear();
-        self.claims.clear();
+        self.began = true;
+    }
+
+    /// After the run: that every root is still its own. One a person said was a dead run's while
+    /// this one lived may have been reset under it: it is marked again, and the run is no result.
+    pub fn still_held(&self) -> Result<()> {
+        for c in &self.claims {
+            let Some(dir) = c.at_dir() else { continue };
+            if c.mine().with_context(|| format!("state root {}", dir.display()))? {
+                continue;
+            }
+            if !dir.join(DIRTY).exists() {
+                write_json(&dir.join(DIRTY), &self.marker)?;
+            }
+            bail!("state root {}: its claim {CLAIM} was taken over while this run was at work, so the state may have been changed under it: the run is invalid, and the root is marked dirty: run `aeiou datagen` to reset it", dir.display());
+        }
+        Ok(())
     }
 }
 
 impl Drop for Marked<'_> {
     fn drop(&mut self) {
+        if self.began {
+            // (a run that failed: its error is what is said)
+            let _ = self.still_held();
+        }
         for x in &self.roots {
             let _ = std::fs::remove_file(x.dir.join(DIRTY));
         }
@@ -1565,7 +1602,8 @@ impl Drop for Marked<'_> {
 /// refused before it writes there (2026-12-30, RC5: the one that failed took the other's marker
 /// back, and the state that run changed passed as clean).
 pub fn mark<'r>(roots: &'r [Root], rank: i64, run_dir: Option<&Path>) -> Result<Marked<'r>> {
-    let mut marked = Marked::default();
+    let marker = json!({"aeiou_state_dirty": FORMAT, "run": run_dir.map(|p| p.display().to_string()), "host": crate::run::hostname(), "rank": rank, "at": unix_ns() as f64 / 1e9});
+    let mut marked = Marked { roots: Vec::new(), empties: Vec::new(), claims: Vec::new(), marker, began: false };
     for x in roots {
         if x.empty.is_none() && x.shared == Some(true) && rank != 0 {
             continue;
@@ -1594,7 +1632,7 @@ pub fn mark<'r>(roots: &'r [Root], rank: i64, run_dir: Option<&Path>) -> Result<
         }
         // (before it is written: one renamed into place may still fail to be flushed)
         marked.roots.push(x);
-        write_json(&x.dir.join(DIRTY), &json!({"aeiou_state_dirty": FORMAT, "run": run_dir.map(|p| p.display().to_string()), "host": crate::run::hostname(), "rank": rank, "at": unix_ns() as f64 / 1e9}))?;
+        write_json(&x.dir.join(DIRTY), &marked.marker)?;
     }
     Ok(marked)
 }

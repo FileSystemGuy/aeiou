@@ -1670,11 +1670,63 @@ fn of_two_runs_of_one_state_one_marks_it() {
     assert!(e.contains("kv: in use by `aeiou run` on "), "{e}");
     assert_eq!(std::fs::read(&dirty).unwrap(), was, "the first run's marker stays");
     marked.started();
+    // while it runs no datagen resets it, and a third run's check says who is at work there
+    let e = state::make(p.loaded, p.cfg, p.model, &place, 1, 0, 0, &mut std::io::sink()).err().map(|e| format!("{e:#}")).unwrap_or_default();
+    assert!(e.contains("kv: in use by `aeiou run` on "), "{e}");
+    let e = state::check(p.loaded, p.cfg, p.model, &place, 1, 0, 0).err().map(|e| format!("{e:#}")).unwrap_or_default();
+    assert!(e.contains("kv: in use by `aeiou run` on "), "{e}");
+    marked.still_held().unwrap();
     drop(marked);
     let e = refused();
     assert!(e.contains("changed by another command since this run checked it"), "{e}");
     assert_eq!(std::fs::read(&dirty).unwrap(), was);
     assert!(!root.join("kv").join(aeiou::claim::CLAIM).exists());
+}
+
+/// A datagen beside a run of the state is refused, the run's end unlike (RC5 review: it reset the
+/// state under the run, whose changes after it stayed under a `complete` manifest with no marker).
+/// Taken over by hand all the same, the run is invalid and the state is dirty at its end.
+#[test]
+fn a_state_is_not_reset_under_a_live_run() {
+    let dir = common_tmp("livereset");
+    let ast = dir.join("toy.ast.json");
+    let mut d = doc();
+    // the run does not end before a file this test makes is there
+    let go = dir.join("go");
+    d["ast"] = json!("0.41");
+    d["actors"]["held"] = json!({"count": 1, "body": [{"hook": {"name": "sync", "scope": "run"}}]});
+    std::fs::write(&ast, d.to_string()).unwrap();
+    let (a, root) = (ast.to_str().unwrap(), dir.join("root"));
+    let args = [a, "--root", root.to_str().unwrap(), "--replicas", "1", "--param", "unit=1000000"];
+    let kv = root.join("kv");
+    let res = crate::common::results("state", "livereset");
+    for by_hand in [false, true] {
+        let _ = std::fs::remove_file(&go);
+        ok(&aeiou(&[&["datagen"], &args[..]].concat()));
+        let hook = format!("sync=touch {0}.at; while [ ! -e {0} ]; do sleep 0.01; done", go.display());
+        let at = dir.join("go.at");
+        let _ = std::fs::remove_file(&at);
+        let run = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou")).arg("run").args(args).args(["--hook", &hook, "--results", res.prefix().to_str().unwrap()]).env_remove("AEIOU_CONFIG").stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+        let t = std::time::Instant::now();
+        while !at.exists() {
+            assert!(t.elapsed() < std::time::Duration::from_secs(60));
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let o = aeiou(&[&["datagen"], &args[..]].concat());
+        let e = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert!(!o.status.success() && e.contains("kv: in use by `aeiou run` on ") && e.contains(&format!("pid {}, begun ", run.id())), "{e}");
+        assert!(kv.join(state::DIRTY).exists());
+        if by_hand {
+            // what a datagen begun after the refusal's command leaves
+            std::fs::remove_file(kv.join(aeiou::claim::CLAIM)).unwrap();
+            std::fs::remove_file(kv.join(state::DIRTY)).unwrap();
+        }
+        std::fs::write(&go, "").unwrap();
+        let o = run.wait_with_output().unwrap();
+        let e = String::from_utf8_lossy(&o.stderr);
+        assert_eq!((o.status.success(), e.contains("was taken over while this run was at work")), (!by_hand, by_hand), "{e}");
+        assert!(kv.join(state::DIRTY).exists() && !kv.join(aeiou::claim::CLAIM).exists());
+    }
 }
 
 /// A root that cannot be marked leaves none marked: no op was issued (RC3 review: the first of two
