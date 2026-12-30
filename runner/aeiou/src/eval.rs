@@ -219,14 +219,9 @@ impl Scale {
     }
 }
 
-/// The scale of a run of `ast` under `cfg` (contract 0.32): its parameters resolved for `tp`
-/// and `pp`, 1 where the abstract does not declare them or they cannot be resolved.
-pub fn scale_of(ast: &Ast, cfg: &Config) -> Scale {
-    match Params::new(ast, cfg) {
-        Ok(p) => p.scale,
-        Err(_) => Scale { replicas: cfg.replicas, hosts: cfg.hosts.max(1), ..Scale::default() },
-    }
-}
+/// How often this process has resolved a parameter set, for the tests that hold it to once.
+#[doc(hidden)]
+pub static PARAMS_RESOLVED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn pvalue_kind(v: &PValue) -> &'static str {
     match v {
@@ -355,6 +350,7 @@ pub fn keep_number_json(name: &str, default: &serde_json::Value, v: serde_json::
 
 impl Params {
     pub fn new(ast: &Ast, cfg: &Config) -> Result<Params> {
+        PARAMS_RESOLVED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut values: BTreeMap<String, PValue> = ast.params.iter().filter_map(|(k, p)| Some((k.clone(), p.default.clone()?))).collect();
         // a storage-reported default (contract 0.11): the number the storage gave, else its fallback
         for (k, p) in &ast.params {

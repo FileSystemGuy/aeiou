@@ -1348,3 +1348,18 @@ number is not here until the user has accepted it.
   threads) and passes; a_dry_runs_lines_go_out_as_they_are_walked is new with the fix. jpeg-50m,
   20 replicas: 6.3 and 6.7 s before, 2.8 and 2.3 s after. unet3d-h100, 2.5 million lines: 935 MB
   before, 16 MB after, the lines identical by diff.
+
+## 106. a dry run resolved its parameters again at each place it prints the run's scale
+
+- **Where:** runner/aeiou/src/eval.rs scale_of (removed); runner/aeiou/src/main.rs, its callers;
+  runner/aeiou/src/validate.rs Checker::kind (elem)
+- **Found by:** A profile of a small dry-run of agentx-tiered whose walk took 36 ms of 2 s (RC4
+  performance review)
+- **Defect:** scale_of resolved the whole parameter set and judged the whole abstract against it
+  at each use, and the checker read a whole parameter array for its elements' kind at every use
+  of one of them.
+- **Fix:** The resolved set's own scale is used; a run resolves again only where the storage
+  reports a parameter; an array's kind is read once a check.
+- **Evidence:** a_dry_run_resolves_its_parameters_once failed (8, not 1) and passes;
+  an_arrays_kind_is_read_once failed (20,000 elements read, not 500) and passes. The small
+  dry-run: 2.45, 2.26, 2.18 s before, 0.89, 1.08, 1.02 s after, its output the same.

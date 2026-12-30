@@ -1600,7 +1600,7 @@ fn datagen_on(mut a: DatagenArgs, config: Option<&Path>, server: &mut Option<Ser
         None => {
             writeln!(out, "abstract {}  sha256 {}", loaded.ast.name, loaded.sha256)?;
             l.print(&mut out)?;
-            writeln!(out, "{}  params: {}", aeiou::eval::scale_of(&loaded.ast, &cfg).line(), params_line(&cfg))?;
+            writeln!(out, "{}  params: {}", params.scale.line(), params_line(&cfg))?;
         }
     }
     writeln!(out, "host {}  rank {} of {}  writers {}", aeiou::run::hostname(), rank, ranks, writers)?;
@@ -1632,7 +1632,7 @@ fn datagen_on(mut a: DatagenArgs, config: Option<&Path>, server: &mut Option<Ser
                 let identity = serde_json::json!({
                     (aeiou::coord::VERSION): env!("CARGO_PKG_VERSION"),
                     "ast_sha256": loaded.sha256,
-                    "replicas": cfg.replicas, "tp": aeiou::eval::scale_of(&loaded.ast, &cfg).tp, "pp": aeiou::eval::scale_of(&loaded.ast, &cfg).pp, "gpus": aeiou::eval::scale_of(&loaded.ast, &cfg).gpus(),
+                    "replicas": cfg.replicas, "tp": params.scale.tp, "pp": params.scale.pp, "gpus": params.scale.gpus(),
                     "params": aeiou::payload::params_json(&loaded.doc, &cfg, &params)?,
                     "dedupe": a.dedupe,
                     "compress": a.compress,
@@ -2179,7 +2179,9 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
     // the storage's own among them (a dataset not there to report its st_blksize)
     doc.set("abstract", serde_json::json!({"name": loaded.ast.name, "sha256": loaded.sha256}));
     doc.set("seed", serde_json::json!(cfg.seed));
-    let sc = aeiou::eval::scale_of(&loaded.ast, &cfg);
+    // resolved once: again below only where the storage reports a parameter (contract 0.11)
+    let early = Params::new(&loaded.ast, &cfg);
+    let sc = early.as_ref().map_or_else(|_| aeiou::eval::Scale { replicas: cfg.replicas, hosts: cfg.hosts.max(1), ..Default::default() }, |p| p.scale);
     doc.set("replicas", serde_json::json!(sc.replicas));
     doc.set("tp", serde_json::json!(sc.tp));
     doc.set("pp", serde_json::json!(sc.pp));
@@ -2198,7 +2200,7 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
     let reported = run::st_blksize(loaded, &cfg, &(a.root.as_path(), &endpoints))?;
     cfg.st_blksize = reported.iter().map(|(k, (n, _))| (k.clone(), *n)).collect();
     let cfg: &'static Config = Box::leak(Box::new(cfg));
-    let params: &'static Params = Box::leak(Box::new(Params::new(&loaded.ast, cfg)?));
+    let params: &'static Params = Box::leak(Box::new(if reported.is_empty() { early? } else { Params::new(&loaded.ast, cfg)? }));
     // its parameter-only subexpressions folded once (brief item 94): the runner's copy
     let lowered: &'static aeiou::ast::Ast = Box::leak(Box::new(aeiou::lower::lowered(&loaded.doc, &loaded.ast, cfg, params)?));
     let model = Box::leak(Box::new(build_model(lowered, cfg, params)?));
@@ -2229,7 +2231,7 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
         None => None,
     };
 
-    writeln!(out, "seed {}  {}  params: {}", cfg.seed, aeiou::case::shape_line(aeiou::eval::scale_of(&loaded.ast, cfg), a.case.as_ref().map(|c| &c.lock)), params_line(cfg))?;
+    writeln!(out, "seed {}  {}  params: {}", cfg.seed, aeiou::case::shape_line(params.scale, a.case.as_ref().map(|c| &c.lock)), params_line(cfg))?;
     if let Some(line) = storage_line(&loaded.ast, cfg, |of| reported.get(of).map_or("", |r| r.1)) {
         writeln!(out, "{line}")?;
     }
@@ -2449,7 +2451,7 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
                 (aeiou::coord::VERSION): env!("CARGO_PKG_VERSION"),
                 "ast_sha256": loaded.sha256,
                 "seed": cfg.seed,
-                "replicas": cfg.replicas, "tp": aeiou::eval::scale_of(&loaded.ast, &cfg).tp, "pp": aeiou::eval::scale_of(&loaded.ast, &cfg).pp, "gpus": aeiou::eval::scale_of(&loaded.ast, &cfg).gpus(),
+                "replicas": cfg.replicas, "tp": params.scale.tp, "pp": params.scale.pp, "gpus": params.scale.gpus(),
                 "params": payload::params_json(&loaded.doc, cfg, params)?,
                 "dataset_ids": dataset_ids,
                 "posix": backend.api.name(),
@@ -3346,7 +3348,7 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
     // parameters, brief item 85, E6) refuse it before the walk, which a mis-sized case may not finish
     if let Some(c) = &case {
         aeiou::case::check_param_names(&c.lock, &loaded.ast)?;
-        let sc = aeiou::eval::scale_of(&loaded.ast, &cfg);
+        let sc = params.scale;
         let mut known = aeiou::case::param_facts(&params);
         known.insert("fact.replicas".into(), aeiou::case::Num::I(sc.replicas));
         known.insert("fact.gpus".into(), aeiou::case::Num::I(sc.gpus()));
@@ -3455,7 +3457,7 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
             "abstract": loaded.ast.name,
             "sha256": loaded.sha256,
             "seed": cfg.seed,
-            "replicas": cfg.replicas, "tp": aeiou::eval::scale_of(&loaded.ast, &cfg).tp, "pp": aeiou::eval::scale_of(&loaded.ast, &cfg).pp, "gpus": aeiou::eval::scale_of(&loaded.ast, &cfg).gpus(),
+            "replicas": cfg.replicas, "tp": params.scale.tp, "pp": params.scale.pp, "gpus": params.scale.gpus(),
             "fingerprint": format!("{:016x}", report.total.fingerprint),
             // the demand's fingerprint (contract 0.30), when a timeline states one
             "demand": (report.total.demands > 0).then(|| format!("{:016x}", report.total.demand)),
@@ -3475,7 +3477,7 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
                 "abstract": loaded.ast.name,
                 "sha256": loaded.sha256,
                 "seed": cfg.seed,
-                "replicas": cfg.replicas, "tp": aeiou::eval::scale_of(&loaded.ast, &cfg).tp, "pp": aeiou::eval::scale_of(&loaded.ast, &cfg).pp, "gpus": aeiou::eval::scale_of(&loaded.ast, &cfg).gpus(),
+                "replicas": cfg.replicas, "tp": params.scale.tp, "pp": params.scale.pp, "gpus": params.scale.gpus(),
                 "fingerprint": format!("{:016x}", report.total.fingerprint),
                 "order": "round-robin",
             });
@@ -3494,7 +3496,7 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
     if loaded.ast.s3.is_some() {
         writeln!(out, "declared s3 {}", aeiou::backend::declared_s3(&loaded.ast)?.name())?;
     }
-    writeln!(out, "seed {}  {}  params: {}", cfg.seed, aeiou::case::shape_line(aeiou::eval::scale_of(&loaded.ast, &cfg), case.as_ref().map(|c| &c.lock)), params_line(&cfg))?;
+    writeln!(out, "seed {}  {}  params: {}", cfg.seed, aeiou::case::shape_line(params.scale, case.as_ref().map(|c| &c.lock)), params_line(&cfg))?;
     if let Some(line) = storage_line(&loaded.ast, &cfg, |_| "--st-blksize") {
         writeln!(out, "{line}")?;
     }
@@ -3503,7 +3505,7 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
         for line in &view.lines {
             writeln!(out, "{line}")?;
         }
-        let mut known = aeiou::case::resolve_facts(&loaded.ast, &projections, aeiou::eval::scale_of(&loaded.ast, &cfg));
+        let mut known = aeiou::case::resolve_facts(&loaded.ast, &projections, params.scale);
         known.extend(aeiou::case::param_facts(&params));
         judge_case(c, aeiou::case::When::Resolve, &known, &Default::default(), &mut out, &mut verdicts)?;
     }
@@ -3558,6 +3560,22 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
 mod tests {
     use super::*;
     use clap::CommandFactory;
+
+    /// RC4: a dry run resolved its parameters again at every place that prints the run's scale,
+    /// eight times in this one, each a check of the whole abstract against the given values.
+    #[test]
+    fn a_dry_run_resolves_its_parameters_once() {
+        let dir = std::env::temp_dir().join(format!("aeiou-once-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (ast, m, t) = (dir.join("t.ast.json"), dir.join("m.json"), dir.join("t.jsonl"));
+        std::fs::write(&ast, r#"{"ast": "0.36", "name": "t", "doc": "t", "params": {"n": {"default": 2}}, "datasets": {},
+            "actors": {"app": {"body": [{"loop": {"index": "i", "to": {"param": "n"}, "body": [{"compute": {"ns": 5}}]}}]}}}"#).unwrap();
+        let cli = Cli::try_parse_from(["aeiou", "dry-run", ast.to_str().unwrap(), "--replicas", "1", "--metrics-json", m.to_str().unwrap(), "--emit-trace", t.to_str().unwrap()]).unwrap_or_else(|e| panic!("{e}"));
+        let Cmd::DryRun(a) = cli.cmd else { unreachable!() };
+        dry_run(a, None).unwrap_or_else(|e| panic!("{e:#}"));
+        assert_eq!(aeiou::eval::PARAMS_RESOLVED.load(std::sync::atomic::Ordering::Relaxed), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     /// `options::ALL_OPTIONS` is the set of long flags (and positionals) of every subcommand.
     #[test]

@@ -110,7 +110,7 @@ pub fn version_error(ast: &Ast, since: &[Since]) -> Option<String> {
 }
 
 pub fn check(ast: &Ast) -> Vec<String> {
-    let mut c = Checker { ast, given: None, errors: Vec::new(), ops: BTreeMap::new(), traces: false, consumes: BTreeMap::new(), drawing: RefCell::new(Vec::new()), direct: Vec::new() };
+    let mut c = Checker { ast, given: None, errors: Vec::new(), ops: BTreeMap::new(), traces: false, consumes: BTreeMap::new(), drawing: RefCell::new(Vec::new()), elem_kinds: Default::default(), direct: Vec::new() };
     c.run();
     c.errors
 }
@@ -118,7 +118,7 @@ pub fn check(ast: &Ast) -> Vec<String> {
 /// Validate and return the op-kind counts (as `check.py` prints them) and where the opens with
 /// `DIRECT` are, when there are no errors.
 pub fn check_with_ops(ast: &Ast) -> Result<(BTreeMap<&'static str, usize>, Vec<String>), Vec<String>> {
-    let mut c = Checker { ast, given: None, errors: Vec::new(), ops: BTreeMap::new(), traces: false, consumes: BTreeMap::new(), drawing: RefCell::new(Vec::new()), direct: Vec::new() };
+    let mut c = Checker { ast, given: None, errors: Vec::new(), ops: BTreeMap::new(), traces: false, consumes: BTreeMap::new(), drawing: RefCell::new(Vec::new()), elem_kinds: Default::default(), direct: Vec::new() };
     c.run();
     if c.errors.is_empty() {
         Ok((c.ops, c.direct))
@@ -132,7 +132,7 @@ pub fn check_with_ops(ast: &Ast) -> Result<(BTreeMap<&'static str, usize>, Vec<S
 /// replace that distribution with one whose minimum is lower. Without this an `at` offset
 /// of zero is a loop in the VM. Called from `Params::new`, so every subcommand gets it.
 pub fn check_given(ast: &Ast, given: &BTreeMap<String, PValue>) -> Vec<String> {
-    let mut c = Checker { ast, given: Some(given), errors: Vec::new(), ops: BTreeMap::new(), traces: false, consumes: BTreeMap::new(), drawing: RefCell::new(Vec::new()), direct: Vec::new() };
+    let mut c = Checker { ast, given: Some(given), errors: Vec::new(), ops: BTreeMap::new(), traces: false, consumes: BTreeMap::new(), drawing: RefCell::new(Vec::new()), elem_kinds: Default::default(), direct: Vec::new() };
     c.run();
     c.errors
 }
@@ -241,6 +241,8 @@ struct Checker<'a> {
     consumes: BTreeMap<&'a str, Vec<(P, Option<P>)>>,
     /// V27: the parameters whose distributions `draw_kind` is following.
     drawing: RefCell<Vec<String>>,
+    /// V27: the one kind of a parameter array's elements, once read (`None`: several).
+    elem_kinds: RefCell<HashMap<String, Option<&'static str>>>,
 }
 
 #[derive(Clone)]
@@ -2990,8 +2992,15 @@ impl<'a> Checker<'a> {
                 .or_else(|| RESERVED.contains(&name.as_str()).then_some("int")),
             ExprNode::Elem { array, .. } => match self.param_value(array) {
                 Some(PValue::Array(a)) if !a.is_empty() => {
-                    let k = pvalue_kind(&a[0]);
-                    a.iter().all(|x| pvalue_kind(x) == k).then_some(k)
+                    let known = self.elem_kinds.borrow().get(array.as_str()).copied();
+                    known.unwrap_or_else(|| {
+                        #[cfg(test)]
+                        tests::SCANNED.with(|c| c.set(c.get() + a.len()));
+                        let k = pvalue_kind(&a[0]);
+                        let one = a.iter().all(|x| pvalue_kind(x) == k).then_some(k);
+                        self.elem_kinds.borrow_mut().insert(array.clone(), one);
+                        one
+                    })
                 }
                 None => self.ast.params.get(array).and_then(|p| p.items).map(Kind::name),
                 _ => None,
@@ -4044,5 +4053,27 @@ impl<'a> Checker<'a> {
                 self.int(&c.index, &p(path, &["index"]), scope);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    thread_local! {
+        /// Array elements looked at for their kind.
+        pub(crate) static SCANNED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// RC4: every use of an element of a parameter array read the whole array for the elements'
+    /// kind (a corpus's 2,500 session trees, read at every expression that draws from them).
+    #[test]
+    fn an_arrays_kind_is_read_once() {
+        let uses: Vec<_> = (0..40).map(|i| serde_json::json!({"let": {"name": format!("x{i}"), "value": {"add": [1, {"elem": {"array": "a", "index": 0}}]}}})).collect();
+        let doc = serde_json::json!({"ast": "0.36", "name": "t", "doc": "t", "params": {"a": {"default": vec![7; 500]}}, "datasets": {}, "actors": {"app": {"body": uses}}});
+        let ast: Ast = crate::ast::parse(&doc.to_string()).unwrap();
+        SCANNED.with(|c| c.set(0));
+        assert_eq!(check(&ast), Vec::<String>::new());
+        assert_eq!(SCANNED.with(|c| c.get()), 500);
     }
 }
