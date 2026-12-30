@@ -74,7 +74,7 @@ The API the traced application used: `posix` sync (none declared); a run under a
   - `close` `base_f`.
   - `c` is the object of `out` named by name = `pq_compressed.bin`.
   - `open` `c` (WRONLY|CREAT|TRUNC).
-  - 0 times (`(n × pq_code + 8) div big`), `rep_1` = 0 to -1:
+  - 0 times (`(n × pq_code + 8) div big`), so nothing of this here:
     - `write` `c`: 2.0 GiB (`big`) at the file position.
   - If `((n × pq_code + 8) mod big) > 0` (true here):
     - `write` `c`: 30.5 MiB (`(n × pq_code + 8) mod big`) at the file position.
@@ -187,7 +187,7 @@ The API the traced application used: `posix` sync (none declared); a run under a
     - `unlink` the object of `tmp` named by k = `kc`, part = `graph.data`.
   - `m` is the object of `out` named by name = `mem.index`.
   - `open` `m` (WRONLY|CREAT|TRUNC).
-  - 0 times (`index_bytes div big`), `rep_12` = 0 to -1:
+  - 0 times (`index_bytes div big`), so nothing of this here:
     - `write` `m`: 2.0 GiB (`big`) at the file position.
   - If `(index_bytes mod big) > 0` (true here):
     - `write` `m`: 195.8 MiB (`index_bytes mod big`) at the file position.

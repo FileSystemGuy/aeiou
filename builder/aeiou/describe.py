@@ -921,6 +921,8 @@ class Describer:
         n = self.const(to)
         if (start is None or self.const(start) == 0) and step is None and isinstance(n, int):
             src = f" (`{self.sym(to)}`)" if isinstance(to, dict) else ""
+            if n < 1:
+                return f"0 times{src}, so nothing of this here"
             return f"{_times(n).capitalize()}{src}, `{i}` = 0 to {_num(n - 1)}"
         rng = f"from {self.value(start) if start is not None else '0'} while below {self.value(to)}"
         return f"For `{i}` {rng}" + (f", in steps of {self.value(step)}" if step is not None else "")
@@ -1012,8 +1014,13 @@ class Describer:
                 return f"for each of the {_num(n) + ' ' if n is not None else ''}directories of `{to['dirs']}`: {inner}"
             if a.get("from") is None and a.get("step") is None and isinstance(n, int):
                 return f"{_times(n)}: {inner}" if n > 0 else ""
+            first = self.const(a["from"]) if "from" in a else 0
+            if isinstance(n, int) and isinstance(first, int) and first >= n:
+                return ""
             return f"for each `{a['index']}` below {self.bare(to, 'count')}: {inner}"
         if k == "parallel":
+            if self.const(a["width"]) == 0:
+                return ""
             if self.const(a["width"]) == 1:
                 return self.gist(a["body"])
             return f"{self.bare(a['width'], 'count')} in parallel, each: {self.gist(a['body'])}"

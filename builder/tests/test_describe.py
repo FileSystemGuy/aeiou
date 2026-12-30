@@ -253,3 +253,14 @@ def test_an_actor_s_count_is_described():
     assert said(3) == ("Each of the 3 `a` actors: stat.", "### The `a` actor (3 instances)")
     assert said({"param": "hosts"}) == ("Each of the `hosts` `a` actors: stat.", "### The `a` actor (`hosts` instances)")
     assert said({"mul": [2, {"param": "hosts"}]})[0] == "Each of the `2 × hosts` `a` actors: stat."
+
+
+def test_a_loop_of_no_iterations_is_described_as_one():
+    """It read "0 times, `i` = 0 to -1"."""
+    d = describe.Describer({"name": "t", "params": {"n": {"default": 0}}, "actors": {}}, {}, 1)
+    for to, src in ((0, ""), (-1, ""), ({"param": "n"}, " (`n`)")):
+        loop = {"loop": {"index": "i", "to": to, "body": [STAT]}}
+        assert d.body([loop]) == [f"- 0 times{src}, so nothing of this here:", "  - `stat` `f`."]
+        assert d.gist([loop]) == ""
+    assert d.gist([{"loop": {"index": "i", "from": 5, "to": 5, "body": [STAT]}}]) == ""
+    assert d.gist([{"parallel": {"index": "i", "width": 0, "body": [STAT]}}]) == ""

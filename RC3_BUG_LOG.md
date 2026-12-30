@@ -543,3 +543,11 @@ user has accepted it.
 - **Defect:** A count that does not fold was taken as a number.
 - **Fix:** Said as the expression.
 - **Evidence:** `TypeError` before, a sentence after.
+
+## 56. A loop of no iterations was described as running from 0 to -1
+
+- **Where:** `builder/aeiou/describe.py`, `loop_head`.
+- **Found by:** The describer's prose held against what the abstract does.
+- **Defect:** Two committed descriptions had it.
+- **Fix:** `0 times, so nothing of this here`.
+- **Evidence:** A new test, and the two descriptions.
