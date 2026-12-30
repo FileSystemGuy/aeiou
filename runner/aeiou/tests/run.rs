@@ -253,6 +253,74 @@ fn an_input_namespace_inside_an_output_root_is_not_emptied() {
     assert!(!out.join("f0").exists() && out.join("in/f0").exists() && out.join("in/.aeiou-namespace.json").exists());
 }
 
+/// A dataset inside an output namespace's root is left alone however the two places are spelled
+/// (RC4 review: they were compared as written, so `--clean-namespaces` removed a dataset given
+/// by a relative path, through a link, or with a `..`, and said only that the root was emptied).
+#[test]
+fn a_dataset_inside_an_output_root_is_kept_however_the_places_are_spelled() {
+    let dir = tmpdir("nsspell");
+    let base = dir.canonicalize().unwrap();
+    let ast = base.join("s.ast.json");
+    std::fs::write(
+        &ast,
+        r#"{"ast": "0.36", "name": "s",
+            "datasets": {"d": {"layout": "whole", "access": "indexed", "pattern": "d/f_{id}", "count": 1, "size": {"const": 1}, "seed": 1}},
+            "namespaces": {"o": {"pattern": "o/f{k}", "fields": {"k": "int"}, "size": 0, "seed": 1}},
+            "actors": {"gpu": {"body": [{"stat": {"file": {"object": {"namespace": "o", "fields": {"k": 0}}}, "expect": ["ENOENT"]}}]}}}"#,
+    )
+    .unwrap();
+    let loaded = aeiou::load(&ast).unwrap();
+    let job = base.join("job");
+    std::fs::create_dir_all(job.join("sets/ds")).unwrap();
+    std::fs::create_dir_all(base.join("far/away")).unwrap();
+    let link = |to: &str, at: &str| std::os::unix::fs::symlink(base.join(to), base.join(at)).unwrap();
+    link("job", "jobs_link");
+    link("job/sets", "sets_link");
+    link("job/sets/ds", "far/away/deep_link");
+    // the same directory from the test's own: up to `/`, and down again
+    let up = std::env::current_dir().unwrap().canonicalize().unwrap().components().skip(1).map(|_| "../").collect::<String>();
+    let relative = |p: &std::path::Path| format!("{up}{}", p.to_str().unwrap().trim_start_matches('/'));
+    let (j, s) = (job.to_str().unwrap().to_string(), |p: &str| base.join(p).to_str().unwrap().to_string());
+    let sets = [
+        s("job/sets/ds"),
+        relative(&job.join("sets/ds")),
+        s("job/./sets//ds/"),
+        s("far/../job/sets/ds"),
+        s("jobs_link/sets/ds"),
+        s("sets_link/ds"),
+        s("far/away/deep_link"),
+        // `..` after a link is the parent of where the link leads
+        s("far/away/deep_link/../ds"),
+    ];
+    let outs = [j.clone(), relative(&job), s("jobs_link"), s("far/away/deep_link/../..")];
+    for d in &sets {
+        for o in &outs {
+            std::fs::write(job.join("sets/ds/f_0"), b"x").unwrap();
+            std::fs::write(job.join("f0"), b"x").unwrap();
+            // what a run that died leaves: without it no run says these files are its own
+            std::fs::write(job.join(run::NAMESPACE_STARTED), b"").unwrap();
+            let mut opts = opts(&base.join("root"), BackendKind::Sync);
+            opts.endpoints = aeiou::endpoint::Endpoints::parse(&loaded.ast, &[format!("d={d}"), format!("o={o}")]).unwrap();
+            let e = run::prepare_namespaces(&loaded.ast, &opts, false).unwrap_err().to_string();
+            assert!(e.contains("not empty (1 entries") && e.contains("/f0)"), "d={d} o={o}: {e}");
+            assert_eq!(run::prepare_namespaces(&loaded.ast, &opts, true).unwrap(), vec!["o".to_string()], "d={d} o={o}");
+            assert!(job.join("sets/ds/f_0").exists() && !job.join("f0").exists(), "d={d} o={o}");
+        }
+    }
+    // a link in the output's root that leads to the dataset, or to a directory that holds it, is
+    // the way there; one that leads elsewhere is a leftover, and what it leads to is kept
+    std::fs::create_dir_all(base.join("store/ds")).unwrap();
+    std::fs::write(base.join("store/ds/f_0"), b"x").unwrap();
+    std::fs::write(base.join("far/theirs"), b"x").unwrap();
+    std::fs::remove_dir_all(job.join("sets")).unwrap();
+    link("store", "job/way");
+    link("far", "job/stray");
+    let mut opts = opts(&base.join("root"), BackendKind::Sync);
+    opts.endpoints = aeiou::endpoint::Endpoints::parse(&loaded.ast, &[format!("d={}", s("store/ds")), format!("o={j}")]).unwrap();
+    assert_eq!(run::prepare_namespaces(&loaded.ast, &opts, true).unwrap(), vec!["o".to_string()]);
+    assert!(job.join("way/ds/f_0").exists() && std::fs::symlink_metadata(job.join("stray")).is_err() && base.join("far/theirs").exists());
+}
+
 /// An output namespace whose root lies below another's is the other's neighbour, not its
 /// leftovers, whichever name comes first (RC3 review: with the inner prepared first, a fresh
 /// root was refused for the directory the run had just made, and `--clean-namespaces` removed

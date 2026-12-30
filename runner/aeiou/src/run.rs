@@ -29,7 +29,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::ast::{Ast, Node};
-use crate::endpoint::Place;
+use crate::endpoint::{resolved, Place};
 use crate::backend::{errno_is, errno_name, Backend, BackendKind, MmapConsume, MmapMode, MmapStats, OpenFile, ALIGN};
 use crate::coord::{Coordinator, Local};
 use crate::counters::{HostCounters, Sampler};
@@ -3362,8 +3362,8 @@ pub fn write_namespace_manifests(loaded: &crate::Loaded, cfg: &Config, root: &(i
 /// Output namespace roots must be empty (`--clean-namespaces` empties them of what runs wrote,
 /// `judge_leftovers`; what it emptied is returned); input roots
 /// are left as they are; dataset and input namespace roots inside a namespace root are left
-/// alone (V12, V14), wherever their endpoints place them: compared by the directory they are
-/// in, or by bucket and full key. An output root below another is its own namespace's to check
+/// alone (V12, V14), wherever their endpoints place them and however those are spelled: compared
+/// by the directory each resolves to, or by bucket and full key. An output root below another is its own namespace's to check
 /// and to empty, never the outer's leftover (RC3 review). Creates the output roots; one in an object store is a
 /// prefix, which a `LIST` finds empty or a `DELETE` of every key below it empties.
 pub fn prepare_namespaces(ast: &Ast, root: &(impl Place + ?Sized), clean: bool) -> Result<Vec<String>> {
@@ -3381,7 +3381,7 @@ pub fn prepare_namespaces(ast: &Ast, root: &(impl Place + ?Sized), clean: bool) 
             output_rels.push(payload::namespace_root(ast, name)?);
         }
     }
-    let dirs = |rels: &[String]| -> Vec<PathBuf> { rels.iter().filter(|r| root.object(r).is_none()).map(|r| root.at(r)).collect() };
+    let dirs = |rels: &[String]| -> Vec<PathBuf> { rels.iter().filter(|r| root.object(r).is_none()).map(|r| resolved(&root.at(r))).collect() };
     let (dataset_roots, output_dirs) = (dirs(&kept_rels), dirs(&output_rels));
     // every root is judged before anything is deleted, so a run that is refused deletes nothing
     enum Stale {
@@ -3442,9 +3442,11 @@ pub fn prepare_namespaces(ast: &Ast, root: &(impl Place + ?Sized), clean: bool) 
         }
         let dir = root.at(&rel);
         std::fs::create_dir_all(&dir).with_context(|| format!("creating namespace root {}", dir.display()))?;
-        let below = output_dirs.iter().filter(|d| **d != dir && d.starts_with(&dir));
+        let real = resolved(&dir);
+        // every other output's, but one this lies in: a link in here may lead to it
+        let below = output_dirs.iter().filter(|d| !real.starts_with(d));
         let mut stale = Vec::new();
-        leftovers(&dir, &dataset_roots, &below.collect::<Vec<_>>(), &mut stale)?;
+        leftovers(&dir, &real, &dataset_roots, &below.collect::<Vec<_>>(), &mut stale)?;
         if !stale.is_empty() {
             let entries = format!("{} entries, e.g. {}", stale.len(), stale[0].display());
             let mut foreign = None;
@@ -3603,22 +3605,24 @@ fn unmark_namespace(root: &(impl Place + ?Sized), rel: &str) -> Result<()> {
     Ok(())
 }
 
-/// What is in a namespace's directory `dir` and is no other name's. A directory on the way to a
+/// What is in a namespace's directory `dir`, `real` once resolved, and is no other name's: each
+/// entry compared by where it is, one that is a link by where it leads (`kept` and `outputs`
+/// come resolved), and returned as `dir` spells it. A directory on the way to a
 /// dataset's or an input's root (`kept`) is left alone whole: what lies beside that root may be
 /// another job's dataset. One on the way to another output's root is looked into, not taken
 /// whole; a link on the way is left alone, since what is behind it may be anyone's.
-fn leftovers(dir: &std::path::Path, kept: &[PathBuf], outputs: &[&PathBuf], out: &mut Vec<PathBuf>) -> Result<()> {
+fn leftovers(dir: &std::path::Path, real: &std::path::Path, kept: &[PathBuf], outputs: &[&PathBuf], out: &mut Vec<PathBuf>) -> Result<()> {
     for entry in std::fs::read_dir(dir).with_context(|| format!("{}", dir.display()))? {
         let entry = entry.with_context(|| format!("{}", dir.display()))?;
-        let p = entry.path();
+        let (p, t) = (entry.path(), entry.file_type().with_context(|| format!("{}", dir.display()))?);
+        let at = if t.is_symlink() { resolved(&p) } else { real.join(entry.file_name()) };
         // another host's st_blksize probe, there for an instant (V13 keeps generated names off it)
-        if kept.iter().any(|d| d.starts_with(&p) || p.starts_with(d)) || outputs.iter().any(|d| p.starts_with(d)) || entry.file_name().to_string_lossy().starts_with(BLKSIZE_PROBE_PREFIX) || entry.file_name() == NAMESPACE_STARTED {
+        if kept.iter().any(|d| d.starts_with(&at) || at.starts_with(d)) || outputs.iter().any(|d| at.starts_with(d)) || entry.file_name().to_string_lossy().starts_with(BLKSIZE_PROBE_PREFIX) || entry.file_name() == NAMESPACE_STARTED {
             continue;
         }
-        if outputs.iter().any(|d| d.starts_with(&p)) {
-            let t = entry.file_type().with_context(|| format!("{}", p.display()))?;
+        if outputs.iter().any(|d| d.starts_with(&at)) {
             if t.is_dir() {
-                leftovers(&p, kept, outputs, out)?;
+                leftovers(&p, &at, kept, outputs, out)?;
             }
             if t.is_dir() || t.is_symlink() {
                 continue;

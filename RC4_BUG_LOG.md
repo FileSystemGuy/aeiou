@@ -939,3 +939,16 @@ number is not here until the user has accepted it.
   the other checks.
 - **Evidence:** test_contest_runs_every_arm_and_reports_them: a second contest in the directory
   ran before, is refused after; the 17 contest tests pass.
+
+## 75. --clean-namespaces removed a dataset whose place was spelled another way
+
+- **Where:** run.rs, prepare_namespaces and leftovers; endpoint.rs, resolved; REFERENCE 4
+- **Found by:** A dataset inside an output namespace's directory, the two endpoints spelled
+  eight and four ways.
+- **Defect:** The places kept were compared as written, so a dataset given by a relative path,
+  through a symbolic link, or with a .. matched nothing and was deleted (300 files of 300). The
+  comparison of dataset roots took a .. after a link lexically.
+- **Fix:** Places are compared as the file system resolves them, each entry of the root by where
+  it is or, for a link, where it leads.
+- **Evidence:** a_dataset_inside_an_output_root_is_kept_however_the_places_are_spelled: failed
+  before (2 entries, the dataset one of them), passes after.

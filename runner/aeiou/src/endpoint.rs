@@ -74,35 +74,26 @@ pub struct Endpoints {
     placed: Vec<Placed>,
 }
 
-/// `p` as a comparable path: absolute, `.` and `..` resolved, and its longest existing
-/// ancestor as the file system resolves it (symbolic links), the rest as written.
-fn resolved(p: &Path) -> PathBuf {
-    let abs = std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
-    let mut lex = PathBuf::new();
-    for c in abs.components() {
+/// `p` as a comparable path: absolute, each component as the file system resolves it (a
+/// symbolic link followed, a `..` after one the parent of where it leads), and what does not
+/// exist as written.
+pub(crate) fn resolved(p: &Path) -> PathBuf {
+    let mut at = PathBuf::new();
+    for c in std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf()).components() {
         match c {
             std::path::Component::CurDir => {}
             std::path::Component::ParentDir => {
-                lex.pop();
+                at.pop();
             }
-            c => lex.push(c),
+            c => {
+                at.push(c);
+                if let Ok(real) = at.canonicalize() {
+                    at = real;
+                }
+            }
         }
     }
-    let mut base = lex.as_path();
-    let mut rest = Vec::new();
-    loop {
-        if let Ok(mut out) = base.canonicalize() {
-            out.extend(rest.iter().rev());
-            return out;
-        }
-        match (base.parent(), base.file_name()) {
-            (Some(parent), Some(name)) => {
-                rest.push(name.to_os_string());
-                base = parent;
-            }
-            _ => return lex,
-        }
-    }
+    at
 }
 
 /// A dataset's or namespace's protocol and root, by name.

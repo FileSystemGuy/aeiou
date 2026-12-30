@@ -1115,7 +1115,9 @@ What runs where, and what is checked. The design reasoning is `DESIGN_REVIEW.md`
   printed and may be pinned with `--expect-dataset-id`. Namespace roots are created and must
   be empty; `--clean-namespaces` empties them, leaving a dataset root or an input namespace
   root that lies inside one alone, wherever its endpoint places it (a directory, or a prefix
-  of the same bucket; 2026-10-15, RC1 review). An output namespace's root inside another's is
+  of the same bucket; 2026-10-15, RC1 review) and however the two are spelled: directories are
+  compared as the file system resolves them, links and `..` and a relative path included
+  (2026-12-30, RC4: compared as written, a dataset was removed). An output namespace's root inside another's is
   its own namespace's to check and to empty, not the outer's leftover, and a directory on the
   way to it is looked into, so a file beside that root is still found (a link on the way is not
   followed). A directory on the way to a dataset's or an input's root is left alone whole, for
