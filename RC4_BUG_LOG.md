@@ -1302,3 +1302,16 @@ number is not here until the user has accepted it.
   waiting lanes and 3,000 ops) and passes under sync, io_uring and libaio. 100,000 reads with 64
   lanes waiting, sync: 39.5 and 28.4 s before, 0.88 and 1.10 s after; control with none waiting
   0.53 to 0.66 s for both.
+
+## 103. a digest's table of a template's lanes was read from the start at every call
+
+- **Where:** runner/aeiou/src/digest.rs Template::count, saves_of
+- **Found by:** A digest timed on traces of 20, 80 and 160 thousand lines with a task a file,
+  then sampled (RC4 performance review)
+- **Defect:** The call's lane and op kind were looked for in a list of all lanes, and a write's
+  lane in its burst's, so the time was quadratic in the tasks.
+- **Fix:** Both are looked up by a hash; the lists, and so the document, are as they were.
+- **Evidence:** a_call_looks_up_its_lane_and_never_walks_the_lanes failed (49,800 entries looked
+  at for 100 lanes, 799,200 for 400) and passes. 160,000 lines: 13.2 and 13.8 s user before, 3.2
+  and 4.3 s after, the documents identical by cmp; also identical on a 200,000 line trace of 32
+  lanes.

@@ -410,6 +410,8 @@ struct Template {
     /// Each lane's op kinds on its paths: (lane, name, count, first, last), for a `metadata`
     /// site's life (G21).
     life: Vec<(i64, String, u64, i64, i64)>,
+    /// Where in it a lane's op kind (its place in `ops`) is.
+    life_at: HashMap<(i64, usize), usize>,
     /// Each path's first call: (when, lane), by path id.
     born: Vec<(i64, i64)>,
     /// Every path's written bytes over the trace (G19, 2026-12-17): kept across a truncate and
@@ -528,16 +530,24 @@ impl Space {
 
 impl Template {
     fn count(&mut self, op: &str, t: i64, lane: i64) {
-        match self.ops.iter_mut().find(|(k, _)| k == op) {
-            Some((_, n)) => *n += 1,
-            None => self.ops.push((op.to_string(), 1)),
-        }
-        match self.life.iter_mut().find(|(l, k, ..)| *l == lane && k == op) {
-            Some((_, _, n, _, last)) => {
-                *n += 1;
-                *last = (*last).max(t);
+        let k = match self.ops.iter().position(|(k, _)| k == op) {
+            Some(k) => k,
+            None => {
+                self.ops.push((op.to_string(), 0));
+                self.ops.len() - 1
             }
-            None => self.life.push((lane, op.to_string(), 1, t, t)),
+        };
+        self.ops[k].1 += 1;
+        #[cfg(test)]
+        tests::LOOKED.with(|c| c.set(c.get() + 1));
+        let next = self.life.len();
+        let at = *self.life_at.entry((lane, k)).or_insert(next);
+        if at == next {
+            self.life.push((lane, op.to_string(), 1, t, t));
+        } else {
+            let (_, _, n, _, last) = &mut self.life[at];
+            *n += 1;
+            *last = (*last).max(t);
         }
     }
 
@@ -1049,6 +1059,7 @@ impl Digester {
                     written: HashMap::default(),
                     untracked: HashSet::default(),
                     life: Vec::new(),
+                    life_at: HashMap::default(),
                     born: Vec::new(),
                 });
                 self.templates.insert(key, id);
@@ -2364,16 +2375,23 @@ fn saves_of(touches: &[&Touch]) -> Vec<Save> {
     let mut sorted: Vec<&&Touch> = touches.iter().collect();
     sorted.sort_by_key(|t| t.first);
     let mut out: Vec<Save> = Vec::new();
+    let mut lanes: HashSet<i64> = HashSet::default(); // the last save's
     for u in sorted {
         match out.last_mut() {
             Some(cur) if u.first - cur.last <= cur.last - cur.first => {
                 cur.last = cur.last.max(u.last);
-                if !cur.lanes.iter().any(|(l, _)| *l == u.lane) {
+                #[cfg(test)]
+                tests::LOOKED.with(|c| c.set(c.get() + 1));
+                if lanes.insert(u.lane) {
                     cur.lanes.push((u.lane, u.first));
                 }
                 cur.paths.push(u.path);
             }
-            _ => out.push(Save { first: u.first, last: u.last, lanes: vec![(u.lane, u.first)], paths: vec![u.path] }),
+            _ => {
+                out.push(Save { first: u.first, last: u.last, lanes: vec![(u.lane, u.first)], paths: vec![u.path] });
+                lanes.clear();
+                lanes.insert(u.lane);
+            }
         }
     }
     out
@@ -3698,6 +3716,39 @@ pub fn render(doc: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        /// The entries of a lane looked at, in a template's lives and in its saves.
+        pub(crate) static LOOKED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    }
+
+    /// RC4: a template's table of its lanes' op kinds, and a save's of its lanes, were read from
+    /// the start at every call, so a trace with a task a file took a time quadratic in its tasks.
+    #[test]
+    fn a_call_looks_up_its_lane_and_never_walks_the_lanes() {
+        let looked = |lanes: usize| {
+            let mut text = String::new();
+            for i in 0..lanes {
+                // a task a file, all in one burst: every open starts before the first has ended
+                let (p, f, t) = (1000 + i, format!("/d/{i:06}.bin"), 1_700_000_000.0 + i as f64 * 1e-5);
+                text += &format!("{p} {t:.6} openat(AT_FDCWD</d>, \"{f}\", O_WRONLY|O_CREAT, 0666) = 3<{f}> <0.000001>\n");
+            }
+            for i in 0..lanes {
+                let (p, f, t) = (1000 + i, format!("/d/{i:06}.bin"), 1_700_000_001.0 + i as f64 * 1e-5);
+                text += &format!("{p} {t:.6} write(3<{f}>, \"x\"..., 100) = 100 <0.000001>\n");
+                text += &format!("{p} {:.6} close(3<{f}>) = 0 <0.000001>\n", t + 2e-6);
+            }
+            let first = text.lines().next().map(|l| format!("{l}\n")).unwrap();
+            let opener = || -> std::io::Result<Box<dyn std::io::BufRead + '_>> { Ok(Box::new(text.as_bytes())) };
+            LOOKED.with(|c| c.set(0));
+            let an = analyze(&opener, &first, Some("/d"), &[], None, &Default::default()).unwrap();
+            let doc = an.document(&Opts { epochs: 1, candidates: None, paths: false }, &[], None, None, &Value::Null);
+            assert_eq!(doc["lanes"].as_array().unwrap().len(), lanes);
+            LOOKED.with(|c| c.get())
+        };
+        let (a, b) = (looked(100), looked(400));
+        assert!(a >= 300 && b <= 5 * a, "{a} entries looked at for 100 lanes, {b} for 400");
+    }
 
     /// A lane's phases are in the order its calls are in the trace, whatever their stamps say:
     /// a host's wall clock stepped back during the capture (strace stamps with it) must not
