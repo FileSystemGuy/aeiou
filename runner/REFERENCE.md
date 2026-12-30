@@ -3608,11 +3608,13 @@ takes. `run`, `dry-run`, and `datagen` take one in place of the abstract:
   and never replaces a locked one (`--param b: locked by lock toy/job`). An entry whose value is
   a storage-reported rule keeps the abstract's source (§4, *Storage-reported values*).
 - **Identity options.** A lock's `run` table sets `seed`, `posix`, `cache`, `s3`,
-  `time_scale`, `rank_rotate`, `write_compress`: the value where no layer gives one, and a
+  `time_scale`, `rank_rotate`, `write_compress`, `stale_window`: the value where no layer gives one, and a
   locked one refuses another (`--posix io_uring: the lock toy/job locks posix at sync`). A
   lock whose rules froze the identity options (`freeze.identity_options`) locks every one,
   those it does not name at their defaults (the abstract's API and cache mode, seed 0,
-  time-scale 1, rank-rotate 0, write-compress 1).
+  time-scale 1, rank-rotate 0, write-compress 1, stale-window 60). A dry run resolves them as the
+  run does, of the same kinds and with the same refusals, so both print one workload id (RC2
+  review, 2026-12-29: `"time_scale": 1` was an integer in the dry run's and 1.0 in the run's).
 - **The header** prints `case NAME  run R  lock PATH sha256 HASH`, `workload id ID`, and every
   parameter with its value, its state (`locked`, `default`, `required`, or `given` by the
   command line), and its source (`abstract`, `rules`, a fragment's path, a parameter file, or

@@ -1310,3 +1310,12 @@ from the tag. A fix that moves a published number is not here until the user has
   MiB free: the run does not fit", nothing written, after. The estimate was 730 MiB for a
   checkpoint of 731. The Scout case reaches its gate in 16 s, 6 s before this check. A cut count
   cannot promise that the run fits, and says so.
+
+## 123. The dry run and the run could give one lock two workload ids
+
+- **Where:** `runner/aeiou/src/main.rs`; `options.rs`.
+- **Found by:** Review of the id's options in the two commands.
+- **Defect:** Each built them in its own way, with other types.
+- **Fix:** They are built in one place.
+- **Evidence:** `--expect-workload-id` refused the dry run's own id for a lock with `time_scale:
+  1` before; accepted after. The 40 runs of the 38 committed cases keep their ids.

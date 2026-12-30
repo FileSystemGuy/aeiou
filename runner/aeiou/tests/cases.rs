@@ -421,6 +421,47 @@ fn a_lock_sets_and_locks_the_identity_options() {
     assert!(code == 2 && err.contains("--posix io_uring: the lock toy/job freezes every identity option, posix at the abstract's sync"), "{err}");
 }
 
+/// A dry run's workload id is the run's, whatever kind of number the lock spells an identity
+/// option in, and what the run refuses of a lock's option the dry run refuses (RC2 review, C2).
+#[test]
+fn a_dry_run_and_its_run_have_one_workload_id() {
+    let run_id = |run: Value| -> (String, String) {
+        let t = tree(json!({"k": {"default": 2}}), json!({"run": run}));
+        std::fs::create_dir_all(&t.root).unwrap();
+        let r = t.root.display().to_string();
+        let (code, _, err) = t.aeiou("datagen", &["--root", &r]);
+        assert_eq!(code, 0, "{err}");
+        let (code, dry, err) = t.aeiou("dry-run", &["--replicas", "1"]);
+        assert_eq!(code, 0, "{run}: {err}");
+        let (code, out, err) = t.aeiou("run", &["--replicas", "1", "--root", &r, "--expect-workload-id", &id_of(&dry)]);
+        assert_eq!(code, 0, "{run}: {err}");
+        (id_of(&dry), id_of(&out))
+    };
+    let none = run_id(json!({}));
+    assert_eq!(none.0, none.1);
+    // (values, whether they are the defaults, spelled out)
+    for (run, default) in [
+        (json!({"time_scale": {"locked": 1}}), true),
+        (json!({"time_scale": {"locked": 1.0}, "write_compress": {"default": 1}, "rank_rotate": {"default": 0}, "posix": {"locked": "sync"}}), true),
+        (json!({"time_scale": {"locked": 0}}), false),
+        (json!({"time_scale": {"locked": 0.5}, "seed": {"default": 7}}), false),
+    ] {
+        let (dry, ran) = run_id(run.clone());
+        assert_eq!(dry, ran, "{run}");
+        assert_eq!(dry == none.0, default, "{run}");
+    }
+    for (run, want) in [
+        (json!({"posix": {"locked": "bogus"}}), "--posix bogus: not one of"),
+        (json!({"write_compress": {"locked": 0}}), "--write-compress 0: the compression ratio is at least 1"),
+        (json!({"time_scale": {"locked": -1}}), "--time-scale -1: a factor of 0 or more"),
+        (json!({"write_compress": {"locked": 2.5}}), "lock toy/job: run.write_compress"),
+    ] {
+        let t = tree(json!({"k": {"default": 2}}), json!({"run": run}));
+        let (code, _, err) = t.aeiou("dry-run", &["--replicas", "1"]);
+        assert!(code != 0 && err.contains(want), "{run}: {code} {err}");
+    }
+}
+
 #[test]
 fn a_locks_constraints_are_judged_when_their_names_are_known() {
     // the AST form aeiou-params lock writes; the runner reads the expression only

@@ -291,6 +291,57 @@ where
     Ok(given.or(value).or(default))
 }
 
+/// The values an identity option's flag refuses, for `run` (the flag's, or the lock's) and for
+/// a `dry-run`, which has the lock's alone (RC2 review, C2).
+fn check_identity(write_compress: u64, time_scale: f64, stale_window: f64, l: &Layers) -> Result<()> {
+    if write_compress == 0 {
+        aeiou::usage!("--write-compress 0: the compression ratio is at least 1{}", l.from(&["write-compress"]));
+    }
+    if write_compress > aeiou::payload::MAX_COMPRESS {
+        aeiou::usage!("--write-compress {write_compress}: the compression ratio is at most {} (one random byte in each 4 KiB piece){}", aeiou::payload::MAX_COMPRESS, l.from(&["write-compress"]));
+    }
+    if !(time_scale >= 0.0 && time_scale.is_finite()) {
+        aeiou::usage!("--time-scale {time_scale}: a factor of 0 or more{}", l.from(&["time-scale"]));
+    }
+    if !(stale_window >= 0.0 && stale_window.is_finite()) {
+        aeiou::usage!("--stale-window {stale_window}: a number of seconds, 0 or more{}", l.from(&["stale-window"]));
+    }
+    Ok(())
+}
+
+/// The identity options in effect.
+struct Identity {
+    seed: u64,
+    backend: BackendKind,
+    s3: S3Api,
+    write_compress: u64,
+    time_scale: f64,
+    rank_rotate: i64,
+    stale_window: f64,
+}
+
+impl Identity {
+    /// The `options` of the workload id. One author for `run` and `dry-run`, whose ids of one
+    /// workload are one (RC2 review, C2: a lock's `"time_scale": 1` was the integer in a dry
+    /// run's id and 1.0 in the run's).
+    fn json(&self, ast: &aeiou::ast::Ast, used: aeiou::validate::Protocols) -> serde_json::Value {
+        let mut options = serde_json::json!({
+            "seed": self.seed,
+            "posix": used.posix.then(|| self.backend.api.name()),
+            "cache": used.posix.then(|| self.backend.cache.name()),
+            "s3": used.s3.then(|| self.s3.name()),
+            "time_scale": self.time_scale,
+            "rank_rotate": self.rank_rotate,
+            "write_compress": self.write_compress,
+        });
+        // the stale window only where there are answers to judge, so no other workload id moves
+        if ast.has_run_order() {
+            options["stale_window"] = serde_json::json!(self.stale_window);
+        }
+        options
+    }
+}
+
 /// What the header and the report say of a use case's run (§3.78 point 12): the lock with its
 /// file hash, the workload id, and every parameter's value with its state and source.
 struct CaseView {
@@ -949,18 +1000,7 @@ fn resolve_run(mut a: RunCmd, config: Option<&Path>) -> Result<(RunOptions, Laye
     if o.buffer_mib == 0 || o.buffer_mib.checked_mul(1 << 20).is_none() {
         aeiou::usage!("--buffer-mib {}: a whole number of MiB above 0 that fits in memory{}", o.buffer_mib, l.from(&["buffer-mib"]));
     }
-    if o.write_compress == 0 {
-        aeiou::usage!("--write-compress 0: the compression ratio is at least 1{}", l.from(&["write-compress"]));
-    }
-    if o.write_compress > aeiou::payload::MAX_COMPRESS {
-        aeiou::usage!("--write-compress {}: the compression ratio is at most {} (one random byte in each 4 KiB piece){}", o.write_compress, aeiou::payload::MAX_COMPRESS, l.from(&["write-compress"]));
-    }
-    if !(o.time_scale >= 0.0 && o.time_scale.is_finite()) {
-        aeiou::usage!("--time-scale {}: a factor of 0 or more{}", o.time_scale, l.from(&["time-scale"]));
-    }
-    if !(o.stale_window >= 0.0 && o.stale_window.is_finite()) {
-        aeiou::usage!("--stale-window {}: a number of seconds, 0 or more{}", o.stale_window, l.from(&["stale-window"]));
-    }
+    check_identity(o.write_compress, o.time_scale, o.stale_window, &l)?;
     if o.iowq_max_workers == Some(0) {
         aeiou::usage!("--iowq-max-workers 0: a cap of no workers (leave it out for the kernel's default){}", l.from(&["iowq-max-workers"]));
     }
@@ -1703,12 +1743,12 @@ fn object_line(threads: Option<usize>) -> Option<String> {
 }
 
 /// The run's POSIX backend: --posix and --cache, each defaulting to the abstract's.
-fn run_backend(a: &RunOptions, declared: BackendKind) -> Result<BackendKind> {
-    let api = match &a.posix {
+fn run_backend(posix: Option<&str>, cache: Option<&str>, declared: BackendKind) -> Result<BackendKind> {
+    let api = match posix {
         None => declared.api,
         Some(n) => Api::parse(n).ok_or_else(|| usage::err(format!("--posix {n}: not one of {}", aeiou::backend::API_NAMES)))?,
     };
-    let cache = match &a.cache {
+    let cache = match cache {
         None => declared.cache,
         Some(n) => Cache::parse(n).ok_or_else(|| usage::err(format!("--cache {n}: not one of {}", aeiou::backend::CACHE_NAMES)))?,
     };
@@ -1716,8 +1756,8 @@ fn run_backend(a: &RunOptions, declared: BackendKind) -> Result<BackendKind> {
 }
 
 /// The run's S3 API: --s3, defaulting to the abstract's.
-fn run_s3(a: &RunOptions, declared: S3Api) -> Result<S3Api> {
-    match &a.s3 {
+fn run_s3(s3: Option<&str>, declared: S3Api) -> Result<S3Api> {
+    match s3 {
         None => Ok(declared),
         Some(n) => S3Api::parse(n).ok_or_else(|| usage::err(format!("--s3 {n}: not one of {}", aeiou::backend::S3_NAMES))),
     }
@@ -1797,7 +1837,7 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
         aeiou::usage!("--s3: no dataset or namespace is `protocol: s3`{}", layers.from(&["s3"]));
     }
     let declared = aeiou::backend::declared(&loaded.ast)?;
-    let backend = run_backend(a, declared)?;
+    let backend = run_backend(a.posix.as_deref(), a.cache.as_deref(), declared)?;
     if backend.api == Api::Mmap {
         // an open's own O_DIRECT, which a mapping cannot carry out, refused as --cache direct is
         // (FS_API_SWEEP.md S-24)
@@ -1807,7 +1847,7 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
         }
     }
     let declared_s3 = aeiou::backend::declared_s3(&loaded.ast)?;
-    let s3 = if used.s3 { run_s3(a, declared_s3)? } else { S3Api::Blocking };
+    let s3 = if used.s3 { run_s3(a.s3.as_deref(), declared_s3)? } else { S3Api::Blocking };
     if used.posix && used.s3 && backend.event_loop() != s3.event_loop() {
         aeiou::usage!(
             "--posix {} with --s3 {}: one is event-driven and the other a thread per actor; a run with both protocols takes APIs of one kind until a traced application shows the mix (DESIGN_REVIEW.md §3.65){}",
@@ -1999,21 +2039,8 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
     doc.expected_fingerprint = expect_fingerprint;
     let view = match &a.case {
         Some(c) => {
-            let options = serde_json::json!({
-                "seed": cfg.seed,
-                "posix": used.posix.then(|| backend.api.name()),
-                "cache": used.posix.then(|| backend.cache.name()),
-                "s3": used.s3.then(|| s3.name()),
-                "time_scale": a.time_scale,
-                "rank_rotate": a.rank_rotate,
-                "write_compress": a.write_compress,
-            });
-            // the stale window only where there are answers to judge, so no other workload id moves
-            let mut options = options;
-            if loaded.ast.has_run_order() {
-                options["stale_window"] = serde_json::json!(a.stale_window);
-            }
-            let view = case_view(c, &loaded.ast, cfg, &payload::params_json(&loaded.doc, cfg, params)?, options);
+            let id = Identity { seed: cfg.seed, backend, s3, write_compress: a.write_compress, time_scale: a.time_scale, rank_rotate: a.rank_rotate, stale_window: a.stale_window };
+            let view = case_view(c, &loaded.ast, cfg, &payload::params_json(&loaded.doc, cfg, params)?, id.json(&loaded.ast, used));
             doc.set("case", view.json.clone());
             expect_id(&a.run.shape, &view)?;
             Some(view)
@@ -3104,21 +3131,18 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
         // else the abstract's declaration and the runner's defaults
         let used = aeiou::validate::protocols(&loaded.ast, !loaded.traces.is_empty());
         let (declared, declared_s3) = (aeiou::backend::declared(&loaded.ast)?, aeiou::backend::declared_s3(&loaded.ast)?);
-        let opt = |name: &str, default: serde_json::Value| -> serde_json::Value { c.run.run.get(name).and_then(|(_, v)| v.clone()).unwrap_or(default) };
-        let options = serde_json::json!({
-            "seed": cfg.seed,
-            "posix": if used.posix { opt("posix", serde_json::json!(declared.api.name())) } else { serde_json::Value::Null },
-            "cache": if used.posix { opt("cache", serde_json::json!(declared.cache.name())) } else { serde_json::Value::Null },
-            "s3": if used.s3 { opt("s3", serde_json::json!(declared_s3.name())) } else { serde_json::Value::Null },
-            "time_scale": opt("time_scale", serde_json::json!(1.0)),
-            "rank_rotate": opt("rank_rotate", serde_json::json!(0)),
-            "write_compress": opt("write_compress", serde_json::json!(1)),
-        });
-        let mut options = options;
-        if loaded.ast.has_run_order() {
-            options["stale_window"] = opt("stale_window", serde_json::json!(60.0));
-        }
-        let view = case_view(c, &loaded.ast, &cfg, &payload::params_json(&loaded.doc, &cfg, &params)?, options);
+        let of = |name: &str| case_option::<String>(Some(c), name, None, None);
+        let id = Identity {
+            seed: cfg.seed,
+            backend: run_backend(of("posix")?.as_deref(), of("cache")?.as_deref(), declared)?,
+            s3: run_s3(of("s3")?.as_deref(), declared_s3)?,
+            write_compress: case_option(Some(c), "write_compress", None, Some(1))?.unwrap_or(1),
+            time_scale: case_option(Some(c), "time_scale", None, Some(1.0))?.unwrap_or(1.0),
+            rank_rotate: case_option(Some(c), "rank_rotate", None, Some(0))?.unwrap_or(0),
+            stale_window: case_option(Some(c), "stale_window", None, Some(60.0))?.unwrap_or(60.0),
+        };
+        check_identity(id.write_compress, id.time_scale, id.stale_window, &l).with_context(|| format!("lock {}", c.lock.name))?;
+        let view = case_view(c, &loaded.ast, &cfg, &payload::params_json(&loaded.doc, &cfg, &params)?, id.json(&loaded.ast, used));
         for line in &view.lines {
             writeln!(out, "{line}")?;
         }
