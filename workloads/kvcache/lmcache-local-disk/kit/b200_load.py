@@ -18,14 +18,14 @@ abstract's do on its demand clock; the case's history must be 0 (an engine start
 request it waits for (`after`) has ended and its delay has passed, on the run's clock: the loop is closed by the engine,
 as an agent's is, where the abstract's demand clock is not, so a slow engine sends later. A request whose time comes at
 or after W + M is not sent, and neither is any that waits for it; the requests sent before then are waited for up to
-`--drain-s` past it.
+`--drain-s` past it, and one still replying then has a row all the same, with its first token's time when that has come.
 
 A prompt is the request's blocks of 64 tokens, each block's tokens drawn from its key (the session's own blocks keyed by
 the session, the two shared prefixes by their place, as `point` keys them), cut to the request's tokens, so two requests
 that share blocks send the same tokens and vLLM's prefix cache and LMCache see the session's reuse. A reply is asked for
 with `max_tokens` the request's `out` and `ignore_eos`, streamed: the time to first token is from the request's send to
-the first streamed token. A request is judged when it is sent in [W, W + M). One JSON line a request, after a header
-line, and a summary line last; with `--metrics-every`, `/metrics` of the server (and of each `--metrics-url`) is
+the first streamed token. A request is judged when it is sent in [W, W + M). One JSON line a request sent, after a header
+line, and a summary line last; a request still replying when the run ended has `unfinished` true and no `end`; with `--metrics-every`, `/metrics` of the server (and of each `--metrics-url`) is
 written every so many seconds beside OUT, `OUT.metrics`. The sessions are shared among `--procs` processes on one
 clock, each session whole in one (no request waits for another session's): in one Python process the reading of the
 other requests' streams added 0.1 to 0.2 s to a first token at p99 at the case's 170 streams (2026-12-29).
@@ -38,8 +38,8 @@ the case's own values when `--params` is given.
 
 `summary`: each file's and the files' pooled judged time to first token, p50, p90, p99, and the p99's 95 % upper bound
 (`aeiou.catalog.bound_rank`, the runner's), against the SLA and alpha × SLA, the floor's share. A judged request with no
-time, unfinished when the run ended or failed before its first token, is in no percentile: they are counted
-(`judged_without_ttft`; null for a run cut short, which has no summary line), and with any the p99 is a lower bound,
+time, failed or without its first token when the run ended, is in no percentile: they are counted
+(`judged_without_ttft`; null for a run cut short, which has no summary line, or that lost a process), and with any the p99 is a lower bound,
 said so, that may show the SLA missed but never met.
 
 `g1`: vLLM's KV cache as it started (its log's `GPU KV cache size`) against the case's G1 in tokens.
@@ -88,8 +88,9 @@ def prompt_json(frags, tokens):
     return '[' + ','.join(head) + ']'
 
 
-def stream(url, model, prompt, max_tokens, timeout=3600.0):
-    """One streamed completion: (seconds to the first token, seconds to the end, usage, error), timed from the send."""
+def stream(url, model, prompt, max_tokens, timeout=3600.0, began=None):
+    """One streamed completion: (seconds to the first token, seconds to the end, usage, error), timed from the send;
+    `began` is called with the first as it comes."""
     u = urllib.parse.urlsplit(url)
     body = '{"model":%s,"prompt":%s,"max_tokens":%d,"ignore_eos":true,"temperature":0,"stream":true,' \
            '"stream_options":{"include_usage":true}}' % (json.dumps(model), prompt, max(1, max_tokens))
@@ -112,6 +113,8 @@ def stream(url, model, prompt, max_tokens, timeout=3600.0):
             j = json.loads(data)
             if first is None and j.get('choices'):
                 first = time.monotonic() - t0
+                if began:
+                    began(first)
             if j.get('usage'):
                 usage = j['usage']
         c.close()
@@ -165,10 +168,9 @@ class Load:
         self.mine = sorted(range(self.ARR), key=lambda s: self.same[s][0])     # this process's sessions, by arrival
         self.cv, self.heap, self.seq = threading.Condition(), [], itertools.count()
         self.rec, self.frags, self.shared, self.left = {}, {}, {}, {}
-        self.inflight, self.fed, self.t0 = 0, False, None
-        self.over = False                           # the run has counted what is in flight as unfinished
-        self.judged = 0                             # of those in flight, the ones sent in the measured window
-        self.counts = dict(sessions=0, issued=0, not_sent=0, errors=0)
+        self.inflight, self.fed, self.t0 = {}, False, None         # in flight: [sent, seconds to the first token]
+        self.over = False                           # the run has written what is in flight as unfinished
+        self.counts = dict(sessions=0, issued=0, not_sent=0, errors=0, judged_without_ttft=0)
         self.wlock = threading.Lock()
 
     def now(self):
@@ -215,21 +217,30 @@ class Load:
             fs.append(f)
         return prompt_json(fs, r['tok'])
 
+    def row(self, key, issue, ttft, **more):
+        r = self.rec[key]
+        return dict(s=r['s'], id=r['id'], g=r['g'], issue=round(issue, 4), ttft=None if ttft is None else round(ttft, 4),
+                    prompt=r['tok'], out=r['out'], judged=self.W <= issue < self.HWM, **more)
+
+    def sent(self, row):
+        """A request's one row, and its count when it is judged and has no time to first token."""
+        self.write(row)
+        self.counts['judged_without_ttft'] += row['judged'] and row['ttft'] is None
+
     def send(self, key, issue):
         r = self.rec[key]
-        first, took, usage, err = stream(self.a.url, self.a.model, self.body(r), r['out'], self.a.timeout)
-        end = issue + took
+
+        def began(ttft):
+            self.inflight[key][1] = ttft
+        first, took, usage, err = stream(self.a.url, self.a.model, self.body(r), r['out'], self.a.timeout, began=began)
         u = usage or {}
-        row = dict(s=r['s'], id=r['id'], g=r['g'], issue=round(issue, 4), ttft=None if first is None else round(first, 4),
-                   end=round(end, 4), prompt=r['tok'], sent_prompt=u.get('prompt_tokens'),
-                   cached=(u.get('prompt_tokens_details') or {}).get('cached_tokens'), out=r['out'],
-                   got=u.get('completion_tokens'), judged=self.W <= issue < self.HWM, err=err)
+        row = self.row(key, issue, first, end=round(issue + took, 4), sent_prompt=u.get('prompt_tokens'),
+                       cached=(u.get('prompt_tokens_details') or {}).get('cached_tokens'), got=u.get('completion_tokens'), err=err)
         with self.cv:
-            if self.over:                           # counted as unfinished already: a row would count it twice
+            if self.over:                           # written as unfinished already: a second row would count it twice
                 return
-            self.write(row)
-            self.inflight -= 1
-            self.judged -= self.W <= issue < self.HWM
+            self.sent(row)
+            del self.inflight[key]
             self.counts['errors'] += err is not None
             for j, d in r['succ']:
                 q = self.rec[j]
@@ -260,15 +271,16 @@ class Load:
                 if self.heap and self.heap[0][0] <= self.now():
                     due, _, key = heapq.heappop(self.heap)
                     issue = self.now()
-                    self.inflight += 1
-                    self.judged += self.W <= issue < self.HWM
+                    self.inflight[key] = [issue, None]
                     self.counts['issued'] += 1
                     threading.Thread(target=self.send, args=(key, issue), daemon=True).start()
                     continue
                 wait = 1.0 if not self.heap else min(1.0, self.heap[0][0] - self.now())
                 self.cv.wait(max(0.001, wait))
             self.over = True
-            self.counts.update(unfinished=self.inflight, unfinished_judged=self.judged)
+            for key, (issue, ttft) in self.inflight.items():
+                self.sent(self.row(key, issue, ttft, end=None, unfinished=True, err=None))
+            self.counts.update(unfinished=len(self.inflight))
         return self.counts
 
 
@@ -292,15 +304,18 @@ def run_parts(load, procs, begun):
         theirs.close()
         got.append((p, end))
     begun()
-    counts = dict(load.counts, unfinished=0, unfinished_judged=0)
+    counts, whole = dict(load.counts, unfinished=0), True
     for p, end in got:
         try:
             for k, n in end.recv().items():
                 counts[k] += n
         except EOFError:
             counts['errors'] += 1
+            whole = False
             print('b200_load.py: a process of the load ended before its sessions did', file=sys.stderr)
         p.join()
+    if not whole:
+        counts['judged_without_ttft'] = None        # what it had in flight has no row
     return counts
 
 
@@ -346,12 +361,12 @@ def run(a):
             counts = run_parts(load, procs, begun)
         stop.set()
     rows = [json.loads(line) for line in open(a.out)][1:]
-    judged = [r['ttft'] for r in rows if r['judged']]
-    summ = dict(summary=counts, ttft=stats([t for t in judged if t is not None], a.sla, a.alpha, judged.count(None) + counts['unfinished_judged']))
+    lost = counts['judged_without_ttft']
+    summ = dict(summary=counts, ttft=stats([r['ttft'] for r in rows if r['judged'] and r['ttft'] is not None], a.sla, a.alpha, lost))
     with open(a.out, 'a') as out:
         out.write(json.dumps(summ) + '\n')
     print(json.dumps(summ))
-    return 0 if not counts['errors'] and not counts['unfinished'] else 1
+    return 0 if not counts['errors'] and lost == 0 else 1     # a reply cut short past its first token is no failure
 
 
 def rows_of(path):
@@ -368,11 +383,9 @@ def summary(a):
     pooled, per, missing = [], [], 0
     for path in a.rows:
         rows = rows_of(path)
-        judged = [r.get('ttft') for r in rows if r.get('judged')]
-        t = [x for x in judged if x is not None]
+        t = [r['ttft'] for r in rows if r.get('judged') and r.get('ttft') is not None]
         ended = next((r['summary'] for r in rows if 'summary' in r), {})
-        late = ended.get('unfinished_judged')               # None: the run was cut short, how many is not known
-        lost = None if late is None else late + judged.count(None)
+        lost = ended.get('judged_without_ttft')             # None: the run was cut short, how many is not known
         missing = None if lost is None or missing is None else missing + lost
         if lost != 0:
             print('b200_load.py: %s: %s have no time to first token and are in no percentile: its p99 is a lower bound'

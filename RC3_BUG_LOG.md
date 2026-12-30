@@ -788,3 +788,17 @@ user has accepted it.
 - **Fix:** A lane that finds the run stopped makes none.
 - **Evidence:** One process: 61 MiB at the signal, 4,888 at its end, 3.8 s before; 94 MiB and
   0.6 s after. That this was all of the 9 s is inferred.
+
+## 83. `b200_load.py run` threw away the first tokens of replies longer than the drain, and called the run failed
+
+- **Where:** `workloads/kvcache/lmcache-local-disk/kit/b200_load.py`, `Load`, `summary`;
+  `B200.md`.
+- **Found by:** The kit read as the person who will run it once; the case's longest replies
+  against the drain.
+- **Defect:** A reply of 59,874 tokens takes 1,796 s at 30 ms a token, the drain is 900: a
+  judged request still replying was counted as without a first token, the p99 as a lower bound,
+  and the phase as FAILED, to be run again for 1.7 h to the same end. It is so at four of the
+  seeds 1 to 6.
+- **Fix:** The first token is noted as it comes, and each unfinished request has a row; only one
+  without a first token is missing.
+- **Evidence:** Exit 1 and no p99 before; exit 0 with it after, against a stand-in engine.

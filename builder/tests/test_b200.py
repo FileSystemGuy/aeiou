@@ -32,7 +32,8 @@ def load(monkeypatch):
 
 class _Stream(http.server.BaseHTTPRequestHandler):
     """vLLM's streamed completions as `b200_load` reads them: a prompt of token ids, `max_tokens` streamed tokens
-    (three at most), then the usage; `/metrics` a line of text. `srv.delay` seconds before the first token."""
+    (three at most), then the usage; `/metrics` a line of text. `srv.delay` seconds before the first token, `srv.hold`
+    seconds after it before the next."""
 
     def log_message(self, *args):
         pass
@@ -52,13 +53,16 @@ class _Stream(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(b'{"error": "no"}')
             return
-        time.sleep(srv.delay(body))
+        srv.ended.wait(srv.delay(body))
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
         n = min(3, body["max_tokens"])
-        for _ in range(n):
+        for i in range(n):
             self.wfile.write(b'data: {"choices": [{"text": "a"}]}\n\n')
+            if not i:
+                self.wfile.flush()
+                srv.ended.wait(srv.hold(body))
         usage = {"prompt_tokens": len(body["prompt"]), "completion_tokens": n, "prompt_tokens_details": {"cached_tokens": 0}}
         self.wfile.write(b"data: " + json.dumps({"choices": [], "usage": usage}).encode() + b"\n\n")
         self.wfile.write(b"data: [DONE]\n\n")
@@ -68,10 +72,11 @@ class _Stream(http.server.BaseHTTPRequestHandler):
 def engine():
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Stream)
     srv.seen, srv.lock = [], threading.Lock()
-    srv.delay, srv.fail = (lambda body: 0.0), (lambda body: False)
+    srv.delay, srv.hold, srv.fail, srv.ended = (lambda body: 0.0), (lambda body: 0.0), (lambda body: False), threading.Event()
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     srv.url = "http://127.0.0.1:%d" % srv.server_address[1]
     yield srv
+    srv.ended.set()
     srv.shutdown()
 
 
@@ -147,7 +152,7 @@ def test_a_run_sends_each_request_when_its_waits_are_over_and_judges_the_window(
     assert reqs[1]["issue"] >= reqs[0]["end"] + 1.5 and all(r["err"] is None and r["ttft"] is not None for r in reqs)
     # the last answer ends the run: a request due past W + M is never sent, so its time is not waited for (2.5 s more)
     assert took < reqs[1]["end"] + 1.5
-    assert summ["summary"] == dict(sessions=1, issued=2, not_sent=1, errors=0, unfinished=0, unfinished_judged=0) and summ["ttft"]["n"] == 1
+    assert summ["summary"] == dict(sessions=1, issued=2, not_sent=1, errors=0, unfinished=0, judged_without_ttft=0) and summ["ttft"]["n"] == 1
     p0, p1 = (b["prompt"] for _, b in engine.seen)
     assert p1[:100] == p0 and len(p0) == 100 and len(p1) == 150     # the shared blocks send the same tokens
     assert all(b["stream"] and b["ignore_eos"] and b["model"] == "m" for _, b in engine.seen)
@@ -178,25 +183,29 @@ def test_a_failed_request_is_recorded_and_the_run_says_so(load, engine, monkeypa
     assert "earlier" not in (tmp_path / "run.jsonl.metrics").read_text()
 
 
-def test_a_request_the_run_no_longer_waits_for_is_unfinished_and_has_no_row(load, monkeypatch):
-    """The run is over between a request's last token and its row: it is in the counts as unfinished, so a row
-    would count it twice, and the file may be closed already."""
+def test_a_request_the_run_no_longer_waits_for_has_one_row_and_it_says_unfinished(load, monkeypatch):
+    """The run is over between a request's last token and its row: the run has written the row, with the first token
+    that had come, so another would count it twice, and the file may be closed already."""
     import array
     import io
-    import threading
     import types
     d = object.__new__(load.Load)
     d.a, d.out = types.SimpleNamespace(url="", model="", timeout=1, drain_s=0, seed=1, vocab=5000), io.StringIO()
     d.W, d.HWM, d.mine, d.heap, d.fed = 0, 0.2, [], [], True
     d.cv, d.wlock = threading.Condition(), threading.Lock()
-    d.inflight, d.judged, d.over, d.left, d.frags, d.shared = 1, 1, False, {0: 1}, {0: {}}, {}
-    d.counts = dict(sessions=1, issued=1, not_sent=0, errors=0)
-    d.rec = {(0, 0): dict(s=0, id=0, g=0, keys=array.array("q", [1]), tok=1, out=1, succ=[], need=0, ready=0)}
-    monkeypatch.setattr(load, "stream", lambda *a: (0.1, 0.1, None, None))
+    d.over, d.left, d.frags, d.shared = False, {0: 3}, {0: {}}, {}
+    d.counts = dict(sessions=1, issued=3, not_sent=0, errors=0, judged_without_ttft=0)
+    one = dict(s=0, g=0, tok=1, out=1, succ=[], need=0, ready=0)
+    d.rec = {(0, i): dict(one, id=i, keys=array.array("q", [1])) for i in range(3)}
+    d.inflight = {(0, 0): [0.05, 0.1], (0, 1): [0.06, None], (0, 2): [0.3, None]}        # the last not judged
+    monkeypatch.setattr(load, "stream", lambda *a, **k: (0.1, 0.1, None, None))
     counts = d.run()
-    assert (counts["unfinished"], counts["unfinished_judged"]) == (1, 1)
+    assert (counts["unfinished"], counts["judged_without_ttft"], counts["errors"]) == (3, 1, 0)
+    rows = [json.loads(x) for x in d.out.getvalue().splitlines()]
+    assert [(r["id"], r["issue"], r["ttft"], r["end"], r["judged"], r["unfinished"], r["err"]) for r in rows] == \
+        [(0, 0.05, 0.1, None, True, True, None), (1, 0.06, None, None, True, True, None), (2, 0.3, None, None, False, True, None)]
     d.send((0, 0), 0.05)
-    assert d.out.getvalue() == ""
+    assert len(d.out.getvalue().splitlines()) == 3
 
 
 def test_the_sessions_in_several_processes_send_the_same_requests_and_write_the_same_rows(load, engine, tmp_path):
@@ -238,8 +247,8 @@ def test_the_summary_counts_the_requests_without_a_time_and_calls_its_p99_a_lowe
     row = dict(judged=True, err=None)
     good = [json.dumps(dict(row, ttft=0.1 + i / 1e4)) for i in range(500)]
     a, b, c = (tmp_path / n for n in ("a.jsonl", "b.jsonl", "c.jsonl"))
-    a.write_text("\n".join(good + [json.dumps(dict(summary=dict(errors=0, unfinished=3, unfinished_judged=2)))]) + "\n")
-    b.write_text("\n".join(good + [json.dumps(dict(row, ttft=None, err="HTTP 500")), json.dumps(dict(summary=dict(errors=1, unfinished=0, unfinished_judged=0)))]) + "\n")
+    a.write_text("\n".join(good + [json.dumps(dict(summary=dict(errors=0, unfinished=3, judged_without_ttft=2)))]) + "\n")
+    b.write_text("\n".join(good + [json.dumps(dict(row, ttft=None, err="HTTP 500")), json.dumps(dict(summary=dict(errors=1, unfinished=0, judged_without_ttft=1)))]) + "\n")
     c.write_text("\n".join(good) + '\n{"s": 1, "ttf')                         # cut short: no summary line, its last row in part
     assert load.main(["summary", str(a), str(b), str(c)]) == 0
     r = capsys.readouterr()
@@ -252,15 +261,43 @@ def test_the_summary_counts_the_requests_without_a_time_and_calls_its_p99_a_lowe
     assert json.loads(capsys.readouterr().out)["pooled"]["p99_is_a_lower_bound"] is True
 
 
-def test_a_run_says_how_many_judged_requests_it_left_unfinished(load, engine, monkeypatch, tmp_path):
+@pytest.mark.parametrize("procs", [1, 2])
+def test_a_judged_request_unfinished_at_the_end_is_missing_only_without_its_first_token(load, engine, monkeypatch, tmp_path, procs):
+    """A reply may outlast the drain (59,874 tokens at 30 ms are half an hour) and its time to first token be known: it
+    is in the percentiles, and the run is whole. Without its first token it is missing, and the run says so."""
     _session(monkeypatch, load)
-    engine.delay = lambda body: 6 if len(body["prompt"]) == 150 else 0
+    fit = tmp_path / "fit.json"
+    fit.write_text(json.dumps({"trees": [0]}))
+    for name, first, rc in (("hold", 0.0, 0), ("delay", None, 1)):
+        engine.delay = engine.hold = lambda body: 0.0
+        setattr(engine, name, lambda body: 60 if len(body["prompt"]) == 150 else 0)
+        out = tmp_path / (name + ".jsonl")
+        assert load.main(["run", "--params", str(_params(tmp_path, sessions_copy=2 if procs == 2 else 1)), "--seed", "1", "--fit", str(fit), "--url", engine.url,
+                          "--vocab", "5000", "--metrics-every", "0", "--drain-s", "4", "--procs", str(procs), "-o", str(out)]) == rc
+        rows = [json.loads(x) for x in out.read_text().splitlines()]
+        n, summ, open_ = rows[0]["sessions"], rows[-1], [r for r in rows if r.get("unfinished")]
+        assert summ["summary"]["errors"] == 0 and summ["summary"]["unfinished"] == len(open_) == n == procs
+        assert all(r["judged"] and r["end"] is None and (r["ttft"] is None) == (first is None) for r in open_)
+        assert summ["summary"]["judged_without_ttft"] == (0 if first is not None else n)
+        assert summ["ttft"]["n"] == (n if first is not None else 0) and ("p99_is_a_lower_bound" in summ["ttft"]) == (first is None)
+        r = subprocess.run([sys.executable, str(KV / "b200_load.py"), "summary", str(out)], capture_output=True, text=True,
+                           env=dict(os.environ, PYTHONPATH=str(ROOT / "builder")))
+        got = json.loads(r.stdout)
+        assert got["pooled"]["judged_without_ttft"] == summ["summary"]["judged_without_ttft"] and got["pooled"]["n"] == summ["ttft"]["n"]
+        assert ("no time to first token" in r.stderr) == (first is None)
+
+
+def test_a_process_of_the_load_that_dies_leaves_the_count_of_missing_requests_unknown(load, engine, monkeypatch, tmp_path):
+    """Its requests in flight are in no row: the p99 is then a lower bound, not one that meets the SLA."""
+    _session(monkeypatch, load)
+    run, me = load.Load.run, os.getpid()
+    monkeypatch.setattr(load.Load, "run", lambda self, t0=None: os._exit(1) if 1 in self.mine and os.getpid() != me else run(self, t0))
     fit, out = tmp_path / "fit.json", tmp_path / "run.jsonl"
     fit.write_text(json.dumps({"trees": [0]}))
-    assert load.main(["run", "--params", str(_params(tmp_path)), "--seed", "1", "--fit", str(fit), "--url", engine.url, "--vocab", "5000",
-                      "--metrics-every", "0", "--drain-s", "0.5", "-o", str(out)]) == 1
+    assert load.main(["run", "--params", str(_params(tmp_path, sessions_copy=2)), "--seed", "1", "--fit", str(fit), "--url", engine.url,
+                      "--vocab", "5000", "--metrics-every", "0", "--drain-s", "20", "--procs", "2", "-o", str(out)]) == 1
     summ = json.loads(out.read_text().splitlines()[-1])
-    assert (summ["summary"]["unfinished"], summ["summary"]["unfinished_judged"]) == (1, 1) and summ["ttft"]["p99_is_a_lower_bound"] is True
+    assert summ["summary"]["errors"] == 1 and summ["summary"]["judged_without_ttft"] is None and summ["ttft"]["p99_is_a_lower_bound"] is True
 
 
 def test_a_run_refuses_a_history_and_a_dead_engine_is_an_error_a_request(load, monkeypatch, tmp_path):
