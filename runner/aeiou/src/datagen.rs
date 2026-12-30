@@ -2166,10 +2166,14 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
                     }
                 }
                 if rank == 0 {
-                    if let Some(was) = original {
-                        still_as_read(p, was)?;
+                    // one that changed meanwhile is another datagen's now, and left to it
+                    let same = original.map_or(Ok(()), |was| still_as_read(p, was));
+                    // a write that failed may have replaced it all the same (the directory's sync)
+                    let mine = if same.is_ok() { at + 1 } else { at };
+                    if let Err(e) = same.and_then(|_| write_manifest(p, &m)) {
+                        take_back(&plans[..mine], original);
+                        return Err(e);
                     }
-                    write_manifest(p, &m)?;
                 }
                 m
             }
@@ -2435,7 +2439,10 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
 
     // the manifests, `complete`: rank 0's, once every rank's part is in
     let mut results = Vec::new();
+    let mut done = 0;
     let mut manifest_error = None;
+    // each dataset's files and bytes, once every rank's part is in
+    let mut whole = Vec::new();
     for ((p, w), base_m) in plans.iter().zip(&written).zip(&manifests) {
         let (mut total_files, mut total_bytes, mut started, mut finished) = (0u64, 0u64, u64::MAX, 0u64);
         let (mut found_files, mut found_bytes) = (0u64, 0u64);
@@ -2521,6 +2528,7 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
             prov["bytes_written"] = json!(total_bytes);
         }
         if wrote_manifest {
+            whole.push((total_files + found_files + p.before.0, total_bytes + found_bytes + p.before.1));
             let count = manifest.dataset["count"].as_i64().unwrap_or_else(|| p.meta.count());
             if let Err(e) = write_inventory(p, count, opts, &spec, &p.mode) {
                 manifest_error = Some(format!("{e:#}"));
@@ -2531,6 +2539,7 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
                 break;
             }
         }
+        done += 1;
         results.push(DatasetResult {
             name: p.name.to_string(),
             root: match &p.object {
@@ -2552,6 +2561,14 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
             },
             format: p.container.as_ref().map(|c| format!("{}, {}", c.format["class"].as_str().unwrap_or("?"), c.format["writer"].as_str().unwrap_or("?"))),
         });
+    }
+    // a manifest or an inventory that could not be written: the corpus is whole but for it, and no
+    // datagen is writing it, so a resume need not wait to finish it
+    if let Some((counts, p)) = whole.get(done).zip(plans.get(done)) {
+        let claimed = p.queue.as_ref().and_then(|q| p.claimed(&q.lock().unwrap()));
+        let mut m = manifests[done].clone();
+        m.progress = progress_json(p, &[], *counts, claimed, p.book.lock().unwrap().mark, opts, true);
+        let _ = write_manifest(p, &m);
     }
     // the state's manifests, of the roots rank 0 shares with the others and of its own, before the
     // verdict: a failure here is every rank's

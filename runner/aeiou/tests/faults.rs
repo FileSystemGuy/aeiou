@@ -416,3 +416,46 @@ fn a_failed_call_is_told_as_it_is() {
     let o = run(faulty(&["read:retval=0", "pread64:retval=0"], Some(&root.join("out/1"))), &out, &["--clean-namespaces"]);
     assert!(o.status.code() == Some(1) && err(&o).contains("a short read, 0 of 100 bytes") && !err(&o).contains("the corpus does not match"), "{}", err(&o));
 }
+
+/// A datagen that ends because a manifest of its own could not be written is not writing any
+/// more, and says so there: whichever write it was, of a new corpus or a grow, the next command
+/// goes on at once (`--resume` was refused for a minute, "it may still be writing").
+#[test]
+fn a_datagen_that_failed_at_a_manifest_is_finished_at_once() {
+    let dir = tmpdir("faults", "stopped");
+    let (ast, grown) = (dataset(&dir, 20), dir.join("grown.ast.json"));
+    std::fs::write(&grown, std::fs::read_to_string(&ast).unwrap().replace("\"count\":20", "\"count\":30")).unwrap();
+    let make = |ast: &Path, root: &Path| {
+        let o = plain().arg("datagen").arg(ast).arg("--root").arg(root).output().unwrap();
+        assert!(o.status.success(), "{}", err(&o));
+        corpus(&root.join("d"))
+    };
+    let (small, large) = (make(&ast, &dir.join("small")), make(&grown, &dir.join("large")));
+    for grow in [false, true] {
+        for call in ["rename", "fsync"] {
+            for k in 1..8 {
+                let root = dir.join(format!("{grow}-{call}-{k}"));
+                let d = root.join("d");
+                if grow {
+                    make(&ast, &root);
+                }
+                let mut c = faulty(&[&format!("{call}:error=EIO:when={k}")], None);
+                if grow { c.args(["datagen", "--grow", "30"]).arg(&d) } else { c.arg("datagen").arg(&ast).arg("--root").arg(&root) };
+                let o = c.output().unwrap();
+                if o.status.success() {
+                    continue; // it makes fewer
+                }
+                let state = std::fs::read_to_string(d.join(".aeiou-dataset.json")).ok().map(|t| serde_json::from_str::<Value>(&t).unwrap()["state"].clone());
+                let mut c = plain();
+                match state.as_ref().and_then(|s| s.as_str()) {
+                    None => c.arg("datagen").arg(&ast).arg("--root").arg(&root),
+                    Some("complete") => c.args(["datagen", "--grow", "30"]).arg(&d),
+                    Some(_) => c.args(["datagen", "--resume"]).arg(&d),
+                };
+                let o = c.output().unwrap();
+                assert!(o.status.success(), "grow {grow}, {call} {k}, left {state:?}: {}", err(&o));
+                assert!(corpus(&d) == if grow { large.clone() } else { small.clone() }, "grow {grow}, {call} {k}");
+            }
+        }
+    }
+}

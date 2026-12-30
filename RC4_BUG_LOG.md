@@ -560,3 +560,18 @@ number is not here until the user has accepted it.
   cleaned.
 - **Evidence:** faults::a_failed_call_is_told_as_it_is checks each message. Before: it failed at
   the first check, the doubled name; the others were shown in the review. After: pass.
+
+## 43. A datagen that ended because it could not write a manifest could not be resumed for a minute
+
+- **Where:** runner/aeiou/src/datagen.rs (datagen: take_back, and the last manifests)
+- **Found by:** Sweep of --grow and --shrink with each rename and fsync failed in turn, while
+  fixing the bugs above.
+- **Defect:** Its last manifest did not say the datagen had stopped, so --resume refused because
+  another datagen might still be writing.
+- **Fix:** A failure at the first manifest takes back what was written, as a start gate that
+  does not open already did. A failure at the last manifest or the inventory leaves the manifest
+  with nothing unfinished and marked stopped.
+- **Evidence:** faults::a_datagen_that_failed_at_a_manifest_is_finished_at_once: every rename
+  and fsync of a datagen and of a grow failed in turn, and the next command works at once.
+  Before the fix the test stopped at the leftover of the previous bug; the refusal itself was
+  shown by the sweep. After: pass.
