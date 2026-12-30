@@ -75,6 +75,7 @@ noted (`execve_arguments_printed`, `buffer_contents_printed`, counted by call, w
 error once their output is written; the trace's digest holds none of it. `-ttt -T` are needed
 only for `--chain-gap-us` and for `export`'s timings. A trace with clock times (`-t`, `-tt`) may
 run past midnight: a time more than twelve hours before the latest is the next day's.
+The command names `-Y` puts behind process numbers are read past.
 
 **What counts.** Calls on paths under `--root`, less `--exclude`. Library loading, `/proc`,
 pipes, and sockets are not the workload. `open`, `openat`, `creat` are `open`; `read`,

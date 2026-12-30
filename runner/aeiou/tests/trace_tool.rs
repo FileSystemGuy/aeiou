@@ -1914,3 +1914,26 @@ fn a_range_s_end_past_the_largest_offset_is_open_ended() {
     let n = Value::Null;
     assert_eq!(got, [(json!(7), json!(100)), (json!(7), json!(100)), (json!(0), json!(100)), (n.clone(), json!(100)), (n, json!(100)), (json!(7), json!(3))]);
 }
+
+/// No line of a trace may panic the tool: application text between the calls that holds a `) = `
+/// before its parenthesis, and `strace -Y`'s process names, which are read past.
+#[test]
+fn text_that_only_looks_like_a_call_and_strace_y_are_read() {
+    let t = format!(
+        "loss) = 0.25 (epoch 1)\n10 loss) = 0.25 (/d/x <y>)\nwrite) = 5(3</d/a>)\n\
+         10<python3> 1700000000.000001 openat(AT_FDCWD</d>, \"a\", O_RDONLY) = 3</d/a> <0.000010>\n\
+         10<Web Content> 1700000000.000101 read(3</d/a>, <unfinished ...>\n\
+         11<b> 1700000000.000111 access(\"/d/q\", R_OK) = 0 <0.000010>\n\
+         10<Web Content> 1700000000.000121 <... read resumed>\"\"..., 100) = 100 <0.000020>\n\
+         [pid 10<x>] 1700000000.000201 close(3</d/a>) = 0 <0.000010>\n"
+    );
+    let (x, _) = exported("strace-Y", t.as_bytes(), "/d");
+    let ops: Vec<_> = x[1..].iter().map(|l| (l["lane"].as_u64().unwrap(), l["op"].as_str().unwrap().to_string())).collect();
+    assert_eq!(ops, [(0, "open".into()), (1, "access".into()), (0, "read".into()), (0, "close".into())]);
+    for args in [&["metrics"][..], &["digest", "--no-questions"][..]] {
+        let d = tmp("strace-Y2");
+        std::fs::write(d.join("t"), &t).unwrap();
+        let o = tool(&[&args[..1], &[s(&d.join("t")), "--root", "/d"], &args[1..]].concat());
+        assert!(o.status.success(), "{:?}", text(&o));
+    }
+}

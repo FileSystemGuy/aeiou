@@ -456,6 +456,15 @@ fn seconds(ts: &str) -> f64 {
     ts.parse().unwrap_or(0.0)
 }
 
+/// Past the `<comm>` of a process's number at `b[k]`, as `strace -Y` prints it: to the first `>`
+/// that `then` follows; `k` where there is none.
+fn past_comm(b: &[u8], k: usize, then: impl Fn(u8) -> bool) -> usize {
+    if b.get(k) != Some(&b'<') {
+        return k;
+    }
+    (k + 1..b.len()).find(|&i| b[i] == b'>' && b.get(i + 1).is_some_and(|c| then(*c))).map_or(k, |i| i + 1)
+}
+
 /// A line's `[pid N] ` or `N `, its timestamp, and the rest (`_PREFIX` of the Python).
 pub(crate) fn prefix(line: &str) -> (i64, Option<&str>, &str) {
     let s = line.trim_start();
@@ -467,18 +476,20 @@ pub(crate) fn prefix(line: &str) -> (i64, Option<&str>, &str) {
     if let Some(r) = s.strip_prefix("[pid") {
         let i = s.len() - r.len();
         let j = ws(i);
-        let k = digits(j);
-        if j > i && k > j && b.get(k) == Some(&b']') {
+        let n = digits(j);
+        let k = past_comm(b, n, |c| c == b']');
+        if j > i && n > j && b.get(k) == Some(&b']') {
             let l = ws(k + 1);
             if l > k + 1 {
-                tid = s[j..k].parse().unwrap_or(0);
+                tid = s[j..n].parse().unwrap_or(0);
                 at = l;
             }
         }
     } else {
-        let k = digits(0);
-        if k > 0 && k < b.len() && b[k].is_ascii_whitespace() {
-            tid = s[..k].parse().unwrap_or(0);
+        let n = digits(0);
+        let k = past_comm(b, n, |c| c.is_ascii_whitespace());
+        if n > 0 && k < b.len() && b[k].is_ascii_whitespace() {
+            tid = s[..n].parse().unwrap_or(0);
             at = ws(k);
         }
     }
@@ -524,17 +535,18 @@ fn resumed(body: &str) -> Option<(&str, &str)> {
 }
 
 /// Where a finished call's arguments end (its last `)`) and its return value begins: the last
-/// `)` followed by spaces and `= `. strace pads a short call's ` = ` out to column 40 (`-a`),
+/// `)` after its `(` followed by spaces and `= `. strace pads a short call's ` = ` out to column 40 (`-a`),
 /// so `rmdir("d")  = 0` has two spaces.
 fn ret_split(body: &str) -> Option<(usize, usize)> {
     let b = body.as_bytes();
+    let from = body.find('(')? + 1;
     let mut end = body.len();
-    while let Some(e) = body[..end].rfind("= ") {
+    while let Some(e) = body[from..end].rfind("= ").map(|e| from + e) {
         let mut j = e;
-        while j > 0 && b[j - 1] == b' ' {
+        while j > from && b[j - 1] == b' ' {
             j -= 1;
         }
-        if j < e && j > 0 && b[j - 1] == b')' {
+        if j < e && j > from && b[j - 1] == b')' {
             return Some((j - 1, e + 2));
         }
         end = e;

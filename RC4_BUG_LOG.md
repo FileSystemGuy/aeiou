@@ -672,3 +672,13 @@ number is not here until the user has accepted it.
 - **Fix:** Such an end is open-ended, an end before the start is no range (RFC 9110).
 - **Evidence:** Passes after (a_range_s_end_past_the_largest_offset_is_open_ended); before:
   number too large to fit in target type.
+
+## 52. aeiou-trace panicked on application text that looks like a call's end, and lost `strace -Y`'s lines
+
+- **Where:** strace.rs (prefix, ret_split)
+- **Found by:** Traces with flags -Y and with a program's own output mixed in.
+- **Defect:** The return value was looked for before the call's `(`, so a slice ran backwards;
+  `10<comm>` was not read as a process's number.
+- **Fix:** The return is looked for after the `(`, and the name `-Y` prints is read past.
+- **Evidence:** Passes after (text_that_only_looks_like_a_call_and_strace_y_are_read); before:
+  panicked at strace.rs:1928: byte range starts at 13 but ends at 4.
