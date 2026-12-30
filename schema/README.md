@@ -48,7 +48,9 @@ builder/.venv/bin/python schema/check.py path/to/x.ast.json   # one file
   `slot`), an inventory's size, and the end of a read, a write, or an `lseek` are checked,
   and past 2^63-1 the run stops with the dataset or op named (``dataset `d`: the size of
   file 0 overflows the 64-bit integers of the contract (2^63-1)``), where until then the
-  release build wrapped them silently into a wrong op stream.
+  release build wrapped them silently into a wrong op stream. So are, since 2026-12-30, a
+  timeline's own sums: what a cache holds, a `count`'s total, a `compute`'s `ns` and
+  `recompute` together, and the length of a `cat`; and a `store`'s `size` below 0 is refused.
 - **Identifiers** are `[a-z_][a-z0-9_]*`. `replicas`, `tp`, `pp`, and `gpus` are reserved, the
   run's scale (contract 0.32, V2): `replicas` set by `--replicas`, `tp` and `pp` declared or
   absent (1), `gpus` replicas × tp × pp.

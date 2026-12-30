@@ -310,3 +310,45 @@ fn the_validator_holds_orders_holds_and_resources_to_their_rules() {
     assert_eq!(refused(ok.clone()), Vec::<String>::new());
     assert_eq!(walk(ok), ["d/0", "d/0", "d/2", "d/1"]);
 }
+
+/// RC4 review: a timeline's sums are refused past 2^63-1, never wrapped, and a store's size below
+/// 0 is refused as every length is. A size of -50 had let ten entries into a cache of capacity
+/// 10, and a resource of capacity 2^63-1 was held whole by two lanes at once.
+#[test]
+fn a_timelines_sums_are_checked_and_a_store_has_no_negative_size() {
+    const MAX: i64 = i64::MAX;
+    let store = |i: &str, n: i64, size: i64, present: &str| json!({"store": {"cache": "t", "present": present, "size": {"add": [size, 0]},
+        "keys": {"index": i, "count": n, "key": {"index": i}}}});
+    let cache = |cap: Option<i64>, full: &str| {
+        let mut c = json!({"name": "t", "unit": "bytes"});
+        if let Some(cap) = cap {
+            c["capacity"] = json!(cap);
+            c["order"] = json!([cached("touched")]);
+            c["full"] = json!(full);
+        }
+        json!([c])
+    };
+    for present in ["keep", "touch"] {
+        walk_fails(json!([tl(cache(Some(10), "skip"), json!([store("k", 3, -5, present)]))]), "store: size -5");
+        walk_fails(json!([tl(cache(None, ""), json!([store("k", 3, 1 << 62, present)]))]), "store: cache `t` holds more than 2^63-1 bytes");
+    }
+    // of the whole range: two of three fit no cache at once
+    walk_fails(json!([tl(cache(Some(MAX), "wait"), json!([store("k", 3, 1 << 62, "touch")]))]), "past its capacity 9223372036854775807: it can never fit");
+    // the third evicts the first, the room made for it and not wrapped into
+    assert_eq!(walk(json!([tl(cache(Some(MAX), "skip"), json!([store("k", 3, 1 << 61, "keep"), store("q", 5, 1 << 62, "keep"),
+        stat(json!({"entries": "t"}))]))])), ["d/1"]);
+    // all of a resource, one lane after the other
+    let held = |n: i64| walk(json!([tl_res(json!([{"name": "u", "capacity": n}]), json!([{"parallel": {"index": "w", "width": 2, "body": [
+        acquire("u", n, "h"), compute(json!(100)), stat(now()), release("h")]}}]))]));
+    assert_eq!(held(5), ["d/100", "d/200"]);
+    assert_eq!(held(MAX), ["d/100", "d/200"]);
+    let s = |id: i64| json!({"shared": {"id": id, "n": MAX}});
+    fails(json!([let_("x", json!({"seq_len": {"cat": [s(1), s(2)]}}))]), "cat: a sequence of 9223372036854775807 blocks and 9223372036854775807 more passes 2^63-1");
+    let count = json!({"count": {"name": "c", "n": MAX}});
+    let later = |version: &str, body: Value, want: &str| {
+        let e = walk_doc(&doc(body).replace("\"0.36\"", &format!("\"{version}\"")), false).unwrap_err();
+        assert!(e.contains(want), "wanted `{want}` in:\n{e}");
+    };
+    later("0.39", json!([tl(json!([]), json!([count, count]))]), "count c: its sum passes 2^63-1");
+    later("0.37", json!([tl(json!([]), json!([{"compute": {"ns": MAX, "recompute": 1}}]))]), "compute: 9223372036854775807 ns and a recompute of 1 pass 2^63-1");
+}

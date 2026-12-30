@@ -1117,3 +1117,19 @@ number is not here until the user has accepted it.
   rank 1 Err before; the same on both after. 214 more interrupted two-host runs after the fix:
   none with two verdicts. Whole aeiou test package: 1102 run, 1099 passed; the 3 that failed
   need the user's sudo password (capture_ebpf ... as_root).
+
+## 89. a timeline's sums wrapped past 2^63-1, and a store took a size below 0.
+
+- **Where:** runner/aeiou/src/vm.rs, schema/README.md section 1
+- **Found by:** An independent interpreter written from the documents, and random and mutated
+  documents run through both checkers and the walk.
+- **Defect:** What a cache holds, what a waiting store needs, a resource's units in use, a
+  count's total and a cat's length were plain 64-bit sums, so a resource of capacity 2^63-1 was
+  granted to two lanes at once, a store of size -5 let more into a cache than its capacity, and
+  a compute with its recompute saturated in silence.
+- **Fix:** Each sum is checked, or compared so that it cannot wrap, and refused by name; merged
+  tallies saturate.
+- **Evidence:** The new test
+  tiers::a_timelines_sums_are_checked_and_a_store_has_no_negative_size failed before (the
+  document walked) and passes. A tiered KV dry run at 10 sessions a copy, four interleaved runs
+  each, takes 4.45 to 5.13 s of CPU before and 4.62 to 4.95 s after, with the same output.

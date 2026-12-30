@@ -435,13 +435,13 @@ pub struct Count {
 impl Tally {
     /// Another walk's (another copy's, another host's) added in.
     pub fn add(&mut self, o: &Tally) {
-        self.recompute_ns += o.recompute_ns;
+        self.recompute_ns = self.recompute_ns.saturating_add(o.recompute_ns);
         self.recomputes += o.recomputes;
         self.last_end = self.last_end.max(o.last_end);
         for (k, c) in &o.counts {
             let m = self.counts.entry(k.clone()).or_default();
-            m.total += c.total;
-            m.judged += c.judged;
+            m.total = m.total.saturating_add(c.total);
+            m.judged = m.judged.saturating_add(c.judged);
         }
         for (k, n) in &o.open {
             *self.open.entry(k.clone()).or_default() += n;
@@ -450,9 +450,9 @@ impl Tally {
         for (mine, theirs) in [(&mut self.at_w, &o.at_w), (&mut self.at_end, &o.at_end)] {
             for (k, f) in theirs {
                 let m = mine.entry(k.clone()).or_insert(CacheFill { capacity: Some(0), bytes: f.bytes, ..Default::default() });
-                m.used += f.used;
+                m.used = m.used.saturating_add(f.used);
                 m.entries += f.entries;
-                m.capacity = m.capacity.zip(f.capacity).map(|(a, b)| a + b);
+                m.capacity = m.capacity.zip(f.capacity).map(|(a, b)| a.saturating_add(b));
             }
         }
     }
@@ -2034,7 +2034,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     }
                     if vm.clock >= 0 && ns > vm.compute_demand {
                         let mut g = run.shared.lock().unwrap();
-                        g.tally.recompute_ns += ns - vm.compute_demand;
+                        g.tally.recompute_ns = g.tally.recompute_ns.saturating_add(ns - vm.compute_demand);
                         g.tally.recomputes += 1;
                     }
                     vm.clock = vm.clock.checked_add(ns).ok_or_else(|| anyhow!("a planned time past 2^63-1 ns"))?;
@@ -2240,7 +2240,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                             let t = g.tiers.get_mut(&k.w).expect("a keeping cache is declared");
                             if let Some(e) = t.aside.remove(&victim) {
                                 if k.kept && !t.entries.contains_key(&victim) {
-                                    t.used += e.size;
+                                    t.used = t.used.checked_add(e.size).ok_or_else(|| anyhow!("keep: cache `{}` holds more than 2^63-1 bytes", k.w.0))?;
                                     if e.holds == 0 {
                                         if let Some(o) = &e.ord {
                                             t.victims.insert(o.clone(), victim);
@@ -2714,6 +2714,9 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             ExprNode::Cat([a, b]) => {
                 let a = self.seq_of(a, "cat")?;
                 let b = self.seq_of(b, "cat")?;
+                if a.len().checked_add(b.len()).is_none() {
+                    return other(format!("cat: a sequence of {} blocks and {} more passes 2^63-1", a.len(), b.len()));
+                }
                 Value::Seq(seq::cat(&a, &b))
             }
             ExprNode::SeqLen(s) => Value::Int(self.seq_of(s, "seq_len")?.len()),
@@ -2919,12 +2922,13 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
     /// to give an `x @ i`, which recomputes a definition at another index.
     /// Room for `unit` more in a tier of capacity `cap`: a tier with timed eviction makes none
     /// at store (its victims go at its ticks, contract 0.19); another evicts the victims least in
-    /// its order, noting their keys. Whether the room is there.
+    /// its order, noting their keys. Whether the room is there. `unit` is not negative, so the
+    /// sums here stay in range whatever the capacity.
     fn make_room(t: &mut Tier<'a>, unit: i64, cap: i64, gone: &mut Vec<i64>) -> bool {
         if unit > cap {
             return false;
         }
-        while t.used + unit > cap {
+        while t.used > cap - unit {
             if t.timed {
                 return false;
             }
@@ -4202,7 +4206,8 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     let mut g = tl.lock().unwrap();
                     let judged = g.judged.map_or(true, |(a, b)| (a..=b).contains(&self.dclock));
                     let c = g.tally.counts.entry(name.clone()).or_default();
-                    c.total += n;
+                    // `judged` is a part of `total`
+                    c.total = c.total.checked_add(n).ok_or_else(|| anyhow!("count {name}: its sum passes 2^63-1"))?;
                     if judged {
                         c.judged += n;
                     }
@@ -4307,6 +4312,9 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     Some(e) => self.expr(e)?.as_int()?,
                     None => 1,
                 };
+                if size < 0 {
+                    return other(format!("store: size {size}"));
+                }
                 let tl = self.cache_of(cache, "store")?;
                 if let Some(h) = hold {
                     self.not_held(h, "store")?;
@@ -4327,21 +4335,23 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 if *present == Present::Touch {
                     if let (Some(cap), Full::Wait | Full::Fail) = (t.capacity, t.full) {
                         // the whole store fits, or it waits (or fails) before it changes anything
-                        let mut need = 0i64;
+                        let mut new = 0i128;
                         let mut found_unheld = 0i64;
-                        let mut found = 0i64;
+                        let mut found = 0i128;
                         for (k, _) in &uniq {
                             match t.entries.get(k) {
-                                None => need += unit,
+                                None => new += 1,
                                 Some(e) => {
-                                    found += e.size;
+                                    found += e.size as i128;
                                     if e.holds == 0 && t.order.is_some() {
                                         found_unheld += e.size;
                                     }
                                 }
                             }
                         }
-                        let free = cap - t.used + if t.order.is_some() && !t.timed { t.unheld - found_unheld } else { 0 };
+                        let need = new * unit as i128;
+                        let cap = cap as i128;
+                        let free = cap - t.used as i128 + if t.order.is_some() && !t.timed { (t.unheld - found_unheld) as i128 } else { 0 };
                         let waiting = g.waiters.get(&w).is_some_and(|q| q.front().is_some_and(|&l| l != self.lane));
                         // the lookup touches every entry it finds and stores the rest in one event, and
                         // never evicts what it found, so all of it is in the cache at once: past the
@@ -4420,6 +4430,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                             }
                         }
                     }
+                    let used = t.used.checked_add(unit).ok_or_else(|| anyhow!("store: cache `{cache}` holds more than 2^63-1 bytes"))?;
                     let mut e = Ent { size: unit, stored: now, touched: now, freed: now, hits: 0, pos, holds: 0, ord: None };
                     if hold.is_some() {
                         e.holds = 1;
@@ -4430,7 +4441,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                         t.unheld += unit;
                         e.ord = Some(o);
                     }
-                    t.used += unit;
+                    t.used = used;
                     t.entries.insert(k, e);
                     took.push(Value::Int(pos));
                 }
@@ -4470,7 +4481,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 if n > r.capacity {
                     return other(format!("acquire: {n} units of resource `{resource}`, past its capacity {}, can never be held", r.capacity));
                 }
-                if waiting || r.used + n > r.capacity {
+                if waiting || r.used > r.capacity - n {
                     let q = g.waiters.entry(w).or_default();
                     if !q.contains(&self.lane) {
                         q.push_back(self.lane);
@@ -4645,8 +4656,11 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     }
                     None => 0,
                 };
+                let Some(all) = ns.checked_add(re) else {
+                    return other(format!("compute: {ns} ns and a recompute of {re} pass 2^63-1"));
+                };
                 self.compute_demand = ns;
-                self.ctl(Control::Compute { ns: ns.saturating_add(re) })
+                self.ctl(Control::Compute { ns: all })
             }
             Node::Cond { test, then, otherwise } => {
                 if self.expr(test)?.as_bool()? {
