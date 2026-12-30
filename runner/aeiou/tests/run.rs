@@ -1873,3 +1873,37 @@ fn a_stop_does_not_wait_for_a_compute() {
         assert!(r.as_ref().is_err_and(|e| e.contains("run aborted")), "{backend:?}: {r:?}");
     }
 }
+
+const EVERY_POSIX: [BackendKind; 5] = [BackendKind::Sync, BackendKind::PosixAio, BackendKind::Mmap, BackendKind::Uring, BackendKind::LibAio];
+
+/// A `compute` after a `parallel`, in a pool thread's next fork, or in a loader worker's next batch
+/// is timed from when its actor reached it, not from the end of a compute it had nothing to do
+/// with (2026-12-29, RC3): the thread backends kept the pace of sub-actor 0, of the pool thread's
+/// last job, and of the worker's last batch, and so cut the compute short or skipped it.
+#[test]
+fn a_compute_is_whole_after_a_join_a_fork_and_a_wait_for_a_slot() {
+    let ms = |n: i64| serde_json::json!({"compute": {"ns": n * 1_000_000}});
+    let par = |ix: &str, last: i64, rest: i64| serde_json::json!({"parallel": {"index": ix, "width": 2, "body": [
+        {"compute": {"ns": {"cond": {"if": {"eq": [{"index": ix}, 0]}, "then": last * 1_000_000, "else": rest * 1_000_000}}}}]}});
+    let cases = [
+        ("the main line after a join", 300, serde_json::json!([par("s", 10, 200), ms(100)])),
+        ("a pool thread's next fork", 600, serde_json::json!([par("p", 0, 100), ms(300), par("q", 0, 200)])),
+        ("a loader worker behind a full channel", 500, serde_json::json!([
+            {"loader": {"name": "l", "index": "b", "workers": 1, "prefetch": 1, "batches": 5, "body": [ms(50)]}},
+            ms(300), {"loop": {"index": "i", "to": 5, "body": [{"take": {"channel": "l"}}]}}])),
+    ];
+    let root = tmpdir("pace");
+    let mut short = Vec::new();
+    for (what, least, body) in cases {
+        let model = model_of(&serde_json::json!({"ast": "0.36", "name": "pace", "actors": {"gpu": {"body": body}}}).to_string());
+        for backend in EVERY_POSIX {
+            let mut o = opts(&root, backend);
+            o.time_scale = 1.0;
+            let took = go(model, o).elapsed;
+            if took < std::time::Duration::from_millis(least) {
+                short.push(format!("{what}, {backend:?}: {took:?}, its computes take {least} ms"));
+            }
+        }
+    }
+    assert!(short.is_empty(), "{}", short.join("\n"));
+}

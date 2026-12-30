@@ -22,3 +22,13 @@ user has accepted it.
 - **Evidence:** `test_a_command_the_phase_starts_as_it_is_interrupted_is_ended_too`, which makes
   the gap a second wide, fails before (the next command still runs) and passes after; the other
   tests of test_b200.py pass.
+
+## 2. A compute after a `parallel`'s join was cut short under the thread backends
+
+- **Where:** `runner/aeiou/src/run.rs`, `run_inline`, `Pool::grow`, the loader's worker.
+- **Found by:** Second reading of the executor; the same abstract timed under every backend.
+- **Defect:** The time a lane had already waited for was kept past a join, a pool thread's next
+  fork, and a loader worker's wait, and the next `compute` was shortened by it or skipped.
+- **Fix:** It is reset at each of the three.
+- **Evidence:** `sync` took 201, 404, and 304 ms where 300, 600, and 500 were due; right on all
+  five backends after.

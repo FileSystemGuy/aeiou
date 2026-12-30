@@ -982,7 +982,9 @@ What runs where, and what is checked. The design reasoning is `DESIGN_REVIEW.md`
   another is timed from where the previous one ends, not from when its sleep returned, so a
   run of consecutive computes takes their sum plus one wake-up's lateness. Any other step
   (an op's completion, a take, a barrier) restarts the clock: the application computes once
-  it has what it waited for.
+  it has what it waited for. So does a `parallel`'s join, the start of a sub-actor, and a
+  loader worker's next batch (2026-12-29, RC3: the thread backends timed those from a compute
+  another sub-actor or batch had ended with, and cut them short).
 - **Buffers.** Each thread has a 4 KiB-aligned read ring and a write ring of `--buffer-mib`
   (default 8), allocated on first use and grown to the largest op, so successive copies land
   in successive slices and the aggregate across threads exceeds L3 (`NAPKIN_MATH.md` §2.2).

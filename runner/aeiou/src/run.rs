@@ -2348,6 +2348,8 @@ impl Pool {
                             sink.a.fds = FdTable { own: Default::default(), inherited: Some(fds), closed: Default::default() };
                             sink.a.fork = fork;
                             sink.a.takes.clear();
+                            // nor is the last sub-actor's compute what this one's follows
+                            sink.a.pace = None;
                             let vm = match &mut vm {
                                 Some(vm) => {
                                     vm.resume_from(&snap);
@@ -2454,6 +2456,8 @@ impl Runner {
         let table = FdTable { own: Default::default(), inherited: Some(fds), closed: Default::default() };
         let (fds, takes, main) = (std::mem::replace(&mut self.a.fds, table), std::mem::take(&mut self.a.takes), self.a.main);
         self.a.main = false;
+        // its first compute is timed from here, and the parent's next from the join
+        self.a.pace = None;
         self.a.fork.push((fork.0, fork.1, 0));
         self.depth += 1;
         vm.start_sub(0);
@@ -2463,6 +2467,7 @@ impl Runner {
         self.a.fds = fds;
         self.a.takes = takes;
         self.a.main = main;
+        self.a.pace = None;
         self.subs[d] = Some(vm);
         r
     }
@@ -2716,6 +2721,8 @@ impl Sink<'static, 'static> for Runner {
                                 chan.fail(format!("{e:#}"));
                                 return Err(e);
                             }
+                            // a batch's first compute is timed from its slot, not the last batch
+                            sink.a.pace = None;
                             vm.start_sub(b);
                             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drive(&mut *vm, &mut *sink)));
                             if let Err(e) = r.unwrap_or_else(|p| Err(panicked(p))) {
