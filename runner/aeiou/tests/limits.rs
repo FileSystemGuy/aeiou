@@ -194,3 +194,165 @@ fn an_op_over_what_one_call_moves_is_refused_before_the_run() {
         }
     }
 }
+
+/// The tasks of this user, which `RLIMIT_NPROC` counts.
+fn tasks_of_user() -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    // SAFETY: no arguments, no side effects
+    let me = unsafe { libc::geteuid() };
+    let of = |e: std::fs::DirEntry| e.metadata().ok().filter(|m| m.uid() == me).and_then(|_| std::fs::read_dir(e.path().join("task")).ok()).map_or(0, |d| d.count() as u64);
+    std::fs::read_dir("/proc").unwrap().flatten().filter(|e| e.file_name().to_string_lossy().bytes().all(|b| b.is_ascii_digit())).map(of).sum()
+}
+
+/// `aeiou run ARGS`, what it says in `said`, the kernel refusing this user a task past `room`
+/// more than there are now.
+fn start_with_room(room: u64, args: &[&str], said: &std::path::Path) -> std::process::Child {
+    use std::os::unix::process::CommandExt;
+    let out = std::fs::File::create(said).unwrap();
+    let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou"));
+    c.arg("run").args(args).env("AEIOU_DROP_CACHES", "false").stdout(out.try_clone().unwrap()).stderr(out);
+    let mut had = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: `had` outlives the call
+    assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_NPROC, &mut had) }, 0);
+    let n = (tasks_of_user() + room).min(had.rlim_max);
+    // SAFETY: setrlimit alone between fork and exec
+    unsafe {
+        c.pre_exec(move || {
+            let l = libc::rlimit { rlim_cur: n, rlim_max: n };
+            if libc::setrlimit(libc::RLIMIT_NPROC, &l) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        })
+    };
+    c.spawn().unwrap()
+}
+
+/// Its exit code, `None` when it still ran after 20 s (it is killed), and what it said.
+fn ended(mut child: std::process::Child, said: &std::path::Path) -> (Option<i32>, String) {
+    let t = std::time::Instant::now();
+    let code = loop {
+        if let Some(s) = child.try_wait().unwrap() {
+            break s.code();
+        }
+        if t.elapsed() > std::time::Duration::from_secs(20) {
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
+    (code, std::fs::read_to_string(said).unwrap())
+}
+
+/// A thread the kernel refuses is the run's error, which names the limits, wherever the run
+/// starts one, and the threads already started end with it (RC4: a panic, and where the others
+/// waited for what the missing one was to do, a barrier or an open, a run that never ended).
+#[test]
+fn a_thread_the_kernel_refuses_ends_the_run_and_names_the_limit() {
+    use sha2::Digest;
+    // SAFETY: no arguments, no side effects
+    if unsafe { libc::geteuid() } == 0 {
+        eprintln!("RLIMIT_NPROC does not bind root: nothing to refuse");
+        return;
+    }
+    let dir = tmpdir("refused");
+    let object = |t: &str, i: serde_json::Value| serde_json::json!({"object": {"namespace": "o", "fields": {"t": t, "g": {"actor": "id"}, "i": i}}});
+    let wr = |name: &str, o: serde_json::Value| {
+        let f = serde_json::json!({"ref": name});
+        vec![serde_json::json!({"let": {"name": name, "value": o}}), serde_json::json!({"open": {"file": f, "flags": ["CREAT", "WRONLY", "TRUNC"]}}), serde_json::json!({"write": {"file": f, "len": 4096}}), serde_json::json!({"close": {"file": f}})]
+    };
+    let doc = |name: &str, count: i64, body: Vec<serde_json::Value>| {
+        let p = dir.join(format!("{name}.json"));
+        let ns = serde_json::json!({"o": {"pattern": "o/{t}_{g}_{i}", "fields": {"t": "str", "g": "int", "i": "int"}, "size": 4096, "seed": 1}});
+        std::fs::write(&p, serde_json::json!({"ast": "0.36", "name": name, "namespaces": ns, "actors": {"a": {"count": count, "body": body}}}).to_string()).unwrap();
+        p.display().to_string()
+    };
+    // actors that wait for one another
+    let mut body = wr("f", object("b", 0.into()));
+    body.push(serde_json::json!({"compute": {"ns": 20000000}}));
+    body.push(serde_json::json!({"barrier": {"scope": "s"}}));
+    let barrier = doc("barrier", 24, body);
+    // a loader's workers and a fork's sub-actors
+    let mut body = vec![serde_json::json!({"loader": {"name": "q", "index": "b", "workers": 12, "prefetch": 1, "batches": 12, "body": wr("f", object("l", serde_json::json!({"index": "b"})))}}), serde_json::json!({"parallel": {"index": "p", "width": 12, "body": wr("h", object("p", serde_json::json!({"index": "p"})))}})];
+    body.push(serde_json::json!({"loop": {"index": "s", "to": 12, "body": [{"take": {"channel": "q"}}]}}));
+    let forks = doc("forks", 2, body);
+    // a lane that waits for the open a wide `submit` comes before
+    let reads: Vec<_> = (0..32).map(|i| serde_json::json!({"op": "read", "fd": 0, "offset": i * 512, "len": 512, "ret": 512})).collect();
+    let lines = [
+        serde_json::json!({"aeiou_trace": 1, "lanes": 2, "lines": 6, "opens": 2}),
+        serde_json::json!({"lane": 0, "t": 0, "dur": 1, "op": "open", "fd": 0, "path": "a", "flags": ["RDONLY"]}),
+        serde_json::json!({"lane": 0, "t": 2, "dur": 1, "op": "submit", "ops": reads}),
+        serde_json::json!({"lane": 0, "t": 4, "dur": 1, "op": "open", "fd": 1, "path": "b", "flags": ["RDONLY"]}),
+        serde_json::json!({"lane": 1, "t": 6, "dur": 1, "op": "read", "fd": 1, "offset": 0, "len": 512, "ret": 512}),
+        serde_json::json!({"lane": 1, "t": 8, "dur": 1, "op": "close", "fd": 1}),
+        serde_json::json!({"lane": 0, "t": 10, "dur": 1, "op": "close", "fd": 0}),
+    ];
+    let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+    std::fs::write(dir.join("t.jsonl"), &text).unwrap();
+    let sha: String = sha2::Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+    let trace = doc("trace", 1, vec![serde_json::json!({"trace": {"file": "t.jsonl", "sha256": sha}})]);
+    let root = dir.join("root");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("a"), vec![0u8; 16384]).unwrap();
+    std::fs::write(root.join("b"), vec![0u8; 512]).unwrap();
+    let root = root.display().to_string();
+    let mut wrong = Vec::new();
+    let line = |said: &str| said.lines().filter(|l| l.starts_with("aeiou run:") || l.contains("panicked")).collect::<Vec<_>>().join(" / ");
+    let said = dir.join("said");
+    for (name, doc, posix) in [("libaio", &barrier, "libaio"), ("io_uring", &barrier, "io_uring"), ("actors", &barrier, "sync"), ("forks", &forks, "sync"), ("trace", &trace, "sync")] {
+        let mut args = vec![doc.as_str(), "--replicas", "1", "--root", &root, "--posix", posix, "--cache", "per-open", "--clean-namespaces"];
+        if ["libaio", "io_uring"].contains(&name) {
+            args.extend(["--threads", "24"]);
+        }
+        // the user's other tasks come and go: more room each time, and again, until it was
+        // refused a thread of its own a few times
+        let mut refused = 0;
+        for room in (4..44).step_by(3).cycle().take(56) {
+            let (code, text) = ended(start_with_room(room, &args, &said), &said);
+            let end = line(&text);
+            match code {
+                None => wrong.push(format!("{name}, room {room}: still running after 20 s: {end}")),
+                Some(0) => {}
+                Some(1) if end.contains("pids.max") && !end.contains("panicked") => refused += 1,
+                c => wrong.push(format!("{name}, room {room}: exit {c:?}: {end}")),
+            }
+            if refused >= 5 || wrong.len() >= 12 {
+                break;
+            }
+        }
+        if refused == 0 {
+            wrong.push(format!("{name}: no run was refused a thread and said so"));
+        }
+    }
+    // two hosts, the second refused: the first, whose actors wait for its at a barrier, is told
+    let mut refused = 0;
+    for room in (4..34).step_by(3).cycle().take(30) {
+        let at = format!("127.0.0.1:{}", std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port());
+        let args = |rank: &'static str| vec![barrier.as_str(), "--replicas", "2", "--root", &root, "--posix", "sync", "--cache", "per-open", "--clean-namespaces", "--ranks", "2", "--coordinator", &at, "--rank", rank];
+        let (s0, s1) = (dir.join("said0"), dir.join("said1"));
+        let (p0, p1) = (start_with_room(1 << 20, &args("0"), &s0), start_with_room(room, &args("1"), &s1));
+        let mut p0 = p0;
+        let (c1, t1) = ended(p1, &s1);
+        // one refused before it had connected is not the case here: rank 0 waits for its host
+        if !t1.contains("start gate") {
+            let _ = p0.kill();
+            let _ = p0.wait();
+            continue;
+        }
+        let (c0, t0) = ended(p0, &s0);
+        let (e0, e1) = (line(&t0), line(&t1));
+        match (c0, c1) {
+            (Some(0), Some(0)) => {}
+            (Some(1), Some(1)) if e0.contains("pids.max") && e0.contains("rank 1") && e1.contains("pids.max") && !e1.contains("panicked") => refused += 1,
+            c => wrong.push(format!("two hosts, room {room}: exits {c:?}: {e0} | {e1}")),
+        }
+        if refused >= 3 || wrong.len() >= 12 {
+            break;
+        }
+    }
+    if refused == 0 {
+        wrong.push("two hosts: the second was not refused a thread and said so".to_string());
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

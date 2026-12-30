@@ -82,11 +82,13 @@ pub(crate) fn run(model: &'static Model<'static>, sh: &Arc<Shared>, counts: &[(&
     if per.is_empty() {
         return Ok((AioReport::default(), None));
     }
+    let refused = |e| crate::run::no_thread(sh, "an event loop", e);
     std::thread::scope(|s| {
+        let mut first: Option<anyhow::Error> = None;
         let handles: Vec<_> = per
             .into_iter()
             .enumerate()
-            .map(|(i, insts)| {
+            .map_while(|(i, insts)| {
                 let sh = sh.clone();
                 std::thread::Builder::new()
                     .name(format!("libaio loop {i}"))
@@ -104,10 +106,11 @@ pub(crate) fn run(model: &'static Model<'static>, sh: &Arc<Shared>, counts: &[(&
                         }
                         r
                     })
-                    .expect("spawn event loop")
+                    // no loop after one refused: one could wait for a first that is not there
+                    .map_err(|e| first = Some(refused(e)))
+                    .ok()
             })
             .collect();
-        let mut first: Option<anyhow::Error> = None;
         let mut total = AioReport::default();
         let mut last: Option<Instant> = None;
         for h in handles {

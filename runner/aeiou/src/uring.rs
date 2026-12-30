@@ -167,11 +167,13 @@ pub(crate) fn run(model: &'static Model<'static>, sh: &Arc<Shared>, counts: &[(&
     let threads = per.len();
     let shared = sh.opts.uring.sqpoll_shared;
     let gate = Gate::default();
+    let refused = |e| crate::run::no_thread(sh, "an event loop", e);
     std::thread::scope(|s| {
+        let mut first: Option<anyhow::Error> = None;
         let handles: Vec<_> = per
             .into_iter()
             .enumerate()
-            .map(|(i, insts)| {
+            .map_while(|(i, insts)| {
                 let sh = sh.clone();
                 let gate = &gate;
                 std::thread::Builder::new()
@@ -205,10 +207,11 @@ pub(crate) fn run(model: &'static Model<'static>, sh: &Arc<Shared>, counts: &[(&
                         }
                         r
                     })
-                    .expect("spawn event loop")
+                    // no loop after one refused: one could wait for a first that is not there
+                    .map_err(|e| first = Some(refused(e)))
+                    .ok()
             })
             .collect();
-        let mut first: Option<anyhow::Error> = None;
         let mut defaults = None;
         let mut in_flight_peak = 0;
         let mut sq_threads = std::collections::BTreeSet::new();
@@ -461,7 +464,7 @@ impl Hooks {
             // SAFETY: an eventfd takes an 8-byte count; `efd` lives while this does
             unsafe { libc::write(efd.as_raw_fd(), &one as *const u64 as *const libc::c_void, 8) };
         });
-        self.out.push(h.with_context(|| format!("a thread for hook `{name}`"))?);
+        self.out.push(h.map_err(|e| crate::run::refused_thread(&format!("hook `{name}`"), e))?);
         Ok(())
     }
 
@@ -1137,11 +1140,13 @@ impl Engine for WaitIo {
 pub(crate) fn run_s3(model: &'static Model<'static>, sh: &Arc<Shared>, counts: &[(&'static str, i64)], ranges: &[(i64, i64)]) -> Result<usize> {
     let per = spread(sh, counts, ranges);
     let loops = per.len();
+    let refused = |e| crate::run::no_thread(sh, "an event loop", e);
     std::thread::scope(|s| {
+        let mut first: Option<anyhow::Error> = None;
         let handles: Vec<_> = per
             .into_iter()
             .enumerate()
-            .map(|(i, insts)| {
+            .map_while(|(i, insts)| {
                 let sh = sh.clone();
                 std::thread::Builder::new()
                     .name(format!("s3 loop {i}"))
@@ -1152,10 +1157,11 @@ pub(crate) fn run_s3(model: &'static Model<'static>, sh: &Arc<Shared>, counts: &
                         }
                         r
                     })
-                    .expect("spawn event loop")
+                    // no loop after one refused: one could wait for a first that is not there
+                    .map_err(|e| first = Some(refused(e)))
+                    .ok()
             })
             .collect();
-        let mut first: Option<anyhow::Error> = None;
         for h in handles {
             match h.join() {
                 Ok(Ok(())) => {}

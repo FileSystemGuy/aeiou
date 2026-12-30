@@ -1074,3 +1074,18 @@ number is not here until the user has accepted it.
 - **Evidence:** capture::tests::a_held_command_let_go_unrun_ends failed before ('still there 10
   s after its pipe was closed'), passes after. Whole aeiou test package: 1102 run, 1099 passed;
   the 3 that failed need the user's sudo password (capture_ebpf ... as_root).
+
+## 86. A thread the kernel refused was a panic, or a run that never ended
+
+- **Where:** run.rs (instances and their start gate, the pool of a parallel, loader workers,
+  trace lanes and submit members, timeline lanes), uring.rs, aio.rs, coord.rs, main.rs, space.rs
+- **Found by:** Running under a lowered RLIMIT_NPROC (review area races, finding 1).
+- **Defect:** Every thread start in a run panicked on a refusal (exit 101), and threads already
+  started waited for the missing one at a barrier, a start gate or an open, so the run hung.
+- **Fix:** A refusal is an ordinary error that names ulimit -u, pids.max and kernel.threads-max,
+  sets the abort flag and stops every host. The start gate can be called off, and the space
+  check goes on with the threads it gets.
+- **Evidence:** Limits a_thread_the_kernel_refuses_ends_the_run_and_names_the_limit: against the
+  old binary, libaio still running after 20 s four times and exit 101 everywhere else; after the
+  fix it passes on five documents and on two hosts. Whole aeiou test package: 1102 run, 1099
+  passed; the 3 that failed need the user's sudo password (capture_ebpf ... as_root).

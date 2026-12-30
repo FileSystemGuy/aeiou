@@ -1489,6 +1489,52 @@ pub(crate) fn panicked(p: Box<dyn std::any::Any + Send>) -> anyhow::Error {
     anyhow!("panicked: {}", msg.as_deref().unwrap_or("(no message)"))
 }
 
+/// The kernel refused `what` a thread: the error, which names the limits a refusal is of.
+pub fn refused_thread(what: &str, e: std::io::Error) -> anyhow::Error {
+    match e.raw_os_error() {
+        Some(libc::EAGAIN) => anyhow!("{what}: the kernel refused a thread: {e}: a limit on tasks is reached, `ulimit -u` (every task of this user on the host), the cgroup's `pids.max`, or `kernel.threads-max`"),
+        _ => anyhow!("{what}: the kernel refused a thread: {e}"),
+    }
+}
+
+/// `refused_thread`, in a run: the threads already started stop too, rather than wait for what
+/// the missing one was to do.
+pub(crate) fn no_thread(sh: &Shared, what: &str, e: std::io::Error) -> anyhow::Error {
+    sh.aborted.store(true, Ordering::Relaxed);
+    refused_thread(what, e)
+}
+
+/// Where the instances' threads and the one that starts them wait until each has its buffers. It
+/// opens for nobody when a thread could not be started: those waiting go, and run nothing (RC4:
+/// `std::sync::Barrier` would hold them for the one that never comes).
+struct StartGate {
+    /// How many are still to come, and whether one never will.
+    m: Mutex<(usize, bool)>,
+    cv: Condvar,
+}
+
+impl StartGate {
+    fn new(n: usize) -> Self {
+        StartGate { m: Mutex::new((n, false)), cv: Condvar::new() }
+    }
+
+    /// Wait for the others; false when the run is not to begin.
+    fn wait(&self) -> bool {
+        let mut g = self.m.lock().unwrap();
+        g.0 -= 1;
+        self.cv.notify_all();
+        while g.0 > 0 && !g.1 {
+            g = self.cv.wait(g).unwrap();
+        }
+        !g.1
+    }
+
+    fn call_off(&self) {
+        self.m.lock().unwrap().1 = true;
+        self.cv.notify_all();
+    }
+}
+
 /// An error that only echoes the abort another thread raised ("run aborted: another actor
 /// failed", "producer failed: run aborted", a barrier left on the abort), not a cause.
 pub(crate) fn echoes_abort(e: &str) -> bool {
@@ -2428,15 +2474,16 @@ struct Pool {
 impl Pool {
     /// Grow to `threads` threads; returns how many were spawned. Called by the forking actor
     /// on its own thread, which is the one the pool's threads wake.
-    fn grow(&mut self, threads: usize, sh: &Arc<Shared>, inst: &Arc<Instance>, template: &'static str, actor: i64) -> u64 {
+    fn grow(&mut self, threads: usize, sh: &Arc<Shared>, inst: &Arc<Instance>, template: &'static str, actor: i64) -> Result<u64> {
         let join = self.join.get_or_insert_with(|| Arc::new(Join { remaining: AtomicUsize::new(0), parent: std::thread::current(), errs: Mutex::new(Vec::new()), parked: AtomicBool::new(false) })).clone();
         let mut spawned = 0;
         while self.workers.len() < threads {
             let (tx, rx) = mpsc::channel::<Job>();
-            let (sh, inst, join) = (sh.clone(), inst.clone(), join.clone());
+            let (own, inst, join) = (sh.clone(), inst.clone(), join.clone());
             let h = std::thread::Builder::new()
                 .name(format!("{template}#{actor} sub {}", self.workers.len()))
                 .spawn(move || {
+                    let sh = own;
                     let mut sink = Runner::new(sh.clone(), inst, template, actor, false, None);
                     sink.a.st.threads = 0;
                     let mut vm: Option<Vm<'static, 'static>> = None;
@@ -2479,11 +2526,11 @@ impl Pool {
                     sink.drain_pools();
                     std::mem::take(&mut sink.a.st)
                 })
-                .expect("spawn");
+                .map_err(|e| no_thread(sh, &format!("{template}#{actor} sub {}", self.workers.len()), e))?;
             self.workers.push((tx, h));
             spawned += 1;
         }
-        spawned
+        Ok(spawned)
     }
 
     /// End the threads and return what their sub-actors counted.
@@ -2643,12 +2690,12 @@ impl Runner {
         Runner::new(self.sh.clone(), self.inst.clone(), self.a.template, self.a.actor, false, Some(self.a.fds.freeze()))
     }
 
-    fn spawn_sub(&self, snap: Snapshot<'static, 'static>, label: String, fork: (u64, &'static str, i64), work: impl FnOnce(&mut Vm<'static, 'static>, &mut Runner) -> Result<()> + Send + 'static) -> JoinHandle<(Result<()>, Stats)> {
+    fn spawn_sub(&self, snap: Snapshot<'static, 'static>, label: String, fork: (u64, &'static str, i64), work: impl FnOnce(&mut Vm<'static, 'static>, &mut Runner) -> Result<()> + Send + 'static) -> Result<JoinHandle<(Result<()>, Stats)>> {
         let mut sink = self.child();
         sink.a.fork = self.a.fork.clone();
         sink.a.fork.push(fork);
         std::thread::Builder::new()
-            .name(label)
+            .name(label.clone())
             .spawn(move || {
                 // a panic is this thread's error, so `aborted` is set and the consumer and
                 // barrier peers polling it stop, rather than wait forever
@@ -2664,7 +2711,7 @@ impl Runner {
                 sink.inst.watch.ended();
                 (r, std::mem::take(&mut sink.a.st))
             })
-            .expect("spawn")
+            .map_err(|e| no_thread(&self.sh, &label, e))
     }
 }
 
@@ -2840,7 +2887,7 @@ impl Sink<'static, 'static> for Runner {
                 if self.pools.len() <= d {
                     self.pools.resize_with(d + 1, Pool::default);
                 }
-                self.a.st.threads += self.pools[d].grow(width - 1, &self.sh, &self.inst, self.a.template, self.a.actor);
+                self.a.st.threads += self.pools[d].grow(width - 1, &self.sh, &self.inst, self.a.template, self.a.actor)?;
                 let join = self.pools[d].join.clone().expect("a grown pool has its join");
                 let (snap, fds) = (Arc::new(snap), self.a.fds.freeze());
                 join.remaining.store(width - 1, Ordering::Release);
@@ -2893,6 +2940,7 @@ impl Sink<'static, 'static> for Runner {
                     self.retire_loader(name)?;
                 }
                 let mut handles = Vec::with_capacity(workers as usize);
+                let mut refused = None;
                 self.inst.watch.started(workers);
                 let fork = self.inst.fork.fetch_add(1, Ordering::Relaxed);
                 for w in 0..workers {
@@ -2923,10 +2971,21 @@ impl Sink<'static, 'static> for Runner {
                         }
                         Ok(())
                     });
-                    handles.push((name.to_string(), h));
+                    match h {
+                        Ok(h) => handles.push((name.to_string(), h)),
+                        Err(e) => {
+                            refused = Some(e);
+                            // this one and those after it never run
+                            for _ in w..workers {
+                                self.inst.watch.ended();
+                            }
+                            break;
+                        }
+                    }
                 }
+                // those started are joined as any loader's are (`abandon`)
                 self.inst.loaders.lock().unwrap().extend(handles);
-                Ok(true)
+                refused.map_or(Ok(true), Err)
             }
         }
     }
@@ -3950,8 +4009,10 @@ pub fn run_with(model: &'static Model<'static>, opts: RunOpts, coord: Arc<dyn Co
     }
     let mut handles = Vec::new();
     // every instance's thread and this one: the run's time begins once each has its buffers
-    let gate = Arc::new(std::sync::Barrier::new(ranges.iter().map(|(lo, hi)| (hi - lo).max(0) as usize).sum::<usize>() + 1));
-    for (&(template, count), &(lo, hi)) in counts.iter().zip(&ranges) {
+    let gate = Arc::new(StartGate::new(ranges.iter().map(|(lo, hi)| (hi - lo).max(0) as usize).sum::<usize>() + 1));
+    let (here, start) = (&sh, &gate);
+    let mut first_err: Option<anyhow::Error> = None;
+    'start: for (&(template, count), &(lo, hi)) in counts.iter().zip(&ranges) {
         for actor in lo..hi {
             let (sh, gate) = (sh.clone(), gate.clone());
             let inst = Arc::new(Instance { channels: Mutex::new(HashMap::new()), fork: AtomicU64::new(0), loaders: Mutex::new(Vec::new()), watch: Arc::new(Watch::new(format!("{template}#{actor}"))) });
@@ -3962,8 +4023,11 @@ pub fn run_with(model: &'static Model<'static>, opts: RunOpts, coord: Arc<dyn Co
                     let mut sink = Runner::new(sh.clone(), inst, template, actor, true, None);
                     // a panic here would come again below, where it is said
                     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sink.ready(model, template, actor, count)));
-                    gate.wait();
+                    let begins = gate.wait();
                     sink.a.started = Instant::now();
+                    if !begins {
+                        return (Ok(()), sink.a.started, [Ring::new(0), Ring::new(0)]);
+                    }
                     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         let body = &model.ast.actors[template].body;
                         if crate::ast::body_has_timeline(body) {
@@ -3985,15 +4049,20 @@ pub fn run_with(model: &'static Model<'static>, opts: RunOpts, coord: Arc<dyn Co
                     let began = sink.a.started;
                     // given back once the run's time has ended, as they were taken before it began
                     (r, began, [std::mem::replace(&mut sink.rbuf, Ring::new(0)), std::mem::replace(&mut sink.wbuf, Ring::new(0))])
-                })
-                .expect("spawn actor thread");
-            handles.push((template, actor, h));
+                });
+            match h {
+                Ok(h) => handles.push((template, actor, h)),
+                Err(e) => {
+                    first_err = Some(no_thread(here, &format!("actor `{template}` instance {actor}"), e));
+                    start.call_off();
+                    break 'start;
+                }
+            }
         }
     }
     gate.wait();
     // the run's time begins at the first instance's, which may be before this thread wakes
     let mut began = Instant::now();
-    let mut first_err: Option<anyhow::Error> = None;
     let mut rings = Vec::new();
     for (template, actor, h) in handles {
         match h.join() {
@@ -4665,7 +4734,7 @@ impl Runner {
                 .enumerate()
                 .map(|(j, b)| {
                     let sh = sh.clone();
-                    s.spawn(move || -> Result<(std::io::Result<i64>, u64, Stats)> {
+                    let started = std::thread::Builder::new().spawn_scoped(s, move || -> Result<(std::io::Result<i64>, u64, Stats)> {
                         let mut be = sh.backend();
                         let mut a = ActorState::new(&sh, template, actor, false, None, 0);
                         let (mut rbuf, mut wbuf) = (Ring::new(ALIGN), Ring::new(ALIGN));
@@ -4682,10 +4751,11 @@ impl Runner {
                         tables.after(tf, g0 + j);
                         // the bytes it made and its thread's time are the lane's (RC4)
                         Ok((r, ns, std::mem::take(&mut a.st)))
-                    })
+                    });
+                    started.map_err(|e| no_thread(&self.sh, &format!("member {j} of a `submit`"), e))
                 })
                 .collect();
-            handles.into_iter().map(|h| h.join().unwrap_or_else(|p| Err(panicked(p)))).collect()
+            handles.into_iter().map(|h| h.and_then(|h| h.join().unwrap_or_else(|p| Err(panicked(p))))).collect()
         });
         // a member that gave up waiting is not the cause of another's error, nor of the run's
         let mut cause = None;
@@ -4750,17 +4820,18 @@ impl Runner {
                     std::thread::Builder::new()
                         .name(format!("{}#{} trace lane {lane}", base.template, base.actor))
                         .spawn_scoped(s, move || {
-                            let r = sink.trace_lane(&tf, lane, tables, base);
+                            // a panic is this lane's error, so the lanes waiting on it stop
+                            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sink.trace_lane(&tf, lane, tables, base))).unwrap_or_else(|p| Err(panicked(p)));
                             if r.is_err() {
                                 sh.aborted.store(true, Ordering::Relaxed);
                             }
                             sink.a.finish_shared(&sh);
                             r
                         })
-                        .expect("spawn")
+                        .map_err(|e| no_thread(&self.sh, "its thread", e))
                 })
                 .collect();
-            handles.into_iter().map(|h| h.join().unwrap_or_else(|_| Err(anyhow!("a trace lane panicked")))).collect()
+            handles.into_iter().map(|h| h.and_then(|h| h.join().unwrap_or_else(|p| Err(panicked(p))))).collect()
         });
         // the cause before the lanes that only saw the abort
         let mut errs: Vec<(usize, anyhow::Error)> = Vec::new();
@@ -4938,7 +5009,7 @@ impl Runner {
         let (jobs, rx_jobs) = mpsc::channel();
         let sink = Runner::new(self.sh.clone(), self.inst.clone(), template, actor, false, None);
         let tx = tx.clone();
-        let h = std::thread::Builder::new().name(format!("{template}#{actor} timeline lane")).spawn(move || lane_thread(sink, moves, rx_jobs, tx)).with_context(|| format!("a thread for a timeline lane, this actor's {}th", threads.len() + 1))?;
+        let h = std::thread::Builder::new().name(format!("{template}#{actor} timeline lane")).spawn(move || lane_thread(sink, moves, rx_jobs, tx)).map_err(|e| no_thread(&self.sh, &format!("a timeline lane, this actor's thread {}", threads.len() + 1), e))?;
         threads.push((jobs, h));
         Ok(threads.len() - 1)
     }

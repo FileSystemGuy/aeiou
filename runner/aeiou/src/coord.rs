@@ -714,7 +714,7 @@ impl Tcp {
                         Err(e) => st.fail(format!("coordinator {sock}: {}", st.writer.stall().unwrap_or_else(|| format!("{e:#}")))),
                     }
                 })
-                .expect("spawn coordinator client thread")
+                .map_err(|e| crate::run::refused_thread("the coordinator's client", e))?
         };
         let welcome = st.wait_event(|e| e.welcome.clone()).with_context(|| format!("coordinator {sock} refused rank {rank}"))?;
         Ok(Tcp { st, rank, ranks, addr: sock, welcome, _reader: reader })
@@ -1165,7 +1165,7 @@ impl Server {
             std::thread::Builder::new()
                 .name("coord-accept".into())
                 .spawn(move || counted(|| accept_loop(st, listener, ranks)))
-                .expect("spawn coordinator accept thread");
+                .map_err(|e| crate::run::refused_thread("the coordinator", e))?;
         }
         Ok(Server { st, addr: bound, until: Instant::now() + CONNECT_WINDOW })
     }
@@ -1515,11 +1515,12 @@ fn accept_loop(st: Arc<ServerState>, listener: TcpListener, ranks: i64) {
         }
         match listener.accept() {
             Ok((stream, peer)) => {
-                let st = st.clone();
-                std::thread::Builder::new()
-                    .name(format!("coord-{peer}"))
-                    .spawn(move || counted(|| serve(st, stream, peer)))
-                    .expect("spawn coordinator connection thread");
+                let of = st.clone();
+                let started = std::thread::Builder::new().name(format!("coord-{peer}")).spawn(move || counted(|| serve(of, stream, peer)));
+                if let Err(e) = started {
+                    let why = format!("{:#}", crate::run::refused_thread(&format!("the coordinator's connection to {peer}"), e));
+                    st.fail(&mut st.m.lock().unwrap(), why);
+                }
             }
             Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted) => {
                 if !all && Instant::now() >= deadline {

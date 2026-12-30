@@ -1765,8 +1765,9 @@ fn run_cmd(a: RunCmd, config: Option<&Path>) -> Result<()> {
     // other hosts told why (runner/REFERENCE.md §12)
     run::catch_stop_signals();
     let rank = a.rank;
-    std::thread::spawn(move || stop_watch(rank));
-    let r = run_checked(&mut a, &mut layers, &mut doc);
+    let watch = std::thread::Builder::new().name("stop-watch".into()).spawn(move || stop_watch(rank));
+    let watch = watch.map_err(|e| run::refused_thread("the watch for a stop signal", e));
+    let r = watch.and_then(|_| run_checked(&mut a, &mut layers, &mut doc));
     let r = match (r, run::stop_signal()) {
         (Err(_), Some(sig)) => Err(run::Interrupted(sig).into()),
         (r, _) => r,
@@ -3030,7 +3031,7 @@ fn run_connected(
                     let given = serde_json::json!({"clocks": clocks, "window_ns": opts.stale_window_ns, "origin": (started * 1e9) as i64});
                     // this host takes its pieces as they are sent, as every other does
                     let mine = std::thread::scope(|x| -> Result<_> {
-                        let mine = x.spawn(|| judge_here(t, a.rank, &report.stats.answer_files));
+                        let mine = std::thread::Builder::new().spawn_scoped(x, || judge_here(t, a.rank, &report.stats.answer_files)).map_err(|e| run::refused_thread("the judge of this host's answers", e))?;
                         let sent = s.judge(given);
                         if let Err(e) = &sent {
                             // the thread above waits for what will not come

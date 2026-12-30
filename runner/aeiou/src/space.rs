@@ -224,32 +224,37 @@ pub fn needs(model: &Model<'_>, roots: &[String], ranks: i64, rank: i64, rotate:
     let ends: Mutex<(i64, Vec<Option<i64>>)> = Mutex::default();
     let failed: Mutex<Option<anyhow::Error>> = Mutex::new(None);
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(jobs.len().max(1));
-    std::thread::scope(|s| {
-        for _ in 0..threads {
-            s.spawn(|| {
-                while let Some((template, actor, count)) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    let frees = body_has_timeline(&model.ast.actors[*template].body);
-                    let (cut, reached, sums) = (Cell::new(spent()), Cell::new(None), RefCell::new(vec![(0, 0, 0); roots.len()]));
-                    if !cut.get() {
-                        let sink = Count { roots, sizes: &sizes, frees, stop, spent, cut: &cut, reached: &reached, sums: &sums, reserved: None };
-                        let walked = crate::vm::run_actor(model, template, *actor, *count, sink).map(|_| ());
-                        if let (Err(e), false) = (walked, cut.get()) {
-                            failed.lock().unwrap().get_or_insert(e);
-                            break;
-                        }
-                    }
-                    for (t, s) in total.lock().unwrap().iter_mut().zip(sums.borrow().iter()) {
-                        t.written = t.written.saturating_add(s.0);
-                        t.held = t.held.saturating_add(s.2 as u64);
-                    }
-                    let mut g = ends.lock().unwrap();
-                    match cut.get() {
-                        true => g.1.push(reached.get()),
-                        false => g.0 += 1,
-                    }
+    // this thread walks too, beside as many as the kernel starts (RC4)
+    let walk = || {
+        while let Some((template, actor, count)) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
+            let frees = body_has_timeline(&model.ast.actors[*template].body);
+            let (cut, reached, sums) = (Cell::new(spent()), Cell::new(None), RefCell::new(vec![(0, 0, 0); roots.len()]));
+            if !cut.get() {
+                let sink = Count { roots, sizes: &sizes, frees, stop, spent, cut: &cut, reached: &reached, sums: &sums, reserved: None };
+                let walked = crate::vm::run_actor(model, template, *actor, *count, sink).map(|_| ());
+                if let (Err(e), false) = (walked, cut.get()) {
+                    failed.lock().unwrap().get_or_insert(e);
+                    break;
                 }
-            });
+            }
+            for (t, s) in total.lock().unwrap().iter_mut().zip(sums.borrow().iter()) {
+                t.written = t.written.saturating_add(s.0);
+                t.held = t.held.saturating_add(s.2 as u64);
+            }
+            let mut g = ends.lock().unwrap();
+            match cut.get() {
+                true => g.1.push(reached.get()),
+                false => g.0 += 1,
+            }
         }
+    };
+    std::thread::scope(|s| {
+        for _ in 1..threads {
+            if std::thread::Builder::new().spawn_scoped(s, &walk).is_err() {
+                break;
+            }
+        }
+        walk();
     });
     match failed.into_inner().unwrap() {
         Some(e) => Err(e),

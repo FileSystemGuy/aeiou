@@ -1935,7 +1935,11 @@ building it is `DESIGN_REVIEW.md` §3.25.
   hosts" line is the fingerprint.
 - **Faults.** An actor failing on any host, a refused configuration, a dropped socket, or a
   missed heartbeat sends `Stop` to every host; actors see it at their next op or wait, and
-  the run fails on every host naming the originating rank and reason. Every `Stop` is sent
+  the run fails on every host naming the originating rank and reason. A thread the kernel
+  refuses is such a fault, wherever the run starts one, and its error names the limits it is of
+  (`ulimit -u`, the cgroup's `pids.max`, `kernel.threads-max`; 2026-12-30, RC4: a panic, and
+  where others waited for that thread, at the start or at a barrier, a run that never ended).
+  Every `Stop` is sent
   under the server's lock, which the server takes once more as it goes out of scope, so
   rank 0, exiting on its own client's `Stop`, cannot close the other hosts' sockets before
   theirs is sent (2026-10-14: a host could read `connection closed` for the reason). A host whose
