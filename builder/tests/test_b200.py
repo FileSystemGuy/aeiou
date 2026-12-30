@@ -716,6 +716,37 @@ def test_an_engine_that_dies_under_its_load_ends_the_phase(node, phase):
     assert not _left(tmp)
 
 
+def test_relative_paths_and_trailing_slashes_are_the_directories_they_name(node):
+    """`pack` runs elsewhere than the caller, and the traced calls name the paths without a doubled slash."""
+    tmp, env = node
+    env.update(OUT="here/", G3_DIR="g3/", G4_DIR=str(tmp / "g4") + "//", AEIOU="aeiou/")
+    r = _sh(env, "floor-g4-1", cwd=tmp)
+    out = tmp / "here"
+    assert "floor-g4-1: done" in r.stderr and list((out / "pack").glob("b200-results-*.tar.gz")), r.stderr
+    server = (out / "floor-g4-1" / "server.log").read_text()
+    assert '"base_path":"%s/g3/aeiou-b200-g3"' % tmp in server and '"base_path":"%s/g4/aeiou-b200-g4-' % tmp in server, server
+    (tmp / "g 3").mkdir()
+    r = _sh(dict(env, G3_DIR=str(tmp / "g 3")), "check", cwd=tmp)
+    assert r.returncode == 1 and "white space" in r.stderr
+
+
+def test_a_pack_that_fails_says_so_and_a_file_that_grows_does_not_fail_it(node):
+    tmp, env = node
+    d = tmp / "out" / "floor-1"
+    (d / "cap").mkdir(parents=True)
+    (d / "cap" / "trace.txt").write_text("trace\n")
+    tar = tmp / "path" / "tar"
+    tar.write_text('#!/bin/sh\n/usr/bin/env -i /bin/tar "$@"\nexit ${FAKE_TAR:-1}\n')     # GNU tar's 1: a file changed as it was read
+    tar.chmod(0o755)
+    r = _sh(env, "pack")
+    assert r.returncode == 0 and "results packed" in r.stderr and "traces packed" in r.stderr, r.stderr
+    sums = next((tmp / "out" / "pack").glob("SHA256SUMS-*")).read_text()
+    assert len(sums.splitlines()) == 2 and ".part" not in sums
+    r = _sh(dict(env, FAKE_TAR="2"), "pack")
+    assert r.returncode == 1 and "packing the results failed" in r.stderr and "packing the traces failed" in r.stderr, r.stderr
+    assert not list((tmp / "out" / "pack").glob("*.part*")) and next((tmp / "out" / "pack").glob("SHA256SUMS-*")).read_text() == sums
+
+
 def test_a_second_b200_sh_on_the_same_results_starts_nothing(node):
     tmp, env = node
     p = _started(tmp, dict(env, SEEDS="1", CORPUS="0", LOAD_ARGS=LONG), "floor-1", "b200_load.py run")

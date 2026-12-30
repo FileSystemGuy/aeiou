@@ -44,17 +44,23 @@ if [ -f "$ENVF" ]; then
     for v in $SETTINGS; do eval "[ -z \"\${given_$v+x}\" ] || $v=\$given_$v"; done
 fi
 AEIOU=${AEIOU:-$(cd "$KIT/../../../.." && pwd)}
-BIN=$AEIOU/bin
 PY=${PY:-python3}
 MODEL=${MODEL:-RedHatAI/Llama-4-Scout-17B-16E-Instruct-FP8-dynamic}
 OUT=${OUT:-$HOME/aeiou-b200}
-G3_DIR=${G3_DIR:-}; G4_DIR=${G4_DIR:-}
+G3_DIR=${G3_DIR:-}; G4_DIR=${G4_DIR:-}; RESULTS_SHARED=${RESULTS_SHARED:-}
+for v in AEIOU OUT G3_DIR G4_DIR RESULTS_SHARED; do  # absolute, no slash at the end: the traced paths are written so
+    eval "a=\$$v"
+    case "$a" in ""|/*) ;; *) a=$PWD/$a ;; esac
+    while [ "$a" != "${a%/}" ] && [ "$a" != / ]; do a=${a%/}; done
+    eval "$v=\$a"
+done
+BIN=$AEIOU/bin
 G2_GB=${G2_GB:-490}; G3_GB=${G3_GB:-7152}; G4_GB=${G4_GB:-7152}
 SEEDS=${SEEDS:-1 2 3 4 5 6}
 BUDGET_H=${BUDGET_H:-0}
 CORPUS=${CORPUS:-1}
 CORPUS_URL=${CORPUS_URL:-https://huggingface.co/datasets/semianalysisai/cc-traces-weka-062126/resolve/main/traces.jsonl}
-HOSTS=${HOSTS:-}; RESULTS_SHARED=${RESULTS_SHARED:-}
+HOSTS=${HOSTS:-}
 VLLM_ARGS=${VLLM_ARGS:-}; SERVER_ARGS=${SERVER_ARGS:-}; COMPUTE_ARGS=${COMPUTE_ARGS:-}; LOAD_ARGS=${LOAD_ARGS:-}
 PORT=${PORT:-8000}; SPORT=${SPORT:-5555}; PROM=${PROM:-9400}
 READY_S=${READY_S:-3600}
@@ -372,7 +378,7 @@ ph_suite() { # DIR: the case run by aeiou on this node's G3 directory, and acros
     if [ -n "$HOSTS" ] && [ -z "$RESULTS_SHARED" ]; then
         say "suite: HOSTS without RESULTS_SHARED: the run across nodes is left out"
     elif [ -n "$HOSTS" ]; then
-        n=$(echo $HOSTS | wc -w); s4=$S4
+        n=$(echo $HOSTS | wc -w); s4=$S4; to=$RESULTS_SHARED/aeiou-b200-run$n-$HOST-$(date +%s)
         drop "$s"
         if [ "$DRY" != 1 ] && [ "$(room "$G4_DIR" $((n * SUITE_GB)) "$G4" "$s4")" -lt $((n * SUITE_GB)) ]; then
             say "suite: G4_DIR has not the $((n * SUITE_GB)) GB free the run across $n nodes needs: it is left out"; return $rc
@@ -382,9 +388,9 @@ ph_suite() { # DIR: the case run by aeiou on this node's G3 directory, and acros
         x "$BIN/aeiou-launch" $HOSTS -- "$BIN/aeiou" datagen --workloads "$AEIOU/workloads" --case "$C" --replicas "$n" --seed 1 --root "$s4" || return 1
         # shellcheck disable=SC2086
         x "$BIN/aeiou-launch" $HOSTS -- "$BIN/aeiou" run --workloads "$AEIOU/workloads" --case "$C" --replicas "$n" --seed 1 \
-            --root "$s4" --results "$RESULTS_SHARED/aeiou-b200-run$n"; r2=$?
+            --root "$s4" --results "$to"; r2=$?
         [ $r2 = 3 ] && r2=0
-        x cp -r "$RESULTS_SHARED"/aeiou-b200-run$n-* "$d/"
+        x cp -r "$to"-* "$d/"
         [ $rc = 0 ] && rc=$r2
     fi
     return $rc
@@ -399,14 +405,19 @@ redact() {
     done
 }
 
+# tar's 1 is a file that changed as it was read (a log): packed all the same
+packed() { "$@"; [ $? -le 1 ]; }
+
 pack_results() {
     mkdir -p "$OUT/pack"
+    part=$OUT/pack/b200-results-$HOST.tar.gz.part$$
     redact
     stamp=$(date -u +%Y%m%dT%H%M%SZ)
-    ( cd "$OUT/.." && tar czf "$OUT/pack/b200-results-$HOST.tar.gz.part" --exclude=pack --exclude='*/cap/trace.txt' \
+    ( cd "$OUT/.." && packed tar czf "$part" --exclude=pack --exclude='*/cap/trace.txt' \
         --exclude='*/cap/syscalls.bin' --exclude='*/cap/requests.bin' --exclude='corpus/*.jsonl' "$(basename "$OUT")" ) &&
-        mv "$OUT/pack/b200-results-$HOST.tar.gz.part" "$OUT/pack/b200-results-$HOST.tar.gz" &&
-        say "results packed: $OUT/pack/b200-results-$HOST.tar.gz ($stamp)"
+        mv "$part" "$OUT/pack/b200-results-$HOST.tar.gz" &&
+        { say "results packed: $OUT/pack/b200-results-$HOST.tar.gz ($stamp)"; return 0; }
+    rm -f "$part"; say "packing the results failed: is OUT full? They are whole under $OUT"; return 1
 }
 
 pack_traces() {
@@ -414,10 +425,13 @@ pack_traces() {
     caps=$(cd "$OUT" && ls -d */cap 2>/dev/null)
     [ -n "$caps" ] || { say "no traces to pack"; return 0; }
     if command -v zstd > /dev/null; then z="zstd -T0 -10"; ext=zst; else z="gzip"; ext=gz; fi
+    part=$OUT/pack/b200-traces-$HOST.tar.$ext.part$$
     # shellcheck disable=SC2086
-    ( cd "$OUT" && tar cf - $caps | $z > "pack/b200-traces-$HOST.tar.$ext" ) && \
-        ( cd "$OUT/pack" && sha256sum b200-*-"$HOST".tar.* > "SHA256SUMS-$HOST" ) && \
-        say "traces packed: $OUT/pack/b200-traces-$HOST.tar.$ext, $(du -h "$OUT/pack/b200-traces-$HOST.tar.$ext" | cut -f1)"
+    ( cd "$OUT" && { packed tar cf - $caps || echo failed > "$part.bad"; } | $z > "$part" && [ ! -f "$part.bad" ] ) && \
+        mv "$part" "$OUT/pack/b200-traces-$HOST.tar.$ext" && \
+        ( cd "$OUT/pack" && sha256sum "b200-results-$HOST.tar.gz" "b200-traces-$HOST.tar.$ext" > "SHA256SUMS-$HOST" ) && \
+        { say "traces packed: $OUT/pack/b200-traces-$HOST.tar.$ext, $(du -h "$OUT/pack/b200-traces-$HOST.tar.$ext" | cut -f1)"; return 0; }
+    rm -f "$part" "$part.bad"; say "packing the traces failed: is OUT full? They are whole in $OUT/*/cap"; return 1
 }
 
 # the checks that start nothing, every problem named; before every phase
@@ -430,6 +444,7 @@ checks() {
     for g in "$G3_DIR" "$G4_DIR"; do
         [ -n "$g" ] && case "$OUT/" in "$g"/*) fail "OUT is under $g: the capture would trace its own writes" ;; esac
     done
+    case "$G3_DIR$G4_DIR$OUT$AEIOU$RESULTS_SHARED" in *[[:space:]]*) fail "white space in G3_DIR, G4_DIR, OUT, AEIOU, or RESULTS_SHARED: use paths without" ;; esac
     for t in curl tar awk; do command -v $t > /dev/null || fail "$t is not on PATH"; done
     for t in aeiou aeiou-trace aeiou-launch; do [ -x "$BIN/$t" ] || fail "$BIN/$t not found: set AEIOU to the unpacked release"; done
     "$PY" -c 'import vllm, lmcache, aeiou' 2>/dev/null || fail "$PY cannot import vllm, lmcache, and aeiou (the release's wheel)"
@@ -508,7 +523,7 @@ case "$cmd" in
     plan) [ -n "$G3_DIR" ] && [ -n "$G4_DIR" ] || { echo "b200.sh plan: G3_DIR and G4_DIR are not both set (b200.env)" >&2; exit 1; }
         DRY=1; OUT=$(mktemp -d); all; rm -rf "$OUT" ;;
     status) status ;;
-    pack) pack_results; pack_traces ;;
+    pack) pack_results; r=$?; pack_traces && exit $r ;;
     stop) stop ;;
     corpus) one corpus 0.2 ph_corpus ;;
     compute) one compute 1.0 ph_compute ;;

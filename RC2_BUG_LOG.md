@@ -1220,3 +1220,12 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Defect:** Only the engine's start was watched.
 - **Fix:** The phase ends, failed, when the engine does.
 - **Evidence:** 29 and 65 s in a shortened phase before; at once after.
+
+## 113. `b200.sh` packed no results, and said nothing, with a relative OUT or a log growing as it was read
+
+- **Where:** `kit/b200.sh`, `pack`.
+- **Found by:** Walking the kit.
+- **Defect:** The path was read from another directory, and tar's warning ended the packing in
+  silence.
+- **Fix:** OUT is made absolute, and a file that grows is packed as it was.
+- **Evidence:** No archive and no message before; the archive after.
