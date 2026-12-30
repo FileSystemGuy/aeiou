@@ -101,7 +101,8 @@ fn hashes_match_check_py() {
         ("hdf5_map", "2d3007ef03dc75dc7c601767ab4cac8f5cb3c91a5eb63a0f5614fc77fd4da3d8"),
         // 2026-10-23: the index, the search's configuration, its load, and its CPU required, the prefetch threads
         // derived (the traced example sift1m-ivf1024-pq32), DESIGN_REVIEW §3.78
-        ("faiss_ivf_ondisk", "2aa3820e7b5fb2363e7fe58e9f7273ac0aa17ab7b389c5eb985b977294fd7c9c"),
+        // 2026-12-30: the lists' slot a parameter, its default the 256 KiB it was, no fingerprint here changed
+        ("faiss_ivf_ondisk", "3f4cb0c6061d55f013a2018c90950cb59e9b7f0aab136e689c04508a01f08069"),
         // the shared store and its cold reader, 2026-10-02 (DESIGN_REVIEW §3.52); 2026-10-23 as lmcache_local_disk,
         // and `buf` the st_blksize of the store (contract 0.12); 2026-12-30: a prefix sized with its chunks' headers, no
         // fingerprint here changed

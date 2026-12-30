@@ -2878,6 +2878,19 @@ def test_the_prefill_is_the_prompts_whatever_the_step(tmp_path):
     assert set(seen.values()) == {"12.544 s"}, seen
 
 
+@pytest.mark.skipif(not RUNNER_BIN.exists(), reason="runner binary not built")
+def test_faiss_lists_longer_than_256_kib_are_read_whole_in_a_slot_that_holds_them(tmp_path):
+    """The slot was 256 KiB whatever the index, so an index of longer lists was made and read cut to it."""
+    values = {"threads": 1, "calls": 3, "batch": 1, "nprobe": 2, "list_pop": {"zipf": {"s": 0.2}}, "distance": 0, "lists": 8,
+              "list_bytes": {"const": 300_000}, "code_size": 32, "index_bytes": 8192, "index_reads": [8192]}
+    ast = "vector-search/faiss-ivf-ondisk/faiss_ivf_ondisk.ast.json"
+    for slot, each in ((None, 262_144), (524_288, 300_000)):
+        r = _dry(ast, tmp_path, {**values, **({"slot_bytes": slot} if slot else {})}, "--gpu", "0")
+        assert r.returncode == 0, r.stderr
+        lists = [int(n) for n in re.findall(r"\bread \S*ivfdata.*? len=(\d+)", r.stdout)]
+        assert len(lists) == 12 and sum(lists) == 6 * each, (slot, lists)
+
+
 def _contest():
     spec = importlib.util.spec_from_file_location("contest", CONTEST)
     m = importlib.util.module_from_spec(spec)

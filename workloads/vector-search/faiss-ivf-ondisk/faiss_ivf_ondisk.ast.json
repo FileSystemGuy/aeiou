@@ -57,8 +57,13 @@
       "kind": "int"
     },
     "list_bytes": {
-      "doc": "[config] codes + ids of one list: vectors per list * (code size + 8), a distribution over the lists (params.py fits it); its max no larger than the slot",
+      "doc": "[config] codes + ids of one list: vectors per list * (code size + 8), a distribution over the lists (params.py fits it); its max no larger than `slot_bytes`",
       "kind": "dist"
+    },
+    "slot_bytes": {
+      "default": 262144,
+      "unit": "bytes",
+      "doc": "the room a list has in the lists file, at least the largest list: a longer one is cut to it, and the runner warns (a parameter since 2026-12-30; 256 KiB until then)"
     },
     "code_size": {
       "unit": "bytes",
@@ -89,7 +94,9 @@
         "param": "list_bytes"
       },
       "seed": 1592646270,
-      "slot": 262144
+      "slot": {
+        "param": "slot_bytes"
+      }
     },
     "index": {
       "pattern": "index/populated-{id}.index",
@@ -399,11 +406,11 @@
   "provenance": {
     "generator": {
       "script": "faiss_ivf_ondisk.py",
-      "sha256": "4885f335ddbcc11b604bb899a6de24c3128ab987fe8d971c5fa645b0798e4f98",
-      "builder_version": "0.10.0",
-      "git": "7958ab0091f5-dirty"
+      "sha256": "fd36a9220bbc9df4e215e6fb49eb7e4619f64c4ae0c7975dfb40eb7112b97bf7",
+      "builder_version": "0.10.1",
+      "git": "2fabdc776717-dirty"
     },
     "python": "3.12.13",
-    "ast_sha256": "2aa3820e7b5fb2363e7fe58e9f7273ac0aa17ab7b389c5eb985b977294fd7c9c"
+    "ast_sha256": "3f4cb0c6061d55f013a2018c90950cb59e9b7f0aab136e689c04508a01f08069"
   }
 }

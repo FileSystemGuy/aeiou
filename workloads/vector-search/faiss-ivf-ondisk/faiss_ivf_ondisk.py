@@ -31,7 +31,9 @@ w.param("distance", kind=int, unit="ns", doc="[measure] scan time per query (no 
 # the index, as mkindex.py builds it and params.py reads it
 w.param("lists", kind=int, unit="count", doc="[config] inverted lists")
 w.param("list_bytes", kind=Dist,
-        doc="[config] codes + ids of one list: vectors per list * (code size + 8), a distribution over the lists (params.py fits it); its max no larger than the slot")
+        doc="[config] codes + ids of one list: vectors per list * (code size + 8), a distribution over the lists (params.py fits it); its max no larger than `slot_bytes`")
+w.param("slot_bytes", 256 * KiB, unit="bytes",
+        doc="the room a list has in the lists file, at least the largest list: a longer one is cut to it, and the runner warns (a parameter since 2026-12-30; 256 KiB until then)")
 w.param("code_size", kind=int, unit="bytes", doc="[config] bytes of one vector's code (32 for PQ32); its id is 8 more")
 w.param("index_bytes", kind=int, unit="bytes",
         doc="[config] the index file: centroids (lists * dimension * 4 bytes), codebooks, 16 bytes per list")
@@ -43,7 +45,7 @@ w.param("index_reads", kind=list[int], unit="bytes",
 prefetch = min_(P.prefetch_nthread, P.batch * P.nprobe)
 
 lists = w.dataset("lists", pattern="ivf/merged_index.ivfdata", layout="array", access="indexed", count=P.lists,
-                  slot=256 * KiB,                                        # ≥ the largest list
+                  slot=P.slot_bytes,                                     # ≥ the largest list
                   size=P.list_bytes, seed=0x5eed_da7e)
 index = w.dataset("index", pattern="index/populated-{id}.index", layout="whole", access="indexed", count=1, size=const(P.index_bytes),
                   seed=0x5eed_da7f)    # beside the lists file in the real layout; a dataset has its root to itself here (V13)

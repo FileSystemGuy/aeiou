@@ -10,7 +10,8 @@ NFS mount of `runner/REFERENCE.md` §7. What was read off the trace is in `ABSTR
 Read-only, two files. The index file (centroids, codebooks, the table of list offsets) is read
 once at load through stdio, in the seven read lengths the trace gives. The lists file holds every
 inverted list, a list its codes then its ids, and is mapped whole; the abstract places a list in
-a 256 KiB slot of one file, sizes drawn from a log-normal over the lists. A search call cuts its
+a slot of one file (`slot_bytes`, 256 KiB unless a case gives another; it must hold the longest
+list, the runner warning of one it cuts), sizes drawn from a log-normal over the lists. A search call cuts its
 batch into one slice per OpenMP thread, and each slice's `min(32, batch × nprobe)` prefetch
 threads touch every byte of the `nprobe` lists each query probes, the ids first, then the codes:
 two reads per list, tens of KiB each, at the list's offset, then the scan as CPU. The lists are

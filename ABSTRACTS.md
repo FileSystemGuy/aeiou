@@ -926,7 +926,7 @@ workload vdb_search_ivf backend mmap {
   param index_reads = [8192, 512MiB - 8192, 8192, 120KiB, 8192, 16MiB - 8192, 8192]
 
   dataset lists = regions(file = "ivf/merged_index.ivfdata", count = 1_000_000,
-                          slot = 256KiB,                       # ≥ the largest list
+                          slot = $slot_bytes,                  # 256 KiB, a parameter since 2026-12-30; ≥ the largest list
                           size = lognormal(median = 40KiB, sigma = 0.4),   # sigma measured on SIFT1M
                           seed = 0x5eed_da7e)
   dataset index = files("index/populated-{id}.index", count = 1, size = 528MiB + 128KiB + 276)

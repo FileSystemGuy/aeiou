@@ -1980,3 +1980,13 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** Each step is charged for the chunks it stores, one at least.
 - **Evidence:** The new test failed (division by zero at 100) and gives 12.544 s at five steps;
   the plan of both cases is the one recorded.
+
+## 170. A faiss list above 256 KiB was cut to 256 KiB whatever the index.
+
+- **Where:** workloads/vector-search/faiss-ivf-ondisk/faiss_ivf_ondisk.py
+- **Found by:** An index of 300,000-byte lists planned at 262,144 a list.
+- **Defect:** The lists' slot was a literal in the abstract.
+- **Fix:** The slot is the parameter slot_bytes, its default the 256 KiB it was; the runner
+  warns above it (6cde19d7).
+- **Evidence:** The new test failed (no such parameter) and reads 300,000 bytes a list in a 512
+  KiB slot; the case's plan is the one recorded.

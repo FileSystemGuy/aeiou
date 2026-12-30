@@ -5,7 +5,7 @@
     {
       "name": "faiss_ivf_ondisk",
       "abstract": "vector-search/faiss-ivf-ondisk/faiss_ivf_ondisk.ast.json",
-      "ast_sha256": "2aa3820e7b5fb2363e7fe58e9f7273ac0aa17ab7b389c5eb985b977294fd7c9c",
+      "ast_sha256": "3f4cb0c6061d55f013a2018c90950cb59e9b7f0aab136e689c04508a01f08069",
       "params": {
         "batch": {"default": 1},
         "calls": {"default": 20},
@@ -19,6 +19,7 @@
         "nprobe": {"default": 64},
         "pp": {"default": 1},
         "prefetch_nthread": {"default": 32},
+        "slot_bytes": {"default": 262144},
         "threads": {"default": 1},
         "tp": {"default": 1}
       },
@@ -35,6 +36,7 @@
         "nprobe": "vector-search/faiss-ivf-ondisk/cases/sift1m-ivf1024-pq32/params.json",
         "pp": "abstract",
         "prefetch_nthread": "abstract",
+        "slot_bytes": "abstract",
         "threads": "vector-search/faiss-ivf-ondisk/cases/sift1m-ivf1024-pq32/params.json",
         "tp": "abstract"
       }

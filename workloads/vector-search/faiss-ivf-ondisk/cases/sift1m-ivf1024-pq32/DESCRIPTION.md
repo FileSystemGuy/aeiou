@@ -25,7 +25,8 @@ Per search call and OpenMP slice, prefetch threads touch every inverted list the
 | `list_pop` | Zipf over the ids with exponent 0.2, in a rank order fixed by the dataset seed | none | — | list popularity over the queries (params.py fits it; 0.20-0.25 on SIFT1M with its own query set) |
 | `distance` | 400 µs | none | ns | [measure] scan time per query (no trace measures it: the traced example takes 0.4 ms, the value the defaults held, not fitted) |
 | `lists` | 1,024 | none | count | [config] inverted lists |
-| `list_bytes` | lognormal, median 36,247, σ 0.39 (5th–95th percentile 19,084 to 68,844), clamped to at least 2,720 and at most 175,960 | none | — | [config] codes + ids of one list: vectors per list * (code size + 8), a distribution over the lists (params.py fits it); its max no larger than the slot |
+| `list_bytes` | lognormal, median 36,247, σ 0.39 (5th–95th percentile 19,084 to 68,844), clamped to at least 2,720 and at most 175,960 | none | — | [config] codes + ids of one list: vectors per list * (code size + 8), a distribution over the lists (params.py fits it); its max no larger than `slot_bytes` |
+| `slot_bytes` | 256 KiB | same | bytes | the room a list has in the lists file, at least the largest list: a longer one is cut to it, and the runner warns (a parameter since 2026-12-30; 256 KiB until then) |
 | `code_size` | 32 bytes | none | bytes | [config] bytes of one vector's code (32 for PQ32); its id is 8 more |
 | `index_bytes` | 664.3 KiB | none | bytes | [config] the index file: centroids (lists * dimension * 4 bytes), codebooks, 16 bytes per list |
 | `index_reads` | [8 KiB, 504 KiB, 8 KiB, 120 KiB, 8 KiB, 16 KiB, 8 KiB] | none | bytes | [config] read lengths on the index file: stdio fills 8,192 bytes, and reads the bulk of each large array (centroids, codebooks, list table) directly (params.py reads them from the trace) |
@@ -34,7 +35,7 @@ The API the traced application used: `posix` mmap; a run under another backend i
 
 ### Data
 
-**`lists`**, a dataset (`array`, `indexed`): 1,024 samples (`lists`), one file of 1,024 slots of 256 KiB each; looked up by id, never consumed. Named `ivf/merged_index.ivfdata`. Sample sizes: lognormal, median 35.4 KiB, σ 0.39 (5th–95th percentile 18.6 KiB to 67.2 KiB), clamped to at least 2.7 KiB and at most 171.8 KiB (`list_bytes`). At these parameters `aeiou datagen` writes 1 file in 0 directories, 38.3 MiB in all (a mean file of 38.3 MiB). Dataset seed `0x5eedda7e`.
+**`lists`**, a dataset (`array`, `indexed`): 1,024 samples (`lists`), one file of 1,024 slots of 256 KiB (`slot_bytes`) each; looked up by id, never consumed. Named `ivf/merged_index.ivfdata`. Sample sizes: lognormal, median 35.4 KiB, σ 0.39 (5th–95th percentile 18.6 KiB to 67.2 KiB), clamped to at least 2.7 KiB and at most 171.8 KiB (`list_bytes`). At these parameters `aeiou datagen` writes 1 file in 0 directories, 38.3 MiB in all (a mean file of 38.3 MiB). Dataset seed `0x5eedda7e`.
 
 **`index`**, a dataset (`whole`, `indexed`): 1 sample, one sample a file; looked up by id, never consumed. Named `index/populated-{id}.index`. Sample sizes: always 664.3 KiB. At these parameters `aeiou datagen` writes 1 file in 1 directory, 664.3 KiB in all (a mean file of 664.3 KiB). Dataset seed `0x5eedda7f`.
 
