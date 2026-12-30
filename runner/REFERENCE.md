@@ -3622,8 +3622,12 @@ the HTTP client the engine plugs into `object_store`) and the report says so: th
 `object retries N  (503 ×n, timeout ×m)` under any object endpoint, a `WARNING` when N > 0, and
 `result.object` and a warning in the JSON report (§12). The count is the process's, the
 checks before the gate included; a run that fails reports no result, and its error names the
-retries `object_store` made. Not counted: a `200` whose body holds an error, which
-`object_store` retries only for a `CompleteMultipartUpload`. Refusing to retry was weighed
+retries `object_store` made. ~~Not counted: a `200` whose body holds an error, which
+`object_store` retries only for a `CompleteMultipartUpload`.~~ Counted too since 2026-12-29
+(RC3), from the answer's body as `object_store` reads it: a `GET` whose body breaks off, which
+it resumes with a new ranged `GET` (`body`), and a `200` whose text holds an error, which it
+sends again for `CompleteMultipartUpload`, `CopyObject`, and `DeleteObjects` (`200 SlowDown`,
+`200 InternalError`). Refusing to retry was weighed
 and rejected: an idle connection the server closed is a transport error any long run meets,
 and failing the run on it would measure luck.
 

@@ -319,3 +319,13 @@ user has accepted it.
   request.
 - **Evidence:** `POST /bench?delete` before; `DELETE`, twice with the first reset, and `object
   retries 1`, after.
+
+## 32. A GET whose body broke off was resumed under `object retries 0`
+
+- **Where:** `runner/aeiou/src/object.rs`, `Watched`.
+- **Found by:** Review of the object engine against a real MinIO behind a proxy that cuts a
+  body.
+- **Defect:** The library resumed it inside one op: 125 ms for a read of 5, and nothing said
+  why; the same for an error inside a 200.
+- **Fix:** Both are counted retries, by kind.
+- **Evidence:** `object retries 0` before, `1 (body x1)` after.

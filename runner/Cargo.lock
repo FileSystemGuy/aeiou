@@ -13,6 +13,7 @@ dependencies = [
  "clap",
  "crc32c",
  "futures",
+ "http-body",
  "io-uring",
  "libc",
  "object_store",

@@ -135,8 +135,9 @@ pub use imp::{block, quiesce, reserve, set_threads, spawn, threads, Reader, Spaw
 
 /// The requests of the process's engine that the store or the connection failed in a way
 /// `object_store` sends again (`runner/REFERENCE.md` §16, *Timeouts and retries*), by cause:
-/// the status (`500`, `503`, `429`, `408`, …) or the transport error (`connect`, `request`,
-/// `timeout`, `interrupted`). In a run that succeeds each was sent again; in one that fails
+/// the status (`500`, `503`, `429`, `408`, …), the transport error (`connect`, `request`,
+/// `timeout`, `interrupted`, or `body`, an answer that broke off after its head), or the error
+/// in the text of a 200 (`200 SlowDown`, `200 InternalError`). In a run that succeeds each was sent again; in one that fails
 /// the last may be the error. A retry is inside its op's latency, so the report shows them
 /// (a throttling store's `503 SlowDown` is never hidden in a slow op).
 static RETRIES: std::sync::Mutex<std::collections::BTreeMap<String, u64>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
@@ -856,6 +857,46 @@ mod imp {
         }
     }
 
+    /// The body of a successful answer, watched for what `object_store` sends a request again
+    /// for once its head has come: an error on the way (`body`: a `GET` is resumed from there),
+    /// and, for the requests whose 200 may hold one (`seen`), an error in the text.
+    struct Watched {
+        body: object_store::client::HttpResponseBody,
+        seen: Option<Vec<u8>>,
+    }
+
+    impl http_body::Body for Watched {
+        type Data = bytes::Bytes;
+        type Error = object_store::client::HttpError;
+
+        fn poll_frame(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<Option<Result<http_body::Frame<Self::Data>, Self::Error>>> {
+            let r = std::pin::Pin::new(&mut self.body).poll_frame(cx);
+            match &r {
+                std::task::Poll::Ready(Some(Err(_))) => super::count_retry("body".to_string()),
+                std::task::Poll::Ready(Some(Ok(f))) => {
+                    if let (Some(seen), Some(d)) = (&mut self.seen, f.data_ref()) {
+                        seen.extend_from_slice(d);
+                        // the two words `object_store` looks for
+                        if let Some(w) = ["InternalError", "SlowDown"].into_iter().find(|w| seen.windows(w.len()).any(|x| x == w.as_bytes())) {
+                            super::count_retry(format!("200 {w}"));
+                            self.seen = None;
+                        }
+                    }
+                }
+                _ => {}
+            }
+            r
+        }
+
+        fn is_end_stream(&self) -> bool {
+            self.body.is_end_stream()
+        }
+
+        fn size_hint(&self) -> http_body::SizeHint {
+            self.body.size_hint()
+        }
+    }
+
     impl object_store::client::HttpService for RangedService {
         fn call<'a, 'b>(&'a self, req: object_store::client::HttpRequest) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<object_store::client::HttpResponse, object_store::client::HttpError>> + Send + 'b>>
         where
@@ -868,6 +909,9 @@ mod imp {
                 // connection breaks, though it is idempotent as its `PUT`s are: `Request` is the
                 // kind it always sends again
                 let delete = req.method().as_str() == "DELETE" || (req.method().as_str() == "POST" && req.uri().query() == Some("delete"));
+                // the requests whose 200 may hold an error, by which it sends them again
+                let copies = req.headers().contains_key("x-amz-copy-source");
+                let completes = req.method().as_str() == "POST" && req.uri().query().is_some_and(|q| q.starts_with("uploadId=") || q == "delete");
                 let r = match self.0.execute(req).await {
                     Ok(r) => r,
                     Err(e) => {
@@ -892,6 +936,11 @@ mod imp {
                 let status = r.status();
                 if status.is_server_error() || status.as_u16() == 429 || status.as_u16() == 408 {
                     super::count_retry(status.as_u16().to_string());
+                }
+                if status.is_success() {
+                    let (head, body) = r.into_parts();
+                    let seen = (copies || completes).then(Vec::new);
+                    return Ok(object_store::client::HttpResponse::from_parts(head, object_store::client::HttpResponseBody::new(Watched { body, seen })));
                 }
                 if status.as_u16() != 416 {
                     return Ok(r);

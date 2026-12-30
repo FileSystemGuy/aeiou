@@ -38,6 +38,9 @@ tokio = { version = "1", features = ["rt-multi-thread"], optional = true }
 futures = { version = "0.3", default-features = false, features = ["std"], optional = true }
 # what object_store's payloads are made of: a part buffer handed to the store comes back to its pool (`Bytes::from_owner`)
 bytes = { version = "1.9", default-features = false, optional = true }
+# the trait of an HTTP answer's body, which object_store's client is given wrapped so a body that breaks off is a
+# counted retry (`object.rs`, `Watched`); already in the tree under object_store
+http-body = { version = "1", optional = true }
 # the capture's anchor HEADs over https (DESIGN_REVIEW.md §3.96): the TLS object_store already brings, used
 # blocking over a std socket, so no tokio outside the object engine
 rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs"], optional = true }
@@ -47,7 +50,7 @@ crc32c = { version = "0.6", optional = true }
 
 [features]
 default = ["object", "formats"]
-object = ["dep:object_store", "dep:tokio", "dep:futures", "dep:bytes", "dep:rustls"]
+object = ["dep:object_store", "dep:tokio", "dep:futures", "dep:bytes", "dep:http-body", "dep:rustls"]
 formats = ["dep:crc32c"]
 
 [[test]]

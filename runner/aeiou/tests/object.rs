@@ -1406,3 +1406,32 @@ fn an_unlink_is_a_delete_and_is_sent_again() {
         assert!(!curl(&m, &format!("/bench/{s3}/f0"), &["-I"]).status.success() && !curl(&m, &format!("/bench/{s3}/f1"), &["-I"]).status.success());
     }
 }
+
+/// What `object_store` sends again past the head of an answer is counted too: a `GET` whose
+/// body breaks off, resumed from there, and a `CopyObject` answered 200 with an error in its
+/// body. Both were inside their ops' latency under `object retries 0` (RC3 review).
+#[test]
+fn a_body_that_breaks_off_or_holds_an_error_is_a_counted_retry() {
+    let m = minio("a_body_that_breaks_off_or_holds_an_error_is_a_counted_retry");
+    let dir = tmpdir("cut");
+    let first = |act: fn() -> Act, is: fn(&str, &str) -> bool| {
+        let n = std::sync::atomic::AtomicUsize::new(0);
+        move |line: &str, head: &str| if is(line, head) && n.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0 { act() } else { Act::Pass }
+    };
+    let read = r#"{"open": {"file": {"ref": "f"}, "flags": ["RDONLY"]}}, {"read": {"file": {"ref": "f"}, "len": 262144}}, {"close": {"file": {"ref": "f"}}}"#;
+    let ast = on_objects(&dir, "cut", &format!("{}, {read}", put_object(262144)));
+    let (url, _) = reading_proxy(&m, first(|| Act::Cut, |line, head| line.starts_with("GET ") && head.to_ascii_lowercase().contains("\r\nrange:")));
+    let (o, res) = run_at(&m, &url, &dir, &ast, "cut", &["--replicas", "1"]);
+    let out = ok(&o);
+    assert!(out.lines().any(|l| l == "object retries 1  (body ×1)"), "{out}");
+    assert!(out.contains("WARNING: 1 object request(s) failed and were sent again"), "{out}");
+    assert_eq!(res.json()["result"]["object"], serde_json::json!({"retries": 1, "retries_by_cause": {"body": 1}}));
+
+    let bind = r#"{"let": {"name": "g", "value": {"object": {"namespace": "o", "fields": {"k": 1}}}}}"#;
+    let ast = on_objects(&dir, "copy", &format!(r#"{}, {bind}, {{"rename": {{"from": {{"ref": "f"}}, "to": {{"ref": "g"}}}}}}"#, put_object(4096)));
+    let (url, _) = reading_proxy(&m, first(|| Act::Say("<Error><Code>SlowDown</Code></Error>"), |_, head| head.to_ascii_lowercase().contains("\r\nx-amz-copy-source:")));
+    let (o, _) = run_at(&m, &url, &dir, &ast, "copy", &["--replicas", "1"]);
+    let out = ok(&o);
+    assert!(out.lines().any(|l| l == "object retries 1  (200 SlowDown ×1)"), "{out}");
+    assert!(curl(&m, "/bench/copy/f1", &["-I"]).status.success());
+}
