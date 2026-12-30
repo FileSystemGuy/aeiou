@@ -1285,3 +1285,20 @@ number is not here until the user has accepted it.
   array) and passes. aeiou-build of lmcache_local_disk_tiered.py, user CPU, two runs each: 67.4
   and 53.7 s before, 38.2 and 34.5 s after; the two trees of outputs identical by diff -r.
   Python area tests: 582 passed, then 418 passed after the params.py part.
+
+## 102. every op of a trace woke every lane waiting on its tables
+
+- **Where:** runner/aeiou/src/run.rs OpenTable, PathOrder; runner/aeiou/src/uring.rs TraceInst,
+  step_lane, lane_finish; new runner/aeiou/src/waits.rs
+- **Found by:** A trace replay timed with 0, 64 and 256 lanes waiting for one late file, and
+  strace counts of futex calls (RC4 performance review)
+- **Defect:** Waits for an open, for a descriptor's last use, and for path order shared one
+  condition variable (one parked list on the loops), and every op woke them all: a futex call an
+  op with nobody waiting, a storm with many.
+- **Fix:** A lane parks under the one event it needs and the op that brings it wakes it and no
+  other; condition and parking, change and taking out, are under one lock; an abort is still
+  seen every 50 ms.
+- **Evidence:** a_waiting_lane_is_woken_once_and_not_by_every_op failed (28,103 wakes for 13
+  waiting lanes and 3,000 ops) and passes under sync, io_uring and libaio. 100,000 reads with 64
+  lanes waiting, sync: 39.5 and 28.4 s before, 0.88 and 1.10 s after; control with none waiting
+  0.53 to 0.66 s for both.

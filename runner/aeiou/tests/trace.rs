@@ -1221,3 +1221,54 @@ fn a_mapped_read_past_the_files_end_replays() {
         assert_eq!(code, Some(0), "{posix}: {out}");
     }
 }
+
+/// RC4: every op of a trace woke every lane parked on its tables, so lanes waiting for one late
+/// open or path cost each op of the busy lane a wake apiece (64 lanes under `sync`: fifty times
+/// the run). A lane is woken when what it waits for has come, and an op nobody waits for wakes no
+/// one: what the wakes add up to follows the lanes, never the ops.
+#[test]
+fn a_waiting_lane_is_woken_once_and_not_by_every_op() {
+    use std::fmt::Write;
+    let (reads, w) = (3000, 6);
+    let mut t = String::from("\n");
+    let lines = 2 + reads + 1 + 3 + w * 4 + 1;
+    writeln!(t, r#"{{"aeiou_trace":1,"source":"strace","root":"/d","lanes":{},"lines":{lines},"opens":3,"creates":["big","late"],"notes":{{}}}}"#, 1 + 2 * w).unwrap();
+    let mut at = 0;
+    let mut line = |lane: usize, op: &str| {
+        at += 1000;
+        writeln!(t, r#"{{"lane":{lane},"t":{at},"dur":500,{op}}}"#).unwrap();
+    };
+    line(0, r#""op":"open","fd":0,"path":"big","flags":["RDWR","CREAT"]"#);
+    line(0, r#""op":"write","fd":0,"offset":0,"len":4096,"ret":4096"#);
+    for _ in 0..reads {
+        line(0, r#""op":"read","fd":0,"offset":0,"len":4096,"ret":4096"#);
+    }
+    line(0, r#""op":"close","fd":0"#);
+    // after all of it, a file the first six lanes wait for by its path, and the open the others
+    // use, whose close waits for them
+    line(0, r#""op":"open","fd":1,"path":"late","flags":["RDWR","CREAT","EXCL"]"#);
+    line(0, r#""op":"close","fd":1"#);
+    line(0, r#""op":"open","fd":2,"path":"shared","flags":["RDONLY"]"#);
+    for l in 1..=w {
+        line(l, r#""op":"stat","path":"late""#);
+    }
+    for _ in 0..3 {
+        for l in 1..=w {
+            line(w + l, r#""op":"read","fd":2,"offset":0,"len":4096,"ret":4096"#);
+        }
+    }
+    line(0, r#""op":"close","fd":2"#);
+    let d = tmpdir("wakes");
+    let (_, model) = leaked(&abstract_with(&d, &t, Some(1)), 1);
+    let dry = dryrun::run(model, 1, None).unwrap();
+    for be in [BackendKind::Sync, BackendKind::Uring, BackendKind::LibAio] {
+        let root = d.join(format!("root-{}", be.describe().replace(' ', "-")));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("shared"), vec![b'x'; 4096]).unwrap();
+        let before = aeiou::waits::WAKES.load(std::sync::atomic::Ordering::Relaxed);
+        let rep = run::run(model, opts(&root, be, false)).unwrap_or_else(|e| panic!("{}: {e:#}", be.describe()));
+        assert_eq!(rep.stats.fingerprint, dry.total.fingerprint, "{}", be.describe());
+        let woken = aeiou::waits::WAKES.load(std::sync::atomic::Ordering::Relaxed) - before;
+        assert!(woken <= 6 * w as u64, "{}: {woken} wakes for {} waiting lanes and {reads} ops", be.describe(), 2 * w + 1);
+    }
+}

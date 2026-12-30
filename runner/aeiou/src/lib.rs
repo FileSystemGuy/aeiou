@@ -90,6 +90,7 @@ pub mod usage;
 pub mod validate;
 pub mod vm;
 pub mod writers;
+pub mod waits;
 
 use std::path::Path;
 

@@ -3225,8 +3225,11 @@ application). Two orders cross lanes, both the trace's:
 
 Every wait is for something earlier in the trace (a close's too, since 2026-12-30), so the lanes cannot deadlock; a wait
 checks the run's abort flag every 50 ms (a thread per lane) or parks the lane on its
-instance's tables until the next change to them (the event loop, where the tables are
-loop-local and lock-free: every lane of an instance is on the loop that reached the node).
+instance's tables (the event loop, where the tables are
+loop-local and lock-free: every lane of an instance is on the loop that reached the node),
+and a lane is woken by the op that brings what it waits for and by no other (`waits.rs`,
+since 2026-12-30: every op woke every waiting lane, so lanes waiting for one late file cost
+each op of the others a wake apiece and slowed the storage's own load).
 Waiting time is not recorded (it is not I/O and not compute). Writes carry the payload of
 §5 keyed by the path. Every backend of §4 runs a trace; under an event loop the lanes are
 tasks, not threads, and the limits of §11 count them as such.

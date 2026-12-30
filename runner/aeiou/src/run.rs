@@ -4512,7 +4512,6 @@ pub fn write_report(out: &mut impl Write, r: &Report) -> std::io::Result<()> {
 /// use closes.
 pub(crate) struct OpenTable {
     slots: Mutex<Vec<Slot>>,
-    cv: Condvar,
 }
 
 struct Slot {
@@ -4523,20 +4522,42 @@ struct Slot {
     closes_left: usize,
     /// Uses come after the last close line (`OpenInfo::after`).
     after: bool,
+    /// The lanes waiting on it, and what wakes them: its uses when it is published, its last
+    /// close when no use is left. An op nobody waits for wakes no one (RC4: a wake was a system
+    /// call an op, and woke every lane waiting on the trace).
+    waiting: usize,
+    cv: Option<Arc<Condvar>>,
+}
+
+impl Slot {
+    fn wake(&self) {
+        if let Some(cv) = self.cv.as_ref().filter(|_| self.waiting > 0) {
+            crate::waits::woke(self.waiting);
+            cv.notify_all();
+        }
+    }
 }
 
 impl OpenTable {
     fn new(tf: &crate::trace::TraceFile) -> Self {
-        let slots = tf.opens.iter().map(|o| Slot { fd: None, failed: false, uses_left: o.uses, closes_left: o.closes, after: o.after > 0 }).collect();
-        OpenTable { slots: Mutex::new(slots), cv: Condvar::new() }
+        let slots = tf.opens.iter().map(|o| Slot { fd: None, failed: false, uses_left: o.uses, closes_left: o.closes, after: o.after > 0, waiting: 0, cv: None }).collect();
+        OpenTable { slots: Mutex::new(slots) }
+    }
+
+    /// Wait on open `oid` until it changes, for 50 ms at most: an abort wakes nobody.
+    fn wait<'s>(&'s self, mut s: std::sync::MutexGuard<'s, Vec<Slot>>, oid: usize) -> std::sync::MutexGuard<'s, Vec<Slot>> {
+        s[oid].waiting += 1;
+        let cv = s[oid].cv.get_or_insert_with(Default::default).clone();
+        s = cv.wait_timeout(s, Duration::from_millis(50)).unwrap_or_else(|e| e.into_inner()).0;
+        s[oid].waiting -= 1;
+        s
     }
 
     fn publish(&self, oid: usize, fd: Option<Arc<OpenFile>>) {
         let mut s = self.slots.lock().unwrap_or_else(|e| e.into_inner());
         s[oid].failed = fd.is_none();
         s[oid].fd = fd;
-        drop(s);
-        self.cv.notify_all();
+        s[oid].wake();
     }
 
     /// Wait for open `oid` to be published; `Err` when it failed or the run was aborted.
@@ -4552,7 +4573,7 @@ impl OpenTable {
             if aborted.load(Ordering::Relaxed) {
                 bail!("run aborted while waiting for open #{oid} of {path}");
             }
-            s = self.cv.wait_timeout(s, Duration::from_millis(50)).unwrap_or_else(|e| e.into_inner()).0;
+            s = self.wait(s, oid);
         }
     }
 
@@ -4564,8 +4585,10 @@ impl OpenTable {
         let o = &mut s[oid];
         o.uses_left = o.uses_left.saturating_sub(1);
         let fd = if o.after && o.uses_left == 0 && o.closes_left == 0 { o.fd.take() } else { None };
+        if o.uses_left == 0 {
+            o.wake();
+        }
         drop(s);
-        self.cv.notify_all();
         fd.map_or(Ok(()), crate::backend::close).map_err(|e| anyhow!("closing open #{oid} of {path} after its last use: {e}"))
     }
 
@@ -4587,47 +4610,48 @@ impl OpenTable {
             if aborted.load(Ordering::Relaxed) {
                 bail!("run aborted while waiting to close #{oid} of {path}");
             }
-            s = self.cv.wait_timeout(s, Duration::from_millis(50)).unwrap_or_else(|e| e.into_inner()).0;
+            s = self.wait(s, oid);
         }
     }
 }
 
-/// Path order of one `trace` instance (`trace.rs`, module doc): per path the trace changes,
-/// how many of its ops and how many of its changing ops have completed. A changing op at
-/// index `k` among the path's ops waits for `done == k`; a reading op waits for `mdone ==
-/// mk`, the changing ops before it.
+/// Path order of one `trace` instance (`trace.rs`, module doc): what of each path the trace
+/// changes has completed, and the lanes parked for more of it, each with a condition variable of
+/// its own (`waits.rs`).
 pub(crate) struct PathOrder {
-    done: Mutex<Vec<(usize, usize)>>,
-    cv: Condvar,
+    state: Mutex<(crate::waits::Counts, crate::waits::Waits<Arc<Condvar>>)>,
 }
 
 impl PathOrder {
     fn new(tf: &crate::trace::TraceFile) -> Self {
-        PathOrder { done: Mutex::new(vec![(0, 0); tf.changed.len()]), cv: Condvar::new() }
+        PathOrder { state: Mutex::new((crate::waits::Counts::new(tf.changed.len()), Default::default())) }
     }
 
     fn wait(&self, d: &crate::trace::Dep, path: &str, aborted: &AtomicBool) -> Result<()> {
-        let mut s = self.done.lock().unwrap_or_else(|e| e.into_inner());
-        loop {
-            let (done, mdone) = s[d.path];
-            if (d.mutating && done >= d.k) || (!d.mutating && mdone >= d.mk) {
-                return Ok(());
-            }
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut parked: Option<Arc<Condvar>> = None;
+        while let Some(on) = s.0.unmet(d) {
             if aborted.load(Ordering::Relaxed) {
                 bail!("run aborted while waiting for earlier ops on {path}");
             }
-            s = self.cv.wait_timeout(s, Duration::from_millis(50)).unwrap_or_else(|e| e.into_inner()).0;
+            // parked once, until its event takes it out; an abort wakes nobody, so it looks
+            // every 50 ms
+            let cv = parked.get_or_insert_with(|| {
+                let cv = Arc::new(Condvar::new());
+                s.1.park(on, cv.clone());
+                cv
+            }).clone();
+            s = cv.wait_timeout(s, Duration::from_millis(50)).unwrap_or_else(|e| e.into_inner()).0;
         }
+        Ok(())
     }
 
     fn complete(&self, d: &crate::trace::Dep) {
-        let mut s = self.done.lock().unwrap_or_else(|e| e.into_inner());
-        s[d.path].0 += 1;
-        if d.mutating {
-            s[d.path].1 += 1;
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let (counts, waits) = &mut *s;
+        for on in counts.complete(d) {
+            waits.take(on).iter().for_each(|cv| cv.notify_one());
         }
-        drop(s);
-        self.cv.notify_all();
     }
 }
 

@@ -61,6 +61,7 @@ use crate::eval::Model;
 use crate::run::{admits, fill, issue_timed, one_taker, round_out, untaken, ActorState, ForkPath, Ring, Seqs, Shared, UringReport};
 use crate::trace::{Built, LineOp, OwnedCtx, TraceFile};
 use crate::vm::{Control, Event, ForkKind, Op, OpKind, Vm};
+use crate::waits::{Counts, On, Waits};
 
 /// `user_data` of the read posted on the loop's eventfd.
 pub(crate) const EFD: u64 = u64::MAX;
@@ -2188,10 +2189,10 @@ impl Task {
 /// `run.rs` (`OpenTable`, `PathOrder`) without their locks, and the lanes parked on them.
 struct TraceInst {
     slots: Vec<Slot>,
-    /// Per path the trace changes: its ops completed, its changing ops completed.
-    done: Vec<(usize, usize)>,
-    /// Lanes parked on a table of this instance; all woken on every change.
-    waiters: Vec<usize>,
+    /// What of each path the trace changes has completed.
+    done: Counts,
+    /// Lanes parked on a table of this instance, each woken by what it waits for (`waits.rs`).
+    waiters: Waits<usize>,
     /// Lanes not yet ended; at none, the tables go, and with them what the trace left open.
     lanes_left: usize,
 }
@@ -2210,28 +2211,30 @@ impl TraceInst {
     fn new(tf: &TraceFile) -> Self {
         TraceInst {
             slots: tf.opens.iter().map(|o| Slot { fd: None, failed: false, uses_left: o.uses, closes_left: o.closes, after: o.after > 0 }).collect(),
-            done: vec![(0, 0); tf.changed.len()],
-            waiters: Vec::new(),
+            done: Counts::new(tf.changed.len()),
+            waiters: Waits::default(),
             lanes_left: 0,
         }
     }
 
-    /// Path order: may op `g` go?
-    fn ordered(&self, tf: &TraceFile, g: usize) -> bool {
-        let ok = |d: &crate::trace::Dep| {
-            let (done, mdone) = self.done[d.path];
-            if d.mutating { done >= d.k } else { mdone >= d.mk }
-        };
-        tf.deps(g).iter().all(ok)
+    /// Path order: what op `g` still waits for, `None` when it may go.
+    fn unmet(&self, tf: &TraceFile, g: usize) -> Option<On> {
+        tf.deps(g).iter().find_map(|d| self.done.unmet(d))
     }
 
-    fn completed(&mut self, tf: &TraceFile, g: usize) {
+    /// Op `g`, on open `oid` if any, has completed: the lanes that lets go on, or look again.
+    fn completed(&mut self, tf: &TraceFile, g: usize, oid: Option<usize>, open: bool) -> Vec<usize> {
+        let mut woken = Vec::new();
         for d in tf.deps(g) {
-            self.done[d.path].0 += 1;
-            if d.mutating {
-                self.done[d.path].1 += 1;
+            for on in self.done.complete(d) {
+                woken.extend(self.waiters.take(on));
             }
         }
+        // made, for its uses, or the last of them over, for its close
+        if let Some(oid) = oid.filter(|&o| open || self.slots[o].uses_left == 0) {
+            woken.extend(self.waiters.take(On::Open(oid)));
+        }
+        woken
     }
 }
 
@@ -2326,8 +2329,8 @@ enum Advance {
     Go,
     /// Parked: a timer, an op on the engine, a join.
     Parked,
-    /// Parked on a table of its instance.
-    Blocked,
+    /// Parked on a table of its instance, until this comes.
+    Blocked(On),
     /// The lane (or the member) has walked its program.
     Ended,
 }
@@ -2379,17 +2382,8 @@ impl<E: Engine> Loop<E> {
         let t = &mut self.traces[inst];
         t.lanes_left -= 1;
         if t.lanes_left == 0 {
-            (t.slots, t.done) = (Vec::new(), Vec::new());
+            (t.slots, t.done) = (Vec::new(), Counts::new(0));
             self.traces_free.push(inst);
-        }
-    }
-
-    /// Every lane parked on instance `inst` tries again.
-    fn wake_trace(&mut self, inst: usize) {
-        let waiters = std::mem::take(&mut self.traces[inst].waiters);
-        for id in waiters {
-            self.tasks[id].wait = Wait::None;
-            self.ready(id);
         }
     }
 
@@ -2402,10 +2396,10 @@ impl<E: Engine> Loop<E> {
             match self.lane_advance(id)? {
                 Advance::Go => {}
                 Advance::Parked => return Ok(()),
-                Advance::Blocked => {
+                Advance::Blocked(on) => {
                     let inst = self.lane(id).inst;
                     self.tasks[id].wait = Wait::Trace;
-                    self.traces[inst].waiters.push(id);
+                    self.traces[inst].waiters.park(on, id);
                     return Ok(());
                 }
                 Advance::Ended => return self.finished(id),
@@ -2496,8 +2490,8 @@ impl<E: Engine> Loop<E> {
             Stage::Order => {
                 let Prog::Lane(l) = &self.tasks[id].prog else { unreachable!() };
                 let g = l.cur.as_ref().expect("built").g;
-                if !self.traces[l.inst].ordered(&l.tf, g) {
-                    return Ok(Advance::Blocked);
+                if let Some(on) = self.traces[l.inst].unmet(&l.tf, g) {
+                    return Ok(Advance::Blocked(on));
                 }
                 self.lane(id).stage = Stage::Acquire;
                 Ok(Advance::Go)
@@ -2530,7 +2524,7 @@ impl<E: Engine> Loop<E> {
                             return self.lane_finish(id, Ok(0), 0);
                         }
                         if s.uses_left > 0 || !open {
-                            return Ok(Advance::Blocked);
+                            return Ok(Advance::Blocked(On::Open(oid)));
                         }
                         // the engine closes it, as every op's is, lent under its path as a use
                         // is: an object's close sends it (`object.rs`), and dropped, the upload
@@ -2552,7 +2546,7 @@ impl<E: Engine> Loop<E> {
                             if s.failed {
                                 bail!("{}: open #{oid} of {} {}", l.label(), b.op.path, crate::run::OPEN_FAILED);
                             }
-                            let Some(fd) = s.fd.clone() else { return Ok(Advance::Blocked) };
+                            let Some(fd) = s.fd.clone() else { return Ok(Advance::Blocked(On::Open(oid))) };
                             t.io.a.fds.own.insert(Arc::from(b.op.path), fd);
                         }
                     }
@@ -2611,7 +2605,7 @@ impl<E: Engine> Loop<E> {
                 }
             }
         }
-        inst.completed(&l.tf, c.g);
+        let woken = inst.completed(&l.tf, c.g, c.oid, b.op.kind == OpKind::Open);
         let ctx = l.base.ctx(&l.idx);
         t.io.a.settle_line(&b.op, b.mapped, &ctx, r, ns)?;
         let ended = match &mut l.prog {
@@ -2622,8 +2616,10 @@ impl<E: Engine> Loop<E> {
             }
             LaneProg::Member { .. } => true,
         };
-        let inst = l.inst;
-        self.wake_trace(inst);
+        for id in woken {
+            self.tasks[id].wait = Wait::None;
+            self.ready(id);
+        }
         Ok(if ended { Advance::Ended } else { Advance::Go })
     }
 }
