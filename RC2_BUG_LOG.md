@@ -1409,3 +1409,13 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** It does, every field named so that a new one cannot be forgotten.
 - **Evidence:** Four draws were all 437392 before, four values after. No committed abstract
   draws there.
+
+## 134. The test of a corpus larger than the disk would have filled it
+
+- **Where:** `runner/aeiou/tests/run.rs`; `tests/common/mod.rs`, `capped`.
+- **Found by:** After the state's test of the same kind wrote 26 GB with the check it tests
+  taken out.
+- **Defect:** It asked for 976 PiB in its own process and relied on the check to be refused.
+- **Fix:** It runs the command, held to 1 MiB a file.
+- **Evidence:** Passes; without the check it can write 1 MiB a file at most, as shown for the
+  state's test.

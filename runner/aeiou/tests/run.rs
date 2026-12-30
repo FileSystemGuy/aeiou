@@ -813,12 +813,11 @@ fn dedupe_gives_near_the_ratio_in_4_kib_blocks() {
 #[test]
 fn a_corpus_larger_than_the_free_space_is_refused_before_anything_is_written() {
     let root = tmpdir("space");
-    let loaded: &'static aeiou::Loaded = Box::leak(Box::new(
-        aeiou::load_str(
-            r#"{"ast": "0.36", "name": "t",
+    let text = r#"{"ast": "0.36", "name": "t",
                 "datasets": {"big": {"layout": "whole", "access": "map", "pattern": "big/{id div 1000:04}/f_{id}", "count": 1000000, "size": {"const": 1099511627776}, "seed": 1}},
-                "actors": {"a": {"body": [{"stat": {"file": {"file": {"dataset": "big", "id": 0}}}}]}}}"#,
-        )
+                "actors": {"a": {"body": [{"stat": {"file": {"file": {"dataset": "big", "id": 0}}}}]}}}"#;
+    let loaded: &'static aeiou::Loaded = Box::leak(Box::new(
+        aeiou::load_str(text)
         .unwrap(),
     ));
     let cfg: &'static Config = Box::leak(Box::new(config(1, 1, &[])));
@@ -827,8 +826,13 @@ fn a_corpus_larger_than_the_free_space_is_refused_before_anything_is_written() {
     let p = aeiou::project::project(&model.datasets[0], 2).unwrap();
     assert_eq!((p.samples, p.files, p.directories, p.bytes), (1_000_000, 1_000_000, 1000, 1_000_000 << 40));
     let opts = DatagenOpts { root: root.clone(), endpoints: Default::default(), writers: 1, dedupe: 1, compress: 1, datasets: vec![], rank: 0, ranks: 1, progress: std::time::Duration::from_secs(30), resume: None, resize: None, settle: None, sigint: false, ignore_space: false, state: None };
-    let Err(e) = datagen(loaded, cfg, params, model, &opts, None, &mut Vec::new()) else { panic!("written") };
-    let e = format!("{e:#}");
+    // by the command, no file of its larger than 1 MiB: without the check it would fill the disk
+    let ast = root.join("t.ast.json");
+    std::fs::write(&ast, text).unwrap();
+    let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou"));
+    let o = crate::common::capped(c.arg("datagen").arg(&ast).args(["--replicas", "1", "--root"]).arg(&root).env_remove("AEIOU_CONFIG")).output().unwrap();
+    let e = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert_eq!(o.status.code(), Some(1), "{e}");
     assert!(e.contains("space: dataset(s) `big`: 976.56 PiB to write,") && e.contains("the corpus does not fit (--ignore-space writes anyway"), "{e}");
     assert!(!root.join("big").exists());
     // the check is the lines datagen prints, and --ignore-space keeps the line

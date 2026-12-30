@@ -497,3 +497,20 @@ pub fn gname() -> String {
     static G: AtomicUsize = AtomicUsize::new(0);
     format!("m{}", G.fetch_add(1, Ordering::Relaxed))
 }
+
+/// No file `c` writes grows past 1 MiB: its writes there fail with `EFBIG` (`SIGXFSZ` ignored). For
+/// a command that is to be refused for a size no disk holds: should the refusal be lost, the test
+/// fails at the first file and the disk is not filled (it was, 2026-12-29: 26 GB).
+pub fn capped(c: &mut std::process::Command) -> &mut std::process::Command {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: both calls are async-signal-safe and touch nothing of the parent's
+    unsafe {
+        c.pre_exec(|| {
+            let l = libc::rlimit { rlim_cur: 1 << 20, rlim_max: 1 << 20 };
+            if libc::signal(libc::SIGXFSZ, libc::SIG_IGN) == libc::SIG_ERR || libc::setrlimit(libc::RLIMIT_FSIZE, &l) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        })
+    }
+}
