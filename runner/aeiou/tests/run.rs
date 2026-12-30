@@ -528,6 +528,10 @@ fn write_then_restore_through_the_namespace_manifest() {
     // a rank's restore, from its open of .metadata to its shard's close, is a span: one a rank
     assert_eq!(r.stats.spans.keys().collect::<Vec<_>>(), ["load"]);
     assert_eq!(r.stats.spans["load"].len(), 2);
+    // a checkpoint older than --max-gap is refused (it was written before this restore ran)
+    let late = RunOpts { max_gap: Some(0.0), ..ro.clone() };
+    let e = run::check_input_namespaces(rl, rcfg, &root, &late).unwrap_err().to_string();
+    assert!(e.contains("s ago, more than --max-gap 0"), "{e}");
     // --require-cold refuses on one host; a different layout parameter is refused by the definition check
     ro.require_cold = true;
     assert!(run::check_input_namespaces(rl, rcfg, &root, &ro).unwrap_err().to_string().contains("require-cold"));

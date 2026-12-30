@@ -220,6 +220,10 @@ def test_safetensors_table_matches_committed(tmp_path):
     assert r.returncode == 0, r.stderr
     made = params.load(out)
     committed = params.load(ast_path("safetensors_load").parent / "params" / "synthetic.params.json")
+    assert "ast_sha256" not in made
+    pinned = tmp_path / "p.params.json"
+    assert _run(["safetensors", ast_path("safetensors_load"), *shards, "-o", pinned, "--tp", "8", "--pin"]).returncode == 0
+    assert params.load(pinned)["ast_sha256"] == _ast("safetensors_load")[1]
     assert made["params"] == committed["params"], \
         "regenerate with: aeiou-params safetensors ../workloads/model-loading/safetensors-load/safetensors_load.ast.json <the fixture's shards> -o ../workloads/model-loading/safetensors-load/params/synthetic.params.json"
     t = params.values_of(made)
@@ -304,6 +308,9 @@ def test_npz_framing_is_read_from_real_archives_and_compared_with_the_abstract(t
     r = _run(["npz", ast, c, "-o", out])
     assert r.returncode == 0, r.stdout + r.stderr
     assert params.values_of(params.load(out)) == {"framing": got["framing"], "cd_len": got["cd_len"]}
+    assert "ast_sha256" not in params.load(out)
+    assert _run(["npz", ast, c, "-o", out, "--pin"]).returncode == 0
+    assert params.load(out)["ast_sha256"] == _ast("npy_per_sample")[1]
     assert _run(["check", ast, out]).returncode == 0
 
     r = _run(["npz", ast, a, c])

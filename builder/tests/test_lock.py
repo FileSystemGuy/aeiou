@@ -104,6 +104,13 @@ def test_a_constraint_names_what_the_runner_and_the_abstract_have(tmp_path):
     names = lock.parse_constraint(text)[1]
     assert names == ["result.phase.b.wall_s", "result.phase.shard-7.wall_s"]
     lock.check_names(text, names, {"actors": {"g": {"body": [{"phase": {"name": {"param": "p"}, "body": []}}]}}})
+    # one a `table` names has the names of its values, no others
+    table = {"table": {"at": {"actor": "id"}, "values": ["x", "y"], "else": "z"}}
+    named = {"actors": {"g": {"body": [{"phase": {"name": table, "body": []}}]}}}
+    for p in "xyz":
+        lock.check_names(text, [f"result.phase.{p}.wall_s"], named)
+    with pytest.raises(BuildError, match="the abstract has no phase `b`"):
+        lock.check_names(text, ["result.phase.b.wall_s"], named)
     # `aeiou-params lock` asks, of the case's constraints and of a rules file's
     case = _tree(tmp_path, {"h100.params.json": {"params": {"batch": {"default": 7}}}})
     toml = (case / "case.toml").read_text()

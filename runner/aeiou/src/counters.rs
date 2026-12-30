@@ -641,6 +641,15 @@ device /dev/sde mounted on /mnt/aeiou-nfs/deeper\\040dir with fstype ext4
         assert_eq!(m.mount_point, "/");
     }
 
+    /// Of two mounts at one point the later covers the earlier, and an escaped name's octal digits
+    /// are each of their own place.
+    #[test]
+    fn the_later_mount_at_a_point_is_the_one_and_escapes_are_octal() {
+        let text = "device a mounted on /m with fstype ext4\ndevice b mounted on /m with fstype xfs\ndevice c mounted on / with fstype tmpfs\n";
+        assert_eq!(MountSnapshot::find(text, Path::new("/m/x")).unwrap().device, "b");
+        assert_eq!(unescape("/a\\040b\\134c\\011d\\777x\\04"), "/a b\\c\td\u{fffd}x\\04");
+    }
+
     #[test]
     fn deltas_keep_only_the_procedures_that_ran() {
         let a = parse(SAMPLE_TEXT)[2].nfs.clone().unwrap();
@@ -653,6 +662,32 @@ device /dev/sde mounted on /mnt/aeiou-nfs/deeper\\040dir with fstype ext4
         assert_eq!(d.normal_read_bytes, 0);
         assert_eq!(d.ops.len(), 1);
         assert_eq!((d.ops["READ"].ops, d.ops["READ"].rtt_ms), (3, 9));
+    }
+
+    /// Every number of two hosts' counters is their sum, whatever its name: each a value of its own
+    /// here, so one left out, or another's added, shows.
+    #[test]
+    fn merge_adds_every_number() {
+        fn each(v: &mut serde_json::Value, f: &mut dyn FnMut(u64) -> u64) {
+            match v {
+                serde_json::Value::Object(o) => o.values_mut().for_each(|x| each(x, f)),
+                serde_json::Value::Number(n) => *v = f(n.as_u64().unwrap()).into(),
+                _ => {}
+            }
+        }
+        let nfs = NfsCounters { ops: BTreeMap::from([("READ".into(), NfsOp::default())]), ..Default::default() };
+        let one = HostCounters { mount: Some(MountCounters { nfs: Some(nfs), ..Default::default() }), ..Default::default() };
+        let mut doc = serde_json::to_value(&one).unwrap();
+        let mut n = 100;
+        each(&mut doc, &mut |_| {
+            n += 1;
+            n
+        });
+        assert_eq!(n, 100 + 10 + 6 + 9, "the numbers of a host's counters, an NFS mount's, and an operation's");
+        let mut x: HostCounters = serde_json::from_value(doc.clone()).unwrap();
+        x.merge(&x.clone());
+        each(&mut doc, &mut |v| 2 * v);
+        assert_eq!(serde_json::to_value(&x).unwrap(), doc);
     }
 
     #[test]

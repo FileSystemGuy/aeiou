@@ -1237,6 +1237,77 @@ mod tests {
         assert!(!results(&r, &[]).contains_key("result.group.load.added_p99_s"));
     }
 
+    /// The busy fractions, over every take but each instance's first, and the run's time.
+    #[test]
+    fn a_runs_busy_fractions_and_time_are_results() {
+        let mut r = crate::run::Report::merge_all(vec![]);
+        r.time_scale = 1.0;
+        r.elapsed = std::time::Duration::from_millis(2_500);
+        let actor = |takes: &[(u64, u64)]| crate::run::ActorRecord { template: "gpu".into(), actor: 0, elapsed: r.elapsed,
+            takes: takes.iter().map(|&(stall_ns, compute_ns)| crate::run::TakeRec { stall_ns, compute_ns }).collect() };
+        r.actors = vec![actor(&[(900, 7), (100, 100), (0, 200)]), actor(&[(900, 7), (200, 50), (100, 50)]), actor(&[(900, 7)])];
+        let got = results(&r, &[]);
+        assert_eq!(got["result.busy_fraction"], Num::F(0.5), "400 of 800, the first takes and an instance of one take left out");
+        assert_eq!(got["result.min_gpu_busy_fraction"], Num::F(0.25));
+        assert_eq!(got["result.elapsed_s"], Num::F(2.5));
+    }
+
+    /// A hundred instances of 1 s to 100 s, not in order: the bound an SLA is judged by is in
+    /// seconds, the 59th for the median at 95 % (P(X <= 58) = 0.956 of 100 fair tosses, 0.933 at 57),
+    /// and each percentile of what was added and of the lag its nearest rank.
+    #[test]
+    fn a_groups_bound_and_percentiles_are_of_sorted_values_in_seconds() {
+        let mut r = crate::run::Report::merge_all(vec![]);
+        let s = 1_000_000_000;
+        r.stats.spans.insert("ttft".into(), (1..=100).rev().map(|k| (0, k * s, k * s / 100, 0)).collect());
+        r.stats.lane_lag = (1..=100).rev().map(|k| k * s).collect();
+        let got = results(&r, &["result.group.ttft.p50_c95_s".into(), "result.group.ttft.late_p90_s".into()]);
+        for (name, want) in [("group.ttft.p50_c95_s", 59.0), ("group.ttft.late_p90_s", 0.9), ("group.ttft.added_p50_s", 50.0), ("group.ttft.added_p90_s", 90.0),
+            ("group.ttft.added_p99_s", 99.0), ("group.ttft.added_max_s", 100.0), ("lag.p50_s", 50.0), ("lag.p99_s", 99.0), ("lag.max_s", 100.0)] {
+            assert_eq!(got[&format!("result.{name}")], Num::F(want), "{name}");
+        }
+    }
+
+    /// A run stopped before its plan's end has no count and no group left open, and says why; one that
+    /// ended and judged none says that.
+    #[test]
+    fn a_stopped_run_has_no_counts_and_says_why() {
+        let wanted: Vec<String> = ["count.requests", "group.turn.open", "group.turn.p99_s"].iter().map(|n| format!("result.{n}")).collect();
+        let mut r = crate::run::Report::merge_all(vec![]);
+        r.stats.tally.counts.insert("requests".into(), crate::vm::Count { total: 9, judged: 7 });
+        r.stats.tally.open.insert("turn".into(), 2);
+        let known = results(&r, &wanted);
+        assert_eq!(absent(&r, &wanted, &known), BTreeMap::from([(wanted[2].clone(), NONE_JUDGED)]));
+        r.stats.stopped = true;
+        r.stats.spans.insert("turn".into(), vec![]);
+        let known = results(&r, &wanted);
+        assert!(!wanted.iter().any(|n| known.contains_key(n)), "{known:?}");
+        assert_eq!(absent(&r, &wanted, &known), wanted.iter().map(|n| (n.clone(), STOPPED)).collect());
+    }
+
+    /// The runner's own reading of a lock made by hand: a case's constraint over `param.` names a
+    /// number the abstract declares, `tp`, or `pp`; and one that fails on what is known at resolve is
+    /// found then, one over a later number left for later.
+    #[test]
+    fn a_hand_made_locks_parameters_are_numbers_and_judged_early() {
+        let ast = crate::load_str(r#"{"ast": "0.36", "name": "t", "params": {"n": {"default": 3}, "s": {"default": "x"}, "b": {"default": {"from": "st_blksize", "of": "d", "fallback": 4096}}},
+            "datasets": {"d": {"pattern": "d/f{id}", "layout": "whole", "access": "indexed", "count": 1, "size": {"const": 4096}, "seed": 7}}, "actors": {"gpu": {"body": [{"compute": {"ns": 1}}]}}}"#).unwrap().ast;
+        let lock = |cs: Vec<Value>| Lock { path: String::new(), sha256: String::new(), attributes: Vec::new(), name: "c".into(), runs: vec![], identity_frozen: false, doc: Value::Null,
+            constraints: cs.into_iter().enumerate().map(|(i, expr)| Constraint { text: format!("c{i}"), expr, names: vec![], doc: None, invalid: false }).collect() };
+        let over = |p: &str| lock(vec![json!({"le": [{"param": p}, 4]})]);
+        for p in ["n", "tp", "pp"] {
+            check_param_names(&over(p), &ast).unwrap();
+        }
+        for (p, why) in [("s", "is not a number"), ("b", "is the storage's"), ("gone", "declares no parameter `gone`"), ("gpus", "read as fact.gpus")] {
+            let e = check_param_names(&over(p), &ast).unwrap_err().to_string();
+            assert!(e.contains(why), "{p}: {e}");
+        }
+        let known = BTreeMap::from([("param.n".to_string(), Num::I(5)), ("result.elapsed_s".to_string(), Num::F(9.0))]);
+        let l = lock(vec![json!({"le": [{"param": "n"}, 4]}), json!({"le": [{"param": "n"}, 5]}), json!({"le": [{"add": [{"param": "n"}, {"param": "tp"}]}, 4]}),
+            json!({"le": [{"result": "elapsed_s"}, 4]})]);
+        assert_eq!(failed_early(&l, &known).unwrap(), ["c0"]);
+    }
+
     /// The constraints a run watches, certain to fail once a window closes above them: a span's
     /// A `result.lag.*` constraint needs lanes that can lag: refused with the reason where every
     /// timeline is of run order (2026-12-29, RC3: it read a constant 0 and passed), or none is.

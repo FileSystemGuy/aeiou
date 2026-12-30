@@ -587,6 +587,30 @@ mod tests {
         assert_eq!(Emitted { n: 1, min: 2, max: 2, ..Emitted::new(Reduce::Min, false) }.results(&offs), vec![("", 2.0)]);
     }
 
+    /// The greatest of two hosts' values is the greater, whichever is merged into which, and of one
+    /// rank's two seals the wider span.
+    #[test]
+    fn a_merged_emit_is_of_both_hosts_values() {
+        let one = |v: i64, rank: i64, instant: bool| {
+            let mut e = Emitted::new(Reduce::Max, instant);
+            e.add(v);
+            e.seal(rank);
+            e
+        };
+        for (x, y) in [(5, 9), (9, 5)] {
+            let mut a = one(x, 0, false);
+            a.merge(&one(y, 1, false));
+            assert_eq!((a.n, a.max, a.min, a.results(&BTreeMap::new())), (2, 9, 5, vec![("", 9.0)]));
+            assert!(a.by_rank.is_empty(), "a duration is on no rank's clock");
+            let mut a = one(x, 1, true);
+            a.merge(&one(y, 1, true));
+            assert_eq!(a.by_rank, BTreeMap::from([(1, (5, 9))]));
+        }
+        let mut none = Emitted::new(Reduce::Max, true);
+        none.seal(3);
+        assert!(none.by_rank.is_empty(), "a rank that emitted nothing");
+    }
+
     #[test]
     fn a_phase_s_marks_span_every_rank_on_rank_0_s_clock() {
         let mut m = Marks::default();

@@ -5360,6 +5360,23 @@ mod tests {
         }
     }
 
+    /// Every host's counters are in the merged report, and each timeline's waits in its actor's.
+    #[test]
+    fn a_merged_report_has_every_hosts_counters() {
+        let host = |ns: u64| {
+            let mut r = Report::merge_all(vec![]);
+            (r.counters.cpu_user_ns, r.counters.open_files_peak) = (ns, 2 * ns);
+            r
+        };
+        let m = Report::merge_all(vec![host(3), host(4), host(5)]);
+        assert_eq!((m.counters.cpu_user_ns, m.counters.open_files_peak), (12, 24));
+        let mut s = Stats::default();
+        for _ in 0..2 {
+            s.add_timeline(&crate::exec::Stats { edge_waits: 3, edge_wait_ns: 50, ..Default::default() });
+        }
+        assert_eq!((s.edge_waits, s.edge_wait_ns), (6, 100));
+    }
+
     /// An instance's thread takes the buffers it will need before its first op, and only those
     /// (RC4): each instance its own, a branch it never takes none, a loop of no iteration none,
     /// and a read ten thousand writes later as much as the first.
