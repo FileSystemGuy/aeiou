@@ -1354,6 +1354,51 @@ mod tests {
         assert!(tail.unwrap_err().to_string().contains("exceeds the layout's 10"));
     }
 
+    /// V9's least footer is under every one this writer makes: a framing that holds the writer's own
+    /// is never refused, whatever its columns and row groups.
+    #[test]
+    fn the_checker_never_refuses_a_footer_the_writer_can_make() {
+        let types = ["int8", "uint8", "int16", "int32", "int64", "float32", "float64", "binary"];
+        let (mut x, mut spare) = (5u64, i64::MAX);
+        let mut pick = |n: usize| {
+            x = x.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(0x1405_7b7e_f767_814f);
+            (x >> 33) as usize % n
+        };
+        for i in 0..400 {
+            let n = [1, 2, 3, 14, 15, 16, 40][pick(7)];
+            let cols: Vec<(String, &str)> = (0..n).map(|c| (format!("{}{c}", "n".repeat([0, 1, 5, 130][pick(4)])), types[pick(8)])).collect();
+            let units = [1, 1, 2, 14, 15, 130][pick(6)];
+            let typed: Vec<(String, PqType)> = cols.iter().map(|(n, t)| (n.clone(), PqType::parse(t).unwrap())).collect();
+            // the smallest file there is: one empty sample a row group
+            let mut at = 4;
+            let mut chunks = vec![];
+            for _ in 0..units {
+                for (_, t) in &typed {
+                    let data = if *t == PqType::Binary { 4 } else { t.width() };
+                    let len = parquet_page_header(data, 1).unwrap().len() as u64 + data;
+                    chunks.push(Chunk { at, len, rows: 1, raw: 0 });
+                    at += len;
+                }
+            }
+            let own = parquet_footer(&typed, &chunks, parquet_pad(0), PARQUET_CREATED_BY).len() as i64;
+            let framing = serde_json::json!({"unit": 1, "file_header": 4, "file_footer": own + 8,
+                "columns": cols.iter().map(|(_, t)| serde_json::json!({"header": 19, "fixed": 4, "weight": (*t == "binary") as i32})).collect::<Vec<_>>(),
+                "writer": {"rows_per_group": 1, "columns": cols}});
+            let text = |footer: i64| {
+                let mut f = framing.clone();
+                f["file_footer"] = serde_json::json!(footer);
+                abstract_of(&format!(r#""layout": "compound", "pattern": "p/{{id:04}}.parquet", "count": {units}, "samples_per_file": {units}, "size": {{"const": 0}}, "seed": 7, "access": "stream",
+                    "format": {{"class": "parquet", "reader": "pyarrow", "version": "25.0.1", "framing": {f}}}"#))
+            };
+            let refused = |footer: i64| crate::load_str(&text(footer)).err().map(|e| format!("{e:#}")).filter(|e| e.contains("the Parquet footer takes"));
+            assert_eq!(refused(own + 8), None, "mix {i}: {n} columns, {units} row groups, a footer of {own}");
+            let e = refused(9).unwrap();
+            let least: i64 = e.split("takes ").nth(1).unwrap().split(' ').next().unwrap().parse().unwrap();
+            spare = spare.min(own - least);
+        }
+        assert!((0..100).contains(&spare), "the bound is {spare} under the nearest");
+    }
+
     #[test]
     fn an_array_dataset_has_no_container() {
         let arr = abstract_of(r#""pattern": "d/one.bin", "layout": "array", "access": "indexed", "slot": 4, "count": 10, "size": {"const": 4}, "seed": 1"#);
