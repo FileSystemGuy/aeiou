@@ -439,6 +439,11 @@ registers, so a registered file's index names its path. They are written as the
 submission thread's, not the thread's that asked for it; a completion reaped from the ring's
 memory shows no reap; `IORING_OP_URING_CMD`'s contents are not decoded; each request is two
 records in the buffer.
+**Paths** are those of the recorded opens, their symbolic links resolved when the capture is
+converted, after the command has ended: an open through a link is of the file it leads to, as
+under strace, and `--root` on that file's directory finds it (since 2026-12-29: before, it had
+the link's name). A link changed since the open leaves the open the link's name, counted
+(`links_changed_since_opened`), and one removed since does so uncounted.
 **Faults on mappings** (`DESIGN_REVIEW.md` §3.98 "Phase 4 step 2"): where the kernel can attach
 programs to functions (BPF trampolines) and its BTF has what they read (`capture.json`'s
 `faults` says whether, and why not; the capture goes on without them), an `fentry` and an
@@ -1110,7 +1115,7 @@ of each node's trace and offset. A set's requests are not read as one: read a no
   make the capture incomplete); under eBPF `reader` (`records`, `bytes`, `seconds`,
   `peak_records_per_s`, `peak_bytes_per_s`, `file`) and `conversion` (`records`, `calls`,
   `exits_without_entry`, `entries_without_exit`, `descriptors_unresolved`,
-  `vectored_aio_left_out`, `array_elements_not_copied`, `aio_completions_lost`, `bytes_not_read`, `error`), and after `--convert`, `converted_again`; `not_seen`, what the source cannot see; `mountstats`, never from a traced
+  `links_changed_since_opened`, `vectored_aio_left_out`, `array_elements_not_copied`, `aio_completions_lost`, `bytes_not_read`, `error`), and after `--convert`, `converted_again`; `not_seen`, what the source cannot see; `mountstats`, never from a traced
   run; `clock` (the start's state, the end's, and `offset_to_rank_0`, `offset_s` and
   `bound_s`); `checks` (every check's `name`, `node`, `ok`, `waived`, `detail`, of every node
   with several), `waivers`, `changes_at_end`; `trace` (`file`, `bytes`, `sha256`);

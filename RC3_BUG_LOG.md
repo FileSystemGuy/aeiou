@@ -677,3 +677,13 @@ user has accepted it.
 - **Fix:** Its state goes at its exit, once its unfinished calls are done.
 - **Evidence:** Both unlinks named `a/t` before, `a/t` and `t` after; the digest of 40,000
   processes 291 MB before, 44 after, the same document.
+
+## 71. A file opened through a symbolic link had the link's name under eBPF, the target's under strace
+
+- **Where:** `ebpf_text.rs` `opened`, `link`; `capture.rs`; `aeiou-trace(1)`.
+- **Found by:** One command under both sources' converters.
+- **Defect:** With `--root` on the target's directory the eBPF export held no call.
+- **Fix:** The link is read at conversion; one changed since keeps its name and is counted, one
+  removed since is not, and the page says so.
+- **Evidence:** `no call under --root` before, the 3 calls after; not tried in a real capture as
+  root.

@@ -9640,7 +9640,9 @@ building:
   written. Descriptors' paths come from the recorded opens, `dup`s, `fcntl` duplicates, forks
   (`CLONE_FILES` shares the table, `CLONE_FS` the directory), `chdir`s, and `exec`s (which
   close what closes on exec); `/proc/self` is the traced process's, and a directory's symbolic
-  links are resolved when the capture is converted. Open flags are printed in strace's order
+  links are resolved when the capture is converted, and since 2026-12-29 a link that is the
+  name's own last part, where it has not changed since the open (its change time), so an open
+  through one is of the file it leads to, as under strace. Open flags are printed in strace's order
   (`src/xlat/open_mode_flags.in`), which the export keeps.
 - *A pre-existing bug the equivalence test found, in the strace parser:* strace pads a short
   call's ` = ` out to column 40 (`rmdir("sub")  = 0`), and the parser looked for `") = "`, so

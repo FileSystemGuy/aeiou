@@ -370,6 +370,9 @@ pub struct Stats {
     /// Paths the probe could read neither at the call nor at its return, of calls the kernel did
     /// not fail for it (`EFAULT`).
     pub paths_not_copied: u64,
+    /// Opens through a symbolic link changed between the open and the conversion, which has the
+    /// link's name for them (`Text::opened`).
+    pub links_changed_since_opened: u64,
     pub exits_without_entry: u64,
     pub entries_without_exit: u64,
     pub descriptors_unresolved: u64,
@@ -424,6 +427,7 @@ impl Stats {
             "records": self.records,
             "calls": self.calls,
             "paths_not_copied": self.paths_not_copied,
+            "links_changed_since_opened": self.links_changed_since_opened,
             "exits_without_entry": self.exits_without_entry,
             "entries_without_exit": self.entries_without_exit,
             "descriptors_unresolved": self.descriptors_unresolved,
@@ -533,6 +537,9 @@ pub fn convert(bin: &Path, out: &Path, first_touch_why: Option<&str>) -> Result<
     Ok(t.stats)
 }
 
+/// The opened names `Text::links` holds at most.
+const LINKS: usize = 1 << 16;
+
 /// The CPU of a `GAP` for the records the reader could not write to `syscalls.bin`, any CPU's.
 const NOT_WRITTEN: u32 = u32::MAX;
 
@@ -571,6 +578,9 @@ struct Text<W: Write> {
     open: Option<u32>,
     stats: Stats,
     real: HashMap<String, String>,
+    /// Names opened: what the link there leads to and when the last link on the way was changed
+    /// (nanoseconds of the epoch), or `None` for no link (`opened`).
+    links: HashMap<String, Option<(String, i128)>>,
     /// Threads whose end the trace showed, so a later record of theirs is a new thread's.
     gone: HashSet<u32>,
     /// `io_uring`'s layout (the header's `uring.layout`), when its requests were traced; the
@@ -640,6 +650,7 @@ impl<W: Write> Text<W> {
             open: None,
             stats: Stats::default(),
             real: HashMap::new(),
+            links: HashMap::new(),
             gone: HashSet::new(),
             uring: hdr["uring"]["layout"].is_object().then(|| hdr["uring"]["layout"].clone()),
             header_due: hdr["uring"]["traced"] == json!(true) || hdr["faults"]["traced"] == json!(true) || hdr["aio"]["traced"] == json!(true) || paio.is_some(),
@@ -1539,7 +1550,7 @@ impl<W: Write> Text<W> {
                 if slot != 0 {
                     a.push(format!("file_slot={slot}"));
                 }
-                let path = str_of(blobs, 0).and_then(|s| self.resolve(h.pid, h.tid, &task, dfd, &s));
+                let path = str_of(blobs, 0).and_then(|s| self.resolve(h.pid, h.tid, &task, dfd, &s)).map(|s| self.opened(s, of, h.ts));
                 open = Some((path, of, slot));
             }
             19 => {
@@ -1800,7 +1811,7 @@ impl<W: Write> Text<W> {
                     "openat" => (a[0], str_of(&p.blobs, 1), a[2]),
                     _ => (a[0], str_of(&p.blobs, 1), blob(&p.blobs, 2).filter(|b| b.len() >= 8).map_or(0, |b| u64_at(b, 0))),
                 };
-                let path = path.and_then(|s| self.resolve(pid, tid, task, dirfd, &s));
+                let path = path.and_then(|s| self.resolve(pid, tid, task, dirfd, &s)).map(|s| self.opened(s, flags, p.ts));
                 task.files.borrow_mut().insert(ret, Fd { path: path.clone(), cloexec: flags & libc::O_CLOEXEC as u64 != 0, ring: None });
                 path
             }
@@ -1854,7 +1865,7 @@ impl<W: Write> Text<W> {
                 None
             }
             "chdir" => {
-                if let Some(d) = str_of(&p.blobs, 0).and_then(|s| self.resolve(pid, tid, task, AT_FDCWD as u64, &s)) {
+                if let Some(d) = str_of(&p.blobs, 0).and_then(|s| self.resolve(pid, tid, task, AT_FDCWD as u64, &s)).map(|s| self.opened(s, 0, p.ts)) {
                     *task.cwd.borrow_mut() = d;
                 }
                 None
@@ -1908,9 +1919,9 @@ impl<W: Write> Text<W> {
         }
     }
 
-    /// The path an open names, as `-yy` would print it: absolute, its directories' symbolic
+    /// The path a call names, as `-yy` would print it: absolute, its directories' symbolic
     /// links resolved as the kernel resolves them (looked up now, on this host; the name's
-    /// own last part kept), `.` and `..` gone; `/proc/self` the traced process's own, and
+    /// own last part kept, a link there an open's to follow, `opened`), `.` and `..` gone; `/proc/self` the traced process's own, and
     /// nothing under `/proc` looked up (it is the converter's own there).
     fn resolve(&mut self, pid: u32, tid: u32, task: &Task, dirfd: u64, path: &str) -> Option<String> {
         let base = if path.starts_with('/') {
@@ -1930,15 +1941,70 @@ impl<W: Write> Text<W> {
             Some((d, n)) => (d.to_string(), n.to_string()),
             None => return Some(joined),
         };
-        let real = match self.real.get(&dir) {
+        let real = self.real_dir(&dir);
+        Some(if name.is_empty() { real } else if real == "/" { format!("/{name}") } else { format!("{real}/{name}") })
+    }
+
+    /// A directory with its symbolic links resolved, as they are now.
+    fn real_dir(&mut self, dir: &str) -> String {
+        match self.real.get(dir) {
             Some(r) => r.clone(),
             None => {
-                let r = std::fs::canonicalize(&dir).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| dir.clone());
-                self.real.insert(dir.clone(), r.clone());
+                let r = std::fs::canonicalize(dir).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| dir.to_string());
+                self.real.insert(dir.to_string(), r.clone());
                 r
             }
-        };
-        Some(if name.is_empty() { real } else if real == "/" { format!("/{name}") } else { format!("{real}/{name}") })
+        }
+    }
+
+    /// The file an open that succeeded at `ts` was of, its name `path` resolved (`resolve`): that
+    /// a symbolic link there leads to, as `-yy` prints it, where the link is still the one it was
+    /// (not changed since; a link's change time is the kernel's, and a rename sets it); of a link
+    /// changed since, the name, and counted. An open that follows no link is of its name. The
+    /// links are read after the command has ended, never while it runs.
+    fn opened(&mut self, path: String, flags: u64, ts: u64) -> String {
+        let excl = (libc::O_CREAT | libc::O_EXCL) as u64;
+        if flags & libc::O_NOFOLLOW as u64 != 0 || flags & excl == excl || path.starts_with("/proc/") {
+            return path;
+        }
+        if !self.links.contains_key(&path) {
+            if self.links.len() >= LINKS {
+                self.links.clear();
+            }
+            let l = self.link(&path);
+            self.links.insert(path.clone(), l);
+        }
+        match &self.links[&path] {
+            None => path,
+            Some((to, changed)) if *changed <= ts as i128 + (self.offset * 1e9) as i128 => to.clone(),
+            Some(_) => {
+                self.stats.links_changed_since_opened += 1;
+                path
+            }
+        }
+    }
+
+    /// What the symbolic link at `path` leads to, through every link after it, and when the
+    /// latest changed of them was; `None` for no link, or one into `/proc`, the converter's own.
+    fn link(&mut self, path: &str) -> Option<(String, i128)> {
+        use std::os::unix::fs::MetadataExt;
+        let (mut at, mut changed) = (path.to_string(), None);
+        for _ in 0..40 {
+            let md = match std::fs::symlink_metadata(&at) {
+                Ok(md) if md.file_type().is_symlink() => md,
+                _ => return changed.map(|c| (at, c)),
+            };
+            changed = changed.max(Some(md.ctime() as i128 * 1_000_000_000 + md.ctime_nsec() as i128));
+            let to = std::fs::read_link(&at).ok()?.to_string_lossy().into_owned();
+            let to = crate::strace::normpath(&if to.starts_with('/') { to } else { format!("{}/{to}", at.rsplit_once('/')?.0) });
+            let (dir, name) = to.rsplit_once('/')?;
+            let dir = self.real_dir(if dir.is_empty() { "/" } else { dir });
+            at = if name.is_empty() || dir == "/" { format!("/{name}") } else { format!("{dir}/{name}") };
+            if at == "/proc" || at.starts_with("/proc/") {
+                return None;
+            }
+        }
+        None
     }
 
     fn ret(&self, c: &Call, ret: i64, path: Option<String>) -> String {
@@ -1966,10 +2032,11 @@ fn uring_takes_file(op: u8) -> bool {
     matches!(op, 1..=6 | 8..=10 | 13 | 16 | 17 | 22..=24 | 26 | 27 | 29 | 30 | 33 | 34 | 40 | 41 | 43 | 46..=49 | 54..=61)
 }
 
-/// Whether a file is a C library a program's POSIX AIO may be in: glibc's `libc.so.6`, musl's.
+/// Whether a file is a C library a program's POSIX AIO may be in: glibc's `libc.so.6`
+/// (before 2.34 a link to `libc-2.33.so` and its like), musl's.
 fn is_c_library(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
-    name.starts_with("libc.so") || name.starts_with("ld-musl-") || name.starts_with("libc.musl-")
+    name.starts_with("libc.so") || name.starts_with("libc-2.") || name.starts_with("ld-musl-") || name.starts_with("libc.musl-")
 }
 
 /// An `io_uring` opcode's name (`include/uapi/linux/io_uring.h`, `enum io_uring_op`, as this
@@ -3035,6 +3102,52 @@ mod tests {
         assert!(t.tasks.contains_key(&10) && t.tasks.contains_key(&11));
         feed(&mut t, &[other(GONE, us(2004), 10, 11, 0, 0, 0)]);
         assert!(t.tasks.is_empty(), "{:?}", t.tasks.keys());
+    }
+
+    /// RC3 (2026-12-29): an open through a symbolic link is of the file it leads to, as strace
+    /// names it (a model hub's snapshots, links to blobs), so `--root` on the files' own directory
+    /// finds it; a link changed since the open, and an open that follows none, keep the name.
+    #[test]
+    fn an_open_through_a_link_is_of_its_target() {
+        let d = std::env::temp_dir().join(format!("aeiou-ebpf-links-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("store")).unwrap();
+        std::fs::create_dir_all(d.join("cache")).unwrap();
+        let d = d.canonicalize().unwrap();
+        std::fs::write(d.join("store/blob"), "x").unwrap();
+        for (to, at) in [("../store/blob", "cache/model"), ("model", "cache/twice"), ("store", "dir"), ("/proc/self/exe", "cache/self")] {
+            let _ = std::fs::remove_file(d.join(at));
+            std::os::unix::fs::symlink(to, d.join(at)).unwrap();
+        }
+        let p = |n: &str| d.join(n).to_str().unwrap().to_string();
+        // the header's clock: a record's time is 1000 s of the epoch on, or an hour from now
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let read = |ts: u64, name: &str, flags: i32| {
+            let mut r = exec(1);
+            r.push(enter(ts, 10, 10, "openat", [FDCWD, 1, flags as u64, 0, 0, 0], &[(1, STR, p(name).as_bytes())]));
+            r.push(exit(ts + 10, 10, 10, "openat", 7, &[]));
+            r.push(enter(ts + 20, 10, 10, "read", [7, 0x7f00, 4, 0, 0, 0], &[]));
+            r.push(exit(ts + 30, 10, 10, "read", 1, &[]));
+            let (t, st) = text(&r);
+            let l = t.lines().last().unwrap();
+            (l[l.find("read(7<").unwrap() + 7..l.find('>').unwrap()].to_string(), st.links_changed_since_opened, t)
+        };
+        let after = (now + 3600 - 1000) * S;
+        let (at, n, t) = read(after, "cache/model", 0);
+        assert_eq!((at, n), (p("store/blob"), 0), "{t}");
+        // the store as the root finds the read
+        let o = crate::strace::Opts { roots: vec![p("store")], ..Default::default() };
+        let mut tr = crate::strace::Tracer::new(&o, true, None);
+        t.lines().for_each(|l| tr.line(l));
+        assert_eq!(crate::strace::metrics_document(&tr, &o)["total"]["bytes_read"], 1, "{t}");
+        assert_eq!(read(after, "cache/twice", 0).0, p("store/blob"));
+        assert_eq!(read(after, "dir/blob", 0).0, p("store/blob"));
+        assert_eq!(read(after, "store/blob", 0).0, p("store/blob"));
+        assert_eq!(read(after, "cache/model", libc::O_NOFOLLOW).0, p("cache/model"));
+        assert_eq!(read(after, "cache/self", 0).0, p("cache/self"));
+        // opened long before the link there now was made
+        let (at, n, _) = read(S, "cache/model", 0);
+        assert_eq!((at, n), (p("cache/model"), 1));
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
