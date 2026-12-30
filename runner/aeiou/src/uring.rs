@@ -1138,6 +1138,8 @@ pub(crate) struct Loop<E: Engine> {
     barrier_waiters: Vec<usize>,
     /// The `trace` instances begun on this loop.
     traces: Vec<TraceInst>,
+    /// The `trace` instances that have ended, their slots to use again.
+    traces_free: Vec<usize>,
     efd: Arc<OwnedFd>,
     efd_buf: Box<u64>,
     efd_posted: bool,
@@ -1212,6 +1214,7 @@ impl<E: Engine> Loop<E> {
             forks: 0,
             barrier_waiters: Vec::new(),
             traces: Vec::new(),
+            traces_free: Vec::new(),
             efd,
             efd_buf: Box::new(0),
             efd_posted: false,
@@ -2009,6 +2012,10 @@ impl<E: Engine> Loop<E> {
                 self.finalize_main(id)
             }
             Role::Parallel { parent } => {
+                if let Prog::Lane(Lane { inst, prog: LaneProg::Lines { .. }, .. }) = &self.tasks[id].prog {
+                    let inst = *inst;
+                    self.trace_lane_ended(inst);
+                }
                 let r = self.end_child(id, parent);
                 let p = &mut self.tasks[parent];
                 if let Wait::JoinParallel { remaining } = p.wait {
@@ -2093,6 +2100,8 @@ struct TraceInst {
     done: Vec<(usize, usize)>,
     /// Lanes parked on a table of this instance; all woken on every change.
     waiters: Vec<usize>,
+    /// Lanes not yet ended; at none, the tables go, and with them what the trace left open.
+    lanes_left: usize,
 }
 
 struct Slot {
@@ -2109,6 +2118,7 @@ impl TraceInst {
             slots: tf.opens.iter().map(|o| Slot { fd: None, failed: false, uses_left: o.uses, closes_left: o.closes }).collect(),
             done: vec![(0, 0); tf.changed.len()],
             waiters: Vec::new(),
+            lanes_left: 0,
         }
     }
 
@@ -2236,8 +2246,17 @@ impl<E: Engine> Loop<E> {
         if lanes == 0 {
             return false;
         }
-        let inst = self.traces.len();
-        self.traces.push(TraceInst::new(&tf));
+        let ti = TraceInst { lanes_left: lanes, ..TraceInst::new(&tf) };
+        let inst = match self.traces_free.pop() {
+            Some(i) => {
+                self.traces[i] = ti;
+                i
+            }
+            None => {
+                self.traces.push(ti);
+                self.traces.len() - 1
+            }
+        };
         let base = Arc::new(base);
         let sh = self.sh.clone();
         let parent_inst = self.tasks[id].inst;
@@ -2256,6 +2275,18 @@ impl<E: Engine> Loop<E> {
         match &mut self.tasks[id].prog {
             Prog::Lane(l) => l,
             Prog::Vm(_) | Prog::Tl(_) | Prog::XLane { .. } | Prog::Ended => unreachable!("a VM task stepped as a lane"),
+        }
+    }
+
+    /// A lane of instance `inst` has ended. With the last, the node has: its tables are dropped,
+    /// as the thread backends drop theirs, so a file the trace never closes is closed here and a
+    /// trace in a loop holds one execution's.
+    fn trace_lane_ended(&mut self, inst: usize) {
+        let t = &mut self.traces[inst];
+        t.lanes_left -= 1;
+        if t.lanes_left == 0 {
+            (t.slots, t.done) = (Vec::new(), Vec::new());
+            self.traces_free.push(inst);
         }
     }
 

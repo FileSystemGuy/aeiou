@@ -56,3 +56,12 @@ user has accepted it.
   that failed.
 - **Evidence:** The message named the read and EBADF before; it names the open and its error
   after.
+
+## 5. The event loops kept every execution's tables of a trace, and the files it left open
+
+- **Where:** `uring.rs`, `start_trace`, `finished`.
+- **Found by:** Looking for siblings of round 1's bug 141.
+- **Defect:** A `trace` node in a loop held its tables and open files until the run's end under
+  `io_uring` and `libaio`: 3,000 executions held 3,000 files, EMFILE under a common limit.
+- **Fix:** They are dropped as the execution's last lane ends.
+- **Evidence:** Open files at most 300 of 300 executions before, at most 2 after.

@@ -933,3 +933,32 @@ fn a_group_waiting_on_a_lane_that_failed_is_not_the_runs_cause() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// What a `trace` leaves open ends with the node under every backend (2026-12-29, RC3: the event
+/// loops kept each execution's tables, so a trace in a loop held a descriptor an iteration and
+/// ran into `RLIMIT_NOFILE` where the thread backends did not).
+#[test]
+fn a_trace_in_a_loop_holds_the_files_of_one_execution() {
+    let text = r#"{"aeiou_trace":1,"source":"strace","root":"/d","lanes":1,"lines":2,"opens":1,"creates":[],"notes":{}}
+{"lane":0,"t":0,"dur":1000,"op":"open","fd":0,"path":"f","flags":["RDONLY"]}
+{"lane":0,"t":2000,"dur":1000,"op":"read","fd":0,"offset":0,"len":4096,"ret":4096}
+"#;
+    let d = tmpdir("traceloop");
+    std::fs::write(d.join("t.jsonl"), text).unwrap();
+    let ast = d.join("t.ast.json");
+    std::fs::write(&ast, format!(r#"{{"ast": "0.36", "name": "t", "actors": {{"gpu": {{"body": [{{"loop": {{"index": "i", "to": 300, "body": [{{"trace": {{"file": "t.jsonl", "sha256": "{}"}}}}]}}}}]}}}}}}"#, sha(text.as_bytes()))).unwrap();
+    let root = d.join("root");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("f"), vec![b'z'; 8192]).unwrap();
+    let mut peaks = Vec::new();
+    for posix in ["sync", "posix-aio", "mmap", "io_uring", "libaio"] {
+        let res = crate::common::results("trace", posix);
+        // a process of its own: the peak counts every open of the process
+        let o = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou"))
+            .args(["run", ast.to_str().unwrap(), "--replicas", "1", "--root", root.to_str().unwrap(), "--posix", posix, "--no-drop-caches", "--results", res.prefix().to_str().unwrap()])
+            .output().unwrap();
+        assert!(o.status.success(), "{posix}: {}", String::from_utf8_lossy(&o.stderr));
+        peaks.push((posix, res.json()["result"]["counters"]["open_files_peak"].as_i64().unwrap()));
+    }
+    assert!(peaks.iter().all(|(_, n)| *n <= 2), "open files at the peak: {peaks:?}");
+}
