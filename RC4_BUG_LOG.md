@@ -746,3 +746,13 @@ number is not here until the user has accepted it.
   `0x0` as none.
 - **Evidence:** Passes after (ebpf_text.rs's unit tests, their old text corrected); before: the
   unit test asserted the wrong text; captures noted openat2:resolve 0x0.
+
+## 59. A file name holding `) = ` lost its open
+
+- **Where:** strace.rs, ret_split
+- **Found by:** Fuzzed names under both sources.
+- **Defect:** The last `) = ` of the line was taken for the call's end, one inside the return's
+  path.
+- **Fix:** Of several, the one outside every string and annotation is the call's.
+- **Evidence:** Passes after (a_name_that_holds_a_return_value_keeps_its_open); before: an extra
+  synthesized open.

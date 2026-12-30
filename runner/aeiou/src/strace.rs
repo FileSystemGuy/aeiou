@@ -534,24 +534,42 @@ fn resumed(body: &str) -> Option<(&str, &str)> {
     Some((&r[..k], rest.trim_start()))
 }
 
-/// Where a finished call's arguments end (its last `)`) and its return value begins: the last
-/// `)` after its `(` followed by spaces and `= `. strace pads a short call's ` = ` out to column 40 (`-a`),
-/// so `rmdir("d")  = 0` has two spaces.
+/// Where a finished call's arguments end (its `)`) and its return value begins: the `)` after
+/// its `(` followed by spaces and `= `. strace pads a short call's ` = ` out to column 40 (`-a`),
+/// so `rmdir("d")  = 0` has two spaces. Of several, the one outside every string and descriptor's
+/// `<...>` (a file may be named `a) = 3`), else the last.
 fn ret_split(body: &str) -> Option<(usize, usize)> {
     let b = body.as_bytes();
     let from = body.find('(')? + 1;
-    let mut end = body.len();
-    while let Some(e) = body[from..end].rfind("= ").map(|e| from + e) {
+    let mut ends = body[from..].match_indices("= ").filter_map(|(e, _)| {
+        let e = from + e;
         let mut j = e;
         while j > from && b[j - 1] == b' ' {
             j -= 1;
         }
-        if j < e && j > from && b[j - 1] == b')' {
-            return Some((j - 1, e + 2));
+        (j < e && j > from && b[j - 1] == b')').then_some((j - 1, e + 2))
+    });
+    let first = ends.next()?;
+    let Some(second) = ends.next() else { return Some(first) };
+    let all: Vec<(usize, usize)> = [first, second].into_iter().chain(ends).collect();
+    let (mut depth, mut angle, mut quote, mut i) = (0i64, 0i64, false, from);
+    while i < b.len() {
+        // as `split_args`
+        match b[i] {
+            b'\\' if quote => i += 1,
+            b'"' if angle == 0 => quote = !quote,
+            _ if quote => {}
+            b'<' if angle > 0 || b[i - 1].is_ascii_digit() || b[i - 1] == b'D' => angle += 1,
+            b'>' if angle > 0 => angle -= 1,
+            _ if angle > 0 => {}
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' if depth == 0 => return all.iter().find(|e| e.0 == i).or(all.last()).copied(),
+            b')' | b']' | b'}' => depth -= 1,
+            _ => {}
         }
-        end = e;
+        i += 1;
     }
-    None
+    all.last().copied()
 }
 
 /// The return value at the start of `s`: `-?\d+`, `0x[0-9a-f]+`, or `?`; with its length.

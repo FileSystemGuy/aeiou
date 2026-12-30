@@ -2041,3 +2041,19 @@ fn an_ftruncate_makes_an_unknown_size_known() {
     let (x, _) = exported("ftruncate", t.as_bytes(), "/d");
     assert_eq!(x.iter().filter(|l| l["op"] == "write").map(|l| l["offset"].clone()).collect::<Vec<_>>(), [json!(100), json!(123)]);
 }
+
+/// A file named like the end of a call is a file.
+#[test]
+fn a_name_that_holds_a_return_value_keeps_its_open() {
+    let t = strace_of(&[
+        r#"openat(AT_FDCWD</d>, "a) = 3", O_RDONLY) = 4</d/a) = 3>"#,
+        r#"read(4</d/a) = 3>, ""..., 10) = 10"#,
+        r#"access("/d/x\") = 0", R_OK) = -1 ENOENT (No such file or directory)"#,
+        r#"prctl(PR_CAPBSET_READ, 1<<CAP_CHOWN) = 0"#,
+        r#"close(4</d/a) = 3>)                 = 0"#,
+    ]);
+    let (x, _) = exported("name-ret", t.as_bytes(), "/d");
+    assert_eq!(x[1..].iter().map(|l| l["op"].clone()).collect::<Vec<_>>(), [json!("open"), json!("read"), json!("access"), json!("close")]);
+    assert_eq!((&x[1]["path"], &x[2]["len"], &x[3]["path"], &x[3]["ret"]), (&json!("a) = 3"), &json!(10), &json!("x\") = 0"), &json!("ENOENT")));
+    assert!(x[0]["notes"].as_object().unwrap().keys().all(|k| !k.contains("open")), "{}", x[0]);
+}
