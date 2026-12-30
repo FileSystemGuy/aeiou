@@ -78,11 +78,7 @@ class Refused(Exception):
 
 # ---- IO500's side -----------------------------------------------------------------------------
 
-def read_ini(path):
-    c = configparser.ConfigParser(interpolation=None, inline_comment_prefixes=("#", ";"), strict=False)
-    c.optionxform = str
-    c.read_string(pathlib.Path(path).read_text())
-    return c
+read_ini = io500_counts.read_ini          # as IO500's parser reads it: names in any case, an empty value the default
 
 
 def ini_text(c):
@@ -96,7 +92,8 @@ def datadir_of(c):
 
 
 def truthy(v):
-    return str(v).strip().upper() in ("TRUE", "1", "YES")
+    """IO500's bool (ini-parse.c): `true` in any case, or 1; it stops at a word of another kind."""
+    return str(v).strip().upper() in ("TRUE", "1")
 
 
 def drop_hook(cfg):
@@ -112,8 +109,7 @@ def io500_config(base, resultdir, *, counts=None):
     """The configuration an IO500 arm runs: the engineer's, its result directory OUT's and neither
     directory suffixed by a time; with `counts` (the unverified arm) each count set, the stonewall
     past reach, and ior-rnd4K-easy-read off (it would read every block of ior-easy's files)."""
-    c = configparser.ConfigParser(interpolation=None, strict=False)
-    c.optionxform = str
+    c = configparser.ConfigParser(interpolation=None)     # an option looked up in any case, as IO500 does
     c.read_dict({s: dict(base[s]) for s in base.sections()})
     for s in ("global", "debug", "ior-easy", "ior-hard", "mdtest-easy", "mdtest-hard", "mdworkbench", "ior-rnd4K-easy-read"):
         if not c.has_section(s):

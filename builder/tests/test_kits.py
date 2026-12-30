@@ -2951,6 +2951,34 @@ def test_contest_drops_caches_by_io500s_own_command_when_the_configuration_names
     assert c.drop_hook(c.read_ini(ini)) == []
 
 
+def test_contest_reads_the_configuration_as_io500s_parser_does(tmp_path):
+    """ini-parse.c (81c4196): section and option names in any case, an empty value the default, the last of two, an
+    indented line an option of its own, never the value above's; a line IO500 stops at is refused with its number."""
+    c = _contest()
+    ini = tmp_path / "x.ini"
+
+    def read(text):
+        ini.write_text(text)
+        return c.read_ini(ini)
+
+    default = ["--hook", 'drop_caches=sudo -n bash -c "echo 3 > /proc/sys/vm/drop_caches"']
+    for text in ("[global]\nDataDir = /mnt/sut/d\nDrop-Caches = TRUE\n", "[Global]\ndatadir = /mnt/sut/d\ndrop-caches = 1\n",
+                 "[ GLOBAL ] # all\n  datadir = /mnt/sut/d ; where\n  drop-caches = true\n",
+                 "[global]\ndatadir = /elsewhere\ndrop-caches = TRUE\ndrop-caches-cmd =\nDATADIR = /mnt/sut/d\r\ndatadir =\n"):
+        cfg = read(text)
+        assert (c.datadir_of(cfg), c.drop_hook(cfg)) == ("/mnt/sut/d", default), text
+    assert c.datadir_of(read("[global]\ndatadir =\n")) == "./datafiles"
+    # what a derived configuration sets replaces the engineer's, however it was spelled
+    cfg = read("[IOR-easy]\nBLOCKSIZE = 9920000m\n[IOR-RND4K-easy-read]\nRun = TRUE\n")
+    text = c.ini_text(c.io500_config(cfg, "/res", counts={"transfers": 2, "xfer": 4096, "segments": 1, "easy_items": 1, "hard_items": 1}))
+    assert text.lower().count("blocksize") == 1 and "blocksize = 8192" in text.lower() and "run = TRUE" not in text
+    for text, line in (("[global]\n\nwhat is this\n", 3), ("datadir = /x\n", 1), ("[global]\ndatadir = /x#y\n", 2)):
+        with pytest.raises((c.Refused, c.io500_counts.Refused), match=f"x.ini:{line}: "):
+            read(text)
+    assert c.main(["--io500", "x", "--config", str(tmp_path / "none.ini"), "--aeiou", "x", "--ranks-per-host", "1",
+                   "-o", str(tmp_path / "o")]) == 1
+
+
 def test_contest_refuses_arms_it_does_not_know_and_a_contest_without_io500(capsys):
     c = _contest()
     for arms in ("aeiou,mpi", "aeiou"):

@@ -232,3 +232,12 @@ user has accepted it.
   and the note at the end blamed something else.
 - **Fix:** The check fails and says why; waived, the record says so.
 - **Evidence:** Exit 0 with the checks passed before; exit 1 with the path after.
+
+## 23. `contest.py` read IO500's configuration otherwise than IO500 does
+
+- **Where:** `workloads/benchmarks/io500/kit/` `contest.py`, `io500_counts.py`.
+- **Found by:** The kit held against IO500's own parser.
+- **Defect:** Case counted, and an empty value was a value: `Drop-Caches = TRUE` dropped the
+  caches for the IO500 arms alone, and `DataDir` sent the aeiou arm to another directory.
+- **Fix:** One reader for both scripts, written from IO500's.
+- **Evidence:** A new test gave `./datafiles` for `/mnt/sut/d` before, right after.

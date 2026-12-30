@@ -32,6 +32,7 @@ wear-out), so a count is the largest:
 IO500's status files (`*.stonewall`) are not read: its cleanup removes them.
 """
 import argparse
+import configparser
 import json
 import pathlib
 import re
@@ -42,6 +43,39 @@ UNITS = {"bytes": 1, "KiB": 1 << 10, "MiB": 1 << 20, "GiB": 1 << 30}
 
 class Refused(Exception):
     pass
+
+
+# IO500's own patterns (ini-parse.c, 81c4196): a section, an option, and a line of nothing, each to its line's end
+_SECTION = re.compile(r"^\s*\[\s*([0-9a-zA-Z_-]+)\s*\]\s*(\s[#;].*)?$", re.A)
+_OPTION = re.compile(r"^\s*([0-9a-zA-Z_.-]+)\s*=\s*([^#;]*)\s*(\s[#;].*)?$", re.A)
+_NOTHING = re.compile(r"^\s*([#;].*)?$", re.A)
+
+
+def read_ini(path):
+    """An IO500 configuration as IO500's own parser reads it (`u_parse_ini`), which is not `configparser`'s way:
+    section and option names in any case (every name here lower but the one section IO500 spells with a capital;
+    the parser returned looks options up in any case), the last of two, an option with an empty value left out
+    (IO500 keeps its default), and an indented line an option of its own."""
+    c = configparser.ConfigParser(interpolation=None)
+    try:
+        text = pathlib.Path(path).read_text()
+    except (OSError, UnicodeDecodeError) as e:
+        raise Refused(f"{path}: cannot be read: {e}") from None
+    section = None
+    for n, line in enumerate(text.split("\n"), 1):
+        if m := _SECTION.match(line):
+            section = m.group(1).lower().replace("rnd4k", "rnd4K")
+            if not c.has_section(section):
+                c.add_section(section)
+        elif m := _OPTION.match(line):
+            value = m.group(2).rstrip()
+            if value:
+                if section is None:
+                    raise Refused(f"{path}:{n}: `{m.group(1)}` outside a section: IO500 stops at it")
+                c[section][m.group(1)] = value
+        elif not _NOTHING.match(line):
+            raise Refused(f"{path}:{n}: not a line IO500 reads: `{line.strip()}`")
+    return c
 
 
 def _text(res, name):
