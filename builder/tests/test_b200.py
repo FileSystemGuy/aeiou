@@ -517,6 +517,27 @@ def test_compute_with_a_length_or_a_batch_that_never_worked_has_failed(load, eng
     assert json.loads(out.read_text())["failed"] == [] and ("1 of 2 failed" in capsys.readouterr().err) == ("prefill" in what)
 
 
+def test_the_fit_takes_the_held_tokens_the_engine_reports(load, monkeypatch, tmp_path, capsys):
+    """An engine that holds nothing of a context prefills all of it: fitted as if held, the constants were wrong (101 ms
+    for 30) and nothing said so."""
+    a, b, c, says = 0.03, 2.4e-6, 1.7e-11, {}
+    for holds in (True, False):
+        seen = {}
+
+        def answer(url, model, prompt, max_tokens, *rest, **more):
+            toks = prompt.count(",") + 1
+            key = prompt[:200]
+            k, seen[key] = (seen.get(key, 0) if holds else 0), toks
+            n = toks - k
+            return a + b * n + c * n * (k + n / 2), 1.0, dict(prompt_tokens=toks, prompt_tokens_details=dict(cached_tokens=k)), None
+        monkeypatch.setattr(load, "stream", answer)
+        out = tmp_path / "compute.json"
+        assert load.main(["compute", "--lengths", "1024,16384,131072", "--contexts", "65536", "--news", "1024,16384", "--batches", "", "--repeats", "1", "-o", str(out)]) == 0
+        f, says[holds] = json.loads(out.read_text())["fit"], capsys.readouterr().err
+        assert [f[x] for x in ("prefill_a_ns", "prefill_b_ns", "prefill_c_fs")] == pytest.approx([a * 1e9, b * 1e9, c * 1e15], rel=1e-3), (holds, f)
+    assert "held less" not in says[True] and "0 of 65536 tokens" in says[False]
+
+
 def test_compute_with_no_answer_fits_nothing(load, tmp_path):
     out = tmp_path / "compute.json"
     rc = load.main(["compute", "--url", "http://127.0.0.1:9", "--timeout", "2", "--lengths", "64", "--contexts", "", "--batches", "1",

@@ -38,8 +38,8 @@ most some 2 GB in each as it draws. A request's `late` is how long after its tim
 
 `compute`: vLLM alone (no LMCache), its prefix cache on, one request at a time: each length's prefill (a prompt of new
 tokens, one output token), each context's prefill of new tokens after it (the context sent first and held in G1), and
-each batch's decode; the prefill fitted as the case states it, a + b·n + c·n·(k + n/2) for n new tokens after k held, by
-least squares, and the decode's time a token by batch, beside the case's own values when `--params` is given. A batch's
+each batch's decode; the prefill fitted as the case states it, a + b·n + c·n·(k + n/2) for n new tokens after k held (k what the
+engine says it found cached, when it says), by least squares, and the decode's time a token by batch, beside the case's own values when `--params` is given. A batch's
 requests are shared among `--procs` processes (one Python process cannot read 1,024 streams as fast as they come, and
 had 226 of them open at most, 2026-12-29) and the decode is timed only while every one of them streams, from the last
 first token to the first last one: each request's tokens in that time, counted by the server's own running usage (vLLM
@@ -626,6 +626,10 @@ def compute(a):
             print('b200_load.py: %s: %d of %d failed: %s' % (what, len(bad), len(errs), bad[0]), file=sys.stderr)
         if len(bad) == len(errs):
             failed.append(what)
+    short = [r for r in rows if r.get('cached') is not None and r['cached'] < 0.9 * r['held']]
+    if short:
+        print('b200_load.py: the engine held less of the context than was sent before it in %d prefills (%d of %d tokens in one): '
+              'fitted as it says, but a cost after held tokens is then hardly measured' % (len(short), short[0]['cached'], short[0]['held']), file=sys.stderr)
     f = fit_prefill(pts)
     out = dict(b200_load=1, what='compute', url=a.url, model=a.model, stopped=stopped, failed=failed, points=rows, decode=decode,
                fit=dict(prefill_a_ns=round(f[0] * 1e9), prefill_b_ns=round(f[1] * 1e9, 3), prefill_c_fs=round(f[2] * 1e15, 3)) if f else None)
@@ -653,8 +657,10 @@ def sweep(a, prompt, one, heard, pts, rows, decode):
                 first, _, usage, err = one(prompt(n, base)[1])
                 rows.append(dict(what='prefill', new=n, held=k_held, ttft=first, err=err,
                                  cached=((usage or {}).get('prompt_tokens_details') or {}).get('cached_tokens')))
-                if err is None:
-                    pts.append((n, k_held, first))
+                if err is None:                     # held is what the engine says it found, where it says
+                    c = rows[-1]['cached']
+                    c = k_held if c is None else c
+                    pts.append((k_held + n - c, c, first))
     for b in a.batches:
         decode[str(b)] = decode_of(a, b, lambda: prompt(1024)[1])
         d = decode[str(b)]                          # no median for want of a whole batch is a result, with its reason; failed requests are none

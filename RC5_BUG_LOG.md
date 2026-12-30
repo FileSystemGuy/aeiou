@@ -296,3 +296,14 @@ A fix that moves a published number is not here until the user has accepted it.
   with its reason.
 - **Evidence:** Before: exit 0 in both new tests. After: exit 1, the length and the batch named;
   one try failed of two still gives exit 0 and a line.
+
+## 26. The B200 compute fit took a context for held that the engine had not held
+
+- **Where:** kit/b200_load.py (sweep, compute)
+- **Found by:** Review: an engine of known constants that keeps no prefix
+- **Defect:** The prefill after a context was fitted at the tokens the client had sent before,
+  though vLLM's answer says how many it found cached.
+- **Fix:** The fit takes the engine's count, and a context held for less than nine tenths is
+  said.
+- **Evidence:** Before: a true 30 ms constant came out as 165 ms with exit 0. After: the three
+  constants are right within 0.1 %, held or not.
