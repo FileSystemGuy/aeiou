@@ -1823,13 +1823,18 @@ impl ActorState {
     /// `close(2)`'s error is the op's); a file inherited from the parent is marked closed here
     /// without closing it there.
     pub(crate) fn close(&mut self, path: &str) -> std::io::Result<()> {
+        self.give_up(path)?.map_or(Ok(()), crate::backend::close)
+    }
+
+    /// This actor's reference, given up; none of an inherited file, marked closed here.
+    pub(crate) fn give_up(&mut self, path: &str) -> std::io::Result<Option<Arc<OpenFile>>> {
         let key: Arc<str> = Arc::from(path);
         match self.fds.own.remove(&key) {
-            Some(f) => crate::backend::close(f),
+            Some(f) => Ok(Some(f)),
             None if self.fds.get(path).is_none() => Err(std::io::Error::from_raw_os_error(libc::EBADF)),
             None => {
                 self.fds.closed.insert(key);
-                Ok(())
+                Ok(None)
             }
         }
     }

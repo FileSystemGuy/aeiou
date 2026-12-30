@@ -513,3 +513,22 @@ number is not here until the user has accepted it.
 - **Evidence:** faults::a_manifest_that_cannot_be_written_leaves_nothing and
   faults::a_killed_datagens_temporary_manifest_goes_with_the_next. Before: 1 entry left where 0
   is wanted, and 'is not empty (1 entries)'. After: pass.
+
+## 40. Under io_uring one slow close held up every actor on the event loop
+
+- **Where:** runner/aeiou/src/uring.rs (LoopIo::issue, the trace lane's close), backend.rs
+  (last), run.rs (ActorState::give_up)
+- **Found by:** Round 4 review of what aeiou does when the storage fails: a FUSE passthrough
+  that fails chosen calls, strace's inject, and LD_PRELOAD, against the real binary. 16 actors
+  on one loop with 50 ms closes.
+- **Defect:** Close was called on the loop's own thread. A client that sends its data at close
+  (NFS, FUSE) then blocked all other actors, inflated their latencies, and could make a timeline
+  invalid for host lateness.
+- **Fix:** The last reference's descriptor is closed by IORING_OP_CLOSE (Linux 5.6), and inline
+  where the kernel lacks it. An earlier or inherited reference makes no call, as before. Trace
+  lanes close the same way. No recorded decision for the inline close was found.
+- **Evidence:** uring::tests::a_close_is_the_rings. Before: the close was not pending on the
+  ring. After: pass, including the descriptor being gone and the kernel's error returned. End to
+  end, a FUSE file system whose closes take 50 ms, 80 files by 16 actors on one loop, two runs
+  each: 4.06 and 4.11 s before, 0.27 s after; mean write latency 67 to 90 ms before, 0.5 ms
+  after; same fingerprint.

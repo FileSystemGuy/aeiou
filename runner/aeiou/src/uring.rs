@@ -764,7 +764,18 @@ impl Engine for LoopIo {
         };
         t.started = Instant::now();
         let entry: squeue::Entry = match op.kind {
-            OpKind::Close | OpKind::Lseek | OpKind::Ioctl | OpKind::Readdir => return Ok(self.inline_op(sh, t, op)),
+            OpKind::Lseek | OpKind::Ioctl | OpKind::Readdir => return Ok(self.inline_op(sh, t, op)),
+            // the last reference's descriptor, which no op in flight can be using (each holds a
+            // reference); it is the kernel's from here, gone whatever the answer is
+            OpKind::Close => {
+                if !self.supported(opcode::Close::CODE) {
+                    return Ok(self.inline_op(sh, t, op));
+                }
+                match t.a.give_up(op.path).map(|f| f.and_then(crate::backend::last)) {
+                    Ok(Some(fd)) => opcode::Close::new(types::Fd(std::os::fd::IntoRawFd::into_raw_fd(fd))).build(),
+                    r => return Ok(Issued::Done(r.map(|_| 0), t.started.elapsed().as_nanos() as u64)),
+                }
+            }
             OpKind::Open => {
                 if !self.supported(opcode::OpenAt::CODE) {
                     return Ok(self.inline_op(sh, t, op));
@@ -2499,20 +2510,15 @@ impl<E: Engine> Loop<E> {
                         if s.uses_left > 0 {
                             return Ok(Advance::Blocked);
                         }
-                        // an object's close sends it (`object.rs`), so it goes to the engine,
-                        // lent under its path as a use is; dropped, the upload was discarded
-                        // and the namespace manifest listed an object the store never got
-                        // (RC1 review)
+                        // the engine closes it, as every op's is, lent under its path as a use
+                        // is: an object's close sends it (`object.rs`), and dropped, the upload
+                        // was discarded and the namespace manifest listed an object the store
+                        // never got (RC1 review)
                         match s.fd.take() {
-                            Some(fd) if fd.as_object().is_some() => {
+                            Some(fd) => {
                                 t.io.a.fds.own.insert(path, fd);
                             }
-                            fd => {
-                                let at = Instant::now();
-                                let r = fd.map_or(Ok(()), crate::backend::close).map(|_| 0);
-                                let ns = at.elapsed().as_nanos() as u64;
-                                return self.lane_finish(id, r, ns);
-                            }
+                            None => return self.lane_finish(id, Ok(0), 0),
                         }
                     }
                     OpKind::Open => {}
@@ -2775,6 +2781,54 @@ mod tests {
             }
             std::fs::remove_file(root.join(&path)).unwrap();
         }
+    }
+
+    /// A `close` goes to the ring as the other calls do, so one the storage is slow to answer (a
+    /// client that sends what it holds) holds up its own actor and not the loop (RC4 review: it was
+    /// called on the loop's thread). An earlier reference's, or an inherited file's, closes nothing
+    /// and is no call; the last one's descriptor is gone when it completes, and its error is the op's.
+    #[test]
+    fn a_close_is_the_rings() {
+        let root = std::env::temp_dir();
+        let sh = crate::testing::shared(&root, crate::backend::BackendKind::Uring);
+        let path = format!("aeiou-close-{}", std::process::id());
+        std::fs::write(root.join(&path), b"x").unwrap();
+        let mut io = super::Loop::new(sh.clone(), 0, None).unwrap().0.io;
+        assert!(io.supported(super::opcode::Close::CODE), "IORING_OP_CLOSE is Linux 5.6's");
+        let op = crate::testing::op(OpKind::Close, &path);
+        let open = || std::fs::File::open(root.join(&path)).unwrap();
+        let task = |id: usize, a: super::ActorState| TaskIo { id, a, cpath: None, cpath2: None, statx: Box::new(unsafe { std::mem::zeroed() }), buf: None, fd: None, round: None, started: Instant::now() };
+        let actor = || super::ActorState::new(&sh, "a", 0, false, None, 0);
+        let done = |i: Issued| match i {
+            Issued::Done(r, _) => r,
+            Issued::Pending => panic!("a call for a close that closes nothing"),
+        };
+        // held by a child still: neither closes; then the parent's, the last
+        let mut a = actor();
+        a.opened(&sh, &path, 0, std::os::fd::OwnedFd::from(open()).into());
+        let raw = std::os::fd::AsRawFd::as_raw_fd(&**a.fd(&path).unwrap());
+        let mut child = task(1, a.child(&sh, 0));
+        assert_eq!(done(io.issue(&sh, &mut child, &op).unwrap()).unwrap(), 0);
+        drop(child);
+        let mut t = task(0, a);
+        assert!(matches!(io.issue(&sh, &mut t, &op).unwrap(), Issued::Pending));
+        let mut out = Vec::new();
+        while out.is_empty() {
+            io.wait(Duration::from_millis(50), &mut out).unwrap();
+        }
+        assert_eq!(out, [(0, 0)]);
+        assert_eq!(io.complete(&sh, &mut t, &op, out[0].1).unwrap(), 0);
+        assert_ne!(std::fs::read_link(format!("/proc/self/fd/{raw}")).ok(), Some(root.join(&path)), "the descriptor is open still");
+        assert_eq!(done(io.issue(&sh, &mut t, &op).unwrap()).unwrap_err().raw_os_error(), Some(libc::EBADF), "closed twice");
+        // a descriptor the kernel refuses to close: its error is the op's
+        t.a.opened(&sh, &path, 0, unsafe { <std::os::fd::OwnedFd as std::os::fd::FromRawFd>::from_raw_fd(i32::MAX - 1) }.into());
+        assert!(matches!(io.issue(&sh, &mut t, &op).unwrap(), Issued::Pending));
+        out.clear();
+        while out.is_empty() {
+            io.wait(Duration::from_millis(50), &mut out).unwrap();
+        }
+        assert_eq!(io.complete(&sh, &mut t, &op, out[0].1).unwrap_err().raw_os_error(), Some(libc::EBADF));
+        std::fs::remove_file(root.join(&path)).unwrap();
     }
 
     /// And the loop counts from there: the 100 ms the loop itself takes before it hands four

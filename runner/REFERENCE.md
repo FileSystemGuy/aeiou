@@ -2087,10 +2087,14 @@ and the kernel behaviour found on the way, is `DESIGN_REVIEW.md` §3.29.
   `read`, `write`, `fsync`/`fdatasync`, `statx` (stat, fstat; asked
   `STATX_BASIC_STATS`, as those calls ask, since 2026-12-29: asked the size alone, an NFS client
   may skip a flush and a `GETATTR` they cause), `unlinkat` (unlink, rmdir),
-  `mkdirat`, `renameat`, `fallocate` (with its mode), `fadvise`, `ftruncate` (6.9+). What has no opcode
+  `mkdirat`, `renameat`, `fallocate` (with its mode), `fadvise`, `ftruncate` (6.9+), and
+  `close` (5.6+; since 2026-12-30, RC4 review: called on the loop's thread until then, so a client
+  that sends what it holds at the close, NFS or FUSE, held up every actor of the loop, and a
+  timeline's ops issued late). What has no opcode
   (`lseek`, `ioctl`, `readdir`/`getdents64`, `truncate` by path, `access`), or what the ring's probe says the kernel lacks,
   runs inline on the loop thread through the blocking backend, as an `io_uring` application
-  has to do; `close` drops the actor's reference as under `sync`. So does an `fadvise` of
+  has to do. A `close` gives up the actor's reference as under `sync`: the last one's descriptor
+  goes to the ring, with no op in flight on it, and one held elsewhere is no call. Inline too is an `fadvise` of
   4 GiB or more: the SQE carries its length in 32 bits (the 64-bit form is Linux 6.7 and the
   `io-uring` crate does not write it), and the range was advised at its length modulo 4 GiB
   (2026-10-15).

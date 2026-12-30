@@ -818,16 +818,22 @@ impl std::ops::Deref for OpenFile {
     }
 }
 
-/// Give up a reference to an open file: the last one closes it, its mappings unmapped first,
-/// and returns what `close(2)` returned (NFS reports a deferred ENOSPC, EDQUOT, or EIO there,
-/// which a drop would throw away); an earlier one, or an object's handle, closes nothing.
-pub fn close(f: Arc<OpenFile>) -> std::io::Result<()> {
-    let Some(mut f) = Arc::into_inner(f) else { return Ok(()) };
+/// Give up a reference to an open file: the last one's descriptor, for the caller to close, its
+/// mappings unmapped; none for an earlier one, or an object's handle, which close nothing.
+pub(crate) fn last(f: Arc<OpenFile>) -> Option<OwnedFd> {
+    let mut f = Arc::into_inner(f)?;
     for m in f.all.get_mut().unwrap_or_else(|e| e.into_inner()).drain(..) {
         unsafe { libc::munmap(m.ptr as *mut libc::c_void, m.len) };
     }
-    let Some(fd) = f.fd.take() else { return Ok(()) };
+    let fd = f.fd.take()?;
     OPEN_FILES.fetch_sub(1, Ordering::Relaxed);
+    Some(fd)
+}
+
+/// Give up a reference to an open file: the last one closes it, and returns what `close(2)`
+/// returned (NFS reports a deferred ENOSPC, EDQUOT, or EIO there, which a drop would throw away).
+pub fn close(f: Arc<OpenFile>) -> std::io::Result<()> {
+    let Some(fd) = last(f) else { return Ok(()) };
     // the descriptor is gone whatever close returns (Linux frees it first), so never retried
     if unsafe { libc::close(std::os::fd::IntoRawFd::into_raw_fd(fd)) } != 0 {
         return Err(std::io::Error::last_os_error());
