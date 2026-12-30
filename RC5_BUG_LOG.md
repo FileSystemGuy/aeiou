@@ -1711,3 +1711,15 @@ A fix that moves a published number is not here until the user has accepted it.
   mark are taken off.
 - **Evidence:** Test a_resume_counts_what_is_there_already: fails with the count made 0, passes
   with it. space.py after: 7.23 MiB to write, 21.22 free, exit 0.
+
+## 147. a datagen that failed offered commands that would be refused.
+
+- **Where:** runner/aeiou/src/datagen.rs goes_on, unfinished_corpus, the failure's message
+- **Found by:** Reviewer lifecycle, L10: full.py, a tmpfs of 32 MiB
+- **Defect:** A datagen that failed offered --settle where that is refused (an array, or no run
+  handed out), and on a full disk commands that fail for want of room, with no word of it.
+- **Fix:** --settle is named only where it has something to keep; on a full disk the message
+  says that each command needs room for the manifest first.
+- **Evidence:** Test a_command_that_would_be_refused_is_not_offered fails on 0.10.1's binary,
+  passes now. coord::an_unfinished_corpus_points_at_resume_and_settle's fixture now records runs
+  handed out.

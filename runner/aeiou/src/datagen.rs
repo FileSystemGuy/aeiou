@@ -1442,6 +1442,15 @@ fn write_share(plan: &Plan<'_, '_>, opts: &DatagenOpts, spec: &PayloadSpec, mode
     })
 }
 
+/// The command that finishes the corpus of `m`, unfinished, at `at`, and whether `--settle` has
+/// something to keep there (RC5: it was named for an array's one file, and where no file was recorded,
+/// and then refused).
+fn goes_on(m: &Manifest, at: &str) -> (String, bool) {
+    let resume = format!("`aeiou datagen --resume {at}` finishes ");
+    let settles = m.dataset["layout"] != "array" && (m.progress["claimed"].as_i64().unwrap_or(0) > 0 || !m.progress["from"].is_null());
+    (resume, settles)
+}
+
 /// A root that is not empty because a datagen there did not finish (its manifest is not
 /// `complete`): refused with the ways to finish it, not with "remove it first" alone.
 /// One that is complete and the very dataset asked for (`want`) is said to be.
@@ -1450,10 +1459,11 @@ fn unfinished_corpus(name: &str, root: &str, m: Option<Manifest>, want: &Value) 
         Some(m) if m.state == payload::STATE_COMPLETE && payload::same(&m.dataset, want) => {
             bail!("dataset `{name}`: {root} is not empty: it holds this dataset, complete, so there is nothing to write; datasets are read-only, remove it first to have it written again")
         }
-        Some(m) if m.state != payload::STATE_COMPLETE => bail!(
-            "dataset `{name}`: {root} holds a corpus a datagen did not finish (its manifest is `{}`): `aeiou datagen --resume {root}` finishes it, `--settle {root}` keeps what it reached, or remove it first",
-            m.state
-        ),
+        Some(m) if m.state != payload::STATE_COMPLETE => {
+            let (resume, settles) = goes_on(&m, root);
+            let settle = if settles { format!(", `--settle {root}` keeps what it reached") } else { String::new() };
+            bail!("dataset `{name}`: {root} holds a corpus a datagen did not finish (its manifest is `{}`): {resume}it{settle}, or remove it first", m.state)
+        }
         _ => Ok(()),
     }
 }
@@ -2472,7 +2482,10 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
         let at = if roots.len() == 1 { roots[0].clone() } else { "ROOT".to_string() };
         let mut msg = String::new();
         if !roots.is_empty() {
-            msg += &format!("; the manifest records what is finished: `aeiou datagen --resume {at}` finishes the corpus, `--settle {at}` keeps what it reached");
+            // (as the manifests stand, the last note of this one included where it was written)
+            let settles = plans.iter().all(|p| p.book.lock().unwrap().last.as_ref().is_some_and(|m| goes_on(m, &at).1));
+            let settle = if settles { format!(", `--settle {at}` keeps what it reached") } else { String::new() };
+            msg += &format!("; the manifest records what is finished: `aeiou datagen --resume {at}` finishes the corpus{settle}");
         }
         if roots.len() > 1 {
             msg += &format!(" (ROOT each of {})", roots.join(", "));
@@ -2495,9 +2508,10 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
         }
         // once the cause is mended, a failed datagen goes on as a stopped one does; a manifest that
         // could not be written now lists too much as unfinished, never too little
+        let room = if opts.state.is_some() && [libc::ENOSPC, libc::EDQUOT].iter().any(|n| format!("{e:#}").contains(&format!("(os error {n})"))) { " (its first write needs room there too: make some, or remove the state's directory)" } else { "" };
         return Err(match noted {
-            Ok(()) => anyhow::anyhow!("{e:#}{}", go_on()),
-            Err(w) => anyhow::anyhow!("{e:#}{}; that manifest could not be written this last time ({w:#}), so it lists files that are done as unfinished: `--resume` writes them again, and `--settle` waits until it is two progress windows old", go_on()),
+            Ok(()) => anyhow::anyhow!("{e:#}{}{room}", go_on()),
+            Err(w) => anyhow::anyhow!("{e:#}{}; that manifest could not be written this last time ({w:#}), so it lists files that are done as unfinished: `--resume` writes them again, once two progress windows have passed since it was written. Each command writes the manifest before anything else: mend what refused it first (on a full file system, make room)", go_on()),
         });
     }
     let log = log_m.into_inner().unwrap();

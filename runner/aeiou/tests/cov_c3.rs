@@ -602,6 +602,29 @@ fn a_datagen_killed_at_its_start_is_no_obstacle() {
     assert_eq!(aeiou::payload::Manifest::read(&at).unwrap().state, "complete");
 }
 
+/// `--settle` is offered only where it has something to keep: never of an array, one file, which it
+/// refuses (RC5 review: the message of a datagen that failed, and that of the next, named it).
+#[test]
+fn a_command_that_would_be_refused_is_not_offered() {
+    let d = crate::common::tmpdir("cov_c3", "offered");
+    let ast = d.join("a.ast.json");
+    let array = r#"{"layout": "array", "access": "indexed", "pattern": "a/v.bin", "slot": 4096, "count": 1024, "size": {"const": 4096}, "seed": 1}"#;
+    std::fs::write(&ast, format!(r#"{{"ast": "0.36", "name": "t", "datasets": {{"a": {array}}}, "actors": {{"gpu": {{"body": []}}}}}}"#)).unwrap();
+    let run = |capped: bool| {
+        let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou"));
+        c.arg("datagen").arg(&ast).arg("--root").arg(&d).env_remove("AEIOU_CONFIG");
+        if capped {
+            crate::common::capped(&mut c);
+        }
+        String::from_utf8_lossy(&c.output().unwrap().stderr).into_owned()
+    };
+    // no file of its past 1 MiB: the array's 4 MiB fail
+    for capped in [true, false] {
+        let e = run(capped);
+        assert!(e.contains(&format!("`aeiou datagen --resume {}` finishes ", d.join("a").display())) && !e.contains("--settle"), "{e}");
+    }
+}
+
 /// A resume says in the manifest, before it writes, that a datagen is writing: a second `--resume` or
 /// a `--settle` beside it is refused though the first datagen had stopped (RC4 review: for the first
 /// progress window the manifest said `stopped`, and a settle left `complete` over missing files).

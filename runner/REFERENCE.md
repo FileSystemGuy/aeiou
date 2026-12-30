@@ -1670,7 +1670,10 @@ Brief item 88, stage A1 (`DESIGN_REVIEW.md` §3.100, "Contract 0.41 proposed" an
   the refusal gives. A datagen whose claim was taken over by hand while it lived fails at its next window.
   *Failures.* A writer that panics, or a thread the host's limit of tasks does not let start
   (`ulimit -u`, a cgroup's `pids.max`), fails the datagen on every host as any error does
-  (2026-12-30, RC4: it waited for ever for its own watch).
+  (2026-12-30, RC4: it waited for ever for its own watch). The error names the command that goes on,
+  `--resume`, and `--settle` only where that has something to keep: not for an `array`, one file, nor where
+  no run of ids was handed out. Each writes the manifest first, so on a full file system both need
+  room, and the error says so (2026-12-30, RC5: it named commands that were then refused).
   *Ctrl-C.* With `DatagenOpts::sigint` (the command line's) a `sigaction` handler
   (`run::catch_stop_signals`) notes the first `SIGINT` or, since 2026-10-15 (RC1 review,
   R47: Slurm, systemd, docker, and `timeout` send it), `SIGTERM`; a watch thread sends `Halt` to the coordinator, which sends it to every rank (on

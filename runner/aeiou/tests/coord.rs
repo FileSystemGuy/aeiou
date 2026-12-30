@@ -1735,6 +1735,8 @@ fn an_unfinished_corpus_points_at_resume_and_settle() {
     let path = at.join(aeiou::payload::MANIFEST_NAME);
     let mut m: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     m["state"] = "writing".into();
+    // (runs of ids handed out, so `--settle` has something to keep)
+    m["progress"] = serde_json::json!({"claimed": 20, "claimed_to": 30});
     std::fs::write(&path, serde_json::to_string(&m).unwrap()).unwrap();
     let a = crate::common::file_per_sample_as_it_was();
     let o = datagen_cli(&[a.as_os_str(), "--root".as_ref(), root.as_os_str(), "--param".as_ref(), "samples=30".as_ref()]);
