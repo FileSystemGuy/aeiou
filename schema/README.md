@@ -728,7 +728,11 @@ given again, as for any other parameter~~ (until contract 0.13) a required param
   ops. Its values are integers, at least one. No value reads what follows the run: `used`,
   `entries`, `now`; a name a `holds`, a `set`, or a store's `found` or `taken` binds in the
   timeline's body; or a `let` of that body whose value reads one of those, to any depth
-  (by name, whatever the scope). `published`, `entry`, and `prev` are not looked into: an
+  (by name, whatever the scope), and since 2026-12-29 an `array` whose value or count does, and a
+  loop's or `parallel`'s index whose `from` or `step` does. A value reads what any part of it
+  reads: a draw's arguments, a handle's fields, a `name_matches`'s path (until 2026-12-29 the
+  checkers looked into arithmetic alone, and `draw(uniform(0, now))` passed, here and in V41 and
+  V43, and under `@` in V30, V31, V33, and V41). `published`, `entry`, and `prev` are not looked into: an
   abstract whose lanes read one another's entries could state a demand that follows the
   run, and what catches it is the comparison the rule exists for, a run's demand against the
   dry run's.

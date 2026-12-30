@@ -807,7 +807,7 @@ pub fn each_child<'a>(e: &'a Expr, f: &mut dyn FnMut(&'a Expr)) {
     }
 }
 
-fn each_in_exprlike<'a>(v: &'a ExprLike, f: &mut dyn FnMut(&'a Expr)) {
+pub fn each_in_exprlike<'a>(v: &'a ExprLike, f: &mut dyn FnMut(&'a Expr)) {
     match v {
         ExprLike::Expr(e) => f(e),
         ExprLike::Dist(d) => each_in_dist(d, f),
@@ -836,7 +836,7 @@ fn each_in_dist<'a>(d: &'a Dist, f: &mut dyn FnMut(&'a Expr)) {
     }
 }
 
-fn each_in_handle<'a>(h: &'a Handle, f: &mut dyn FnMut(&'a Expr)) {
+pub fn each_in_handle<'a>(h: &'a Handle, f: &mut dyn FnMut(&'a Expr)) {
     match h {
         Handle::Ref(_) | Handle::Consume(_) | Handle::Inventory(_) => {}
         Handle::File(fh) => {

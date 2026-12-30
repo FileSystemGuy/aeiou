@@ -1001,3 +1001,15 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Evidence:** Instance 1 read `x` as 115170 and `x @ i` as 773154 before; 115170 both ways
   after. No committed abstract uses `@` inside such a timeline, and the catalog's 39 dry runs
   give the same reports as before.
+
+## 89. A `demand` of a draw or a handle that followed the run passed both checkers
+
+- **Where:** `schema/check.py`, `fed_read`, `operands`; `runner/aeiou/src/validate.rs`,
+  `fed_read`, `fed_handle`.
+- **Found by:** Review of rule V37 against the expressions it must look into.
+- **Defect:** The rule did not look into a distribution's operands, a handle, an `array`'s
+  value, or an index whose loop's bounds follow the run, so a demand could differ between
+  systems under test.
+- **Fix:** Both checkers descend into every operand.
+- **Evidence:** 11 documents the rule refuses were accepted by both before; refused by both
+  after, held by 12 cases of `refusals.json`.

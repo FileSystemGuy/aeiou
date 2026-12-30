@@ -548,7 +548,6 @@ fn arrays_of<'a>(nodes: &'a [Node], out: &mut HashSet<&'a str>) {
 fn unpositional(v: &ExprLike, here: &HashSet<&str>) -> Option<&'static str> {
     fn walk(e: &Expr, here: &HashSet<&str>) -> Option<&'static str> {
         let Expr::Node(n) = e else { return None };
-        let walk = |e: &Expr| walk(e, here);
         match n.as_ref() {
             ExprNode::Published(_) | ExprNode::Entry { .. } | ExprNode::Now(_) => Some("V30"),
             ExprNode::Len(a) | ExprNode::Elem { array: a, .. } if here.contains(a.as_str()) => Some("V33a"),
@@ -557,71 +556,85 @@ fn unpositional(v: &ExprLike, here: &HashSet<&str>) -> Option<&'static str> {
             // what a cache holds as the step being walked sees it (contract 0.29: these stand
             // where a `probe` and a `used` bound a name)
             ExprNode::Run { .. } | ExprNode::Below { .. } | ExprNode::Used(_) | ExprNode::Entries(_) => Some("V33r"),
-            ExprNode::At { index, .. } | ExprNode::Elem { index, .. } => walk(index),
-            ExprNode::Add(a) | ExprNode::Sub(a) | ExprNode::Mul(a) | ExprNode::Div(a) | ExprNode::Mod(a) | ExprNode::CeilDiv(a) | ExprNode::Min(a)
-            | ExprNode::Max(a) | ExprNode::Eq(a) | ExprNode::Ne(a) | ExprNode::Lt(a) | ExprNode::Le(a) | ExprNode::Gt(a) | ExprNode::Ge(a) => a.iter().find_map(walk),
-            ExprNode::And(a) | ExprNode::Or(a) => a.iter().find_map(walk),
-            ExprNode::Neg(e) | ExprNode::Not(e) | ExprNode::SeqLen(e) => walk(e),
-            ExprNode::Fresh(f) => walk(&f.n),
-            ExprNode::Shared { id: a, n: b } | ExprNode::Prefix([a, b]) | ExprNode::Cat([a, b]) => walk(a).or_else(|| walk(b)),
-            ExprNode::ChunkKey { seq, chunk, per } => walk(seq).or_else(|| walk(chunk)).or_else(|| walk(per)),
-            ExprNode::Permute(pm) => walk(&pm.n).or_else(|| walk(&pm.seed)).or_else(|| walk(&pm.at)),
-            ExprNode::Table(t) => t.exprs().into_iter().find_map(walk).or_else(|| t.arms().find_map(|v| match v {
-                ExprLike::Expr(e) => walk(e),
-                _ => None,
-            })),
-            ExprNode::Cond(c) => walk(&c.test).or_else(|| [&c.then, &c.otherwise].into_iter().find_map(|v| match v {
-                ExprLike::Expr(e) => walk(e),
-                _ => None,
-            })),
-            _ => None,
+            // every other kind by what it is made of: a draw's arguments, a handle's fields, a
+            // `name_matches`'s path (RC2: `draw(uniform(0, now))` had passed)
+            _ => {
+                let mut rule = None;
+                each_child(e, &mut |c| rule = rule.or_else(|| walk(c, here)));
+                rule
+            }
         }
     }
-    match v {
-        ExprLike::Expr(e) => walk(e, here),
-        _ => None,
-    }
+    let mut rule = None;
+    each_in_exprlike(v, &mut |e| rule = rule.or_else(|| walk(e, here)));
+    rule
 }
 
 /// V37: what in `e` follows the run, in the document's words: a cache's fill, the lane's
-/// clock, or a name of `fed` (`fed_names`). `published`, `entry`, and `prev` are not looked
-/// into: a run's demand fingerprint is compared with the dry run's.
+/// clock, or a name of `fed` (`fed_names`), wherever in it: a draw's arguments, a handle's
+/// fields. `published`, `entry`, and `prev` are not looked into: a run's demand fingerprint is
+/// compared with the dry run's.
 fn fed_read(e: &Expr, fed: &BTreeSet<&str>) -> Option<String> {
     let Expr::Node(n) = e else { return None };
     let name = |s: &String| fed.contains(s.as_str()).then(|| format!("`{s}`"));
-    let both = |a: &Expr, b: &Expr| fed_read(a, fed).or_else(|| fed_read(b, fed));
     match n.as_ref() {
+        ExprNode::Published(_) | ExprNode::Entry { .. } | ExprNode::Prev { .. } => None,
         ExprNode::Used(_) => Some("`used`".into()),
         ExprNode::Entries(_) => Some("`entries`".into()),
         ExprNode::Now(_) => Some("`now`".into()),
-        ExprNode::Ref(s) | ExprNode::Len(s) | ExprNode::Sum(s) => name(s),
+        ExprNode::Ref(s) | ExprNode::Index(s) | ExprNode::Len(s) | ExprNode::Sum(s) => name(s),
         ExprNode::At { name: s, index } | ExprNode::Elem { array: s, index } | ExprNode::Run { array: s, from: index } | ExprNode::Below { array: s, bound: index } => name(s).or_else(|| fed_read(index, fed)),
-        ExprNode::Add(a) | ExprNode::Sub(a) | ExprNode::Mul(a) | ExprNode::Div(a) | ExprNode::Mod(a) | ExprNode::CeilDiv(a) | ExprNode::Min(a)
-        | ExprNode::Max(a) | ExprNode::Eq(a) | ExprNode::Ne(a) | ExprNode::Lt(a) | ExprNode::Le(a) | ExprNode::Gt(a) | ExprNode::Ge(a) => a.iter().find_map(|x| fed_read(x, fed)),
-        ExprNode::And(a) | ExprNode::Or(a) => a.iter().find_map(|x| fed_read(x, fed)),
-        ExprNode::Neg(e) | ExprNode::Not(e) | ExprNode::SeqLen(e) => fed_read(e, fed),
-        ExprNode::Fresh(f) => fed_read(&f.n, fed),
-        ExprNode::Shared { id: a, n: b } | ExprNode::Prefix([a, b]) | ExprNode::Cat([a, b]) => both(a, b),
-        ExprNode::ChunkKey { seq, chunk, per } => both(seq, chunk).or_else(|| fed_read(per, fed)),
-        ExprNode::Permute(pm) => both(&pm.n, &pm.seed).or_else(|| fed_read(&pm.at, fed)),
-        ExprNode::Table(t) => t.exprs().into_iter().find_map(|x| fed_read(x, fed)).or_else(|| t.arms().find_map(|v| match v {
-            ExprLike::Expr(e) => fed_read(e, fed),
-            _ => None,
-        })),
-        ExprNode::Cond(c) => fed_read(&c.test, fed).or_else(|| [&c.then, &c.otherwise].into_iter().find_map(|v| match v {
-            ExprLike::Expr(e) => fed_read(e, fed),
-            _ => None,
-        })),
-        _ => None,
+        // these hold handles, whose names `each_child` does not give
+        ExprNode::Size(h) | ExprNode::Offset(h) | ExprNode::UnitIndex(h) | ExprNode::Units(h) | ExprNode::Chunks(h) => fed_handle(h, fed),
+        ExprNode::NameMatches(nm) => fed_handle(&nm.of, fed),
+        ExprNode::Table(t) => t.exprs().into_iter().find_map(|x| fed_read(x, fed)).or_else(|| t.arms().find_map(|v| fed_like(v, fed))),
+        ExprNode::Cond(c) => fed_read(&c.test, fed).or_else(|| [&c.then, &c.otherwise].into_iter().find_map(|v| fed_like(v, fed))),
+        _ => {
+            let mut found = None;
+            each_child(e, &mut |c| found = found.take().or_else(|| fed_read(c, fed)));
+            found
+        }
+    }
+}
+
+fn fed_like(v: &ExprLike, fed: &BTreeSet<&str>) -> Option<String> {
+    if let ExprLike::Handle(h) = v {
+        return fed_handle(h, fed);
+    }
+    let mut found = None;
+    each_in_exprlike(v, &mut |c| found = found.take().or_else(|| fed_read(c, fed)));
+    found
+}
+
+fn fed_handle(h: &Handle, fed: &BTreeSet<&str>) -> Option<String> {
+    match h {
+        Handle::Ref(s) => fed.contains(s.as_str()).then(|| format!("`{s}`")),
+        Handle::File(f) => f.id.iter().chain(f.chunk.iter()).find_map(|e| fed_read(e, fed)).or_else(|| f.of.as_ref().and_then(|of| fed_handle(of, fed))),
+        Handle::Unit(u) => fed_handle(&u.of, fed).or_else(|| u.index.as_ref().and_then(|e| fed_read(e, fed))),
+        Handle::Column(c) => fed_handle(&c.of, fed).or_else(|| fed_read(&c.index, fed)),
+        Handle::Dir { .. } | Handle::Object { .. } | Handle::Pick(_) | Handle::Consume(_) | Handle::Inventory(_) => {
+            let mut found = None;
+            each_in_handle(h, &mut |c| found = found.take().or_else(|| fed_read(c, fed)));
+            found
+        }
     }
 }
 
 /// V37: the names in a timeline's body that follow the run: what a `holds`, a `set`, and a
-/// store's `found` and `taken` bind, and every `let` whose value reads one of them, a
-/// cache's fill, or the lane's clock, to a fixed point. By name, whatever the scope.
+/// store's `found` and `taken` bind, and every `let` and `array` whose value (or count) reads
+/// one of them, a cache's fill, or the lane's clock, and every loop's and `parallel`'s index
+/// whose `from` or `step` does, to a fixed point. By name, whatever the scope.
 fn fed_names(nodes: &[Node]) -> BTreeSet<&str> {
-    fn walk<'a>(nodes: &'a [Node], fed: &mut BTreeSet<&'a str>, lets: &mut Vec<(&'a str, &'a Expr)>) {
+    /// What a name's value is made of: a `let`'s value, or expressions.
+    enum Made<'a> {
+        Like(&'a ExprLike),
+        Of(Vec<&'a Expr>),
+    }
+    fn walk<'a>(nodes: &'a [Node], fed: &mut BTreeSet<&'a str>, lets: &mut Vec<(&'a str, Made<'a>)>) {
         for n in nodes {
+            if let Node::Loop { index, from, step, .. } | Node::Parallel { index, from, step, .. } = n {
+                lets.push((index.as_str(), Made::Of(from.iter().chain(step.iter()).collect())));
+            }
             match n {
                 Node::Holds { bind, .. } | Node::Set { bind, .. } => {
                     fed.insert(bind.as_str());
@@ -631,7 +644,8 @@ fn fed_names(nodes: &[Node]) -> BTreeSet<&str> {
                     walk(body, fed, lets);
                 }
                 Node::Store { found, taken, .. } => fed.extend(found.iter().chain(taken.iter()).map(String::as_str)),
-                Node::Let { name, value: ExprLike::Expr(e) } => lets.push((name.as_str(), e)),
+                Node::Let { name, value } => lets.push((name.as_str(), Made::Like(value))),
+                Node::Array { name, count, value, .. } => lets.push((name.as_str(), Made::Of(vec![count, value]))),
                 Node::Loop { body, .. } | Node::Parallel { body, .. } | Node::Phase { body, .. } | Node::Span { body, .. } | Node::Submit { body, .. } => walk(body, fed, lets),
                 Node::Cond { then, otherwise, .. } => {
                     walk(then, fed, lets);
@@ -649,8 +663,12 @@ fn fed_names(nodes: &[Node]) -> BTreeSet<&str> {
     }
     let (mut fed, mut lets) = (BTreeSet::new(), Vec::new());
     walk(nodes, &mut fed, &mut lets);
+    let reads = |m: &Made, fed: &BTreeSet<&str>| match m {
+        Made::Like(v) => fed_like(v, fed).is_some(),
+        Made::Of(es) => es.iter().any(|e| fed_read(e, fed).is_some()),
+    };
     loop {
-        let more: Vec<&str> = lets.iter().filter(|(n, e)| !fed.contains(n) && fed_read(e, &fed).is_some()).map(|(n, _)| *n).collect();
+        let more: Vec<&str> = lets.iter().filter(|(n, m)| !fed.contains(n) && reads(m, &fed)).map(|(n, _)| *n).collect();
         if more.is_empty() {
             return fed;
         }

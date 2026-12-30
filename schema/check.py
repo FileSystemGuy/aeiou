@@ -441,22 +441,37 @@ def unpositional(v, here):
         return "V33r"
     if (k == "len" and a in here) or (k == "elem" and a["array"] in here):
         return "V33a"
-    if k in ("at", "elem"):
-        return unpositional(a["index"], here)
-    if k == "cond":
-        return unpositional(a["if"], here) or unpositional(a["then"], here) or unpositional(a["else"], here)
-    if k in ("add", "sub", "mul", "div", "mod", "ceil_div", "min", "max", "eq", "ne", "lt", "le",
-             "gt", "ge", "and", "or", "neg", "not", "fresh", "prefix", "cat", "seq_len"):
-        return unpositional(a, here)
-    if k == "shared":
-        return unpositional(a["id"], here) or unpositional(a["n"], here)
-    if k == "chunk_key":
-        return unpositional(a["seq"], here) or unpositional(a["chunk"], here) or unpositional(a["per"], here)
-    if k == "permute":
-        return unpositional(a["n"], here) or unpositional(a["seed"], here) or unpositional(a["at"], here)
+    # every other kind by what it is made of: a draw's arguments, a handle's fields, a
+    # `name_matches`'s path (RC2: `draw(uniform(0, now))` had passed)
+    return next((r for r in (unpositional(x, here) for x in operands(k, a)) if r), None)
+
+
+# the arguments of a kind in the runner's order (`ast::each_child`): two of one message a
+# document must come out alike from both checkers
+OPERAND_ORDER = ("seq", "id", "chunk", "per", "of", "index", "from", "bound", "group", "if", "then", "else", "n", "seed", "at",
+                 "lo", "hi", "mean", "median", "sd", "min", "max", "dist", "init")
+
+
+def operands(k, a):
+    """What an expression, distribution, or handle of kind `k` with the argument `a` is made of,
+    in the runner's order: the names in it (a dataset, a glob, a weight) are values that hold no
+    expression, and an object handle's fields are names of values, in order."""
     if k == "table":
-        return next((r for r in (unpositional(x, here) for x in table_parts(a)) if r), None)
-    return None
+        return table_parts(a)
+    if k == "object":
+        return [v for _, v in sorted(a["fields"].items())]
+    if k == "mixture":
+        return [arm["dist"] for arm in a]
+    if isinstance(a, list):
+        return a
+    if isinstance(a, dict):
+        return [a[x] for x in OPERAND_ORDER if x in a] if k in OPERAND_RECORDS else [a]
+    return []
+
+
+# the kinds whose argument is a record of parts; every other's is an operand or a list of them
+OPERAND_RECORDS = {"at", "elem", "run", "below", "cond", "shared", "chunk_key", "permute", "name_matches", "used", "entries",
+                   "published", "entry", "prev", "uniform", "normal", "lognormal", "file", "dir", "pick", "unit", "column"}
 
 
 def table_parts(a):
@@ -474,38 +489,23 @@ def table_parts(a):
 
 def fed_read(v, fed):
     """V37: what in `v` follows the run, in the document's words: a cache's fill, the lane's
-    clock, or a name of `fed` (`fed_names`). `published`, `entry`, and `prev` are not looked
-    into: a run's demand fingerprint is compared with the dry run's. As the runner's
-    `fed_read`."""
-    if isinstance(v, list):
-        return next((r for r in (fed_read(x, fed) for x in v) if r), None)
+    clock, or a name of `fed` (`fed_names`), wherever in it: a draw's arguments, a handle's
+    fields. `published`, `entry`, and `prev` are not looked into: a run's demand fingerprint is
+    compared with the dry run's. As the runner's `fed_read`."""
     if not isinstance(v, dict) or len(v) != 1:
         return None
     k, a = next(iter(v.items()))
+    if k in ("published", "entry", "prev"):
+        return None
     if k in ("used", "entries", "now"):
         return f"`{k}`"
-    if k in ("ref", "len", "sum"):
+    if k in ("ref", "index", "len", "sum"):
         return f"`{a}`" if a in fed else None
     if k in ("at", "elem", "run", "below"):
         name = a["ref"] if k == "at" else a["array"]
-        index = a["index"] if k in ("at", "elem") else a["from"] if k == "run" else a["bound"]
-        return f"`{name}`" if name in fed else fed_read(index, fed)
-    if k == "cond":
-        return fed_read(a["if"], fed) or fed_read(a["then"], fed) or fed_read(a["else"], fed)
-    if k in ("add", "sub", "mul", "div", "mod", "ceil_div", "min", "max", "eq", "ne", "lt", "le",
-             "gt", "ge", "and", "or", "neg", "not", "prefix", "cat", "seq_len"):
-        return fed_read(a, fed)
-    if k == "fresh":
-        return fed_read(a["n"], fed) if isinstance(a, dict) and "n" in a else fed_read(a, fed)
-    if k == "shared":
-        return fed_read(a["id"], fed) or fed_read(a["n"], fed)
-    if k == "chunk_key":
-        return fed_read(a["seq"], fed) or fed_read(a["chunk"], fed) or fed_read(a["per"], fed)
-    if k == "permute":
-        return fed_read(a["n"], fed) or fed_read(a["seed"], fed) or fed_read(a["at"], fed)
-    if k == "table":
-        return next((r for r in (fed_read(x, fed) for x in table_parts(a)) if r), None)
-    return None
+        if name in fed:
+            return f"`{name}`"
+    return next((r for r in (fed_read(x, fed) for x in operands(k, a)) if r), None)
 
 
 def clock_names(ast: dict) -> dict:
@@ -633,8 +633,9 @@ def reads_field(e) -> bool:
 
 def fed_names(nodes):
     """V37: the names in a timeline's body that follow the run: what a `holds`, a `set`, and a
-    store's `found` and `taken` bind, and every `let` whose value reads one of them, a cache's
-    fill, or the lane's clock, to a fixed point. By name, whatever the scope."""
+    store's `found` and `taken` bind, and every `let` and `array` whose value (or count) reads
+    one of them, a cache's fill, or the lane's clock, and every loop's and `parallel`'s index
+    whose `from` or `step` does, to a fixed point. By name, whatever the scope."""
     fed, lets = set(), []
 
     def walk(nodes):
@@ -648,15 +649,19 @@ def fed_names(nodes):
             elif kind == "store":
                 fed.update(a[k] for k in ("found", "taken") if k in a)
             elif kind == "let":
-                lets.append((a["name"], a["value"]))
+                lets.append((a["name"], [a["value"]]))
+            elif kind == "array":
+                lets.append((a["name"], [a["count"], a["value"]]))
             elif kind in ("loop", "parallel", "phase", "span", "submit"):
+                if kind in ("loop", "parallel"):
+                    lets.append((a["index"], [a[k] for k in ("from", "step") if k in a]))
                 walk(a["body"])
             elif kind in ("cond", "answer"):
                 walk(a.get("then", []))
                 walk(a.get("else", []))
     walk(nodes)
     while True:
-        more = [n for n, e in lets if n not in fed and fed_read(e, fed)]
+        more = [n for n, es in lets if n not in fed and any(fed_read(e, fed) for e in es)]
         if not more:
             return fed
         fed.update(more)
