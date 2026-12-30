@@ -93,6 +93,9 @@ HEAD = {"aeiou_prompt_trace": 1, "source": {}, "block_tokens": 64, "blocks": "se
     (HEAD, [dict(ROW, node=1, parent=0)], "line 2: node 1's parent 0 has no request before it"),
     (HEAD, [ROW, dict(ROW, node=1)], "line 3: node 1 has no parent"),
     (HEAD, [dict(ROW, parent=3)], "line 2: node 0 has a parent"),
+    (HEAD, [dict(ROW, start_s=None)], "line 2: start_s is null"),
+    (HEAD, [ROW, dict(ROW, node=None)], "line 3: node is null"),
+    (HEAD, [dict(ROW, session=None)], "line 2: session is null"),
 ])
 def test_a_prompt_trace_that_breaks_the_format_is_refused_with_its_line(tmp_path, kit, head, rows, what):
     p = tmp_path / "t.jsonl"

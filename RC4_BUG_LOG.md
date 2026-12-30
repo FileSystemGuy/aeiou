@@ -1257,3 +1257,15 @@ number is not here until the user has accepted it.
   old library say so; how many of their reads were hit was not recorded.
 - **Evidence:** The kit's read_delay test reads a pipe on a written file's descriptor: 0.2 s
   before, under 0.1 s after.
+
+## 100. a prompt trace with a null session, node, or start time was read as valid
+
+- **Where:** workloads/kvcache/lmcache-local-disk/kit/prompt_trace.py, _check()
+- **Found by:** Reading the format's rules against the checks, then a trace with each null.
+- **Defect:** The format says the three cannot be null, but nothing checked: a null session or a
+  null start on a session's only request passed, and a null node ended in a TypeError with no
+  line.
+- **Fix:** Each is refused with its line, as every other break of the format is.
+- **Evidence:** Three cases added to
+  test_a_prompt_trace_that_breaks_the_format_is_refused_with_its_line, all failing before;
+  test_session_trees.py 37 passed.

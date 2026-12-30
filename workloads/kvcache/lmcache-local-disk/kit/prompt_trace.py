@@ -45,6 +45,9 @@ def _check(n, q, rows):
     for what, keys in (("lacks", [k for k in KEYS if k not in q]), ("does not know", [k for k in q if k not in KEYS])):
         if keys:
             raise ValueError("line %d: %s %s" % (n, what, ", ".join(keys)))
+    for k in ("session", "node", "start_s"):         # what the format says cannot be null
+        if q[k] is None:
+            raise ValueError("line %d: %s is null" % (n, k))
     node, parent = q["node"], q["parent"]
     if rows and q["start_s"] < rows[-1]["start_s"]:
         raise ValueError("line %d: starts before the request above it" % n)
