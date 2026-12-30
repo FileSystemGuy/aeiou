@@ -1011,3 +1011,15 @@ number is not here until the user has accepted it.
 - **Evidence:** a_completion_whose_answer_was_lost_is_done: NoSuchUpload before; reset, 500, and
   a cut body pass after under both APIs and in a datagen, and an older object of the name still
   fails.
+
+## 81. A capture waiting for the other ranks could not be stopped
+
+- **Where:** capture.rs, finish and waited; aeiou-trace(1)
+- **Found by:** Four SIGINT and a SIGTERM to a rank whose command had ended.
+- **Defect:** Its record written, a rank waited for the others with every signal caught and none
+  looked at, and said nothing.
+- **Fix:** It says what it waits for after a second; a signal ends the wait, its own capture
+  whole and the set incomplete with the reason. A rank told the set is incomplete says so and
+  exits 1.
+- **Evidence:** a_signal_ends_a_rank_s_wait_for_the_others, on rank 1 and rank 0: alive after
+  five signals before (review's script), ends after.

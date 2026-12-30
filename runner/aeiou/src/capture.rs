@@ -26,7 +26,7 @@ use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
@@ -1056,6 +1056,9 @@ fn strace_incomplete(besides: u64, trace: &Path) -> Vec<String> {
 //            longer its own.
 //   WRITING  the command and what it left have ended: the record is written whatever comes, but a
 //            SIGQUIT, which ends the tool at once.
+//   WAITING  on several ranks, its own record written, for the others' (rank 0) or for rank 0's
+//            word that every rank is done: a signal of `ENDS` ends the wait and the tool, the set
+//            incomplete (`waited`).
 //
 // The record's `interrupted` is the first signal that asks for an end (`ENDS`). A sender that
 // signals the tool and the command both (a scheduler signalling every process of a step) has the
@@ -1399,6 +1402,8 @@ const START: &str = "capture-start";
 /// The coordinator of a capture on several nodes: this rank's client, and rank 0's server.
 struct Joined {
     tcp: Tcp,
+    /// Set, it ends what `tcp` waits for.
+    leave: Arc<AtomicBool>,
     server: Option<Server>,
 }
 
@@ -1495,7 +1500,8 @@ fn capture(o: Opts, ended: &mut End) -> Result<()> {
         for c in checks.iter_mut() {
             c.node = Some(format!("rank {} ({host})", o.rank));
         }
-        let tcp = Tcp::connect(addr, o.rank, o.ranks, &host, &identity, &node_doc(&o, &roots, &checks), &[(START.to_string(), 1)], Arc::new(AtomicBool::new(false)));
+        let leave = Arc::new(AtomicBool::new(false));
+        let tcp = Tcp::connect(addr, o.rank, o.ranks, &host, &identity, &node_doc(&o, &roots, &checks), &[(START.to_string(), 1)], leave.clone());
         // rank 0 going no further tells the ranks not yet connected too
         let refuse = |s: &Server, e: &anyhow::Error| s.refuse(&format!("{e:#}"), || crate::run::stop_signal().is_some());
         let tcp = tcp.inspect_err(|e| server.iter().for_each(|s| refuse(s, e)))?;
@@ -1533,7 +1539,7 @@ fn capture(o: Opts, ended: &mut End) -> Result<()> {
         let (_, _, shared) = started.map_err(|e| anyhow!("{e:#}"))?;
         checks = shared["checks"].as_array().cloned().unwrap_or_default().iter().map(Check::of).collect();
         offset = Some(shared["offsets"][o.rank.to_string()].clone());
-        joined = Some(Joined { tcp, server });
+        joined = Some(Joined { tcp, leave, server });
     } else if checks.iter().any(Check::fails) {
         bail!("a check failed; nothing was started:\n{}", table(&checks));
     }
@@ -2109,6 +2115,40 @@ pub fn convert_again(dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// `wait`, a wait on the other ranks once this one's record is written, which is as long as their
+/// commands run: a line says so when it is not short, and a signal that asks for an end (`ENDS`)
+/// ends it by `leave`, given why (RC4: every signal was caught and none looked at).
+fn waited<T>(rank: i64, wait: impl FnOnce() -> Result<T>, leave: impl Fn(&str) + Send) -> Result<T> {
+    let over = AtomicBool::new(false);
+    let (r, left) = std::thread::scope(|s| {
+        let over = &over;
+        let watch = s.spawn(move || {
+            let t0 = Instant::now();
+            let mut said = false;
+            while !over.load(Ordering::SeqCst) {
+                if let Some((sig, _)) = caught().into_iter().find(|(sig, _)| ENDS.contains(sig)) {
+                    let why = format!("{} on rank {rank} as it waited for the other ranks' captures; its own is whole", signal_name(sig));
+                    leave(&why);
+                    return Some(why);
+                }
+                if !said && t0.elapsed() >= Duration::from_secs(1) {
+                    said = true;
+                    say("waiting for the other ranks' captures to end; Ctrl-C ends the wait, this rank's capture kept and the set incomplete");
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            None
+        });
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(wait)).unwrap_or_else(|p| Err(crate::run::panicked(p)));
+        over.store(true, Ordering::SeqCst);
+        (r, watch.join().ok().flatten())
+    });
+    match (r, left) {
+        (Err(_), Some(why)) => Err(anyhow!("{why}")),
+        (r, _) => r,
+    }
+}
+
 /// The end on several nodes: this rank's summary to rank 0, which gathers every rank's,
 /// measures the clocks again, and writes `capture-set.json` into its directory.
 fn finish(j: &Joined, o: &Opts, summary: Value, dir: Option<&Path>) -> Result<()> {
@@ -2116,7 +2156,7 @@ fn finish(j: &Joined, o: &Opts, summary: Value, dir: Option<&Path>) -> Result<()
     if let Some(s) = &j.server {
         // rank 0 records the set whatever became of its own connection: a rank lost during the
         // capture failed the coordinator, and the set says so
-        let gathered = s.gathered();
+        let gathered = waited(o.rank, || s.gathered(), |why| s.stop(why));
         let clocks_end = if gathered.is_ok() { s.clocks(CLOCK_ROUNDS).ok() } else { None };
         let (nodes, status) = match &gathered {
             Ok(g) => (g.values().cloned().collect::<Vec<_>>(), "complete".to_string()),
@@ -2139,7 +2179,14 @@ fn finish(j: &Joined, o: &Opts, summary: Value, dir: Option<&Path>) -> Result<()
         gathered?;
     } else {
         sent?;
-        j.tcp.result()?;
+        let leave = |why: &str| {
+            j.tcp.stop(why);
+            j.leave.store(true, Ordering::SeqCst);
+        };
+        let (ok, _, error) = waited(o.rank, || j.tcp.result(), leave)?;
+        if !ok {
+            bail!("the capture set is incomplete: {}", error.unwrap_or_else(|| "rank 0 says no more".to_string()));
+        }
     }
     Ok(())
 }

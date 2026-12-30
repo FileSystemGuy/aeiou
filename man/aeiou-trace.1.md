@@ -635,7 +635,9 @@ connects, sends its checks, has its clock measured, and waits; rank 0 judges, an
 every node or releases them; each node then makes its directory (and drops its cache with
 `--cold`), and every command starts at one barrier, after every node is ready. At the end each
 node sends rank 0 a summary, rank 0 measures the clocks again and writes `capture-set.json` in
-its directory; the traces stay on each node's disk. One capture per node is the rule, since
+its directory; the traces stay on each node's disk. A node whose command has ended waits for the
+others', and says so after a second; `SIGHUP`, `SIGINT`, or `SIGTERM` ends the wait, its own
+capture kept, the set `incomplete` with the reason, and the exit status 1. One capture per node is the rule, since
 every probe slows every call on the host; several (one per `mpirun` rank) share a
 `--capture-id`, and the record counts them (`captures_on_host`). `--source` is named with
 several nodes. Not implemented yet: a capture's command stopping when another node's is

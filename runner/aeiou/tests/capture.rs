@@ -801,6 +801,52 @@ fn a_dry_check_on_several_ranks_compares_them_and_makes_no_directory() {
     }
 }
 
+/// A rank whose capture is written waits for the others' as long as their commands run, says so,
+/// and a Ctrl-C ends the wait: its own capture is whole, and rank 0's set says why it is not
+/// (RC4 review: the signals were caught and never looked at, so only a SIGKILL ended it).
+#[test]
+fn a_signal_ends_a_rank_s_wait_for_the_others() {
+    for waits in [1usize, 0] {
+        let d = tmp(&format!("ranks-leave-{waits}"));
+        let root = d.join("data");
+        std::fs::create_dir_all(&root).unwrap();
+        let coordinator = format!("127.0.0.1:{}", free_port());
+        let mut children: Vec<_> = (0..2usize)
+            .map(|r| {
+                let mut c = Command::new(bin());
+                c.arg("capture").args(["--source", "strace", "--root", s(&root), "-o"]).arg(d.join(format!("r{r}")));
+                c.args(["--ranks", "2", "--rank", &r.to_string(), "--coordinator", &coordinator]).args(WAIVE);
+                c.args(["--", "sleep", if r == waits { "0" } else { "20" }]);
+                c.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap()
+            })
+            .collect();
+        let rec = d.join(format!("r{waits}")).join("capture.json");
+        let t = std::time::Instant::now();
+        while !std::fs::read_to_string(&rec).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).is_some_and(|r| r["complete"] == true) {
+            assert!(t.elapsed() < Duration::from_secs(60), "no record");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::thread::sleep(Duration::from_millis(1500));
+        let t = std::time::Instant::now();
+        assert_eq!(unsafe { libc::kill(children[waits].id() as i32, libc::SIGINT) }, 0);
+        while children[waits].try_wait().unwrap().is_none() && t.elapsed() < Duration::from_secs(30) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let took = t.elapsed();
+        let outs: Vec<Output> = children.into_iter().map(|c| c.wait_with_output().unwrap()).collect();
+        let err = text(&outs[waits]).1;
+        // rank 0 gives the others 5 s to hear why
+        assert!(took < Duration::from_secs(12), "rank {waits} went on waiting for {took:?}: {err}");
+        assert_eq!(outs[waits].status.code(), Some(1), "{err}");
+        assert!(err.contains("waiting for the other ranks' captures to end") && err.contains(&format!("SIGINT on rank {waits} as it waited for the other ranks' captures")), "{err}");
+        for r in 0..2 {
+            assert_eq!(record(&d.join(format!("r{r}")))["exit"], serde_json::json!({"status": 0}), "rank {r}: {}", text(&outs[r]).1);
+        }
+        let set: Value = serde_json::from_str(&std::fs::read_to_string(d.join("r0").join("capture-set.json")).unwrap()).unwrap();
+        assert!(set["status"].as_str().unwrap().contains(&format!("SIGINT on rank {waits}")), "{set}");
+    }
+}
+
 #[test]
 fn a_rank_lost_during_the_capture_leaves_rank_0_s_set_incomplete() {
     let d = tmp("ranks-lost");
