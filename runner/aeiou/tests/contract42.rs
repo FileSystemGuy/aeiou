@@ -207,6 +207,11 @@ fn a_content_reads_the_written_object_s_fields() {
             }
         }
     }
+    // a write no call makes whole is refused before its bytes are made (RC5: the tool aborted on
+    // the memory for them, a dry run too)
+    let t = crate::common::tmpdir("contract42", "fields-large");
+    let o = aeiou().args(["dry-run", write(&t, &doc(json!({"word": {}}), 1 << 40, "0.41")).to_str().unwrap(), "--replicas", "1"]).output().unwrap();
+    assert!(o.status.code() == Some(1) && out(&o).contains("a write of 1099511627776 bytes, and one call moves at most"), "{}", out(&o));
     let t = crate::common::tmpdir("contract42", "fields-refused");
     let o = aeiou().args(["check", write(&t, &doc(json!({"field": "r"}), 8, "0.41")).to_str().unwrap()]).output().unwrap();
     assert!(!o.status.success() && out(&o).contains("`field`") && out(&o).contains("0.42"), "{}", out(&o));

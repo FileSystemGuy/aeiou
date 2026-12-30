@@ -630,3 +630,16 @@ A fix that moves a published number is not here until the user has accepted it.
   compute: the next open ended ECANCELED with no reason before, and names the limits after.
   uring::a_request_cancelled_for_want_of_a_worker_names_the_limits failed with its fix taken out
   and passes..
+
+## 55. A write larger than one call, of a namespace with content, aborted aeiou
+
+- **Where:** runner/aeiou/src/vm.rs
+- **Found by:** Every integer of small abstracts made extreme in turn (a search for siblings of
+  RC4 90)
+- **Defect:** The content's bytes were made as the write was planned, by a dry run too:
+  mdtest-hard with an item of 1 TiB ended in `memory allocation of 1099511627776 bytes failed`
+  and a core dump.
+- **Fix:** No call moves so many bytes and such a write fails in any run, so it is refused with
+  that reason before its bytes are made.
+- **Evidence:** contract42::a_content_reads_the_written_object_s_fields has the case and passes;
+  the abort was seen by hand with the binary before.

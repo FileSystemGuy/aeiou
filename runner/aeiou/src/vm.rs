@@ -4819,6 +4819,10 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
     /// A content that reads the written object's fields (contract 0.42) is made with `ints`, the
     /// object's integer fields, bound, and kept only for the next write of the same values.
     fn content(&mut self, ns: usize, len: i64, ints: Option<&Arc<[i64]>>) -> ER<Arc<[u8]>> {
+        // such a write fails in the run, whatever the storage: said before its bytes are made
+        if let Some(e) = crate::run::over_one_call(OpKind::Write, len) {
+            return other(e);
+        }
         let need = (len.max(0) as usize).div_ceil(8) * 8;
         let same = |kept: &Option<Arc<[i64]>>| kept.as_deref() == ints.map(|x| &**x);
         if let Some((_, c)) = self.contents.get(&ns).filter(|(k, c)| same(k) && c.len() >= need) {
