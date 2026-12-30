@@ -137,7 +137,10 @@ def test_an_array_default_with_a_fraction_is_of_floats():
         assert (json.dumps(got), errors) == ("[1.5, 2.0]", []), default
     assert params.keep_number("w", {"default": [1, 2]}, [1, 2.5])[1] == ["w[1]: the default is an integer, the value 2.5 is not"]
     assert params.keep_number("w", {"default": [1, 2.5]}, [4, "a"])[1] == ['w[1]: the default is a number, the value "a" is not: give digits alone, with no unit or suffix']
-    # both checkers have its elements of one kind
+
+
+@needs_runner
+def test_both_checkers_have_a_mixed_array_defaults_elements_of_one_kind():
     ast = {"ast": "0.36", "name": "t", "params": {"w": {"default": [1, 2.5]}},
            "actors": {"gpu": {"body": [{"cond": {"if": {"elem": {"array": "w", "index": 0}}, "then": []}}]}}}
     from test_checkers import RUNNER, check
