@@ -202,6 +202,34 @@ def test_ctrl_c_stops_every_rank(tmp_path, sig, code):
     assert list(tmpdir.iterdir()) == []
 
 
+@pytest.mark.parametrize("sig,code", [(signal.SIGINT, 130), (signal.SIGTERM, 143)])
+def test_ctrl_c_with_a_rank_already_gone_says_nothing_of_it(tmp_path, sig, code):
+    """The holder of a rank whose ssh has ended (its host unreachable) writes the signal to a FIFO
+    nobody reads: the shell's own word on that is not the user's (RC3: `echo: I/O error`)."""
+    rsh = tmp_path / "rsh"
+    rsh.write_text("#!/bin/sh\n"
+                   f"[ $1 = b ] && {{ : > {tmp_path}/gone; echo no route to b; exit 255; }}\n"
+                   "trap 'exit 130' INT\n"
+                   f": > {tmp_path}/started\n"
+                   "read -r s; echo told $s\n")
+    rsh.chmod(rsh.stat().st_mode | stat.S_IXUSR)
+    p = subprocess.Popen([str(LAUNCH), "a", "b", "--", "x"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                         env={**os.environ, "AEIOU_RSH": str(rsh)}, start_new_session=True)
+    try:
+        deadline = time.time() + 20
+        while not ((tmp_path / "started").exists() and (tmp_path / "gone").exists()):
+            assert time.time() < deadline
+            time.sleep(0.05)
+        time.sleep(0.5)                                       # b's end of its FIFO is closed
+        os.killpg(p.pid, sig)
+        out = p.communicate(timeout=20)[0]
+    finally:
+        if p.poll() is None:
+            os.killpg(p.pid, signal.SIGKILL)
+    assert p.returncode == code and f"[0 a] told {signal.Signals(sig).name[3:]}" in out, out
+    assert "aeiou-launch: rank 1 (b) exited with status 255" in out and "echo" not in out, out
+
+
 def test_ctrl_c_before_every_rank_started(tmp_path):
     """Ctrl-C while rank 0 has its second to come up: rank 0 is stopped, the later ranks are never
     started and are reported so, and the exit status is still Ctrl-C's."""

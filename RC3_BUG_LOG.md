@@ -705,3 +705,12 @@ user has accepted it.
 - **Defect:** Without `--exclude`, `--epochs`, and others it made another digest over the first.
 - **Fix:** Every option the document depends on, quoted for the shell.
 - **Evidence:** A new test runs what is printed: another document before, the same after.
+
+## 74. `aeiou-launch` printed `echo: I/O error` when it stopped a rank already gone
+
+- **Where:** `runner/aeiou-launch`, the holder's traps.
+- **Found by:** Runs of several local ranks with stand-ins for ssh, signalled at each stage.
+- **Defect:** The holder wrote to a closed pipe, and the shell's complaint was all that a user
+  saw.
+- **Fix:** The write's failure is not a message.
+- **Evidence:** The text in the launcher's output before, none after.

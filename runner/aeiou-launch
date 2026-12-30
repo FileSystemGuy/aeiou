@@ -190,11 +190,11 @@ rsh=${AEIOU_RSH:-ssh}
 tmp=$(mktemp -d) || exit 1
 # A rank's ssh reads its stdin from a FIFO held open by a holder, which writes INT on SIGUSR1
 # and TERM on SIGUSR2, a line each time (a second Ctrl-C is a second SIGINT for the command,
-# which then exits at once), ends on SIGHUP (an EOF for the watcher), and ends by itself once
+# which then exits at once; to a rank already gone, quietly: nobody reads its FIFO), ends on SIGHUP (an EOF for the watcher), and ends by itself once
 # this script is gone. The holder, ssh, and the prefixing loop ignore SIGTERM (and, as
 # background jobs, SIGINT), so a signal sent to the whole process group reaches the ranks
 # through this script alone.
-holder="trap '' PIPE TERM; trap 'echo INT' USR1; trap 'echo TERM' USR2; trap 'kill -s KILL \$p 2>/dev/null; exit 0' HUP
+holder="trap '' PIPE TERM; trap 'echo INT 2>/dev/null' USR1; trap 'echo TERM 2>/dev/null' USR2; trap 'kill -s KILL \$p 2>/dev/null; exit 0' HUP
 p=; while kill -0 $$ 2>/dev/null; do kill -0 \"\$p\" 2>/dev/null || { sleep 60 >/dev/null & p=\$!; }; wait \$p; done; kill -s KILL \$p 2>/dev/null"
 stopping=
 holders=
