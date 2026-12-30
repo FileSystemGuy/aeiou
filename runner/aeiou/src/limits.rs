@@ -341,6 +341,30 @@ fn raise(res: libc::__rlimit_resource_t) -> (u64, u64, u64) {
     (soft, rlimit(res).0, hard)
 }
 
+/// The descriptors rank `rank` of `ranks` holds for the coordinator: each end of a connection has
+/// two, one read by its thread and one written by whoever has something to say, and rank 0, a host
+/// like every other, has the other end of all of them and the socket it listens on (RC5: one a
+/// host was counted).
+fn coordinator_fds(rank: i64, ranks: i64) -> u64 {
+    match ranks {
+        ..=1 => 0,
+        _ => 2 + if rank == 0 { 2 * ranks as u64 + 1 } else { 0 },
+    }
+}
+
+/// Before rank 0 listens: its soft limit of open files raised, and an error when the hard one has
+/// no room for the connections of `ranks` hosts, which would else come out as a host refused in
+/// the middle of their coming (RC5). `run` has counted its own files beside them (`check`).
+pub fn room_for_hosts(ranks: i64) -> Result<()> {
+    let (_, soft, _) = raise(libc::RLIMIT_NOFILE);
+    let open_now = std::fs::read_dir("/proc/self/fd").map(|d| d.count() as u64).unwrap_or(16);
+    let need = open_now + coordinator_fds(0, ranks);
+    if need > soft {
+        bail!("{ranks} hosts need {need} open files on rank 0, whose limit is {soft} (hard): raise it (`ulimit -n`, `nofile` in /etc/security/limits.conf)");
+    }
+    Ok(())
+}
+
 fn sysctl(path: &str) -> Option<u64> {
     std::fs::read_to_string(path).ok()?.trim().parse().ok()
 }
@@ -458,9 +482,9 @@ pub fn measure(model: &Model<'_>, opts: &RunOpts, loops: u64) -> Result<Limits> 
     let tasks_now = std::fs::read_dir("/proc/self/task").map(|d| d.count() as u64).unwrap_or(1);
     let (nofile_soft_before, nofile_soft, nofile_hard) = raise(libc::RLIMIT_NOFILE);
     let (nproc_soft_before, nproc_soft, nproc_hard) = raise(libc::RLIMIT_NPROC);
-    // a ring and an eventfd per loop; rank 0 holds a socket per host; slack for the report,
+    // a ring and an eventfd per loop; the connections between hosts; slack for the report,
     // the manifests, and the sampler's reads of /proc
-    let fds_needed = need.open_files + open_now + 4 * loops + opts.ranks.max(1) as u64 + 16;
+    let fds_needed = need.open_files + open_now + 4 * loops + coordinator_fds(opts.rank, opts.ranks) + 16;
     let object = if opts.endpoints.any_object() { crate::object::threads() as u64 } else { 0 };
     let threads_needed = tasks_now + if opts.event_loop() { loops } else { need.contexts } + object + 2;
     let maps_now = std::fs::read_to_string("/proc/self/maps").map(|s| s.lines().count() as u64).unwrap_or(256);

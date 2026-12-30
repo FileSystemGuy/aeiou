@@ -49,3 +49,15 @@ A fix that moves a published number is not here until the user has accepted it.
   ended their share, after 10 s and each time the wait has doubled. No new time limit.
 - **Evidence:** Before: '1 of 2 hosts connected within 120s' and no name. After: the new test
   passes for all three waits.
+
+## 4. Rank 0 counted one open file a host and used two, and waited after it could accept no more
+
+- **Where:** limits.rs (coordinator_fds, room_for_hosts), coord.rs (start_held, accept_loop,
+  refuse)
+- **Found by:** Review: 24 ranks with rank 0 under ulimit -n 50
+- **Defect:** The limit check passed, accept failed half way with EMFILE, and rank 0 then waited
+  up to 119 s on a port nobody listened at.
+- **Fix:** The count is two a host; a rank 0 of a run, a datagen, or a capture with no room for
+  its hosts stops before it listens, naming ulimit -n; nothing waits once accept has failed.
+- **Evidence:** Before: the new test (60 hosts, limit 120, --ignore-limits) ends after 120 s
+  with '1 of 60 hosts connected'. After: refused at once, passes.

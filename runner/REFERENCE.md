@@ -2775,7 +2775,10 @@ host: tasks peak 36  open files peak 31  io-wq workers peak 0  …
   always, and the line shows `raised from` when it changed anything. Raising a soft limit
   needs no privilege and is what the administrator's hard limit permits.
 - **What is compared.** Descriptors: the estimate, plus those open at the check, four per
-  event loop, one per host on rank 0, and 16 of slack, against `RLIMIT_NOFILE`. Threads
+  event loop, those of the connections between hosts (two on a host; on rank 0 two more for
+  each host and one it listens on; 2026-12-30, RC5: one a host), and 16 of slack, against
+  `RLIMIT_NOFILE`. A rank 0, of a run, a datagen, or a capture, whose limit has no room for the
+  connections alone stops before it listens, `--ignore-limits` or not, naming `ulimit -n`. Threads
   against `RLIMIT_NPROC` (not for root, whom it does not bind; it counts every task of
   the user, so a pass here is necessary, not sufficient) and `kernel.threads-max`.
   Mappings (two per thread for its stack and guard, one per open file under `mmap`)

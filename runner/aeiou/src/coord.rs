@@ -1122,7 +1122,7 @@ struct SState {
     finished: bool,
     /// The ranks refused on their own socket, never among `conns`: what `refuse` counts.
     told: HashSet<i64>,
-    /// The server is out of scope: nothing more is accepted.
+    /// The server is out of scope, or cannot accept: nobody more will hear anything.
     gone: bool,
     /// Connections that have gone away, and the ranks of those that had said `Hello`.
     closed: usize,
@@ -1209,6 +1209,7 @@ impl Server {
     /// `stop` refuses them all): rank 0 listens before it reads what only it reads, so a
     /// failure there reaches every host.
     pub fn start_held(addr: &str, ranks: i64) -> Result<Server> {
+        crate::limits::room_for_hosts(ranks).context("coordinator")?;
         let (listener, wide) = listen(addr, &resolve(addr)?).with_context(|| format!("coordinator: binding {addr}"))?;
         let bound = listener.local_addr()?;
         listener.set_nonblocking(true)?;
@@ -1519,7 +1520,7 @@ impl Server {
         self.stop(reason);
         let mut s = self.st.m.lock().unwrap();
         let missing = |s: &SState| (1..self.st.ranks).filter(|r| !s.conns.contains_key(r) && !s.told.contains(r)).count();
-        let waits = |s: &SState| missing(s) > 0 && !s.finished && Instant::now() < self.until && !quit();
+        let waits = |s: &SState| missing(s) > 0 && !s.finished && !s.gone && Instant::now() < self.until && !quit();
         if waits(&s) {
             let why = s.failed.clone().unwrap_or_default();
             crate::eprintln_or_drop!("rank 0 goes no further: {why}\nwaiting up to {} s for {} host(s) not yet connected, to tell them (Ctrl-C ends the wait)", self.until.saturating_duration_since(Instant::now()).as_secs(), missing(&s));
@@ -1673,7 +1674,9 @@ fn accept_loop(st: Arc<ServerState>, listener: TcpListener, ranks: i64) {
             Err(_) if all => return,
             Err(e) => {
                 let mut s = st.m.lock().unwrap();
-                st.fail(&mut s, format!("coordinator: accept: {e}"));
+                s.gone = true;
+                let hint = if e.raw_os_error() == Some(libc::EMFILE) { " (rank 0's limit of open files, `ulimit -n`)" } else { "" };
+                st.fail(&mut s, format!("coordinator: accept: {e}{hint}"));
                 return;
             }
         }

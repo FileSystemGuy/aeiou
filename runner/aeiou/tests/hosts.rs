@@ -424,3 +424,29 @@ fn a_host_the_others_wait_for_is_named() {
         assert!(found, "no `{want}` in:\n{seen}");
     }
 }
+
+/// Rank 0's connections are counted as it opens them, two descriptors a host, and a limit with no
+/// room for them is said at once (RC5: one a host was counted, the run failed half way through the
+/// hosts' coming, and rank 0 waited out the connect window for hosts it could not hear).
+#[test]
+fn a_rank_0_without_room_for_the_hosts_says_so_at_once() {
+    let ast = r#"{"ast": "0.36", "name": "t", "params": {}, "actors": {"gpu": {"body": [{"barrier": {"scope": "global"}}]}}}"#;
+    let dir = crate::common::tmpdir("hosts", "fds");
+    let (file, root) = (dir.join("t.ast.json"), dir.join("root"));
+    std::fs::write(&file, ast).unwrap();
+    std::fs::create_dir(&root).unwrap();
+    let run = |ranks: &str, more: &str| {
+        let o = Command::new("sh").arg("-c").arg(format!("ulimit -n 120; exec \"$@\" {more}")).arg("sh")
+            .arg(env!("CARGO_BIN_EXE_aeiou")).arg("run").arg(&file).arg("--root").arg(&root)
+            .args(["--replicas", ranks, "--no-drop-caches", "--ranks", ranks, "--rank", "0", "--coordinator", &format!("127.0.0.1:{}", free_port())])
+            .env_remove("AEIOU_CONFIG").output().unwrap();
+        (o.status.code(), String::from_utf8_lossy(&o.stderr).into_owned())
+    };
+    // 60 hosts fit by one descriptor a host, not by two
+    let t = Instant::now();
+    let (code, err) = run("60", "");
+    assert!(code == Some(1) && err.contains("RLIMIT_NOFILE is 120"), "{code:?}: {err}");
+    let (code, err) = run("60", "--ignore-limits");
+    assert!(code == Some(1) && err.contains("60 hosts need ") && err.contains("whose limit is 120") && err.contains("`ulimit -n`"), "{code:?}: {err}");
+    assert!(t.elapsed() < Duration::from_secs(60), "{:?}", t.elapsed());
+}
