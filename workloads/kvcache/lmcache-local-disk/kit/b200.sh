@@ -22,6 +22,8 @@
 #             the case's 526 GB and 7.68 TB)
 #   SEEDS     the floor's seeds, the first run early and the rest last (default "1 2 3 4 5 6")
 #   BUDGET_H  hours this node may be used, 0 for no limit (default 0): a phase that would not fit is skipped
+#   BUDGET_FROM  what BUDGET_H counts from: `now`, the start of this `all` or phase, its checks passed (default), or `first`,
+#             the start of the first `all` on this OUT, for one node's time given over several commands
 #   CORPUS    1 to download the AgentX corpus and run its own sessions too (default 1); CORPUS_URL its address
 #   SUITE     0 to leave the suite out (default 1): it runs the case whole, over an hour, whatever LOAD_ARGS says
 #   HOSTS     hosts for the suite's run across nodes, as aeiou-launch takes them (n1 n2, or n[1-4]; default none: this
@@ -38,7 +40,7 @@ KIT=$(cd "$(dirname "$0")" && pwd)
 ENVF=${B200_ENV:-./b200.env}
 case "$ENVF" in */*) ;; *) ENVF=./$ENVF ;; esac     # `.` looks for a bare name on PATH
 # the file's settings exported (HF_HOME and HF_TOKEN are vLLM's to read), one already in the environment kept as it is
-SETTINGS="G3_DIR G4_DIR OUT AEIOU PY MODEL HF_HOME HF_TOKEN G2_GB G3_GB G4_GB SEEDS BUDGET_H CORPUS SUITE CORPUS_URL HOSTS RESULTS_SHARED
+SETTINGS="G3_DIR G4_DIR OUT AEIOU PY MODEL HF_HOME HF_TOKEN G2_GB G3_GB G4_GB SEEDS BUDGET_H CORPUS SUITE CORPUS_URL HOSTS RESULTS_SHARED BUDGET_FROM
     VLLM_ARGS SERVER_ARGS COMPUTE_ARGS LOAD_ARGS PORT SPORT PROM TRACE_GB READY_S POLL_S ROOM_S DRY"
 env_bad=
 if [ -f "$ENVF" ]; then
@@ -64,7 +66,7 @@ if [ -d "$MODEL" ]; then MODEL=$(cd "$MODEL" && pwd); fi
 case "${HF_HOME:-/}" in /*) ;; *) HF_HOME=$PWD/$HF_HOME ;; esac
 G2_GB=${G2_GB:-490}; G3_GB=${G3_GB:-7152}; G4_GB=${G4_GB:-7152}
 SEEDS=${SEEDS:-1 2 3 4 5 6}; SEEDS=$(set -f; echo $SEEDS)   # one blank between, none before: the first is what the first blank ends
-BUDGET_H=${BUDGET_H:-0}
+BUDGET_H=${BUDGET_H:-0}; BUDGET_FROM=${BUDGET_FROM:-now}
 CORPUS=${CORPUS:-1}
 SUITE=${SUITE:-1}
 CORPUS_URL=${CORPUS_URL:-https://huggingface.co/datasets/semianalysisai/cc-traces-weka-062126/resolve/main/traces.jsonl}
@@ -112,6 +114,7 @@ kinds() {
     count_of TRACE_GB 0 999999999; count_of READY_S 1 999999999
     for v in PORT SPORT PROM; do count_of $v 1 65535; done
     [ "$PORT" != "$SPORT" ] && [ "$PORT" != "$PROM" ] && [ "$SPORT" != "$PROM" ] || fail "PORT, SPORT, and PROM ($PORT, $SPORT, $PROM) are not three ports"
+    case "$BUDGET_FROM" in now|first) ;; *) fail "BUDGET_FROM is '$BUDGET_FROM': give now or first" ;; esac
     count_of CORPUS 0 1; count_of SUITE 0 1
     [ -n "$SEEDS" ] || fail "SEEDS names no seed: give whole numbers with spaces between, as \"1 2 3\""
     for s in $SEEDS; do is_seed "$s" || fail "SEEDS has $s: give whole numbers with spaces between, as \"1 2 3\""; done
@@ -356,7 +359,16 @@ load() { # DIR COMMAND...
     wait "$l" || { back=$?; ended_in "$d"; return $back; }
 }
 
-hours_used() { [ -f "$OUT/started" ] && awk -v s="$(cat "$OUT/started")" -v n="$(date +%s)" 'BEGIN{printf "%.2f", (n-s)/3600}' || echo 0; }
+# the budget's hours, and how long this OUT has been worked on for `status`: since OUT/started, written once the checks
+# have passed, or since this command began when BUDGET_H counts from now and it is a phase alone
+clock() { # all|one
+    [ "$DRY" = 1 ] && return 0
+    if [ "$BUDGET_FROM" = first ] && [ -s "$OUT/started" ]; then return 0; fi
+    since=$(date +%s)
+    [ "$1" = one ] || echo "$since" > "$OUT/started"
+}
+hours_used() { [ -z "${since:-}" ] || { awk -v s="$since" -v n="$(date +%s)" 'BEGIN{printf "%.2f", (n-s)/3600}'; return; }
+     [ -f "$OUT/started" ] && awk -v s="$(cat "$OUT/started")" -v n="$(date +%s)" 'BEGIN{printf "%.2f", (n-s)/3600}' || echo 0; }
 
 # The memory a process here may still take, in GB of 2^30: MemAvailable, or a limit of this script's memory cgroup or of
 # one above it when that is less, v2's (`0::PATH`) and v1's (its `memory` controller)
@@ -735,9 +747,9 @@ check() {
 }
 
 all() {
-    [ -f "$OUT/started" ] || date +%s > "$OUT/started"
     if [ "$DRY" = 1 ]; then say "plan: the checks are left out (sh b200.sh check runs them)"
     else check || die "the checks failed: nothing started"; fi
+    clock all
     [ "$CORPUS" = 1 ] && phase corpus 0.2 ph_corpus
     phase compute 1.0 ph_compute
     first=${SEEDS%% *}
@@ -759,7 +771,7 @@ floor() { # SEED SOURCE MODE
 }
 
 # a phase alone, by its name
-one() { begin; checks || die "the checks failed: nothing started"; phase "$@"; outcome; }
+one() { begin; checks || die "the checks failed: nothing started"; clock one; phase "$@"; outcome; }
 
 status() {
     say "status after $(hours_used) h:"

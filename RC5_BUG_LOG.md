@@ -320,3 +320,14 @@ A fix that moves a published number is not here until the user has accepted it.
   and G3 and G4 on one file system, are warned of. B200.md shows the quotes.
 - **Evidence:** Before: the check passes for the 16 values and 3 lines tried. After: 19 refusals
   by name, and the kinds that are right are taken.
+
+## 28. b200.sh counted BUDGET_H from the first `all` ever typed, refused or not
+
+- **Where:** kit/b200.sh (clock, hours_used, all, one), kit/B200.md
+- **Found by:** Review: `all` refused by its checks, run again the next day
+- **Defect:** OUT/started was written before the checks and never again, so a later `all`
+  skipped every phase.
+- **Fix:** The hours count from the `all`, or the phase run by name, at work, once its checks
+  have passed. BUDGET_FROM=first keeps the count from the first `all`. B200.md says which.
+- **Evidence:** Before: the test finds OUT/started after a refused `all`. After: with a start 13
+  h old and BUDGET_H=12, every phase runs; with BUDGET_FROM=first it is skipped.

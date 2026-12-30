@@ -881,7 +881,7 @@ def test_a_phase_runs_once_and_one_past_the_budget_is_skipped(node):
     out = tmp / "out"
     out.mkdir()
     (out / "started").write_text(str(int(time.time()) - 3 * 3600))
-    env.update(BUDGET_H="4.5")                         # room for the compute phase on a slow machine, not for a floor
+    env.update(BUDGET_H="4.5", BUDGET_FROM="first")                         # room for the compute phase on a slow machine, not for a floor
     r = _sh(dict(env, DRY="1"), "compute")              # a dry run marks nothing done
     assert r.returncode == 0 and "compute: done" in r.stderr and not (out / "compute").exists(), r.stderr
     r = _sh(env, "compute")
@@ -893,6 +893,22 @@ def test_a_phase_runs_once_and_one_past_the_budget_is_skipped(node):
     s = _sh(env, "status")
     assert "compute            done" in s.stderr and "floor-3            skipped" in s.stderr
     assert [p.name for p in (out / "pack").glob("b200-results-*.tar.gz")]
+
+
+def test_the_budget_counts_from_the_all_at_work_not_one_that_never_began(node):
+    """An `all` refused by its checks, or one of another day, left the hour it was typed: the next skipped every phase."""
+    tmp, env = node
+    env.update(SEEDS="1", CORPUS="0", SUITE="0", BUDGET_H="12")
+    r = _sh(dict(env, FAKE_FREE_G3="5"), "all")
+    assert r.returncode == 1 and "nothing started" in r.stderr and not (tmp / "out" / "started").exists(), r.stderr
+    (tmp / "out" / "started").write_text(str(int(time.time()) - 13 * 3600))
+    r = _sh(dict(env, BUDGET_FROM="first"), "all")
+    assert r.returncode == 3 and "compute: skipped, budget: 13.0" in r.stderr, r.stderr
+    r = _sh(env, "compute")                                 # a phase alone: its own hours
+    assert "compute: done" in r.stderr, r.stderr
+    r = _sh(env, "all")
+    assert r.returncode == 0 and "floor-1: done" in r.stderr and "floor-g4-1: done" in r.stderr and "status after 0.0" in r.stderr, r.stderr
+    assert "BUDGET_FROM" in _sh(dict(env, BUDGET_FROM="yesterday"), "check").stderr
 
 
 @pytest.mark.parametrize("phase", ["floor-abc", "floor-", "floor-corpus-", "floor-corpus-1x", "floor-g4-one", "floor-corpus", "floor-g4"])
