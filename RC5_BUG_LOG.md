@@ -1325,3 +1325,15 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** They are printed by strace's names, as F_SETFL's are now.
 - **Evidence:** a_renameat2_and_an_f_setfl_print_their_flags_by_name failed before for that
   reason, passes after (area run 636 passed, 0 failed; capture_ebpf 24 passed).
+
+## 113. relative paths were skipped until a chdir, though the trace names the directory.
+
+- **Where:** strace.rs, call
+- **Found by:** Strace and eBPF captures of one program making every call both readers know,
+  compared with each other and with the kernel's answers
+- **Defect:** Rename, unlink, mkdir, and stat by a relative path were skipped until a chdir,
+  though the trace names the directory at AT_FDCWD.
+- **Fix:** The working directory is taken from the first AT_FDCWD</dir> of a thread that has
+  none known.
+- **Evidence:** a_relative_path_is_in_the_directory_the_trace_has_named failed before for that
+  reason, passes after (area run 636 passed, 0 failed; capture_ebpf 24 passed).

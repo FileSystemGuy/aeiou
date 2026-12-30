@@ -2240,3 +2240,30 @@ fn the_trace_tool_names_what_is_wrong_with_a_record_and_a_root() {
         assert!(tool(&[sub, s(&e)]).status.success());
     }
 }
+
+/// The directory a trace names at `AT_FDCWD</d>` is the relative paths' of the calls that take no
+/// directory (`rename`, `unlink`, `mkdir`, `stat`), before any `chdir` (RC5: they were skipped, so
+/// a checkpoint written in the working directory and renamed there was never renamed).
+#[test]
+fn a_relative_path_is_in_the_directory_the_trace_has_named() {
+    let calls = [
+        r#"openat(AT_FDCWD</d>, "ck.tmp", O_WRONLY|O_CREAT|O_TRUNC, 0644) = 3</d/ck.tmp>"#,
+        r#"write(3</d/ck.tmp>, ""..., 10) = 10"#,
+        r#"rename("ck.tmp", "ck") = 0"#,
+        r#"write(3</d/ck>, ""..., 10) = 10"#,
+        r#"chdir("/d/e") = 0"#,
+        r#"unlink("x") = 0"#,
+    ];
+    let (x, _) = exported("relative", strace_of(&calls).as_bytes(), "/d");
+    assert_eq!(x[0]["notes"].get("relative_paths_skipped"), None, "{}", x[0]);
+    assert_eq!(x[0].get("missing_opens"), None, "{}", x[0]);
+    let of = |op: &str| x.iter().find(|l| l["op"] == op).unwrap().clone();
+    assert_eq!((&of("rename")["path"], &of("rename")["to"], &of("unlink")["path"]), (&json!("ck.tmp"), &json!("ck"), &json!("e/x")));
+    // a `chdir` of another thread, done as the open that names the directory waits
+    let t = format!(
+        "{} clone3({{flags=CLONE_FS|CLONE_VM}}, 88) = 200 <0.000010>\n{} openat(AT_FDCWD</d>, \"a\", O_RDONLY <unfinished ...>\n200 1700000000.002500 chdir(\"/d/e\") = 0 <0.000010>\n{} <... openat resumed>) = 3</d/a> <0.000200>\n{} unlink(\"x\") = 0 <0.000010>\n",
+        at_us(0), at_us(1), at_us(4), at_us(5)
+    );
+    let (x, _) = exported("relative-chdir", t.as_bytes(), "/d");
+    assert_eq!(x.iter().find(|l| l["op"] == "unlink").unwrap()["path"], json!("e/x"), "{t}");
+}

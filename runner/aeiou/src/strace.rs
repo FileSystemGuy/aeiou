@@ -2492,6 +2492,17 @@ impl Tracer {
     fn call(&mut self, tid: i64, name: &str, a: &[String], ret: i64, ret_path: Option<String>, issued: Option<f64>, done: Option<f64>, err: Option<String>) -> Result<()> {
         let when: When = (tid, issued, done);
         let err = err.as_deref();
+        if a.first().is_some_and(|t| t.starts_with("AT_FDCWD<")) && self.cwds.get(&tid).is_none_or(|c| c.borrow().as_ref().is_none_or(|n| n.borrow().path.is_empty())) {
+            // the working directory by its name, not known until now (RC5: only a `chdir` told
+            // it); one known is kept, a call begun before a `chdir` and ended after naming the old
+            if let Some(d) = fd_arg(&a[0]).1.filter(|d| d.starts_with('/')) {
+                if !self.tables.contains_key(&tid) {
+                    self.by_clone(tid);
+                }
+                let d = self.name(&d);
+                *self.cwds.entry(tid).or_default().borrow_mut() = Some(d);
+            }
+        }
         if CLONES.contains(&name) {
             let unborn = ret > 0 && self.unborn.get(&ret).is_some_and(|by| by.contains(&tid));
             for by in self.unborn.values_mut() {

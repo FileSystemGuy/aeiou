@@ -99,8 +99,9 @@ use (`"synthesized": true`, its flags `RDONLY`, `WRONLY`, or `RDWR` as the calls
 and write) so a `trace` node replays them, the header lists each such open
 (`missing_opens`), and `export`, `digest`, and `metrics` print a warning on standard error
 naming them, and go on. A descriptor with no path to open (a trace without `-yy`) is left
-out, noted by name; after an `fchdir` to one, relative paths are left out too
-(`relative_paths_skipped`). A byte of a name that is no UTF-8 is written `\xff`, in its hex, so names that differ
+out, noted by name; after an `fchdir` to one, relative paths are left out too, as they are
+where the trace has named no working directory (`relative_paths_skipped`; `-y` names it at
+`AT_FDCWD`, and since 2026-12-30 it is the directory of the calls that print none, `rename("a", "b")`). A byte of a name that is no UTF-8 is written `\xff`, in its hex, so names that differ
 there stay apart; the names are counted (`names_not_utf8`), and a replay that reads such a file
 needs it under the name as written. The position of a sequential `read` or `write` is tracked per open file
 description from `open`, `lseek`, and the bytes each call moved, shared by `dup`ed
