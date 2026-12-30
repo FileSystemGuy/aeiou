@@ -2520,6 +2520,9 @@ class Check:
             why = falloc_refused(a["mode"])
             if why:
                 self.err(p + ["mode"], f"{why} (V29)")
+        # an open's own O_DIRECT, which a mapping cannot carry out, as `cache: direct` is refused under `mmap`
+        if kind == "open" and "DIRECT" in a["flags"] and self.ast.get("posix") == "mmap":
+            self.err(p + ["flags"], "open with DIRECT under `mmap`: its reads are page faults on a mapping, through the page cache")
         # V12: datasets are read-only
         if kind in MUTATING_OPS or kind in ("rename", "mkdir", "rmdir"):
             for key in ("file", "dir", "from", "to"):

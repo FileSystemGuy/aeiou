@@ -959,3 +959,11 @@ user has accepted it.
   V30 did not say so.
 - **Fix:** V30 refuses them. One golden of refusals gains the five lines.
 - **Evidence:** `a barrier is not planned` from the run before; refused by `check` after.
+
+## 100. `check.py` passed an open with DIRECT under `posix: mmap`, which the runner refuses
+
+- **Where:** `schema/check.py`.
+- **Found by:** Both checkers over the same random documents.
+- **Defect:** The rule was the runner's alone.
+- **Fix:** Added, in the runner's words.
+- **Evidence:** Ok before, refused after.

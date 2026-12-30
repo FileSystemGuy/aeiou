@@ -191,6 +191,8 @@ CASES = {
     "a barrier after a timeline, in a loop": (body({"timeline": {"name": "tl", "body": []}}, loop({"barrier": {"scope": "global"}})),
                                               "actors/a/body/1/loop/body/0/barrier: a `barrier` in an actor that has a timeline: around its timeline a planned run only issues the actor's ops "
                                               "and computes, one at a time (V30)"),
+    "DIRECT under mmap": (lambda doc: (body({"open": {"file": obj("o"), "flags": ["WRONLY", "CREAT", "DIRECT"]}})(doc), doc.__setitem__("posix", "mmap")),
+                          f"{A}/open/flags: open with DIRECT under `mmap`: its reads are page faults on a mapping, through the page cache"),
     # V38 (contract 0.33): one namespace, a name bound by one statement in the document
     "a let shadowing an outer let": (body({"let": {"name": "x", "value": 1}}, loop({"let": {"name": "x", "value": 2}})),
                                      "actors/a/body/1/loop/body/0/let/name: `x` is bound already, at actors/a/body/0/let: a name is bound once in a document (V38)"),
