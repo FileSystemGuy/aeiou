@@ -98,3 +98,13 @@ user has accepted it.
 - **Fix:** Refused before the run where the limits walk meets it, else the failure names the
   kernel's limit.
 - **Evidence:** A 2,147,479,553-byte write was let through before and is refused after.
+
+## 9. A quantile's rank was one too high for twelve whole percentiles
+
+- **Where:** `exec.rs` `quantile`, `run.rs` and `metrics.rs`' histograms, `compare.rs`.
+- **Found by:** The ranks compared with exact arithmetic for every percentile and count.
+- **Defect:** `ceil(q * n)` in floating point: 0.28 of 25 gave rank 8, not 7. p50, p90, p95,
+  p99, and p99.9 were exact.
+- **Fix:** One integer rank for all four.
+- **Evidence:** `left: 8 right: 7` before; exact after, and 33 cases' metrics are the same
+  bytes.

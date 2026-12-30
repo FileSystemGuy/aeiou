@@ -1290,13 +1290,21 @@ pub fn summarize_evictions(batches: &[(i64, i64, i64)]) -> EvictionSummary {
     }
 }
 
+/// The nearest rank, from 1, of quantile `q` among `n` values, ceil(q × n), in integers: `q` is
+/// taken to its millionth (as floats 0.28 × 25 is 7.000000000000001, whose rank was 8). Every
+/// quantile the runner and its tools report has its rank here.
+pub fn rank(n: u64, q: f64) -> u64 {
+    const PARTS: u128 = 1_000_000;
+    let q = (q * PARTS as f64).round() as u128;
+    (q * n as u128).div_ceil(PARTS).clamp(1, n.max(1) as u128) as u64
+}
+
 /// The nearest-rank quantile `q` of `sorted` (ascending); 0 when empty.
 pub fn quantile(sorted: &[i64], q: f64) -> i64 {
     if sorted.is_empty() {
         return 0;
     }
-    let rank = ((q * sorted.len() as f64).ceil() as usize).clamp(1, sorted.len());
-    sorted[rank - 1]
+    sorted[rank(sorted.len() as u64, q) as usize - 1]
 }
 
 /// Summarize spans given as (planned start, D, lateness, D on the demand clock or -1).

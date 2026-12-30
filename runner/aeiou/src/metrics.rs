@@ -93,7 +93,7 @@ impl LogHist {
 
     /// The lower bound of the bucket holding the `p` quantile (0 < p ≤ 1).
     pub fn quantile(&self, p: f64) -> u64 {
-        let want = ((self.n as f64) * p).ceil().max(1.0) as u64;
+        let want = crate::exec::rank(self.n, p);
         let mut seen = 0;
         for (b, w) in &self.buckets {
             seen += w;

@@ -568,7 +568,7 @@ impl LatHist {
         if self.count == 0 {
             return 0;
         }
-        let target = ((self.count as f64) * q).ceil().max(1.0) as u64;
+        let target = crate::exec::rank(self.count, q);
         let mut acc = 0;
         for (i, b) in self.buckets.iter().enumerate() {
             acc += b;

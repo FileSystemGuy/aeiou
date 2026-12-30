@@ -101,11 +101,11 @@ fn cdf_distance(a: &Value, b: &Value) -> Option<f64> {
 }
 
 fn quantile(h: &Value, p: f64) -> i64 {
-    let want = (int(&h["n"]) as f64 * p).ceil().max(1.0);
+    let want = crate::exec::rank(int(&h["n"]).max(0) as u64, p) as i64;
     let mut seen = 0i64;
     for (bound, w) in buckets(h) {
         seen += w;
-        if seen as f64 >= want {
+        if seen >= want {
             return bound;
         }
     }
