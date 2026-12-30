@@ -178,6 +178,27 @@ def test_a_failed_request_is_recorded_and_the_run_says_so(load, engine, monkeypa
     assert "earlier" not in (tmp_path / "run.jsonl.metrics").read_text()
 
 
+def test_a_request_the_run_no_longer_waits_for_is_unfinished_and_has_no_row(load, monkeypatch):
+    """The run is over between a request's last token and its row: it is in the counts as unfinished, so a row
+    would count it twice, and the file may be closed already."""
+    import array
+    import io
+    import threading
+    import types
+    d = object.__new__(load.Load)
+    d.a, d.out = types.SimpleNamespace(url="", model="", timeout=1, drain_s=0, seed=1, vocab=5000), io.StringIO()
+    d.W, d.HWM, d.mine, d.heap, d.fed = 0, 0.2, [], [], True
+    d.cv, d.wlock = threading.Condition(), threading.Lock()
+    d.inflight, d.judged, d.over, d.left, d.frags, d.shared = 1, 1, False, {0: 1}, {0: {}}, {}
+    d.counts = dict(sessions=1, issued=1, not_sent=0, errors=0)
+    d.rec = {(0, 0): dict(s=0, id=0, g=0, keys=array.array("q", [1]), tok=1, out=1, succ=[], need=0, ready=0)}
+    monkeypatch.setattr(load, "stream", lambda *a: (0.1, 0.1, None, None))
+    counts = d.run()
+    assert (counts["unfinished"], counts["unfinished_judged"]) == (1, 1)
+    d.send((0, 0), 0.05)
+    assert d.out.getvalue() == ""
+
+
 def test_the_sessions_in_several_processes_send_the_same_requests_and_write_the_same_rows(load, engine, tmp_path):
     """One process and three over the case's own sessions, a small load: a session's requests are the same, in the same
     order where one waits for another, with the same prompts, and the summary counts them alike."""

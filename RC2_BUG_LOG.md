@@ -1381,3 +1381,12 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Evidence:** A test types every command of all 38 cases; the four checkpoint loads were run
   whole after the saves it prints. `parquet/imagenet-rows` still fails in datagen, for a reason
   of its own kept for a decision.
+
+## 131. A request that ended as the B200 load gave up on it was counted twice
+
+- **Where:** `workloads/kvcache/lmcache-local-disk/kit/b200_load.py`, `send` and `run`.
+- **Found by:** A warning in the kit's own tests: a thread wrote to a closed file.
+- **Defect:** A request still in flight at the end of the drain is counted unfinished; its row
+  could be written after that, a second count, or fail on the file already closed.
+- **Fix:** The row and the count are one step, and none is written once the run is over.
+- **Evidence:** The row was written before; none after, and the request is in the counts once.

@@ -166,6 +166,7 @@ class Load:
         self.cv, self.heap, self.seq = threading.Condition(), [], itertools.count()
         self.rec, self.frags, self.shared, self.left = {}, {}, {}, {}
         self.inflight, self.fed, self.t0 = 0, False, None
+        self.over = False                           # the run has counted what is in flight as unfinished
         self.judged = 0                             # of those in flight, the ones sent in the measured window
         self.counts = dict(sessions=0, issued=0, not_sent=0, errors=0)
         self.wlock = threading.Lock()
@@ -219,11 +220,14 @@ class Load:
         first, took, usage, err = stream(self.a.url, self.a.model, self.body(r), r['out'], self.a.timeout)
         end = issue + took
         u = usage or {}
-        self.write(dict(s=r['s'], id=r['id'], g=r['g'], issue=round(issue, 4), ttft=None if first is None else round(first, 4),
-                        end=round(end, 4), prompt=r['tok'], sent_prompt=u.get('prompt_tokens'),
-                        cached=(u.get('prompt_tokens_details') or {}).get('cached_tokens'), out=r['out'],
-                        got=u.get('completion_tokens'), judged=self.W <= issue < self.HWM, err=err))
+        row = dict(s=r['s'], id=r['id'], g=r['g'], issue=round(issue, 4), ttft=None if first is None else round(first, 4),
+                   end=round(end, 4), prompt=r['tok'], sent_prompt=u.get('prompt_tokens'),
+                   cached=(u.get('prompt_tokens_details') or {}).get('cached_tokens'), out=r['out'],
+                   got=u.get('completion_tokens'), judged=self.W <= issue < self.HWM, err=err)
         with self.cv:
+            if self.over:                           # counted as unfinished already: a row would count it twice
+                return
+            self.write(row)
             self.inflight -= 1
             self.judged -= self.W <= issue < self.HWM
             self.counts['errors'] += err is not None
@@ -263,6 +267,7 @@ class Load:
                     continue
                 wait = 1.0 if not self.heap else min(1.0, self.heap[0][0] - self.now())
                 self.cv.wait(max(0.001, wait))
+            self.over = True
             self.counts.update(unfinished=self.inflight, unfinished_judged=self.judged)
         return self.counts
 
