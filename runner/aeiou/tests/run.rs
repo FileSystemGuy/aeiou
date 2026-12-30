@@ -1811,3 +1811,35 @@ fn an_integer_div_is_the_floor_and_ceil_div_the_ceiling_whatever_the_signs() {
         }
     }
 }
+
+/// A file a sub-actor opens and never closes is closed when the sub-actor ends, on every backend:
+/// only an actor instance's own line leaves one to the process's exit (G29). (RC2 review: the
+/// event loops left every sub-actor's open, a descriptor a fork, and a run that ended under
+/// `sync` ended under `io_uring` with EMFILE; so did a `loader`'s workers and a timeline's lanes
+/// on every backend.)
+#[test]
+fn a_handle_a_sub_actor_never_closes_is_closed_when_it_ends() {
+    let file = r#"{"file":{"file":{"dataset":"d","id":0}},"flags":["RDONLY"]}"#;
+    let read = r#"{"read":{"file":{"file":{"dataset":"d","id":0}},"len":4096}}"#;
+    let shapes = [
+        ("parallel", format!(r#"[{{"loop":{{"index":"i","to":5,"body":[{{"parallel":{{"index":"t","width":2,"body":[{{"open":{file}}},{read}]}}}}]}}}}]"#), 20),
+        ("loader", format!(r#"[{{"loader":{{"name":"l","index":"b","workers":2,"prefetch":1,"batches":4,"body":[{{"open":{file}}},{read}]}}}},{{"loop":{{"index":"i","to":4,"body":[{{"take":{{"channel":"l"}}}}]}}}}]"#), 8),
+        ("timeline", format!(r#"[{{"timeline":{{"name":"tl","body":[{{"parallel":{{"index":"t","width":5,"body":[{{"open":{file}}},{read}]}}}}]}}}}]"#), 10),
+    ];
+    for (shape, body, ops) in shapes {
+        let ast = format!(r#"{{"ast":"0.36","name":"sub_open","datasets":{{"d":{{"pattern":"d/f{{id:04}}","layout":"whole","access":"indexed","count":2,"size":{{"const":8192}},"seed":7}}}},"actors":{{"gpu":{{"count":1,"body":{body}}}}}}}"#);
+        let loaded: &'static aeiou::Loaded = Box::leak(Box::new(aeiou::load_str(&ast).unwrap_or_else(|e| panic!("{shape}: {e:#}"))));
+        let cfg: &'static Config = Box::leak(Box::new(config(1, 0, &[])));
+        let params: &'static Params = Box::leak(Box::new(Params::new(&loaded.ast, cfg).unwrap()));
+        let model: &'static Model<'static> = Box::leak(Box::new(build_model(&loaded.ast, cfg, params).unwrap()));
+        let root = tmpdir("sub-open");
+        gen(loaded, cfg, model, &root);
+        let here = std::fs::canonicalize(&*root).unwrap();
+        let open_here = || std::fs::read_dir("/proc/self/fd").unwrap().flatten().filter(|e| std::fs::read_link(e.path()).is_ok_and(|t| t.starts_with(&here))).count();
+        for backend in [BackendKind::Sync, BackendKind::Uring, BackendKind::PosixAio, BackendKind::LibAio, BackendKind::Mmap] {
+            let r = go(model, opts(&root, backend));
+            assert_eq!(r.stats.ops, ops, "{shape} {backend:?}");
+            assert_eq!(open_here(), 0, "{shape} {backend:?}: files left open");
+        }
+    }
+}

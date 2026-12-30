@@ -894,7 +894,10 @@ What runs where, and what is checked. The design reasoning is `DESIGN_REVIEW.md`
   left to the process's exit, as an application's is (pfind's start directory in IO500's find),
   and not closed then: every backend once closed it, a `close` the application never makes,
   which the capture of `aeiou run` against real IO500 showed (2026-12-17, `IO500_REGISTER.md`
-  G29; `ActorState`'s drop, `OpenFile::leave_open`); an object's handle is never left so, V18
+  G29; `ActorState`'s drop, `OpenFile::leave_open`); that is the actor instance's own line: what
+  a sub-actor (a loader's worker, a timeline's lane) opened and never closed is closed when it
+  ends, on every backend (2026-12-29, RC2: the event loops left it open, a descriptor a fork,
+  until `EMFILE`); an object's handle is never left so, V18
   requiring its close. The VM's walk runs on the thread, so blocking calls
   are simply blocking: this is the `sync` fidelity reference of `PROJECT_BRIEF.md` §5~~, and
   the asynchronous backends will need a resumable VM instead~~. The VM is resumable since

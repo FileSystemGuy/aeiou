@@ -1630,7 +1630,12 @@ pub(crate) struct ActorState {
 impl Drop for ActorState {
     /// The files the abstract left open when the actor ends, held by nothing else, are left to
     /// the process's exit rather than closed (G29): the application's own end closes nothing.
+    /// That is the actor instance's end; a sub-actor's (a `parallel`'s, a loader's worker, a
+    /// timeline's lane) is no process's, and what it leaves open is closed then (2026-12-29, RC2).
     fn drop(&mut self) {
+        if !self.main {
+            return;
+        }
         for (_, f) in self.fds.own.drain() {
             if let Ok(f) = Arc::try_unwrap(f) {
                 f.leave_open();

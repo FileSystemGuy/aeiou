@@ -1482,3 +1482,11 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** A turn is 1,024 steps or 1 ms of such ops for one task.
 - **Evidence:** Ctrl-C over 20 million `access` calls was not seen after 23 s before; the run
   ends in 26 and 116 ms after.
+
+## 141. An event loop left open every file a sub-actor had not closed, a descriptor a fork
+
+- **Where:** `runner/aeiou/src/run.rs`, `ActorState`.
+- **Found by:** Review of what ends with a sub-actor.
+- **Defect:** Its open files were let go without a close.
+- **Fix:** They are closed when it ends, in every backend.
+- **Evidence:** A run held to 256 descriptors failed with EMFILE before; ends well after.
