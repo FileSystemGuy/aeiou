@@ -498,11 +498,16 @@ pub fn gname() -> String {
     format!("m{}", G.fetch_add(1, Ordering::Relaxed))
 }
 
+/// Where a command held to a file size leaves what `dev.sh cov` measured of it (`LLVM_PROFILE_FILE`): a
+/// profile cut short at the limit is corrupt, and one such stops the merge of all of them.
+pub const NO_PROFILE: &str = "/dev/null";
+
 /// No file `c` writes grows past 1 MiB: its writes there fail with `EFBIG` (`SIGXFSZ` ignored). For
 /// a command that is to be refused for a size no disk holds: should the refusal be lost, the test
 /// fails at the first file and the disk is not filled (it was, 2026-12-29: 26 GB).
 pub fn capped(c: &mut std::process::Command) -> &mut std::process::Command {
     use std::os::unix::process::CommandExt;
+    c.env("LLVM_PROFILE_FILE", NO_PROFILE);
     // SAFETY: both calls are async-signal-safe and touch nothing of the parent's
     unsafe {
         c.pre_exec(|| {

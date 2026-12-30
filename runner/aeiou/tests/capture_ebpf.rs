@@ -522,7 +522,7 @@ fn a_full_disk_under_the_records_leaves_a_record_and_what_was_written() {
     let out = t.join("cap");
     let limited = "import os, resource, signal, sys\nsignal.signal(signal.SIGXFSZ, signal.SIG_IGN)\nresource.setrlimit(resource.RLIMIT_FSIZE, (200000, 200000))\nos.execv(sys.argv[1], sys.argv[1:])";
     let job = format!("import os, sys\nfor i in range(100000): os.stat({:?})\nsys.exit(5)", s(&root));
-    let o = Command::new("python3").args(["-c", limited, s(&exe), "capture"]).args(WAIVE).args(["--source", "ebpf", "--root", s(&root), "-o", s(&out), "--", "python3", "-c", &job]).output().unwrap();
+    let o = Command::new("python3").env("LLVM_PROFILE_FILE", crate::common::NO_PROFILE).args(["-c", limited, s(&exe), "capture"]).args(WAIVE).args(["--source", "ebpf", "--root", s(&root), "-o", s(&out), "--", "python3", "-c", &job]).output().unwrap();
     assert_eq!(o.status.code(), Some(5), "{}", text(&o));
     let rec = record(&out);
     assert_eq!((&rec["complete"], &rec["exit"]["status"]), (&serde_json::json!(false), &serde_json::json!(5)));

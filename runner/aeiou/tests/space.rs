@@ -256,7 +256,7 @@ fn a_short_write_is_called_one() {
     std::fs::create_dir_all(&root).unwrap();
     let limited = "import os, resource, signal, sys\nsignal.signal(signal.SIGXFSZ, signal.SIG_IGN)\nresource.setrlimit(resource.RLIMIT_FSIZE, (1572864, 1572864))\nos.execv(sys.argv[1], sys.argv[1:])";
     let run = ["run", &a, "--replicas", "1", "--root", root.to_str().unwrap()];
-    let o = Command::new("python3").args(["-c", limited, env!("CARGO_BIN_EXE_aeiou")]).args(run).env_remove("AEIOU_CONFIG").output().unwrap();
+    let o = Command::new("python3").args(["-c", limited, env!("CARGO_BIN_EXE_aeiou")]).args(run).env("LLVM_PROFILE_FILE", crate::common::NO_PROFILE).env_remove("AEIOU_CONFIG").output().unwrap();
     let err = String::from_utf8_lossy(&o.stderr).to_string();
     assert_eq!(o.status.code(), Some(1), "{err}");
     assert!(err.contains("a short write, 524288 of 1048576 bytes taken") && err.contains("namespace `out` at ") && err.contains(" free") && !err.contains("dataset definition"), "{err}");

@@ -567,7 +567,7 @@ fn a_trace_strace_could_not_write_is_not_complete() {
     let out = d.join("cap");
     let limited = "import os, resource, signal, sys\nsignal.signal(signal.SIGXFSZ, signal.SIG_IGN)\nresource.setrlimit(resource.RLIMIT_FSIZE, (100000, 100000))\nos.execv(sys.argv[1], sys.argv[1:])";
     let job = format!("import os\nfor i in range(3000): os.stat({:?})", s(&root));
-    let o = Command::new("python3").args(["-c", limited, bin(), "capture", "--source", "strace", "--root", s(&root), "-o", s(&out)]).args(WAIVE).args(["--", "python3", "-c", &job]).output().unwrap();
+    let o = Command::new("python3").env("LLVM_PROFILE_FILE", crate::common::NO_PROFILE).args(["-c", limited, bin(), "capture", "--source", "strace", "--root", s(&root), "-o", s(&out)]).args(WAIVE).args(["--", "python3", "-c", &job]).output().unwrap();
     assert_eq!(o.status.code(), Some(0), "{}", text(&o).1);
     let rec = record(&out);
     assert_eq!(rec["complete"], false, "{}", rec["losses"]);

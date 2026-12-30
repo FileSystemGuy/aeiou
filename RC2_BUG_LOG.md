@@ -1592,3 +1592,15 @@ from the tag. A fix that moves a published number is not here until the user has
   by the millisecond, and the runner rightly refuses to write over another's.
 - **Fix:** Each thread has its own prefix.
 - **Evidence:** It failed once in the full check, on that refusal; passes 12 of 12 after.
+
+## 153. `dev.sh cov` gave no report after two of this review's own tests
+
+- **Where:** `runner/aeiou/tests/common/mod.rs`, `NO_PROFILE`; `capture.rs`, `capture_ebpf.rs`,
+  `space.rs`.
+- **Found by:** This review's own coverage run.
+- **Defect:** The tests that hold a command to a file size held its coverage profile to it too,
+  and one profile cut short stops the merge of all of them.
+- **Fix:** Such a command's profile goes to /dev/null.
+- **Evidence:** Two of 2,857 profiles were corrupt, 100,000 and 200,000 bytes long as the two
+  tests' limits, before; the report is whole after: Rust 95.2 % of regions and 96.1 % of lines,
+  Python 98 %.
