@@ -972,3 +972,14 @@ number is not here until the user has accepted it.
 - **Fix:** The search starts from the absolute path.
 - **Evidence:** one_file_system_is_refused_another_passes_and_an_object_store_is_not_probed: /
   before, the working directory after.
+
+## 78. A settled shrink on S3 kept a short file as a whole one
+
+- **Where:** datagen.rs, datagen (the names taken off `present`)
+- **Found by:** A shrink of a TFRecord corpus killed after its first write, settled, compared
+  object by object with a fresh corpus.
+- **Defect:** The shrink's new last file, short, was found present by the settle and counted
+  whole: a complete manifest over an object of 61221 bytes for 71321.
+- **Fix:** The last file of the count the change was going to is written again too.
+- **Evidence:** a_shrink_settled_at_the_old_count_writes_the_short_file_whole_again: one object
+  short before, the corpus equal after.

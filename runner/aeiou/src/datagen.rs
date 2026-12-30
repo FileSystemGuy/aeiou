@@ -1982,7 +1982,8 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
         }
         let count = meta.count();
         // the count whose names may be on storage past this one's
-        let reach = [from, settle.as_ref().and_then(|s| s["asked"].as_i64())].into_iter().flatten().fold(count, i64::max);
+        let asked = settle.as_ref().and_then(|s| s["asked"].as_i64());
+        let reach = [from, asked].into_iter().flatten().fold(count, i64::max);
         let (work, before) = match resume {
             Some(m) if opts.resize.is_none() => (merge_ranges(m.unfinished()), (m.progress["files_written"].as_u64().unwrap_or(0), m.progress["bytes_written"].as_u64().unwrap_or(0))),
             // a grow or shrink begun now: the ids from the first whose bytes change (the old last
@@ -2005,8 +2006,10 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
         };
         if let DsMeta::Files { spf, .. } = meta {
             if from.is_some() || reach > count {
-                // a short last file in the bucket under one count is not the other's: write it again
-                for c in [from.unwrap_or(count), count] {
+                // a short last file in the bucket under one count is not another's: write it again,
+                // whichever left it: the count before a change, this one, or, at a settle, the one
+                // the change was going to (RC4)
+                for c in [from, asked, Some(count)].into_iter().flatten() {
                     if c % spf != 0 {
                         for n in names(meta, c / spf)? {
                             if let Some((_, rest)) = opts.endpoints.object(&n) {

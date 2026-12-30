@@ -1139,6 +1139,53 @@ fn an_object_dataset_grows_and_shrinks_to_the_corpus_of_the_new_count() {
     assert_eq!(id("rz"), id("rz30"));
 }
 
+/// A shrink stopped after it wrote its new last file, short, and before it removed a name, then
+/// settled at the old count: that file is whole again, so the corpus is the old count's, byte for
+/// byte (RC4 review: the settle took the short object for the whole one, since it is there, and
+/// called the corpus complete).
+#[cfg(feature = "formats")]
+#[test]
+fn a_shrink_settled_at_the_old_count_writes_the_short_file_whole_again() {
+    let m = minio("a_shrink_settled_at_the_old_count_writes_the_short_file_whole_again");
+    let dir = tmpdir("unshrink");
+    let ast = object_variant("tfrecord_stream", &["shards"], &dir);
+    let gen = |prefix: &str| {
+        let e = format!("shards=s3://bench/{prefix}");
+        let mut a = vec!["datagen", ast.to_str().unwrap(), "--root", dir.to_str().unwrap(), "--endpoint", &e];
+        for p in ["samples=40", "samples_per_file=7", "sample_median=2000", "batch=1", "cycle=1", "prefetch=1", "steps=1", "step_time=0", "decode=0"] {
+            a.extend(["--param", p]);
+        }
+        ok(&aeiou(Some(&m), &a));
+    };
+    gen("whole");
+    gen("cut");
+    let whole = objects(&m, "whole");
+    assert_eq!((whole.len(), objects(&m, "cut")), (6, whole.clone()));
+    ok(&aeiou(Some(&m), &["datagen", "--shrink", "26", "s3://bench/cut"]));
+    let short = objects(&m, "cut");
+    let last = whole.keys().nth(3).unwrap().clone();
+    assert!(short.len() == 4 && short[&last].0 < whole[&last].0, "{short:?}");
+    // the names the shrink removed last, back; and its manifest as its last window left it
+    let put = |key: &str, from: &Path| assert!(curl(&m, &format!("/bench/{key}"), &["-X", "PUT", "--data-binary", &format!("@{}", from.display())]).status.success());
+    let f = dir.join("object");
+    for k in whole.keys().skip(4) {
+        std::fs::write(&f, curl(&m, &format!("/bench/whole/{k}"), &[]).stdout).unwrap();
+        put(&format!("cut/{k}"), &f);
+    }
+    let get = |prefix: &str| -> serde_json::Value { serde_json::from_slice(&curl(&m, &format!("/bench/{prefix}/.aeiou-dataset.json"), &[]).stdout).unwrap() };
+    let mut w = get("cut");
+    w["state"] = "shrinking".into();
+    let bytes: u64 = whole.values().take(3).map(|o| o.0).sum();
+    w["progress"] = serde_json::json!({"from": 40, "unfinished": [[3, 6]], "claimed": 6, "claimed_to": 3, "files_written": 3, "bytes_written": bytes, "updated": 1.0, "progress_secs": 30.0});
+    w["provenance"]["resizes"][0]["finished"] = serde_json::Value::Null;
+    std::fs::write(&f, serde_json::to_vec(&w).unwrap()).unwrap();
+    put("cut/.aeiou-dataset.json", &f);
+    ok(&aeiou(Some(&m), &["datagen", "--settle", "s3://bench/cut"]));
+    let after = get("cut");
+    assert_eq!((after["state"].as_str(), &after["dataset"]), (Some("complete"), &get("whole")["dataset"]), "{after}");
+    assert_eq!(objects(&m, "cut"), whole, "the settled corpus is not the 40-sample one");
+}
+
 /// An abstract and the files of a trace (`lines`) over an s3 dataset `d` and an s3
 /// namespace `o`, in `dir`; returns the abstract's path.
 fn trace_on_objects(dir: &Path, lines: &str) -> PathBuf {
