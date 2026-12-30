@@ -653,9 +653,9 @@ fn read_again(blobs: &mut [(u8, u8, Vec<u8>)], at_return: &[(u8, u8, Vec<u8>)]) 
 }
 
 impl Pending {
-    /// The strings not read.
+    /// The strings not read: a null pointer names none.
     fn not_copied(&self) -> usize {
-        self.blobs.iter().filter(|b| b.1 == STR_FAULT).count()
+        self.blobs.iter().filter(|b| b.1 == STR_FAULT && self.args.get(b.0 as usize).is_none_or(|a| *a != 0)).count()
     }
 }
 
@@ -3650,6 +3650,9 @@ mod tests {
         };
         assert!(of(3, &[(1, STR, b"/w/d")]).is_empty());
         assert!(of(-(libc::EFAULT as i64), &[]).is_empty(), "the application's own bad address");
+        // no path where the pointer is null (`touch`'s utimensat, a mount without a source)
+        let (_, st) = text(&[exec(1), vec![enter(3000, 10, 10, "utimensat", [5, 0, 0, 0, 0, 0], &[(1, STR_FAULT, b"")]), exit(3001, 10, 10, "utimensat", 0, &[])]].concat());
+        assert_eq!(st.paths_not_copied, 0);
         let lost = of(3, &[]);
         assert!(lost.len() == 1 && lost[0].starts_with("1 path(s) not copied"), "{lost:?}");
     }

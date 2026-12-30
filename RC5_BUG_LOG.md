@@ -1455,3 +1455,12 @@ A fix that moves a published number is not here until the user has accepted it.
   write, close; after: mkdir("..."), and metrics count mkdir, rename, rmdir, stat, unlink too.
   Unit test of the cut by a thread, by a fault, and past the window (green; seen red only
   through the program above, not on the unfixed source).
+
+## 124. Under eBPF touch, cp -p, and futimens made a capture incomplete
+
+- **Where:** ebpf_text.rs Pending::not_copied
+- **Found by:** Review: every capture with a touch in it
+- **Defect:** A null path pointer counted as a path not copied.
+- **Fix:** A null pointer names no path.
+- **Evidence:** Touch and cp -p under eBPF, before: THE TRACE IS INCOMPLETE: 2 path(s) not
+  copied; after: complete. Assertion in the converter's unit test.
