@@ -1620,3 +1620,19 @@ number is not here until the user has accepted it.
   system, as before.
 - **Evidence:** The unit test of judge: failed before, passes after. The run passes below --root
   and at an --endpoint; results on that same file system are still refused.
+
+## 125. A trace's close that failed inside a submit hung the thread backends
+
+- **Where:** runner/aeiou/src/run.rs, Runner::trace_group
+- **Found by:** A trace of two opens of one file, the first closed before its last use, that
+  close made to fail.
+- **Defect:** Two of round 3's fixes met (7c13c569 and 1ca93e91): a member that closes the
+  descriptor after its last use returned the close's error without completing its path's order
+  and told nobody, so a later member on that path waited for ever under sync, posix-aio, and
+  mmap. A member's panic, by the code, did the same.
+- **Fix:** The order is completed whatever the close answered, and a member that fails or panics
+  aborts the run before its thread ends. The lane's own path and the event loops were right
+  already.
+- **Evidence:** a_close_after_the_last_use_that_fails_ends_the_run, five backends, in a submit
+  and on a lane: ran until it was killed before, passes after. A submit whose members wait for
+  one another was added to the test of refused threads.

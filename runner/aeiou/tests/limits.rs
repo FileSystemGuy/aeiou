@@ -294,6 +294,18 @@ fn a_thread_the_kernel_refuses_ends_the_run_and_names_the_limit() {
     std::fs::write(dir.join("t.jsonl"), &text).unwrap();
     let sha: String = sha2::Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
     let trace = doc("trace", 1, vec![serde_json::json!({"trace": {"file": "t.jsonl", "sha256": sha}})]);
+    // members of one `submit` that wait for one another: writes of one path, in the file's order
+    let writes: Vec<_> = (0..32).map(|i| serde_json::json!({"op": "write", "fd": 0, "offset": i * 512, "len": 512, "ret": 512})).collect();
+    let lines = [
+        serde_json::json!({"aeiou_trace": 1, "lanes": 1, "creates": ["g"]}),
+        serde_json::json!({"lane": 0, "op": "open", "fd": 0, "path": "g", "flags": ["WRONLY", "CREAT"]}),
+        serde_json::json!({"lane": 0, "op": "submit", "ops": writes}),
+        serde_json::json!({"lane": 0, "op": "close", "fd": 0}),
+    ];
+    let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+    std::fs::write(dir.join("g.jsonl"), &text).unwrap();
+    let sha: String = sha2::Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+    let group = doc("group", 1, vec![serde_json::json!({"trace": {"file": "g.jsonl", "sha256": sha}})]);
     let root = dir.join("root");
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(root.join("a"), vec![0u8; 16384]).unwrap();
@@ -302,7 +314,7 @@ fn a_thread_the_kernel_refuses_ends_the_run_and_names_the_limit() {
     let mut wrong = Vec::new();
     let line = |said: &str| said.lines().filter(|l| l.starts_with("aeiou run:") || l.contains("panicked")).collect::<Vec<_>>().join(" / ");
     let said = dir.join("said");
-    for (name, doc, posix) in [("libaio", &barrier, "libaio"), ("io_uring", &barrier, "io_uring"), ("actors", &barrier, "sync"), ("forks", &forks, "sync"), ("trace", &trace, "sync")] {
+    for (name, doc, posix) in [("libaio", &barrier, "libaio"), ("io_uring", &barrier, "io_uring"), ("actors", &barrier, "sync"), ("forks", &forks, "sync"), ("trace", &trace, "sync"), ("group", &group, "sync")] {
         let mut args = vec!["run", doc.as_str(), "--replicas", "1", "--root", &root, "--posix", posix, "--cache", "per-open", "--clean-namespaces"];
         if ["libaio", "io_uring"].contains(&name) {
             args.extend(["--threads", "24"]);

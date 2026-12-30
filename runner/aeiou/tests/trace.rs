@@ -1095,6 +1095,11 @@ fn a_groups_writes_are_in_the_bytes_made() {
 /// Run `lines` under every backend in a process of its own, killed after 20 s, and give back
 /// what each printed; `make` lays the root out before each.
 fn runs(tag: &str, lines: &str, make: impl Fn(&Path), extra: &[&str]) -> Vec<(&'static str, Option<i32>, String, crate::common::TempDir)> {
+    runs_as(tag, lines, make, extra, |_| {})
+}
+
+/// `runs`, each process made ready by `ready`.
+fn runs_as(tag: &str, lines: &str, make: impl Fn(&Path), extra: &[&str], ready: impl Fn(&mut std::process::Command)) -> Vec<(&'static str, Option<i32>, String, crate::common::TempDir)> {
     ["sync", "posix-aio", "mmap", "io_uring", "libaio"]
         .into_iter()
         .map(|posix| {
@@ -1103,7 +1108,9 @@ fn runs(tag: &str, lines: &str, make: impl Fn(&Path), extra: &[&str]) -> Vec<(&'
             let root = d.join("root");
             std::fs::create_dir_all(&root).unwrap();
             make(&root);
-            let o = std::process::Command::new("timeout")
+            let mut c = std::process::Command::new("timeout");
+            ready(&mut c);
+            let o = c
                 .args(["-s", "KILL", "20", env!("CARGO_BIN_EXE_aeiou"), "run", ast.to_str().unwrap(), "--replicas", "1", "--root", root.to_str().unwrap(), "--posix", posix, "--no-drop-caches", "--time-scale", "0"])
                 .args(extra)
                 .env_remove("AEIOU_CONFIG")
@@ -1112,6 +1119,66 @@ fn runs(tag: &str, lines: &str, make: impl Fn(&Path), extra: &[&str]) -> Vec<(&'
             (posix, o.status.code(), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)), d)
         })
         .collect()
+}
+
+/// Every `close(2)` of the process, and of what it runs, answered with EIO, the descriptor left
+/// open: a seccomp filter. The dynamic loader's, of descriptor 3, are let through.
+fn closes_fail(c: &mut std::process::Command) {
+    use std::os::unix::process::CommandExt;
+    let op = |code: u32, jt: u8, jf: u8, k: u32| libc::sock_filter { code: code as u16, jt, jf, k };
+    let (load, equal, above, ret) = (libc::BPF_LD | libc::BPF_W | libc::BPF_ABS, libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K, libc::BPF_JMP | libc::BPF_JGT | libc::BPF_K, libc::BPF_RET | libc::BPF_K);
+    // `struct seccomp_data`: the call's number at 0, the low half of its first argument at 16
+    let mut code = [
+        op(load, 0, 0, 0),
+        op(equal, 0, 3, libc::SYS_close as u32),
+        op(load, 0, 0, 16),
+        op(above, 0, 1, 3),
+        op(ret, 0, 0, libc::SECCOMP_RET_ERRNO | libc::EIO as u32),
+        op(ret, 0, 0, libc::SECCOMP_RET_ALLOW),
+    ];
+    // SAFETY: two calls alone between fork and exec, of a program this closure owns
+    unsafe {
+        c.pre_exec(move || {
+            let prog = libc::sock_fprog { len: code.len() as u16, filter: code.as_mut_ptr() };
+            if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 || libc::prctl(libc::PR_SET_SECCOMP, libc::SECCOMP_MODE_FILTER, &prog as *const libc::sock_fprog) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+}
+
+/// The close after an open's last use fails (as NFS reports a write that did) in a member of a
+/// `submit`, or on the lane: the run's error, and not a hang of the member, or the lane, that
+/// waits for the same path (RC4: under the thread backends nobody told it).
+#[test]
+fn a_close_after_the_last_use_that_fails_ends_the_run() {
+    let opens = r#"
+{"aeiou_trace":1,"lanes":LANES,"creates":["y","x"]}
+{"lane":0,"op":"open","fd":0,"path":"y","flags":["RDWR","CREAT"],"mode":438}
+{"lane":0,"op":"open","fd":1,"path":"x","flags":["RDWR","CREAT"],"mode":438}
+{"lane":0,"op":"open","fd":2,"path":"x","flags":["RDWR"]}
+{"lane":0,"op":"close","fd":1}
+"#;
+    // (`y` takes the descriptor 3, which `closes_fail` lets close)
+    let group = r#"{"lane":0,"op":"submit","ops":[{"op":"write","fd":1,"offset":0,"len":4096,"ret":4096},{"op":"write","fd":2,"offset":4096,"len":4096,"ret":4096}]}
+{"lane":0,"op":"close","fd":2}
+{"lane":0,"op":"close","fd":0}
+"#;
+    let lanes = r#"{"lane":0,"op":"write","fd":1,"offset":0,"len":4096,"ret":4096}
+{"lane":1,"op":"write","fd":2,"offset":4096,"len":4096,"ret":4096}
+{"lane":1,"op":"close","fd":2}
+{"lane":0,"op":"close","fd":0}
+"#;
+    for (tag, n, rest) in [("group", "1", group), ("lanes", "2", lanes)] {
+        let text = opens.replace("LANES", n) + rest;
+        for (posix, code, out, _d) in runs(&format!("close-{tag}"), &text, |_| {}, &[]) {
+            assert_eq!(code, Some(0), "{posix}: {out}");
+        }
+        for (posix, code, out, _d) in runs_as(&format!("eio-{tag}"), &text, |_| {}, &[], closes_fail) {
+            assert!(code == Some(1) && out.contains("closing open #1 of x after its last use: Input/output error"), "{posix} {tag}: {code:?} {out}");
+        }
+    }
 }
 
 /// A descriptor duplicated, one of the two closed, and the other used on (2026-12-30, RC4): the

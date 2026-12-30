@@ -4781,10 +4781,10 @@ impl Runner {
                 .enumerate()
                 .map(|(j, b)| {
                     let sh = sh.clone();
-                    let started = std::thread::Builder::new().spawn_scoped(s, move || -> Result<(std::io::Result<i64>, u64, Stats)> {
-                        let _live = Live::new(&sh);
+                    let member = move |sh: &Arc<Shared>| -> Result<(std::io::Result<i64>, u64, Stats)> {
+                        let _live = Live::new(sh);
                         let mut be = sh.backend();
-                        let mut a = ActorState::new(&sh, template, actor, false, None, 0);
+                        let mut a = ActorState::new(sh, template, actor, false, None, 0);
                         let (mut rbuf, mut wbuf) = (Ring::new(ALIGN), Ring::new(ALIGN));
                         let o = &b.op;
                         let Some(oid) = b.oid else { return Ok((Err(std::io::Error::from_raw_os_error(libc::EINVAL)), 0, Stats::default())) };
@@ -4792,13 +4792,23 @@ impl Runner {
                         let fd = table.acquire(oid, o.path, &sh.aborted)?;
                         a.fds.own.insert(Arc::from(o.path), fd);
                         a.enter(ctx.phase);
-                        let (r, ns) = issue_timed(&mut *be, &sh, &mut a, &mut rbuf, &mut wbuf, o);
+                        let (r, ns) = issue_timed(&mut *be, sh, &mut a, &mut rbuf, &mut wbuf, o);
                         a.leave_phase();
                         a.fds.own.remove(o.path);
-                        table.release(oid, o.path)?;
+                        let released = table.release(oid, o.path);
                         tables.after(tf, g0 + j);
+                        released?;
                         // the bytes it made and its thread's time are the lane's (RC4)
                         Ok((r, ns, std::mem::take(&mut a.st)))
+                    };
+                    let started = std::thread::Builder::new().spawn_scoped(s, move || {
+                        // its error, or its panic, ends the run now: the lane joins every member
+                        // first, and one of them may wait for what this one leaves undone
+                        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| member(&sh))).unwrap_or_else(|p| Err(panicked(p)));
+                        if r.is_err() {
+                            sh.aborted.store(true, Ordering::Relaxed);
+                        }
+                        r
                     });
                     started.map_err(|e| no_thread(&self.sh, &format!("member {j} of a `submit`"), e))
                 })
