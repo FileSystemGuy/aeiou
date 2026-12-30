@@ -219,7 +219,7 @@ def test_the_summary_counts_the_requests_without_a_time_and_calls_its_p99_a_lowe
     a, b, c = (tmp_path / n for n in ("a.jsonl", "b.jsonl", "c.jsonl"))
     a.write_text("\n".join(good + [json.dumps(dict(summary=dict(errors=0, unfinished=3, unfinished_judged=2)))]) + "\n")
     b.write_text("\n".join(good + [json.dumps(dict(row, ttft=None, err="HTTP 500")), json.dumps(dict(summary=dict(errors=1, unfinished=0, unfinished_judged=0)))]) + "\n")
-    c.write_text("\n".join(good) + "\n")                                      # cut short: no summary line
+    c.write_text("\n".join(good) + '\n{"s": 1, "ttf')                         # cut short: no summary line, its last row in part
     assert load.main(["summary", str(a), str(b), str(c)]) == 0
     r = capsys.readouterr()
     got = json.loads(r.out)
@@ -491,6 +491,7 @@ def test_a_phase_runs_once_and_one_past_the_budget_is_skipped(node):
     assert "done before" in _sh(env, "compute").stderr
     r = _sh(env, "floor-3")
     assert "skipped" in r.stderr and "budget: 3.0" in (out / "floor-3" / "SKIPPED").read_text()
+    assert "*" not in _sh(dict(env, OUT=str(tmp / "nothing yet")), "status").stderr
     s = _sh(env, "status")
     assert "compute            done" in s.stderr and "floor-3            skipped" in s.stderr
     assert [p.name for p in (out / "pack").glob("b200-results-*.tar.gz")]

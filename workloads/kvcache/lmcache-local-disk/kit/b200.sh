@@ -548,6 +548,7 @@ one() { begin; checks || die "the checks failed: nothing started"; phase "$@"; }
 status() {
     say "status after $(hours_used) h:"
     for d in "$OUT"/*/; do
+        [ -d "$d" ] || continue
         n=$(basename "$d"); [ "$n" = pack ] && continue
         if [ -f "$d/DONE" ]; then s=done; elif [ -f "$d/FAILED" ]; then s="FAILED ($(cat "$d/FAILED"))"
         elif [ -f "$d/SKIPPED" ]; then s="skipped: $(cat "$d/SKIPPED")"; else s="not finished"; fi

@@ -1279,3 +1279,11 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Defect:** A batch of 1,024 connections does not fit in it.
 - **Fix:** The soft limit is raised to what the batch needs, or the check refuses.
 - **Evidence:** The engine saw 1,024 before; enough after.
+
+## 120. `b200_load.py summary` was a traceback on a run cut short as it wrote a row
+
+- **Where:** `kit/b200_load.py`; `b200.sh`, `status`.
+- **Found by:** Walking the kit.
+- **Defect:** The last line, half written, was parsed.
+- **Fix:** It is left out and said to be.
+- **Evidence:** JSONDecodeError before; a summary after.

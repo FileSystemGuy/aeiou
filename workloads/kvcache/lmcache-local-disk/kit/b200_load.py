@@ -349,10 +349,20 @@ def run(a):
     return 0 if not counts['errors'] and not counts['unfinished'] else 1
 
 
+def rows_of(path):
+    """A run's lines; the last left out when the run was cut short as it wrote it."""
+    lines = open(path).read().splitlines()
+    out = [json.loads(x) for x in lines[:-1]]
+    try:
+        return out + [json.loads(x) for x in lines[-1:]]
+    except ValueError:
+        return out
+
+
 def summary(a):
     pooled, per, missing = [], [], 0
     for path in a.rows:
-        rows = [json.loads(line) for line in open(path)]
+        rows = rows_of(path)
         judged = [r.get('ttft') for r in rows if r.get('judged')]
         t = [x for x in judged if x is not None]
         ended = next((r['summary'] for r in rows if 'summary' in r), {})
