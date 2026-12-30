@@ -1071,7 +1071,7 @@ fn main() {
         aeiou::eprint_or_drop!("{}", usage::render(&prog, message, &usage_text()));
         std::process::exit(2)
     };
-    let cli = match Cli::command().try_get_matches_from(std::env::args_os()).and_then(|m| Cli::from_arg_matches(&m)) {
+    let cli = match usage::negative_values(Cli::command()).try_get_matches_from(std::env::args_os()).and_then(|m| Cli::from_arg_matches(&m)) {
         Ok(cli) => cli,
         Err(e) => {
             use clap::error::ErrorKind;

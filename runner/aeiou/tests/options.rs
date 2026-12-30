@@ -698,3 +698,16 @@ fn a_coordinator_and_no_ranks_is_refused() {
         assert!(!r.0 && r.2.contains("no --ranks is given") && !d.join("new").exists(), "{r:?}");
     }
 }
+
+/// RC5: the tip for a value below zero (`-- -1`) did not work, for `--rank-rotate -1`, which is legal,
+/// and for the others hid which values are.
+#[test]
+fn a_value_below_zero_reaches_the_option_it_is_given_to() {
+    let d = tmpdir("below");
+    let (code, text) = run_of_a_corpus(&d, "", &["--rank-rotate", "-1"]);
+    assert_eq!(code, 0, "{text}");
+    for (flag, want) in [("--threads", "invalid value '-1' for '--threads"), ("--rank", "--rank -1 of --ranks 1: rank must be in [0, ranks)"), ("--sqpoll", "invalid value '-1' for '--sqpoll")] {
+        let (code, text) = run_of_a_corpus(&d, "", &[flag, "-1"]);
+        assert!(code == 2 && text.contains(want) && !text.contains("-- -1"), "{flag}: {text}");
+    }
+}

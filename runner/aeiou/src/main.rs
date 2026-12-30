@@ -1269,7 +1269,7 @@ fn main() {
         // the shape's options are every subcommand's; this one datagen only refuses
         _ => Cli::command().mut_subcommand("datagen", |c| c.mut_arg("expect_workload_id", |a| a.hide(true))),
     };
-    let cli = match command.try_get_matches_from(std::env::args_os()).and_then(|m| Cli::from_arg_matches(&m)) {
+    let cli = match usage::negative_values(command).try_get_matches_from(std::env::args_os()).and_then(|m| Cli::from_arg_matches(&m)) {
         Ok(cli) => cli,
         Err(e) => {
             use clap::error::ErrorKind;

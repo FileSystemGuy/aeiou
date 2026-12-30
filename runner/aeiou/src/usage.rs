@@ -55,6 +55,15 @@ pub fn render(prog: &str, message: &str, usage: &str) -> String {
     format!("{prog}: {message}\n\n{}\n\nFor more information, try '{prog} --help'.\n", usage.trim_end())
 }
 
+/// `cmd` with every option taking a value that begins with a digit's minus sign (`--rank-rotate -1`):
+/// legal where the option's range has it, and elsewhere refused by the option's name and range, where
+/// clap called the value an unknown argument and gave a tip that did not work (RC5 review).
+pub fn negative_values(cmd: clap::Command) -> clap::Command {
+    let subs: Vec<String> = cmd.get_subcommands().map(|s| s.get_name().to_string()).collect();
+    let cmd = cmd.mut_args(|a| if a.is_positional() || !a.get_action().takes_values() { a } else { a.allow_negative_numbers(true) });
+    subs.into_iter().fold(cmd, |cmd, s| cmd.mut_subcommand(s, negative_values))
+}
+
 /// What the tool's own parser printed, reframed: clap's `error: ` becomes the command's name
 /// and its `--help` pointer names the command, so a wrong flag reads like a missing one; the
 /// usage line is put in when clap left it out (it does for an invalid value), since the frame

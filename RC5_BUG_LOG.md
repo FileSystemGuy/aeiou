@@ -720,3 +720,14 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Evidence:** options::a_time_scale_of_no_compute_is_the_workload_at_1 and
   cases::a_rotation_that_rotates_nothing_is_the_same_workload fail before (another id) and pass
   after.
+
+## 61. the tip for a value below zero did not work
+
+- **Where:** runner/aeiou/src/usage.rs negative_values, used by both binaries
+- **Found by:** --rank-rotate -1, a legal value, and then the tip followed to the letter.
+- **Defect:** `--rank-rotate -1` was an unexpected argument, and the tip `-- -1` was refused
+  too; the other numeric options gave the same tip in place of their range.
+- **Fix:** Every option that takes a number takes one below zero, so a legal one works and an
+  illegal one is refused by name and range.
+- **Evidence:** options::a_value_below_zero_reaches_the_option_it_is_given_to fails before
+  (unexpected argument '-1') and passes after.
