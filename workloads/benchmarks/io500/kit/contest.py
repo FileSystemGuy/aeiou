@@ -25,7 +25,8 @@ Every invocation checks first, and asks nothing: ssh to each host in batch mode,
 each, the data directory empty and the same directory on every host, OUT apart from it and, on
 several hosts, shared; the launcher starting every rank asked; and, with the aeiou arm in the contest, every setting of the configuration
 that arm cannot follow (an `API` with options, a shared ior-easy file, ...), which is refused: a
-comparison of different work is worse than none (2026-12-29). Python's standard library only.
+comparison of different work is worse than none (2026-12-29); so is anything else that arm would
+stop at after IO500's hours: `DATADIR.results` not empty, a drop of the caches that fails (2026-12-30). Python's standard library only.
 """
 import argparse
 import configparser
@@ -358,6 +359,43 @@ def unfollowed(cfg, extended, ranks):
     return out
 
 
+def aeiou_needs(args, hosts, datadir, cfg, extended):
+    """What aeiou's arm would stop at, found before IO500's arms have run their hours: its results directory
+    must start empty, its suite and one version of it be on every host, the caches' drop work on every host, and
+    the coordinator's port be free. A host ssh does not reach is `preflight`'s to say."""
+    problems, versions = [], {}
+    results = pathlib.Path(results_of(datadir))
+    if results.exists() and (left := sorted(p.name for p in results.iterdir())):
+        problems.append(f"{results}: not empty ({', '.join(left[:10])}): the aeiou arm writes IO500's timestamp file there, and an aeiou arm "
+                        "that failed leaves its files; move them away")
+    ast = args.suite / f"{'suite_extended' if extended else 'suite'}.ast.json"
+    drop = [h.split("=", 1)[1] for h in drop_hook(cfg)[1:]]
+    for h in hosts:
+        if not is_local(h) and subprocess.run(on(h, ["true"]), capture_output=True).returncode != 0:
+            continue
+        if subprocess.run(on(h, ["test", "-r", str(ast)]), capture_output=True).returncode != 0:
+            problems.append(f"{h}: {ast}: not there or not readable")
+        try:
+            r = subprocess.run(on(h, [args.aeiou, "--version"]), capture_output=True, text=True, errors="replace")
+            versions.setdefault(r.stdout.strip(), []).append(h)
+        except OSError:
+            pass                                  # `preflight` names a binary not there
+        for cmd in drop:
+            r = subprocess.run(on(h, ["sh", "-c", cmd]), stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", cwd=args.workdir)
+            if r.returncode != 0:
+                problems.append(f"{h}: the configuration's drop of the caches, `{cmd}`, exited {r.returncode}: {r.stderr.strip()[-500:]}")
+    if len(versions) > 1:
+        problems.append("the hosts have different aeiou: " + "; ".join(f"{v or 'no version'} on {', '.join(h)}" for v, h in versions.items()))
+    if len(hosts) > 1 and is_local(hosts[0]):
+        with socket.socket() as s:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                s.bind(("", args.coordinator_port))
+            except OSError as e:
+                problems.append(f"{hosts[0]}: --coordinator-port {args.coordinator_port}: {e.strerror}")
+    return problems
+
+
 def preflight(args, hosts, datadir, out, problems=()):
     """Every check before an arm starts, over `problems` already found; all of them in one refusal."""
     problems = list(problems)
@@ -430,14 +468,14 @@ def results_of(datadir):
     return f"{datadir}.results"
 
 
-def leftovers(datadir):
-    """What an aeiou arm leaves in the data directory it ran in and beside it: each namespace's
-    manifest, and the result directory with the timestamp file. Anything else stops the contest."""
+def leftovers(datadir, made):
+    """Removes what an aeiou arm leaves in the data directory it ran in and beside it: each namespace's
+    manifest, the timestamp file, and the result directory when this contest `made` it. Anything else stops the contest."""
     results = pathlib.Path(results_of(datadir))
     for p in (datadir / ".aeiou-namespace.json", results / ".aeiou-namespace.json", results / "timestampfile"):
         if p.exists():
             p.unlink()
-    if results.is_dir():
+    if made:
         results.rmdir()
     if datadir.exists() and any(datadir.iterdir()):
         raise Refused(f"{datadir}: not empty after an arm: {sorted(p.name for p in datadir.iterdir())[:10]}")
@@ -490,6 +528,7 @@ def run_arm(args, arm, hosts, rdir, cfg, extended, counts, datadir, binaries):
         params = rdir / f"{'suite_extended' if extended else 'suite'}.params.json"
         params.write_text(json.dumps(suite_params(counts, extended, bool(hooks)), indent=1) + "\n")
         datadir.mkdir(parents=True, exist_ok=True)
+        made = not os.path.isdir(results_of(datadir))
         pathlib.Path(results_of(datadir)).mkdir(exist_ok=True)
         cmds = aeiou_commands(args, hosts, args.suite / f"{'suite_extended' if extended else 'suite'}.ast.json", params,
                               datadir, rdir / "run", hooks)
@@ -509,7 +548,7 @@ def run_arm(args, arm, hosts, rdir, cfg, extended, counts, datadir, binaries):
                   "phase_cpu_s": {k: (v.get("cpu_user_ns", 0) + v.get("cpu_sys_ns", 0)) / 1e9
                                   for k, v in (report["result"].get("phases") or {}).items()},
                   "fingerprint": report["verdict"]["fingerprint"]}
-        leftovers(datadir)
+        leftovers(datadir, made)
     result["wall_s"] = time.monotonic() - t0
     after = {h: cpu_seconds(h) for h in hosts}
     result["cpu_s"] = {h: {k: after[h][k] - before[h][k] for k in ("user", "system")} for h in hosts}
@@ -608,6 +647,8 @@ def main(argv=None):
         if cannot:
             cannot.append(f"{a.config}: with the settings above the arms would do different work, a comparison of nothing: "
                           "take them out, or leave the aeiou arm out (--arms io500,io500-unverified)")
+        if "aeiou" in arms:
+            cannot += aeiou_needs(a, hosts, datadir, cfg, extended)
         preflight(a, hosts, datadir.resolve(), a.out, cannot)
         if short := launches(a, hosts):
             raise Refused(short)

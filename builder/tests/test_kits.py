@@ -3220,6 +3220,58 @@ def test_contest_refuses_the_settings_aeious_arm_cannot_follow_before_any_arm(tm
     assert c.unfollowed(c.read_ini(tmp_path / "x.ini"), True, 2) == []
 
 
+def test_contest_refuses_what_an_aeiou_arm_left_beside_the_data_before_any_arm(tmp_path, monkeypatch, capsys):
+    """aeiou's results namespace, DATADIR.results, must start empty, and an aeiou arm that failed leaves it full: the
+    next contest ran its IO500 arms and was refused at aeiou's gate (RC5). Without the aeiou arm nobody uses it."""
+    config = f"[global]\ndatadir = {tmp_path / 'data'}\n"
+    left = tmp_path / "data.results"
+    left.mkdir()
+    (left / "timestampfile").write_text("kept")
+    rc, ran = _contest_main(tmp_path, monkeypatch, config, results=RESULTS)
+    err = capsys.readouterr().err
+    assert (rc, ran) == (1, []) and f"{left}: not empty (timestampfile)" in err, err
+    assert (left / "timestampfile").read_text() == "kept"
+    rc, ran = _contest_main(tmp_path, monkeypatch, config, "--arms", "io500", results=RESULTS)
+    assert (rc, len(ran)) == (0, 1), capsys.readouterr().err
+
+
+def test_contest_tries_what_aeious_arm_needs_before_any_arm(tmp_path, monkeypatch, capsys):
+    """Its hook's command, its suite, and its coordinator's port: each stopped the aeiou arm after IO500's had run."""
+    data = f"[global]\ndatadir = {tmp_path / 'data'}\n"
+    drop = data + "drop-caches = TRUE\ndrop-caches-cmd = echo no sudo here >&2 && exit 3\n"
+    (tmp_path / "none").mkdir()
+    with socket.socket() as s:
+        s.bind(("", 0))
+        s.listen()
+        port = str(s.getsockname()[1])
+        rc, ran = _contest_main(tmp_path, monkeypatch, drop, "--suite", str(tmp_path / "none"), "--hosts", "localhost,127.0.0.1",
+                                "--coordinator-port", port)
+    err = capsys.readouterr().err
+    assert (rc, ran) == (1, []), err
+    assert "echo no sudo here" in err and "exited 3: no sudo here" in err and "none/suite.ast.json: not there" in err, err
+    assert f"--coordinator-port {port}: " in err, err
+    # one host has no coordinator, and IO500's arms need none of it
+    with socket.socket() as s:
+        s.bind(("", 0))
+        s.listen()
+        rc, ran = _contest_main(tmp_path, monkeypatch, data, "--hosts", "localhost", "--coordinator-port", str(s.getsockname()[1]), results=RESULTS)
+    assert (rc, len(ran)) == (0, 3), capsys.readouterr().err
+    shutil.rmtree(tmp_path / "out")
+    rc, ran = _contest_main(tmp_path, monkeypatch, drop, "--suite", str(tmp_path / "none"), "--arms", "io500", results=RESULTS)
+    assert (rc, len(ran)) == (0, 1), capsys.readouterr().err
+
+
+def test_contest_removes_the_results_directory_only_when_it_made_it(tmp_path):
+    c = _contest()
+    data, results = tmp_path / "data", tmp_path / "data.results"
+    data.mkdir()
+    for made in (True, False):
+        results.mkdir(exist_ok=True)
+        (results / "timestampfile").write_text("")
+        c.leftovers(data, made)
+        assert results.is_dir() is not made and not (results / "timestampfile").exists()
+
+
 def test_contest_refuses_a_phase_switched_off_before_any_arm(tmp_path, monkeypatch, capsys):
     """The suite runs every phase of its mode, so with the aeiou arm `run = FALSE` on one, or a find by an external
     script (which leaves no find.csv), is refused before IO500's arm runs; a phase of the other mode may be off."""

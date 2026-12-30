@@ -833,3 +833,15 @@ A fix that moves a published number is not here until the user has accepted it.
   of every IO500 arm are checked before the next arm starts
 - **Evidence:** 4 test cases failed before (exit 0, or the next arm started) and pass after; 22
   contest tests passed. A real mismatched MPI was not at hand: the ranks came from stand-ins
+
+## 70. contest.py ran IO500's hours before aeiou's arm was refused for what stood there from the start
+
+- **Where:** workloads/benchmarks/io500/kit/contest.py (`aeiou_needs`, `leftovers`)
+- **Found by:** A contest after one whose aeiou arm had failed: both IO500 arms ran, then `aeiou
+  run` refused the timestampfile left in DATADIR.results
+- **Defect:** The checks before the first arm looked at the data directory alone
+- **Fix:** Refused before the first arm: DATADIR.results not empty, a suite or an aeiou that is
+  not there, hosts with unlike aeiou versions, a drop of caches that fails on a host, a
+  coordinator port in use. Nothing the contest did not make is deleted
+- **Evidence:** 3 tests failed before (the IO500 arm had started), pass after; 25 contest tests
+  passed
