@@ -2761,16 +2761,17 @@ why. The check is the gate's, for every workload.
 
 ```
 { "aeiou_report": 1, "runner": "0.10.0",
-  "abstract": {"name", "sha256"}, "seed", "gpus", "params": {…resolved…}, "posix", "cache", "s3", "posix_declared", "cache_declared", "s3_declared",
-  "host", "rank", "ranks", "gpu_ids": [lo, hi],
+  "abstract": {"name", "sha256"}, "seed", "replicas", "tp", "pp", "gpus", "attributes": {the lock's, a run of one}, "params": {…resolved…}, "posix", "cache", "s3", "posix_declared", "cache_declared", "s3_declared",
+  "host", "rank", "ranks", "gpu_ids": [lo, hi], "traces": [{file, sha256, lanes, …}],
   "facts": {host, kernel, cpus, cpus_online, memory, cgroup_memory_max},   this host's (2026-10-13)
-  "options": {root, endpoints: [{names, root, dir}, or {names, root, uri, server, region} in an object store], threads, buffer_bytes, write_compress, time_scale, io_uring, aio_depth,
+  "options": {root, endpoints: [{names, root, dir}, or {names, root, uri, server, region} in an object store], threads, buffer_bytes, write_compress, time_scale, stale_window, hooks {name: {command, sha256}} | null, io_uring, aio_depth,
               mmap_mode, mmap_consume, clean_namespaces, rank_rotate, max_gap, require_cold,
               drop_caches, ignore_limits, ignore_space},
+  "object_threads", "object_part_mib",        a run with a name in an object store (§16)
   "layers": {config: {path, sha256} | null, env: [names that contributed],
              options: {flag: {value, source: "cli" | "env AEIOU_X" | "config PATH" | "default"}}, warnings},   §14 (2026-10-04)
   "hosts": [{rank, host, layers, facts}],    rank 0 of several: every host's block, from its Hello
-  "datasets": [{name, root, id, payload, files, subset}], "input_namespaces": [{names, root, writer_…, gap_s, objects, same_host}],
+  "datasets": [{name, root, id, payload, files, subset}], "input_namespaces": [{names, root, writer_…, gap_s, same_host}],
   "limits": {"checked": {…§11…}, "ignored": [problems started over]},
   "other_file_systems": [{name, path, device, mount: {point, type, source} | null}],   below --root or an endpoint, this host's (2026-12-30)
   "space": [{names, at, free, planned, counted: "whole", need, written}],   a file system this host checked (§11);
@@ -2784,14 +2785,17 @@ why. The check is the gate's, for every workload.
   "storage_reported": {param: {from, of, value, reported}},   contract 0.11 (§4)
   "case": {name, file, file_sha256, run, workload_id, params: {name: {value, state, source}},
            options: {seed, posix, cache, s3, time_scale, rank_rotate, write_compress}, lock: {…the file…}},
-  "constraints": [{expr, doc, when, passed, numbers: {name: value}}],   a run of a lock (§17)
+  "constraints": [{expr, doc, when, passed, invalid, numbers: {name: value}}],   a run of a lock (§17)
   "floor": {source, seeds, groups {measure: {n, planned_ns {mean, p50, p90, p95, p99, p999, max}}}, alpha,
             alpha_check {measure, percentile, threshold_s, alpha, floor_s, fits} | null},
                                               a run of a lock with a shape of this run (2026-12-04, below)
+  "results": {dir, hosts: [{rank, host, method, results, results_device, results_mount, roots: [{root, path, probed_at_ancestor, device, mount, verdict, why}], warnings, refused}]},   under --results (above)
+  "answers": {judged, stale, stale_max_s, illegal, examples, window_s, clock_bound_s},   a timeline of order: run (§2)
   "state": [{root, fill, shared, manifest_sha256, gap_s}],   a run over state roots (contract 0.38, §5)
   "identity": {workload_id, abstract_sha256, demand, demand_scope, seed, replicas, tp, pp, ranks,
                state [{root, manifest_sha256}]},   one object for the driver (2026-12-04, below)
-  "started", "finished",                      Unix seconds, the gate and the end of the run
+  "started", "finished",                      Unix seconds, the gate and the end of the run; of one that failed
+                                              or was stopped after the gate, "started" alone (2026-12-30)
   "scope": "run" | "host", "result": {…}, "this_host": {…},
   "verdict": {"ok", "error", "fingerprint", "fingerprint_scope", "expected_fingerprint"} }
 ```
@@ -2806,6 +2810,7 @@ until contract 0.7); a tool that compares runs compares only those where every o
 
 ```
 host, ranks [{rank, host, gpus}], templates {name: instances}, elapsed_ns, fingerprint,
+demand, demand_statements (a run with `demand` statements that was not stopped), results {emit.NAME, phase.NAME.start_s …: number} and clock_offsets_ns {rank: ns} (contract 0.41, §17), hooks (those called),
 ops, bytes_read, bytes_written, rates {ops_per_s, read_bytes_per_s, written_bytes_per_s},
 by_kind {open: n, …}, phases {name: {ops, bytes_read, bytes_written, io_ns, cpu_user_ns, cpu_sys_ns}},
 latency {kind: {count, sum_ns, mean_ns, p50_ns, p90_ns, p99_ns, p999_ns, max_ns, buckets [[lower_ns, count], …]}},

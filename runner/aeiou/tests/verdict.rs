@@ -227,6 +227,31 @@ fn a_name_this_run_gave_no_value_is_said_and_not_an_error() {
     assert!(out.contains("`fact.min_samples_per_replica` is of consumed datasets, and the abstract has none"), "{out}");
 }
 
+/// Every key of the report's top, its options, its case, its constraints, and its result is in the
+/// blocks of `REFERENCE.md` §12, and a run that failed after the gate says when it started (RC4).
+#[test]
+fn a_reports_keys_are_the_references() {
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../REFERENCE.md")).unwrap();
+    let sec = &text[text.find("\n## 12. ").unwrap()..text.find("\n## 13. ").unwrap()];
+    let blocks: Vec<&str> = sec.split("\n```\n").collect();
+    let known: std::collections::BTreeSet<&str> = [blocks[1], blocks[3]].iter().flat_map(|b| b.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))).collect();
+    let f = json!({"object": {"namespace": "kv", "fields": {"key": 5}}});
+    let emits = kv("0.41", json!([{"emit": {"name": "e", "value": 3, "reduce": "sum"}}, {"phase": {"name": "p", "body": [stat(json!(1))]}}]));
+    let fed = kv("0.36", json!([{"timeline": {"name": "tl", "order": "run", "body": [{"demand": {"values": {"k": 1}}}, {"group": {"name": "g", "measure": "m", "body": [stat(json!(1))]}}]}}]));
+    let bad = kv("0.36", json!([{"open": {"file": f, "flags": ["RDONLY"]}}]));
+    for (tag, doc, want) in [("keys", emits, 0), ("keys-fed", fed, 0), ("keys-failed", bad, 1)] {
+        let (code, out, rep) = run(tag, &doc, json!([c("elapsed_s", "ge", json!(0))]), &[]);
+        assert_eq!(code, want, "{out}");
+        assert!(rep["started"].is_f64(), "{tag}: {}", rep["started"]);
+        assert_eq!(rep["finished"].is_null(), want == 1);
+        for at in ["", "/options", "/case", "/constraints/0", "/result", "/verdict", "/identity", "/results", "/results/hosts/0", "/results/hosts/0/roots/0", "/answers", "/result/cold/0"] {
+            for k in rep.pointer(at).and_then(Value::as_object).into_iter().flat_map(|o| o.keys()) {
+                assert!(known.contains(k.as_str()), "{tag}: `{at}/{k}` is not in REFERENCE.md §12");
+            }
+        }
+    }
+}
+
 /// The threads at once are the live ones: a loop of loaders makes two workers each time round,
 /// and the last's have ended, while `threads` counts every one made.
 #[test]

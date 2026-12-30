@@ -167,3 +167,13 @@ number is not here until the user has accepted it.
 - **Fix:** They are taken.
 - **Evidence:** test_lock.py::test_a_cases_own_constraints_read_its_parameters: failed before,
   passes after.
+
+## 15. REFERENCE 12 lacked sixteen fields of the report, and a run that failed gave no start time
+
+- **Where:** REFERENCE 12; main.rs
+- **Found by:** Real reports' keys against the block.
+- **Defect:** The block had drifted from the document; `started` was set only once the run had
+  ended well.
+- **Fix:** The block is brought to the report, and `started` is set when the gate opens.
+- **Evidence:** verdict::a_reports_keys_are_the_references holds the one to the other: passes
+  after; it was written with the fix and not run without it.

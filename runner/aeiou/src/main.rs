@@ -2765,6 +2765,8 @@ fn run_connected(
     marked.started();
     // the run's clock (contract 0.41) starts at the gate, rank 0's time on every host
     aeiou::clock::start(started);
+    // known from here on, of a run that fails too
+    doc.started = Some(started);
     aeiou::hook::bind(a.hooks.clone(), RUN_DIR.get().cloned());
     let mut report = run::run_with(model, opts.clone(), coord, aborted).map_err(|e| aeiou::space::explain(e, &loaded.ast, &opts))?;
     report.cold = vec![cold];
@@ -2777,7 +2779,6 @@ fn run_connected(
         aeiou::state::less_gone(roots, &mut report.stats.mutations);
     }
     let finished = started + since.elapsed().as_secs_f64();
-    doc.started = Some(started);
     doc.finished = Some(finished);
     doc.host = Some(aeiou::report::result(&report, doc.full_takes)?);
     doc.fingerprint = Some(report.stats.fingerprint);
