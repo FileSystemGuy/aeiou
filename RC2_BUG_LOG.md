@@ -793,3 +793,13 @@ from the tag. A fix that moves a published number is not here until the user has
   itself.
 - **Evidence:** Both hosts exited 0 before; refused, naming the seed, after. The lost reason:
   about half of 60 runs under load before, none of 60 after.
+
+## 71. After a killed run datagen refused to reset the state
+
+- **Where:** `runner/aeiou/src/state.rs`, `named_by_run` and `ended`.
+- **Found by:** Review of the order logs a killed run leaves.
+- **Defect:** An empty or cut log was read as another workload's and the reset stopped, while
+  the next run was refused as dirty: only a person could go on.
+- **Fix:** Such a log gives the names it can, the plan's are checked with them, and a warning
+  says that a path only the run named may stay.
+- **Evidence:** "its first line is ``" before; 30 of 30 after.

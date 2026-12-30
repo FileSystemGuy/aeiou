@@ -265,11 +265,18 @@ pub fn canonical(model: &Model<'_>, roots: &[String], ranks: i64, rank: i64, rot
 /// The log of a run ended (the run stopped early): the walk stops where it does.
 const LOG_ENDED: &str = "the order log ended before the walk: the run stopped there";
 
+/// Before the reason a log cannot be read on: the walk stops there too.
+const LOG_CUT: &str = "the order log is cut: ";
+
 /// The paths in the roots that a run named, from its order log in `order` (`order.rs`): the walk
 /// of that run, as `dry-run --order` makes it, for this host's instances. A log that ends early (a
-/// run that stopped) ends the walk there.
-pub fn named_by_run(model: &Model<'_>, roots: &[String], ranks: i64, rank: i64, rotate: i64, order: &Path) -> Result<HashSet<String>> {
+/// run that stopped) ends the walk there. With them, why they may not be all of them: the first log
+/// that cannot be read to its end, or that ends early in a run whose hosts did not all come to
+/// their own end (`ended`), whose last ops the log lacks.
+pub fn named_by_run(model: &Model<'_>, roots: &[String], ranks: i64, rank: i64, rotate: i64, order: &Path) -> Result<(HashSet<String>, Option<String>)> {
     let mut named = HashSet::new();
+    let ended = order.parent().is_some_and(ended);
+    let mut cut: Option<String> = None;
     let mut table = Table::default();
     for (template, actor, count) in instances(model, ranks, rank, rotate)? {
         let a = &model.ast.actors[template];
@@ -278,22 +285,42 @@ pub fn named_by_run(model: &Model<'_>, roots: &[String], ranks: i64, rank: i64, 
             crate::vm::run_actor(model, template, actor, count, sink)?;
             continue;
         }
-        let log = std::sync::Arc::new(Mutex::new(crate::order::Reader::open(order, template, actor)?));
+        let log = match crate::order::Reader::open(order, template, actor) {
+            Ok(r) => std::sync::Arc::new(Mutex::new(r)),
+            Err(e) => {
+                cut.get_or_insert(format!("{e:#}"));
+                continue;
+            }
+        };
         let mut vm = crate::vm::Vm::new(model, template, actor, count);
         let next = log.clone();
         vm.order_from_log(Box::new(move || {
             let r = next.lock().unwrap().next();
-            r.map_err(|e| if e.to_string().contains("the log ends after") { anyhow!(LOG_ENDED) } else { e })
+            r.map_err(|e| if e.to_string().contains("the log ends after") { anyhow!(LOG_ENDED) } else { anyhow!("{LOG_CUT}{e:#}") })
         }));
         vm.start(&a.body);
         let mut sink = sink;
         match crate::vm::drive(&mut vm, &mut sink) {
             Ok(()) => {}
-            Err(e) if e.chain().any(|c| c.to_string() == LOG_ENDED) => {}
+            Err(e) if e.chain().any(|c| c.to_string() == LOG_ENDED) => {
+                if !ended {
+                    cut.get_or_insert(format!("the run was killed: a host of it left no report in {}", order.parent().unwrap_or(order).display()));
+                }
+            }
+            Err(e) if e.chain().any(|c| c.to_string().starts_with(LOG_CUT)) => {
+                cut.get_or_insert(e.root_cause().to_string()[LOG_CUT.len()..].to_string());
+            }
             Err(e) => return Err(e.context(format!("actor `{template}` instance {actor}"))),
         }
     }
-    Ok(named)
+    Ok((named, cut))
+}
+
+/// Whether every host of the run in directory `run` came to its own end, be it a failure or a
+/// stop, and so closed its order logs: each then left its report. A killed one leaves neither.
+fn ended(run: &Path) -> bool {
+    let Some(ranks) = std::fs::read(run.join("report.json")).ok().and_then(|t| serde_json::from_slice::<Value>(&t).ok()).and_then(|d| d["ranks"].as_i64()) else { return false };
+    (1..ranks).all(|r| run.join(format!("rank-{r}.report.json")).exists())
 }
 
 /// The plan's identity a state is made for: what decides its table.
@@ -944,15 +971,28 @@ pub fn plan(loaded: &crate::Loaded, cfg: &Config, model: &Model<'_>, place: &Pla
             let (run, order) = marked_run(dirty);
             let ran = &state_of_run(m)["plan"];
             let key = ran.to_string();
-            if unlogged(dirty) && !ran_names.contains_key(&key) {
+            let mut logged = None;
+            if let (false, Some(o)) = (planned, &order) {
+                logged = Some(named_by_run(model_of_plan(loaded, ran)?, &roots, ranks, rank, rotate, o)?);
+            }
+            let whole = matches!(logged, Some((_, None)));
+            if !whole && !ran_names.contains_key(&key) {
                 let mut names = HashSet::new();
                 canonical(model_of_plan(loaded, ran)?, &roots, ranks, rank, rotate, Some(&mut names))?;
                 ran_names.insert(key.clone(), names);
             }
-            let paths = match (planned, &order) {
-                (true, _) => ran_names[&key].clone(),
-                (false, Some(o)) => named_by_run(model_of_plan(loaded, ran)?, &roots, ranks, rank, rotate, o)?,
-                (false, None) => {
+            let paths = match logged {
+                Some((names, None)) => names,
+                Some((names, Some(why))) => {
+                    writeln!(
+                        log,
+                        "state root {}: the order log of the run that changed it does not tell all it did ({why}): every path the plan names is checked too, and a path only that run named past its log stays, read by nothing",
+                        dir.display()
+                    )?;
+                    names.iter().chain(&ran_names[&key]).chain(olds[&key].files.keys()).cloned().collect()
+                }
+                None if planned => ran_names[&key].clone(),
+                None => {
                     writeln!(
                         log,
                         "state root {}: the run that changed it left its order log in {}, which is not there: every path the plan names is checked instead, and a path only that run named stays, read by nothing, until a run's check after it finds it",

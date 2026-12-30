@@ -1569,7 +1569,9 @@ Brief item 88, stage A1 (`DESIGN_REVIEW.md` §3.100, "Contract 0.41 proposed" an
   written or unlinked; any other is written when T has it and C does not or has it at another size
   or seed, unlinked when C has it and T does not, and given T's times only when both hold it alike.
   R is the run's own walk from its order log (`run's directory/order`, the walk `dry-run --order`
-  makes, a log that ends early ending it), every path the plan of that run names (the manifest's, which need not be the target's;
+  makes, a log that ends early ending it; since 2026-12-29 a
+  log that is missing, empty, or cut, or that ends early in a run one of whose hosts left no
+  report, a killed one, gives the names it can, with a warning, and the plan's as without a log), every path the plan of that run names (the manifest's, which need not be the target's;
   2026-12-29) for an abstract with no timeline of run order, and without the log every path the plan names and every canonical path,
   a directory that run made removed once its files are (2026-12-29; never one where a file is
   believed to be, which is refused), with a warning that a path only that run named stays, read by nothing, and makes a later run's

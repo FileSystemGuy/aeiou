@@ -1164,6 +1164,56 @@ fn hosts_of_two_seeds_make_no_state() {
     assert!(!root.exists());
 }
 
+/// A run that is killed leaves its order log empty, cut, or short, and datagen resets the state from
+/// what it can know, saying so (RC2 review: `not the order log of gpu instance 0: its first line is
+/// `` `, and the state could not be reset by any command).
+#[test]
+fn a_reset_after_a_killed_run() {
+    let dir = common_tmp("killedrun");
+    let ast = dir.join("toy.ast.json");
+    let mut d = doc();
+    d["actors"]["gpu"]["body"][0]["timeline"]["order"] = json!("run");
+    std::fs::write(&ast, d.to_string()).unwrap();
+    let (a, root) = (ast.to_str().unwrap(), dir.join("root"));
+    let args = [a, "--root", root.to_str().unwrap(), "--replicas", "2", "--param", "unit=1000000", "--param", "meas=2000"];
+    let t = table(&plan_of(&d, 2, &[("unit", "1000000"), ("meas", "2000")]));
+    let res = crate::common::results("state", "killedrun");
+    let prefix = res.prefix();
+    ok(&aeiou(&[&["datagen"], &args[..]].concat()));
+    // killed once it has issued an op past zero
+    let run = [&["run"], &args[..], &["--results", prefix.to_str().unwrap()]].concat();
+    let mut kid = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou")).args(&run).env_remove("AEIOU_CONFIG").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
+    while snapshot_sizes(&root) == sizes(&t) && kid.try_wait().unwrap().is_none() {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    kid.kill().unwrap();
+    assert!(!kid.wait().unwrap().success());
+    let out = ok(&aeiou(&[&["datagen"], &args[..]].concat()));
+    assert!(out.contains("does not tell all it did"), "{out}");
+    holds(&root, &t);
+    // whole runs whose logs are then cut as a kill cuts them: nothing, no header, a line's part, and
+    // at a line's end, which only the missing report tells
+    for cut in ["", "aeiou-ord", "partial", "line"] {
+        ok(&aeiou(&run));
+        let last = res.runs().pop().unwrap();
+        for e in std::fs::read_dir(last.join("order")).unwrap() {
+            let p = e.unwrap().path();
+            if p.extension().is_some_and(|x| x == "order") {
+                let text = std::fs::read_to_string(&p).unwrap();
+                let head: String = text.lines().take(6).map(|l| format!("{l}\n")).collect();
+                std::fs::write(&p, match cut { "partial" => format!("{head}12 E"), "line" => head, c => c.to_string() }).unwrap();
+            }
+        }
+        if cut == "line" {
+            std::fs::remove_file(last.join("report.json")).unwrap();
+        }
+        let out = ok(&aeiou(&[&["datagen"], &args[..]].concat()));
+        assert!(out.contains("does not tell all it did"), "{cut}: {out}");
+        holds(&root, &t);
+    }
+}
+
 /// Two hosts each with a root of its own at the same name (G3 on node-local flash): each host
 /// writes its root's manifest; the run on the same hosts and ranks checks them; a run that would
 /// read another host's root is refused, and so is one over roots of two fills.
