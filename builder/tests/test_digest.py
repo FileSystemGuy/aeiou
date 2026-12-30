@@ -265,8 +265,11 @@ def test_order_within_a_pass_is_sequential_or_permuted():
 def test_sizes_are_constant_per_path_or_drawn():
     const = digest_of(strace_of([f"s/{i}.npz" for i in range(4)] * 2))["sites"][0]["size"]
     assert const == {"verdict": "constant", "bytes": 4096}
-    per_path = digest_of(strace_of([], per_open=[("s/0.npz", 100), ("s/1.npz", 200), ("s/0.npz", 100), ("s/1.npz", 200)]))["sites"][0]["size"]
+    per_path = digest_of(strace_of([], per_open=[("s/0.npz", 100), ("s/1.npz", 200)] * 4))["sites"][0]["size"]
     assert per_path["verdict"] == "per-path" and per_path["repeated_paths"] == 2
+    # two sizes drawn at every open agree so one time in four (RC5)
+    chance = digest_of(strace_of([], per_open=[("s/0.npz", 100), ("s/1.npz", 200)] * 2))["sites"][0]["size"]
+    assert chance["verdict"] == "undecided" and "repeats of a path" in chance["settles"]
     drawn = digest_of(strace_of([], per_open=[("s/0.npz", 100), ("s/1.npz", 200), ("s/0.npz", 300)]))["sites"][0]["size"]
     assert drawn["verdict"] == "drawn" and drawn["paths_with_differing_bytes"] == 1
     one_pass = digest_of(strace_of([], per_open=[("s/0.npz", 100), ("s/1.npz", 200)]))["sites"][0]["size"]
@@ -712,8 +715,8 @@ def test_keyed_is_writes_and_reads_interleaving_and_a_hex_name_only_supports_it(
     d = digest_of(calls_strace([(1, k[0], [("write", 100)]), (2, k[0], [("read", 100)]), (1, k[1], [("write", 200)]), (2, k[1], [("read", 200)])]))
     (s,) = d["sites"]
     assert s["kind"] == "keyed" and s["origin"]["verdict"] == "traced" and s["reuse"]["verdict"] == "undecided" and s["lag"]["verdict"] == "write_then_read"
-    assert [it["question"] for it in d["open"]] == ["reuse"] and d["open"][0]["candidates"] == ["once", "repeated"]
-    assert s["size"]["verdict"] == "per-path"
+    assert [it["question"] for it in d["open"]] == ["reuse", "size"] and d["open"][0]["candidates"] == ["once", "repeated"]
+    assert s["size"]["verdict"] == "undecided"   # two keys that agree: one time in four by chance
     # hex names read and never written: a sample set, noted that a store written elsewhere fits it
     d = digest_of(calls_strace([(2, k[0], [("read", 100)]), (2, k[1], [("read", 200)])]))
     (s,) = d["sites"]
@@ -868,7 +871,7 @@ def test_a_bulk_write_site_judges_its_saves_fields_retention_and_label():
     assert [f["verdict"] for f in s["fields"]] == ["constant", "varies", "constant"] and s["saves"]["verdict"] == "mixed"
     assert s["label"] == {"verdict": "output", "refuted": {"checkpoint": "1 path(s) written again: a checkpoint is never overwritten"},
                           "supports": [], "settles": "decided"}
-    assert s["size"]["verdict"] == "per-path" and d["open"] == []
+    assert s["size"]["verdict"] == "undecided" and [it["question"] for it in d["open"]] == ["size"]   # one repeat
 
 
 def test_retention_is_kept_keeps_n_or_unsafe():
