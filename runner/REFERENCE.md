@@ -2032,6 +2032,9 @@ building it is `DESIGN_REVIEW.md` §3.25.
   refuses is such a fault, wherever the run starts one, and its error names the limits it is of
   (`ulimit -u`, the cgroup's `pids.max`, `kernel.threads-max`; 2026-12-30, RC4: a panic, and
   where others waited for that thread, at the start or at a barrier, a run that never ended).
+  Under `io_uring` the thread may be one of the kernel's own: refused an io-wq worker, it cancels
+  the request, and the op's `ECANCELED` names the same limits (2026-12-30, RC5: only the
+  `ECANCELED`, which aeiou itself never causes an op it settles).
   A dry run goes on with the threads it gets, its own at the least, and without its progress
   lines; `aeiou-trace digest` of an strace ends with that error (the same day: both panicked).
   Every `Stop` is sent

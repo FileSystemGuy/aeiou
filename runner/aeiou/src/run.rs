@@ -1489,10 +1489,13 @@ pub(crate) fn panicked(p: Box<dyn std::any::Any + Send>) -> anyhow::Error {
     anyhow!("panicked: {}", msg.as_deref().unwrap_or("(no message)"))
 }
 
+/// What refuses a thread, for the errors that say so.
+const TASK_LIMITS: &str = "a limit on tasks is reached, `ulimit -u` (every task of this user on the host), the cgroup's `pids.max`, or `kernel.threads-max`";
+
 /// The kernel refused `what` a thread: the error, which names the limits a refusal is of.
 pub fn refused_thread(what: &str, e: std::io::Error) -> anyhow::Error {
     match e.raw_os_error() {
-        Some(libc::EAGAIN) => anyhow!("{what}: the kernel refused a thread: {e}: a limit on tasks is reached, `ulimit -u` (every task of this user on the host), the cgroup's `pids.max`, or `kernel.threads-max`"),
+        Some(libc::EAGAIN) => anyhow!("{what}: the kernel refused a thread: {e}: {TASK_LIMITS}"),
         _ => anyhow!("{what}: the kernel refused a thread: {e}"),
     }
 }
@@ -1747,6 +1750,8 @@ pub(crate) struct ActorState {
     /// Each phase's CPU (A4): on where this state has a thread of its own; the phase of its
     /// last op and the thread's time when its ops entered it.
     pub(crate) phase_cpu: bool,
+    /// Its POSIX ops are io_uring requests, which the kernel cancels when it has no thread for them.
+    pub(crate) uring: bool,
     pub(crate) cur_phase: Option<String>,
     pub(crate) cur_cpu: (u64, u64),
 }
@@ -1786,6 +1791,7 @@ impl ActorState {
             compute_from: None,
             spans: Vec::new(),
             phase_cpu: !sh.opts.event_loop(),
+            uring: sh.opts.backend == BackendKind::Uring,
             cur_phase: None,
             cur_cpu: (0, 0),
         }
@@ -2043,6 +2049,10 @@ impl ActorState {
                     }
                     if code == libc::EMFILE {
                         extra.push_str(" [RLIMIT_NOFILE reached: the `limits:` lines at startup have the estimate and the limit]");
+                    }
+                    // the loop cancels its requests only as it ends, and settles none of those
+                    if code == libc::ECANCELED && self.uring {
+                        extra.push_str(&format!(" [aeiou did not cancel it: the kernel cancels an io_uring request when it is refused the thread (an io-wq worker) to carry it out: {TASK_LIMITS}]"));
                     }
                     if code == 0 {
                         // not the system's errno (a buffer the runner could not allocate)

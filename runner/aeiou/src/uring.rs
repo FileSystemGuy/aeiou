@@ -2997,6 +2997,29 @@ mod tests {
         std::fs::remove_file(root.join(&path)).unwrap();
     }
 
+    /// A request the kernel cancels, refused an io-wq worker, names the limits on tasks as any
+    /// refused thread does (RC5: `Operation canceled` and no more).
+    #[test]
+    fn a_request_cancelled_for_want_of_a_worker_names_the_limits() {
+        let sh = crate::testing::shared(std::path::Path::new("/nonexistent"), crate::backend::BackendKind::Uring);
+        let said = |res: i32| {
+            let m = crate::testing::model(&doc(1, &format!(r#"[{{"stat":{{"file":{FILE}}}}}]"#)), 1);
+            let mut l = super::Loop::new(sh.clone(), 0, None).unwrap().0;
+            l.add_instance(m, "a", 0, 1);
+            l.step(0).unwrap();
+            // the kernel's own answer first: it is done with the op's memory
+            let mut out = Vec::new();
+            while out.is_empty() {
+                l.io.wait(Duration::from_millis(50), &mut out).unwrap();
+            }
+            format!("{:#}", l.complete(0, super::Completion::Kernel(res), Instant::now()).unwrap_err())
+        };
+        let e = said(-libc::ECANCELED);
+        assert!(e.contains("(ECANCELED)") && ["io-wq worker", "`ulimit -u`", "`pids.max`", "`kernel.threads-max`"].iter().all(|w| e.contains(w)), "{e}");
+        let e = said(-libc::EIO);
+        assert!(e.contains("(EIO)") && !e.contains("pids.max"), "{e}");
+    }
+
     /// And the loop counts from there: the 100 ms the loop itself takes before it hands four
     /// ops over is in none of them.
     #[test]

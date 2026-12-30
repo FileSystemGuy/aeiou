@@ -616,3 +616,17 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** It stops at the most an integer holds.
 - **Evidence:** case::a_corpus_past_8_eib_is_not_a_negative_one failed with its fix taken out
   and passes..
+
+## 54. io_uring refused a worker thread did not name the limit on tasks
+
+- **Where:** runner/aeiou/src/run.rs; runner/REFERENCE.md
+- **Found by:** A test that failed once under coverage while other processes took the user's
+  thread slots
+- **Defect:** The kernel cancels a request it has no io-wq worker for, and the run ended with
+  that op's ECANCELED alone.
+- **Fix:** Aeiou cancels no request it still settles, so the error names the limits, as every
+  other refused thread's does.
+- **Evidence:** The cause shown by lowering a run's own RLIMIT_NPROC with prlimit during a
+  compute: the next open ended ECANCELED with no reason before, and names the limits after.
+  uring::a_request_cancelled_for_want_of_a_worker_names_the_limits failed with its fix taken out
+  and passes..
