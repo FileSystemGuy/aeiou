@@ -1166,7 +1166,8 @@ one site of its kind, or, where the template is two phases, two with `phase` `wr
 field noted that a store written elsewhere fits too); `keyed` (writes and reads
 interleaving, a read before a later write or an open both read and written; a hex field
 only supports it, `hex_name`: `keyed_of` counts keys, writes, reads after a write and
-before any, re-reads and the top tenth's share, the lag from write to read as histograms
+before any (by when the bytes moved, so an open that reads its key and then writes it read it
+before: since 2026-12-30, RC5), re-reads and the top tenth's share, the lag from write to read as histograms
 of nanoseconds and of touches; verdicts `lag`, `origin`, `reuse`, `size`); every write
 before every read is a `bulk_write` part and a `set` part; every read before the first
 write, of paths never written, starting in the trace's first quarter (`parts_of`'s `early`,

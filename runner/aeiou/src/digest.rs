@@ -398,6 +398,8 @@ struct Touch {
     first: i64,
     last: i64,
     bytes: [i64; 2],
+    /// When its first read and its first write that moved bytes began.
+    began: [i64; 2],
     synced: bool,
     span: i64,
     ndata: u64,
@@ -768,6 +770,7 @@ struct Open {
     first: i64,
     last: i64,
     bytes: [i64; 2],
+    began: [i64; 2],
     synced: bool,
     pos: i64,
     data: Data,
@@ -1273,6 +1276,9 @@ impl Digester {
                 o
             }
         };
+        if u.bytes[kind] == 0 && n > 0 {
+            u.began[kind] = t;
+        }
         u.bytes[kind] += n;
         u.data.add(off, n);
         let (tpl, path) = (u.tpl, u.path);
@@ -1354,7 +1360,7 @@ impl Digester {
                 tp.touches.push(Touch { t, path: p, lane, first: t, last: t + dur, ..Default::default() });
                 let touch = tp.touches.len() - 1;
                 let append = e.flags.as_ref().is_some_and(|f| f.iter().any(|x| x == "APPEND"));
-                let o = Open { lane, slot, tpl, touch, path: p, ops: vec![open], first: t, last: t + dur, bytes: [0, 0], synced: false, pos: 0, data: Data::default(), append, rewrote: false, closed: false };
+                let o = Open { lane, slot, tpl, touch, path: p, ops: vec![open], first: t, last: t + dur, bytes: [0, 0], began: [0, 0], synced: false, pos: 0, data: Data::default(), append, rewrote: false, closed: false };
                 if let Some(old) = self.opens.insert(e.fd.unwrap_or(-1), o) {
                     self.retire(old, false);
                 }
@@ -1484,6 +1490,7 @@ impl Digester {
         let th = &mut tp.touches[u.touch];
         th.last = u.last;
         th.bytes = u.bytes;
+        th.began = u.began;
         th.synced = u.synced;
         th.span = u.data.span.unwrap_or(0);
         th.ndata = u.data.n;
@@ -2402,24 +2409,30 @@ fn site_of(tp: &Template, part: &Part, facts: &BTreeMap<String, i64>, candidates
 
 /// Keys, hits, and the lag from a key's write to each later read.
 fn keyed_of(touches: &[&Touch]) -> Value {
-    let mut last_write: HashMap<u32, (i64, usize)> = HashMap::default(); // path -> (time, index) of its latest write
+    let mut last_write: HashMap<u32, usize> = HashMap::default(); // path -> its latest write's touch
     let mut seen_read: HashMap<u32, u64> = HashMap::default();
     let mut written: HashMap<u32, u64> = HashMap::default();
     let (mut reads, mut writes, mut after, mut before, mut rereads) = (0u64, 0u64, 0u64, 0u64, 0u64);
     let (mut lag_ns, mut lag_touches) = (LogHist::default(), LogHist::default());
+    // by when the bytes moved, an open doing both by which it did first (RC5: by the opens, a key
+    // read and then written over in one open was read after its write, and its first bytes traced)
+    let mut moves: Vec<(i64, usize, usize)> = vec![];
     for (i, u) in touches.iter().enumerate() {
-        let p = u.path;
-        if u.bytes[1] > 0 {
+        moves.extend((0..2).filter(|&k| u.bytes[k] > 0).map(|k| (u.began[k], i, k)));
+    }
+    moves.sort_unstable();
+    for (_, i, kind) in moves {
+        let (u, p) = (touches[i], touches[i].path);
+        if kind == 1 {
             writes += 1;
             *written.entry(p).or_insert(0) += 1;
-            last_write.insert(p, (u.first, i));
-        }
-        if u.bytes[0] > 0 {
+            last_write.insert(p, i);
+        } else {
             reads += 1;
-            if let Some(&(wt, wi)) = last_write.get(&p) {
+            if let Some(&w) = last_write.get(&p) {
                 after += 1;
-                add(&mut lag_ns, u.first - wt);
-                add(&mut lag_touches, (i - wi) as i64);
+                add(&mut lag_ns, u.first - touches[w].first);
+                add(&mut lag_touches, i as i64 - w as i64);
             } else {
                 before += 1;
             }
@@ -4179,6 +4192,26 @@ mod tests {
             let v: Vec<usize> = (0..4000).map(|_| if r(2) == 0 { r(100) } else { r(1000) }).collect();
             assert_eq!(skew_of(&v)["verdict"], "skewed", "seed {seed}: {}", skew_of(&v));
         }
+    }
+
+    #[test]
+    fn a_keys_bytes_are_traced_only_where_its_write_came_first() {
+        // ten keys, each opened once and both read and written: which came first says where its
+        // bytes are from (RC5)
+        let of = |ops: [&str; 2]| {
+            let mut calls = vec![];
+            for i in 0..10 {
+                calls.push((100, format!("openat(AT_FDCWD</d>, \"/d/kv/{i:04}.bin\", O_RDWR) = 3</d/kv/{i:04}.bin>")));
+                calls.extend(ops.iter().map(|op| (100, format!("{op}(3</d/kv/{i:04}.bin>, \"x\"..., 4096, 0) = 4096"))));
+                calls.push((100, format!("close(3</d/kv/{i:04}.bin>) = 0")));
+            }
+            sites_of_calls(&calls)[0].clone()
+        };
+        let s = of(["pread64", "pwrite64"]);
+        assert_eq!((&s["kind"], &s["origin"]["verdict"], &s["lag"]["verdict"]), (&json!("keyed"), &json!("undecided"), &json!("no_read_after_write")));
+        assert_eq!((&s["access"]["read_before_write"], &s["access"]["read_after_write"]), (&json!(10), &json!(0)));
+        let s = of(["pwrite64", "pread64"]);
+        assert_eq!((&s["origin"]["verdict"], &s["lag"]["verdict"], &s["access"]["read_after_write"]), (&json!("traced"), &json!("write_then_read"), &json!(10)));
     }
 
     #[test]

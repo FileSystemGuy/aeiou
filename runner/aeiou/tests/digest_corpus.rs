@@ -37,6 +37,7 @@
 //! `e7755973`, and `interview-5a9c32aa`.
 //! For a size agreeing by chance, one or two repeats now undecided: `digest-064f4475`, `783ead1b`,
 //! `d7c0e334` again, and `f2d33b97`.
+//! For keys read before they were written in the same open: `digest-73c7d213` (`traced`, now undecided).
 //! One thing the
 //! port does differently: a template's ops with equal counts are listed by name in the report,
 //! where the Python listed them in the order they first appeared, which a JSON object read back

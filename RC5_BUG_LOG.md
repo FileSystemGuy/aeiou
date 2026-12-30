@@ -1115,3 +1115,16 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Evidence:** The unit test failed before and passes after. Wrong per-path over 400 traces,
   for 2 sizes and 1, 2, 4 repeats: 50, 20, 6 % before, 0 after; for 8 sizes 15 % before, at most
   1.5 % after. Four golden digests updated.
+
+## 94. A key read and then written in one open was called traced
+
+- **Where:** runner/aeiou/src/digest.rs, keyed_of
+- **Found by:** Digests of made traces of keyed stores, one order of calls at a time.
+- **Defect:** Reads and writes were put in order by their opens. An open that reads a key's old
+  bytes and then writes it counted as a read after the write, so the digest said, decided, that
+  every byte read was written in the trace; so did a read made while a writer was open and had
+  not written.
+- **Fix:** The reads and writes are put in order by when the bytes moved.
+- **Evidence:** The unit test failed before (traced, write_then_read) and passes after
+  (undecided, no_read_after_write). One golden digest, two keys read and then written in one
+  open, updated.

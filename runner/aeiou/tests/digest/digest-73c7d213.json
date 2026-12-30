@@ -54,6 +54,22 @@
   },
   "open": [
    {
+    "ask": "The trace reads keys it never wrote. Were they written by an earlier run of the application (a warm cache), or by another process the trace does not cover?",
+    "at_scale": {
+     "epochs": 1,
+     "note": "a warm cache serves hits the benchmark must first write; another writer is a second actor the abstract must model"
+    },
+    "candidates": [
+     "earlier_run",
+     "other_writer"
+    ],
+    "divergence": 0.0,
+    "question": "origin",
+    "rank": 1,
+    "settles": "a trace from the application's start, or of every process that writes this kind of file: a key read before any write is then a miss or another writer's",
+    "site": 0
+   },
+   {
     "ask": "Is a key read again after its first read (a request repeating a prefix, a neighbor found again), or is each key read once?",
     "at_scale": {
      "epochs": 1,
@@ -65,7 +81,7 @@
     ],
     "divergence": 0.0,
     "question": "reuse",
-    "rank": 1,
+    "rank": 2,
     "settles": "a longer trace: a request repeating a prefix, or a neighbor found again, reads a key a second time",
     "site": 0
    }
@@ -82,8 +98,8 @@
     "access": {
      "keys": 2,
      "read": 2,
-     "read_after_write": 2,
-     "read_before_write": 0,
+     "read_after_write": 0,
+     "read_before_write": 2,
      "reads": 2,
      "reads_per_key": {
       "buckets": [
@@ -108,32 +124,27 @@
     "kind": "keyed",
     "lag": {
      "ns": {
-      "buckets": [
-       [
-        0,
-        2
-       ]
-      ],
+      "buckets": [],
       "max": 0,
       "mean": 0.0,
-      "n": 2
+      "n": 0
      },
      "touches": {
-      "buckets": [
-       [
-        0,
-        2
-       ]
-      ],
+      "buckets": [],
       "max": 0,
       "mean": 0.0,
-      "n": 2
+      "n": 0
      },
-     "verdict": "write_then_read"
+     "verdict": "no_read_after_write"
     },
     "origin": {
-     "settles": "decided",
-     "verdict": "traced"
+     "consistent": [
+      "earlier_run",
+      "other_writer"
+     ],
+     "refuted": {},
+     "settles": "a trace from the application's start, or of every process that writes this kind of file: a key read before any write is then a miss or another writer's",
+     "verdict": "undecided"
     },
     "phase": null,
     "projection": {
