@@ -2336,6 +2336,23 @@ def test_two_servers_scenarios_send_each_step_s_prompts_to_its_engines(monkeypat
         assert sum(" both P2 -> " in l for l in out) == 2 and sum(" fill " in l for l in out) == sum(fills.values())
 
 
+def test_two_servers_scenario_ends_when_one_of_two_requests_at_once_fails(monkeypatch, capsys):
+    """The two engines asked at once are asked by threads, whose failure ended the thread alone: the scenario went on, a
+    step short, and exited 0 (RC5)."""
+    ts = _kit(monkeypatch, "two_servers")
+    sent = _two_servers_fake(monkeypatch, ts)
+    answers = ts.urllib.request.urlopen
+
+    def urlopen(req, timeout):
+        if req.full_url.startswith(ts.B):
+            raise OSError("connection refused")
+        return answers(req, timeout)
+    monkeypatch.setattr(ts.urllib.request, "urlopen", urlopen)
+    with pytest.raises(SystemExit, match="two_servers.py: P2 to http://localhost:8001: connection refused"):
+        ts.scenario(1)
+    assert len(sent) == 2 and "STEP 3" not in capsys.readouterr().out
+
+
 def test_two_servers_command_line_runs_a_scenario_or_a_merge_or_says_its_usage(monkeypatch, tmp_path, capsys):
     """`two_servers.py`: `scenario 1|2` runs that scenario, `merge DIR NAME...` prints its counts a line each,
     and anything else exits with its usage."""

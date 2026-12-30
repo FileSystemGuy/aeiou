@@ -969,3 +969,12 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** An input clears it
 - **Evidence:** The test failed before ([20, 90, 5]), passes after ([20, 5]). No committed
   number is known to come from the difference
+
+## 83. two_servers.py went on, and exited 0, when one of the two requests sent at once failed
+
+- **Where:** workloads/kvcache/lmcache-local-disk/kit/two_servers.py (`both`)
+- **Found by:** A stand-in for the second engine that refuses the connection
+- **Defect:** The two are sent from threads, and an exception ends its thread alone, so the
+  capture was a step short
+- **Fix:** The scenario ends there, naming the request, the engine, and the error
+- **Evidence:** The test failed before (the scenario went on), passes after; 4 tests passed

@@ -49,9 +49,18 @@ def step(name):
 
 
 def both(tag):
-    ts = [threading.Thread(target=send, args=(x, tag, "both")) for x in (A, B)]
+    failed = []
+
+    def one(base):
+        try:
+            send(base, tag, "both")
+        except Exception as e:                       # the thread's end alone is nobody's: the scenario ends (2026-12-30)
+            failed.append("%s to %s: %s" % (tag, base, e))
+    ts = [threading.Thread(target=one, args=(x,)) for x in (A, B)]
     [t.start() for t in ts]
     [t.join() for t in ts]
+    if failed:
+        sys.exit("two_servers.py: " + "; ".join(failed))
 
 
 def fill(base, who, n, gap):
