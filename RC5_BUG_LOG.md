@@ -951,3 +951,12 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Defect:** Ratios over an empty class, an empty held-out half, or a single label
 - **Fix:** Empty classes are left out, and what cannot be fitted is refused by name
 - **Evidence:** Tests failed before (ZeroDivisionError, ValueError), pass after; 27 tests passed
+
+## 81. replay.py joined a ShareGPT conversation over a part the file does not hold
+
+- **Where:** workloads/kvcache/lmcache-local-disk/kit/replay.py (`conversations`)
+- **Found by:** Parts at messages 0 to 7 and 14 on gave one conversation of both
+- **Defect:** A part was put at its place whether or not what comes before it was there
+- **Fix:** A conversation with a part missing is left out
+- **Evidence:** The test failed before, passes after. A new replay of a dataset with such holes
+  sends other requests; no committed log was made again

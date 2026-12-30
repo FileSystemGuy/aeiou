@@ -1570,6 +1570,18 @@ SHAREGPT = ([{"id": "a_0", "conversations": [_said("human", 5), _said("gpt", 5),
 REQ_LINE = re.compile(r"req (\d+) conv (\d+) turn (\d+) ago (\S+) prompt (\d+) cached None completion (\d+) [\d.]+s$")
 
 
+def test_replay_leaves_out_a_conversation_with_a_part_missing(monkeypatch, tmp_path):
+    """Parts at 0 (four messages) and 6 were joined over the hole between them, and one part at 2 alone was taken for a
+    whole conversation (RC5)."""
+    rp = _kit(monkeypatch, "replay")
+    turns = lambda k, n: [_said(("human", "gpt")[i % 2], i + 1) for i in range(k, k + n)]
+    data = tmp_path / "s.json"
+    data.write_text(json.dumps([{"id": "hole_0", "conversations": turns(0, 4)}, {"id": "hole_6", "conversations": turns(6, 4)},
+                                {"id": "late_2", "conversations": turns(2, 2)},
+                                {"id": "whole_3", "conversations": turns(3, 3)}, {"id": "whole_0", "conversations": turns(0, 4)}]))
+    assert [[len(x.split()) for t in c for x in t] for c in rp.conversations(data)] == [[1, 2, 3, 4, 5, 6]]
+
+
 def test_replay_serves_open_conversations_in_turn_and_fit_takes_its_log(monkeypatch, engine, tmp_path):
     """`replay.py`: ShareGPT's parts joined, `--active` conversations served in turn (each returns
     `--active` requests after its last turn), one that ends or no longer fits replaced in its

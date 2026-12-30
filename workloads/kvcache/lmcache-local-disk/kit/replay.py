@@ -9,8 +9,8 @@ are the dataset's, a reply is generated to the length of the dataset's reply, an
 
 The file is the one vLLM's own benchmarks use (huggingface.co/datasets/anon8231489123/
 ShareGPT_Vicuna_unfiltered). It holds long conversations in parts that overlap by one
-message; they are joined again, and a conversation is used if it alternates human and gpt
-from a human turn. The order of conversations is a shuffle by `--seed`.
+message; they are joined again, and a conversation is used if no part of it is missing and it
+alternates human and gpt from a human turn. The order of conversations is a shuffle by `--seed`.
 
 What the dataset gives: the tokens of every user turn and of every reply, and the turns of
 a conversation. What it does not give: when the turns were sent (it has no timestamps), so
@@ -49,6 +49,9 @@ def conversations(path):
     for base in sorted(parts):
         m = []
         for at, msgs in sorted(parts[base], key=lambda p: p[0]):       # a part's suffix is the index of its first message
+            if at > len(m):                            # the part between is not in the file: not a whole conversation
+                m = []
+                break
             m = m[:at] + msgs
         if len(m) >= 2 and len(m) % 2 == 0 and all(x["from"] == ("human", "gpt")[i % 2] for i, x in enumerate(m)):
             out.append([(m[i]["value"], m[i + 1]["value"]) for i in range(0, len(m), 2)])
