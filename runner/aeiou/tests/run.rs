@@ -1907,3 +1907,27 @@ fn a_compute_is_whole_after_a_join_a_fork_and_a_wait_for_a_slot() {
     }
     assert!(short.is_empty(), "{}", short.join("\n"));
 }
+
+/// A step's compute is the main line's own under every backend (2026-12-29, RC3): the thread
+/// backends run sub-actor 0 on the main line's thread and added its compute to the step, where the
+/// event loops do not; what the sub-actors computed is in the step's delay.
+#[test]
+fn a_steps_compute_is_the_main_lines_own_on_every_backend() {
+    let model = model_of(r#"{"ast": "0.36", "name": "steps", "actors": {"gpu": {"body": [
+        {"loader": {"name": "l", "index": "b", "workers": 1, "prefetch": 1, "batches": 3, "body": [{"compute": {"ns": 1000000}}]}},
+        {"loop": {"index": "i", "to": 3, "body": [{"take": {"channel": "l"}}, {"compute": {"ns": 20000000}},
+            {"parallel": {"index": "s", "width": 2, "body": [{"compute": {"ns": 200000000}}]}}]}}]}}}"#);
+    let root = tmpdir("steps");
+    let mut wrong = Vec::new();
+    for backend in EVERY_POSIX {
+        let mut o = opts(&root, backend);
+        o.time_scale = 1.0;
+        let st = go(model, o).stats.steps;
+        let (compute, delay) = (st.compute.quantile(0.5), st.delay.quantile(0.5));
+        assert_eq!((st.compute.count, st.delay.count), (3, 2), "{backend:?}");
+        if compute >= 100_000_000 || delay < 150_000_000 {
+            wrong.push(format!("{backend:?}: step compute p50 {compute} ns, step delay p50 {delay} ns"));
+        }
+    }
+    assert!(wrong.is_empty(), "20 ms of compute a step, then sub-actors of 200 ms:\n{}", wrong.join("\n"));
+}

@@ -3742,7 +3742,11 @@ an instance that takes is what follows a `take`, to its next: its **compute** is
 `compute` sleeps took (the emulated compute as slept, so its spread is the timer's overshoot
 and shows an overloaded client), and its **delay** is from the end of its last compute (its
 start when it computed nothing) to the return of the next `take` (the wait for data, and a
-barrier where the abstract has one: the storage's signal). An instance's last step has a
+barrier where the abstract has one: the storage's signal). A step's compute is the main line's
+own, under every backend: what the sub-actors of a `parallel` compute is in the step's `delay`
+(and not in `busy`), so the delay is the storage's signal only where no `parallel` of the step
+computes (2026-12-29, RC3: the thread backends added sub-actor 0's compute to the step's, the
+event loops none). An instance's last step has a
 compute and no delay. Two histograms in the report's latency buckets, over every step of every
 instance, and the ten slowest delays with each one's instance and step (`step compute (N
 steps): p50 … p99 … max …`, `step delay …`, `slowest delays: 6.5ms gpu#0 step 0, …`; the

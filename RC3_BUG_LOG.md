@@ -32,3 +32,16 @@ user has accepted it.
 - **Fix:** It is reset at each of the three.
 - **Evidence:** `sync` took 201, 404, and 304 ms where 300, 600, and 500 were due; right on all
   five backends after.
+
+## 3. A step's compute held a sub-actor's under the thread backends and not under the event loops
+
+- **Where:** `run.rs`, `run_inline`, `Pool::grow`; `runner/REFERENCE.md`, step times.
+- **Found by:** Two reviewers, one reading, one comparing the report's step times across
+  backends.
+- **Defect:** A `parallel` holding a `compute` after a `take` was counted in the main line's
+  step under `sync`, `posix-aio`, and `mmap` alone, so one abstract had a delay of 33 us under
+  one and 4.2 ms under another.
+- **Fix:** A step's compute is the main line's own everywhere, and REFERENCE says what `delay`
+  then holds.
+- **Evidence:** A new test over five backends: compute p50 201 ms before, under 100 ms after,
+  the same on each.

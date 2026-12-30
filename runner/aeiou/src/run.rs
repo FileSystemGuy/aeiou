@@ -587,7 +587,8 @@ impl LatHist {
 /// The slowest step delays kept, with where each happened (`DESIGN_REVIEW.md` §3.78 point 15).
 pub const SLOWEST: usize = 10;
 
-/// Step times (§3.78 point 15): over every step of every instance that takes, the **compute**
+/// Step times (§3.78 point 15), of the line that takes, never its sub-actors' computes, which are
+/// in its delay: over every step of every instance that takes, the **compute**
 /// time of the step (the emulated compute as slept, so its spread is the timer's overshoot and
 /// shows an overloaded client) and the **delay** from the end of a step's compute to the start
 /// of the next (the wait for data, and a barrier where the abstract has one: the storage's
@@ -2348,6 +2349,7 @@ impl Pool {
                             sink.a.fds = FdTable { own: Default::default(), inherited: Some(fds), closed: Default::default() };
                             sink.a.fork = fork;
                             sink.a.takes.clear();
+                            sink.a.step = None;
                             // nor is the last sub-actor's compute what this one's follows
                             sink.a.pace = None;
                             let vm = match &mut vm {
@@ -2455,6 +2457,8 @@ impl Runner {
         };
         let table = FdTable { own: Default::default(), inherited: Some(fds), closed: Default::default() };
         let (fds, takes, main) = (std::mem::replace(&mut self.a.fds, table), std::mem::take(&mut self.a.takes), self.a.main);
+        // the step is the main line's: what a sub-actor computes is not its compute (`StepTimes`)
+        let step = self.a.step.take();
         self.a.main = false;
         // its first compute is timed from here, and the parent's next from the join
         self.a.pace = None;
@@ -2467,6 +2471,7 @@ impl Runner {
         self.a.fds = fds;
         self.a.takes = takes;
         self.a.main = main;
+        self.a.step = step;
         self.a.pace = None;
         self.subs[d] = Some(vm);
         r
