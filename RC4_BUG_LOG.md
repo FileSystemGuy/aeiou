@@ -874,3 +874,12 @@ number is not here until the user has accepted it.
   a_mistyped_command_takes_no_directory_and_a_relative_root_is_said failed before, pass after;
   new cases in coord.rs, cov_c1.rs, test_builder.py, test_describe.py, and test_launch.py pass.
   test_kits.py held the hexadecimal flags of two opens and now holds their names.
+
+## 69. QUICKSTART's first run failed for a user who is not root
+
+- **Where:** QUICKSTART.md, step 3
+- **Found by:** Pasting the block as an ordinary user.
+- **Defect:** Step 3 drops the caches, which needs root; the page said so only three paragraphs
+  below the block.
+- **Fix:** The block says it, with the sudo line that finds the binary and --no-drop-caches.
+- **Evidence:** By reading; the_guides_commands_have_every_value_they_need passes.

@@ -43,7 +43,9 @@ aeiou datagen $W/file_per_sample.ast.json --root /mnt/sut/aeiou \
 
 # 3. run it: 2 emulated GPUs, 50 steps, its report and text in a directory of its own,
 #    /mnt/results/smoke-<UTC time>/ (on storage other than the one under test; /mnt/results
-#    itself must exist: aeiou makes only the run's directory in it)
+#    itself must exist: aeiou makes only the run's directory in it). It drops this host's
+#    caches first, which needs root: run it as root (sudo -n "$(command -v aeiou)" run ..., as
+#    sudo does not search this PATH), or add --no-drop-caches for a run that starts warm
 aeiou run $W/file_per_sample.ast.json --root /mnt/sut/aeiou --replicas 2 --seed 1 \
     --params-file $W/params/smoke.params.json --results /mnt/results/smoke
 
@@ -72,8 +74,8 @@ at the start gate and the run is refused otherwise. Keep a run's directory: a la
 state a run modified reads its order log there. See **aeiou-launch**(1) for longer host lists.
 
 `aeiou run` drops every client's page cache, dentries, and inodes before the start gate, which
-needs root (`sudo -n`); on a host without it give `--no-drop-caches`, and the report records a
-run that started warm.
+needs root on every host, in steps 3 and 4 alike (`sudo -n`); on a host without it give
+`--no-drop-caches`, and the report records a run that started warm.
 
 **A workload whose storage holds state across runs** (the KV caches: a namespace declared
 `state`) starts from what `aeiou datagen` makes, the files the history before time zero leaves,
