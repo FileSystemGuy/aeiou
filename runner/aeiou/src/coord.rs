@@ -673,19 +673,7 @@ impl Tcp {
     /// `Welcome`, which it sends once the identity matches the first host's.
     #[allow(clippy::too_many_arguments)]
     pub fn connect(addr: &str, rank: i64, ranks: i64, host: &str, identity: &Value, layers: &Value, participants: &[(String, usize)], aborted: Arc<AtomicBool>) -> Result<Tcp> {
-        let sock = resolve(addr)?;
-        let deadline = Instant::now() + CONNECT_WINDOW;
-        let stream = loop {
-            match TcpStream::connect_timeout(&sock, Duration::from_secs(2)) {
-                Ok(s) => break s,
-                Err(e) => {
-                    if Instant::now() >= deadline {
-                        bail!("coordinator {sock}: {e} (gave up after {CONNECT_WINDOW:?})");
-                    }
-                    std::thread::sleep(Duration::from_millis(500));
-                }
-            }
-        };
+        let (stream, sock) = dial(&resolve(addr)?, CONNECT_WINDOW)?;
         configure(&stream)?;
         let writer = Arc::new(Wire::new(stream.try_clone()?));
         let bars = participants
@@ -995,8 +983,32 @@ impl Coordinator for Tcp {
     }
 }
 
-fn resolve(addr: &str) -> Result<SocketAddr> {
-    addr.to_socket_addrs().with_context(|| format!("coordinator address `{addr}`"))?.next().ok_or_else(|| anyhow!("coordinator address `{addr}` resolves to nothing"))
+/// Every address the coordinator's name gives, in the resolver's order.
+fn resolve(addr: &str) -> Result<Vec<SocketAddr>> {
+    let all: Vec<SocketAddr> = addr.to_socket_addrs().with_context(|| format!("coordinator address `{addr}`"))?.collect();
+    if all.is_empty() {
+        bail!("coordinator address `{addr}` resolves to nothing");
+    }
+    Ok(all)
+}
+
+/// A connection to the first of `addrs` that takes one, each tried in turn until `window` is up:
+/// a name with both AAAA and A records may give first the one the coordinator is not on (RC3).
+fn dial(addrs: &[SocketAddr], window: Duration) -> Result<(TcpStream, SocketAddr)> {
+    let deadline = Instant::now() + window;
+    loop {
+        let mut errors = Vec::new();
+        for a in addrs {
+            match TcpStream::connect_timeout(a, Duration::from_secs(2)) {
+                Ok(s) => return Ok((s, *a)),
+                Err(e) => errors.push(format!("{a}: {e}")),
+            }
+        }
+        if Instant::now() >= deadline {
+            bail!("coordinator {} (gave up after {window:?})", errors.join("; "));
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
 }
 
 // ---------------------------------------------------------------- the server
@@ -1799,5 +1811,25 @@ mod tests {
         assert_eq!((got["emit.first"], got["emit.first.raw"]), (750_000_000.0, 1_000_000_000.0));
         assert_eq!((got["phase.p.start_s"], got["phase.p.end_s"], got["phase.p.wall_s"]), (0.25, 1.25, 1.0));
         drop(rank0.join().unwrap());
+    }
+
+    /// A name that gives several addresses (AAAA and A records) reaches the coordinator at the
+    /// one it listens on, whichever comes first, and a failure names them all (RC3).
+    #[test]
+    fn every_address_of_the_coordinators_name_is_tried() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let there = l.local_addr().unwrap();
+        let refused = {
+            let gone = TcpListener::bind("127.0.0.1:0").unwrap();
+            gone.local_addr().unwrap()
+        };
+        let window = Duration::from_millis(600);
+        for addrs in [[refused, there], [there, refused]] {
+            let (_, at) = dial(&addrs, window).unwrap();
+            assert_eq!(at, there);
+        }
+        drop(l);
+        let e = format!("{:#}", dial(&[refused, there], window).unwrap_err());
+        assert!(e.contains(&refused.to_string()) && e.contains(&there.to_string()) && e.contains("gave up after 600ms"), "{e}");
     }
 }

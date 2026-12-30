@@ -771,3 +771,11 @@ user has accepted it.
   time was out.
 - **Fix:** The port stays, and it is refused at once with who is connected; the run goes on.
 - **Evidence:** 120 s before, 0.06 s after.
+
+## 81. A host tried only the first address of the coordinator's name
+
+- **Where:** `coord.rs`, `resolve`, `dial`.
+- **Found by:** Reading; a name with an IPv6 and an IPv4 address.
+- **Defect:** Where rank 0 listens on the second, every other host gave up.
+- **Fix:** All are tried in turn until the time is out, and a failure names them.
+- **Evidence:** A list whose first address refuses: fails before, connects after.

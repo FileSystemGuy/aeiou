@@ -1745,7 +1745,8 @@ building it is `DESIGN_REVIEW.md` §3.25.
 - **Topology and wire.** Rank 0 runs the coordinator in-process (`coord::Server`) and
   connects to it like every other host (`coord::Tcp`). Blocking `std::net`, one reader
   thread per socket, frames of a big-endian `u32` length and a JSON body. Hosts may take up
-  to 120 s to connect; a peer silent for 30 s is dead and the run aborts on every host. Each
+  to 120 s to connect, each trying every address the coordinator's name gives in turn
+  (2026-12-29, RC3: only the first, which may be the AAAA record of a rank 0 bound to its A); a peer silent for 30 s is dead and the run aborts on every host. Each
   side sends a heartbeat on a connection once it has sent nothing on it for 5 s, whatever it
   receives (2026-10-14: timed from the last receive before, so a host that only heard
   `Release`s, one owning no GPU, or a server that only heard a datagen's `Progress`, never
