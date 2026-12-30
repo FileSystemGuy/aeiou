@@ -6,7 +6,7 @@
 
 use crate::dryrun::{Progress, PROGRESS};
 use crate::eval::{DsMeta, Model};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::Arc;
 use anyhow::Result;
 use serde_json::{json, Value};
@@ -94,23 +94,28 @@ fn sum_over(meta: &DsMeta<'_>, n: i64, threads: usize, f: impl Fn(i64) -> Result
     let threads = threads.clamp(1, n.max(1) as usize) as i64;
     let per = crate::eval::ceil_div(n, threads);
     let f = &f;
-    let parts: Vec<Result<(u64, u64)>> = std::thread::scope(|s| -> Result<Vec<_>> {
-        let hs: Vec<_> = (0..threads)
-            .map(|t| {
-                crate::datagen::thread_in(s, "a projection", move || {
-                    let mut sum = (0u64, 0u64);
-                    for i in (t * per)..((t + 1).saturating_mul(per)).min(n) {
-                        sum = add(name, sum, f(i)?)?;
-                        if i % 1024 == 1023 {
-                            done.fetch_add(1024, Ordering::Relaxed);
-                        }
-                    }
-                    Ok(sum)
-                })
-            })
-            .collect::<Result<_>>()?;
-        Ok(hs.into_iter().map(|h| h.join().expect("a projection thread panicked")).collect())
-    })?;
+    let next = AtomicI64::new(0);
+    let sum = || {
+        let mut sum = (0u64, 0u64);
+        loop {
+            let t = next.fetch_add(1, Ordering::Relaxed);
+            if t >= threads {
+                return Ok(sum);
+            }
+            for i in t.saturating_mul(per).min(n)..((t + 1).saturating_mul(per)).min(n) {
+                sum = add(name, sum, f(i)?)?;
+                if i % 1024 == 1023 {
+                    done.fetch_add(1024, Ordering::Relaxed);
+                }
+            }
+        }
+    };
+    // this thread sums too, beside as many as the kernel starts (RC5, as a dry run's walk)
+    let parts: Vec<Result<(u64, u64)>> = std::thread::scope(|s| {
+        let hs: Vec<_> = (1..threads).map_while(|_| std::thread::Builder::new().spawn_scoped(s, sum).ok()).collect();
+        let mine = sum();
+        hs.into_iter().map(|h| h.join().expect("a projection thread panicked")).chain([mine]).collect()
+    });
     parts.into_iter().try_fold((0, 0), |s, p| add(name, s, p?))
 }
 

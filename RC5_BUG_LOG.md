@@ -1775,3 +1775,13 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** A link is followed, and what is no file is written to.
 - **Evidence:** faults::a_trace_files_name_that_is_no_file_is_not_replaced: the link was
   replaced without the fix; passes for both tools. The pipe seen replaced by hand.
+
+## 152. A dry run refused a thread for a dataset's projection ended there
+
+- **Where:** runner/aeiou/src/project.rs
+- **Found by:** Sibling of RC4 82: every tool under `ulimit -u` 1 to 13
+- **Defect:** The walk goes on with the threads the kernel starts since round 4; the sum of a
+  dataset's drawn sizes, a thread a core, ended the command.
+- **Fix:** The calling thread sums too, beside as many as are started.
+- **Evidence:** limits::a_dry_run_that_can_start_no_thread_projects_all_the_same: `starting a
+  thread for a projection` without the fix; passes, and the two projection tests of bounds.rs.

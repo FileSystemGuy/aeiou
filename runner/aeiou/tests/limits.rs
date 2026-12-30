@@ -317,6 +317,23 @@ fn ended(mut child: std::process::Child, said: &std::path::Path) -> (Option<i32>
     (code, std::fs::read_to_string(said).unwrap())
 }
 
+/// A dry run walks on the threads it is given, and sums the drawn sizes of a dataset the same way
+/// (RC5: refused one of a thread a core, it ended with no projection).
+#[test]
+fn a_dry_run_that_can_start_no_thread_projects_all_the_same() {
+    let dir = tmpdir("projected");
+    let ast = dir.join("t.ast.json");
+    std::fs::write(&ast, r#"{"ast": "0.36", "name": "t", "datasets": {"d": {"pattern": "d/{id}", "count": 3000, "seed": 1, "size": {"uniform": {"lo": 1, "hi": 999}}, "access": "indexed", "layout": "whole"}},
+        "actors": {"a": {"body": [{"stat": {"file": {"file": {"dataset": "d", "id": 1}}}}]}}}"#).unwrap();
+    let projected = |limit: &str| {
+        let o = std::process::Command::new("bash").args(["-c", &format!("{limit} exec \"$@\""), "sh", AEIOU, "dry-run", ast.to_str().unwrap(), "--replicas", "1", "--threads", "4"]).env_remove("AEIOU_CONFIG").output().unwrap();
+        let text = String::from_utf8_lossy(&o.stdout).into_owned();
+        assert!(o.status.success(), "{limit}: {}", String::from_utf8_lossy(&o.stderr));
+        text.lines().find(|l| l.starts_with("dataset d: ")).unwrap().to_string()
+    };
+    assert_eq!(projected("ulimit -u 1;"), projected(""));
+}
+
 /// A thread the kernel refuses is the run's error, which names the limits, wherever the run
 /// starts one, and the threads already started end with it (RC4: a panic, and where the others
 /// waited for what the missing one was to do, a barrier or an open, a run that never ended).
