@@ -1551,3 +1551,14 @@ number is not here until the user has accepted it.
   order.
 - **Fix:** They are counted in the order of their call's array.
 - **Evidence:** lost_libaio_requests_are_counted_in_their_order failed before and passes after.
+
+## 120. A request log with a NUL in a key ended the digest in a panic
+
+- **Where:** objectlog.rs, no_path; man/aeiou-trace.1.md
+- **Found by:** Odd keys in a request log.
+- **Defect:** NUL is the mark of a template's field, so a key that holds one had more fields
+  than values: index out of bounds. The binary before round 3 did the same.
+- **Fix:** No path holds a NUL: such a key is left out and counted under
+  requests_key_not_a_path, as ../x is.
+- **Evidence:** a_key_that_is_no_path_is_left_out_and_counted, with such a key added, failed
+  before and passes after.

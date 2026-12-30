@@ -1886,7 +1886,7 @@ fn a_mapping_s_read_ends_at_the_files_end() {
     assert_eq!(maps, [(json!(12288), json!(12288), json!(true)), (json!(8192), json!(50), json!(true)), (json!(4096), Value::Null, json!(true))]);
 }
 
-/// A key an application may use and no path under the root can be (`../x`, `/x`): its requests
+/// A key an application may use and no path under the root can be (`../x`, `/x`, one with a NUL): its requests
 /// are left out and counted, where one stopped the whole log as an internal error.
 #[test]
 fn a_key_that_is_no_path_is_left_out_and_counted() {
@@ -1899,12 +1899,13 @@ fn a_key_that_is_no_path_is_left_out_and_counted() {
         rec("DeleteObject", "a/../b", json!({})),
         rec("ListObjectsV2", "", json!({"prefix": "../p/"})),
         rec("GetObject", "a..b/..c", json!({})),
+        rec("GetObject", "a\0b", json!({})),
     ]
     .iter()
     .map(|r| format!("{r}\n"))
     .collect();
     let (x, _) = exported("odd-keys", log.as_bytes(), "b");
-    assert_eq!(x[0]["notes"]["requests_key_not_a_path"], json!(5), "{}", x[0]);
+    assert_eq!(x[0]["notes"]["requests_key_not_a_path"], json!(6), "{}", x[0]);
     assert_eq!(x.iter().filter(|l| l["op"] == "open").map(|l| l["path"].clone()).collect::<Vec<_>>(), [json!("ok"), json!("a..b/..c")]);
 }
 

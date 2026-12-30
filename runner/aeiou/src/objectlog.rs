@@ -510,9 +510,9 @@ fn under(path: &str, root: &str) -> bool {
 }
 
 /// Whether `rest`, what follows the root (nothing, or `/` and the key below it), names no path
-/// there: one with a `..`, or that begins with a second `/`.
+/// there: one with a `..` or a NUL, or that begins with a second `/`.
 fn no_path(rest: &str) -> bool {
-    rest.starts_with("//") || rest.split('/').any(|c| c == "..")
+    rest.starts_with("//") || rest.contains('\0') || rest.split('/').any(|c| c == "..")
 }
 
 /// A multipart upload begun: its order among them, its open, its client's lane, and the
