@@ -384,7 +384,8 @@ or handles), `draw(dist)`, `x.at(i)` for `x @ i`, `gpu_id`, `actor_count`. `/` i
 `//` or `ceil_div`.
 
 **Distributions**: `const uniform uniform64 normal lognormal empirical zipf hotset mixture`;
-`none` is the null arm of a mixture.
+`none` is the null arm of a mixture. `zipf(s)` is the continuous envelope of r^-s, not a Zipf's
+exact law: its first ids are less popular, by 23 to 29 % for s near 1 (`runner/REFERENCE.md` §2).
 
 **Library draws** (functions over the nodes above, nothing of the contract; `ARCHITECTURE.md`
 7.1): `quantile(c, name, table, widths, at=0, points=1 << 16)` draws from a piecewise-linear

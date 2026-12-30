@@ -172,20 +172,47 @@ each is a recorded decision and the golden tests pin them.
   (`replicas R  tp T  pp P  gpus G`, the JSON report's `replicas`, `tp`, `pp`, `gpus`), and
   after them a case's `accelerator A  model-architecture M`, those its lock's `attributes`
   carries (brief item 85, E3, 2026-12-02; `case::shape_line`), the JSON report's `attributes`.
+  Exactly (2026-12-30, as are the paragraphs below that open with *Exactly*: enough to write
+  the draws and the fingerprint again without the source, which `builder/tests/test_interpreter.py`
+  does). Every hash is xxh3_64 with a 64-bit seed, every word of what it hashes 64-bit
+  little-endian, two's complement. The pointer is an RFC 6901 JSON pointer (`~0`, `~1`) of the
+  object that holds the `draw`, `pick`, or `fresh` key, not of the value under it:
+  `/actors/gpu/body/2/loop/body/0/let/value`; its hash has the seed `0x5174e5e17e5e0000`. A
+  distribution that is a parameter's is drawn at the site of the `draw` that names it. A
+  **labelled key** `key(seed, label, p₁ …)` is the hash, under `seed`, of the label's bytes, one
+  zero byte, and the parts: `consume`'s base is `key(--seed, "consume", key(0, NAME))`, NAME the
+  dataset's, and an epoch's permutation key `key(base, "epoch", epoch)`.
 - **Words of a key.** The SplitMix64 sequence started at the key. A draw takes as many words
-  as it needs, in order (a mixture arm then its value; two for Box–Muller).
+  as it needs, in order (a mixture arm then its value; two for Box–Muller). *Exactly:* word n,
+  from 1, is `mix(key + n·0x9e3779b97f4a7c15)`, all modulo 2^64, `mix(z)`: `z ^= z >> 30; z *=
+  0xbf58476d1ce4e5b9; z ^= z >> 27; z *= 0x94d049bb133111eb; z ^= z >> 31`. A word w is a double
+  in [0, 1) as `(w >> 11)·2^-53`, and in (0, 1] as `((w >> 11) + 1)·2^-53`.
 - **Distributions.** `uniform`: `lo + word mod (hi − lo)`. `uniform64`: the word. `normal`
   and `lognormal`: Box–Muller, clamped to `[min, max]`, rounded to the nearest integer (V10).
   `empirical`: cumulative weights. `zipf {s}` over N ids: the inverse CDF of the continuous
   envelope `r^-s` on `[1, N+1)` gives a rank in O(1) with no table; `hotset`: a rank in the
   first `ceil(fraction·N)` with probability `weight`, else in the rest. Ranks map to ids
   through `Perm(N, key(dataset seed, "rank"))`, so the popular ids are fixed by the dataset
-  seed, not by the run seed. A `uniform` under `pick` is an id directly.
+  seed, not by the run seed. A `uniform` under `pick` is an id directly. *Exactly*, u the draw's
+  next word as a double in [0, 1): the normal deviate is `sqrt(−2 ln a)·cos(2πu)`, a the first
+  word in (0, 1] and u the second, `normal` `mean + sd·z` and `lognormal` `median·exp(sigma·z)`,
+  `min` applied before `max`, rounded half away from zero. `empirical` is the first value whose
+  cumulative weight exceeds u times the total, the last if none; a `mixture`'s arm the same, its
+  value from the words after. `zipf`: x is `exp(u·ln(N+1))` at s = 1, else
+  `(u·((N+1)^(1−s) − 1) + 1)^(1/(1−s))`, the rank `floor(x)` held to 1..N, less 1. `hotset`:
+  `h = ceil(fraction·N)` held to 1..N, the first word below `weight` (or h = N) giving `word mod
+  h` of the second, else `h + word mod (N − h)`. A `pick` with no `dist` is `word mod N`. The
+  envelope makes `zipf`'s first ids less popular than a Zipf's, whose rank r has probability
+  proportional to r^-s: the first by 23 to 29 % for s near 1 (s 1.1 over 10^6 ids: 0.088 where a
+  Zipf gives 0.124).
 - **Dataset draws** (sizes, region sizes) use `xxh3_64(id, seed = dataset seed)`; no site.
 - **Permutation.** `Perm(N, key)`: a 4-round Feistel network on the smallest power of two
   ≥ N (unbalanced halves when the bit count is odd), round function SplitMix64's mixer over
   `(key, round, half)`, cycle-walked until the image is below N. Tested as a bijection at
-  N = 50M.
+  N = 50M. *Exactly:* of k bits, at least 2, the right half has `k div 2` and the left the rest;
+  round i of 0 to 3 is `(l, r) = (r, l ^ (mix(key ^ rotl(i, 48) ^ r·0x9e3779b97f4a7c15) mod
+  2^|l|))`, `mix` as above and the halves' widths changing places with them; the image is `l` then
+  `r`.
 - **A name test and a table** (contract 0.43, 2026-12-17, V51 and V52, `glob.rs`;
   `IO500_REGISTER.md` G33). `name_matches` formats the path of its object or file as an op on it
   would and tests the text after its last `/` against the glob, parsed once and kept with the
@@ -209,8 +236,8 @@ each is a recorded decision and the golden tests pin them.
   the next `at` costs one step, an earlier one a replay from the start. IOR's own code is the
   definition: `tests/permute/` holds goldens it printed (eighteen `(n, seed)` pairs from 1 to
   3,000,000 blocks, past n where small), and a change to it changes fingerprints.
-- **`consume` position.** With the nearest enclosing `loader` (else the innermost loop) as
-  the batch frame: `b` is the row-major ordinal of the frames down to and including it, `j`
+- **`consume` position.** With the nearest enclosing `loader` (else the innermost index around
+  it, a `loop`'s or a `parallel`'s) as the batch frame: `b` is the row-major ordinal of the frames down to and including it, `j`
   and `B` the ordinal and the product of the iteration counts of the frames inside it. An
   epoch is `N div (G·B)` batches (`drop_last`); the sample is
   `Perm(N, key(seed, "consume", dataset, epoch))(g + G·((b mod epoch_len)·B + j))`. For the
@@ -849,7 +876,23 @@ each is a recorded decision and the golden tests pin them.
   earlier fingerprint stands), and `path₂` is `rename`'s destination. `kind` is the op kind's
   number, `truncate` (2026-11-02) numbered after every earlier kind for the same reason. `phase`, `expect`, results, and
   issue order are not hashed. Two runs with the same fingerprint executed the same multiset
-  of positioned ops.
+  of positioned ops. *Exactly* (2026-12-30): the hash's seed is `0x0f1e6e12a1e70000`; `kind` is
+  one byte, n (the enclosing indices, as a draw's key has them) four, `actor`, each index,
+  `offset`, `len`, and `aux` eight, all little-endian; the paths are the pattern's, relative to
+  the root, whatever endpoint they are on. The kinds, from 1: `open`, `close`, `read`, `write`,
+  `lseek`, `ioctl`, `fstat`, `stat`, `fsync`, `fdatasync`, `unlink`, `ftruncate`, `fallocate`,
+  `mkdir`, `rmdir`, `rename`, `readdir`, `fadvise`, `truncate`, `access`. `offset` and `len` are
+  0 where the op has none; an `lseek`'s `offset` is its argument, and a `truncate`'s or
+  `ftruncate`'s `len` the new size. `aux` is 0 but for: an `open`, bit b set for the flag b, from
+  0, of `RDONLY`, `WRONLY`, `RDWR`, `CREAT`, `TRUNC`, `EXCL`, `APPEND`, `CLOEXEC`, `DIRECTORY`,
+  `DIRECT`, `SYNC`, `DSYNC`, `NOATIME`, `NOFOLLOW`, and its `mode` times 2^32 (none given 0, an
+  explicit 0 as 2^31); `lseek`, 0 `SET`, 1 `CUR`, 2 `END`; `ioctl`, 0 `TCGETS`, 1 `FIONREAD`, 2
+  `BLKGETSIZE64`; `mkdir`, its mode, 0777 when none is given; `fallocate`, Linux's bits
+  (`KEEP_SIZE` 1, `PUNCH_HOLE` 2, `COLLAPSE_RANGE` 8, `ZERO_RANGE` 16, `INSERT_RANGE` 32,
+  `UNSHARE_RANGE` 64, `WRITE_ZEROES` 128); `fadvise`, 0 `NORMAL`, 1 `RANDOM`, 2 `SEQUENTIAL`, 3
+  `WILLNEED`, 4 `DONTNEED`, 5 `NOREUSE`; `access`, `X_OK` 1, `W_OK` 2, `R_OK` 4 together. A
+  repeated read or write is an op each time, and an `until_eof` ends with the
+  read that finds nothing, after the short one where the file has a tail.
 
 ## 3. Costs
 

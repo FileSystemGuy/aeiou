@@ -280,7 +280,9 @@ handle used where a file is expected means its container file. Under `stream` ac
 
 **Distributions:** `const`, `uniform {lo, hi}` (integer, `[lo, hi)`), `uniform64`, `normal
 {mean, sd, min, max}`, `lognormal {median, sigma, min, max}`, `empirical {values, weights}`,
-`zipf {s}`, `hotset {fraction, weight}`, `mixture [{weight, dist|null}]`. Wherever the schema
+`zipf {s}` (the continuous envelope of r^-s, whose first ids are less popular than a Zipf's, by 23
+to 29 % for s near 1: `runner/REFERENCE.md` §2), `hotset {fraction, weight}`, `mixture [{weight,
+dist|null}]`. Wherever the schema
 says `distref`, a `param` or a `cond` that evaluates to a distribution is also accepted.
 
 **Datasets** (one shape since 0.8; `files {…}` and `regions {…}` before, `DESIGN_REVIEW.md`
@@ -393,9 +395,8 @@ offered: namespaces are declared explicitly (2026-09-30, `builder/REFERENCE.md` 
 The schema cannot express these; `check.py` does, and so does the Rust validator
 (`runner/aeiou/src/validate.rs`, `aeiou check`), whose messages CI diffs with `check.py`'s over
 every committed AST; most messages name their rule. V5 holds by
-construction (the schema has no clock or counter to read), V9 is the builder's, V10 is the
-runner's evaluation, and V16 the runner's at `aeiou run`; every other rule, V1 to V40 (~~V1 to V27~~, ~~V1 to V32~~, ~~V1 to V33~~, ~~V1 to V34~~ until 2026-12-02, which left out V35 to V37; ~~V1 to V38~~ until contract 0.34; ~~V1 to V39~~ until contract 0.35), both
-checkers enforce.
+construction (what the schema has of a clock is walled off, V46), V9 is the builder's, V10 is the
+runner's evaluation, and V16 the runner's at `aeiou run`; every other rule, V1 to V52, both checkers enforce.
 
 - **V1 Names resolve.** Every `param`, dataset, namespace, channel, index, and `ref` is
   declared in scope. `at` may name a binding defined later in the same loop body. A
@@ -470,8 +471,11 @@ checkers enforce.
   all of it (2026-12-30, RC4; `runner/REFERENCE.md` §2, "File positions").
 - **V5 Finite and timing-free by construction.** Every loop bound, width, repeat, and
   condition is an expression, and expressions have no inputs except the seed, the actor id,
-  the site, indices, parameters, and dataset metadata. There is no clock, no completion order,
-  and no counter to read. The op multiset is therefore fixed before the run.
+  the site, indices, parameters, and dataset metadata. ~~There is no clock, no completion order,
+  and no counter to read.~~ The run's clock (`clock`, contract 0.41) reaches an `emit` alone (V46),
+  and no completion order or counter is read. The op multiset is therefore fixed before the run,
+  but for a timeline of `order: run` (contract 0.30, V37), whose operations follow the storage
+  and whose demand is fixed.
 - **V6 `consume` needs a position.** It must sit inside at least one loop (normally the
   loader's batch loop and an item loop); its position is `actor + count × (b × B + j)` over
   the enclosing loader/loop indices, epochs are `drop_last`. A dataset is consumed in one
@@ -1007,7 +1011,8 @@ Reasoning in `DESIGN_REVIEW.md` §3.21.
 - **Namespaces are the mirror image.** They have no manifest, but stale contents change the
   workload (`stat` with `expect: [ENOENT]`, `CREAT|TRUNC` semantics, the KV-cache hit model),
   so `aeiou run` refuses a non-empty namespace directory unless `--clean-namespaces` is given,
-  and a namespace root may not lie inside a dataset root.
+  and a namespace root may not lie inside a dataset root, but for one that is the top of
+  `--root` (a pattern with no directory, `f_{id}`), which every other root is inside (2026-12-30).
 - **Not a security boundary.** The manifest sits on the system under test; under the
   interposition test a shim could serve a fake one. That is the fraud domain: rules, the
   published dataset id, and the offline verifier, which takes the manifest as its input.

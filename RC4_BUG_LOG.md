@@ -1218,3 +1218,17 @@ number is not here until the user has accepted it.
 - **Fix:** The schema's default and the comment corrected.
 - **Evidence:** A test in test_checkers.py holds the schema's default to the instances the
   runner walks where tp is 4.
+
+## 97. the reference left out what a second implementation of the draws needs.
+
+- **Where:** runner/REFERENCE.md section 2, schema/README.md, builder/REFERENCE.md
+- **Found by:** Writing the independent interpreter: what it needed and the documents did not
+  state.
+- **Defect:** The hashes' seeds and encodings, the words, the distributions, the permutation's
+  round, and the op kinds were not stated, and five sentences were untrue (consume's batch
+  frame, zipf's law, no clock in the schema, the rules both checkers enforce, namespace roots
+  inside a dataset at the top of the root).
+- **Fix:** The definitions written as paragraphs that open with Exactly; the sentences
+  corrected.
+- **Evidence:** The interpreter of the next entry uses those definitions and gives the runner's
+  fingerprints.
