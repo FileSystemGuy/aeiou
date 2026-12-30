@@ -2009,3 +2009,58 @@ fn hosts_whose_servers_differ_are_reported() {
     assert_eq!(line(&out), None, "{out}");
     assert_eq!(doc["hosts"][1]["facts"]["object_server"], serde_json::json!(m.url));
 }
+
+/// A datagen that failed ends though the store does not answer what it still has out: the other
+/// writers' objects, or the manifest of its progress (RC4: a stop had a limit on that wait, its
+/// own failure none).
+#[test]
+fn a_failed_datagen_does_not_wait_for_a_store_that_does_not_answer() {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    let m = minio("a_failed_datagen_does_not_wait_for_a_store_that_does_not_answer");
+    let dir = tmpdir("failheld");
+    let ast = object_variant("file_per_sample", &["train"], &dir);
+    let mut wrong = Vec::new();
+    for what in ["writers", "progress"] {
+        let (puts, notes) = (AtomicU32::new(0), AtomicU32::new(0));
+        let (url, lines) = reading_proxy(&m, move |l, _| {
+            if !l.starts_with("PUT ") {
+                return Act::Pass;
+            }
+            if l.contains(".aeiou-dataset.json") {
+                // those of the claims before the first object go through
+                if what == "writers" || puts.load(Ordering::SeqCst) == 0 {
+                    return Act::Pass;
+                }
+                notes.fetch_add(1, Ordering::SeqCst);
+                return Act::Hold;
+            }
+            if puts.fetch_add(1, Ordering::SeqCst) > 0 {
+                return Act::Hold;
+            }
+            // the one that fails, once the other request is out: an answer with no ETag
+            let t = Instant::now();
+            while (if what == "writers" { puts.load(Ordering::SeqCst) < 2 } else { notes.load(Ordering::SeqCst) == 0 }) && t.elapsed() < Duration::from_secs(30) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Act::Say("")
+        });
+        let mut c = Command::new(env!("CARGO_BIN_EXE_aeiou"));
+        c.args(["datagen", ast.to_str().unwrap(), "--root", dir.to_str().unwrap(), "--endpoint", &format!("train=s3://bench/fh-{what}")]).args(crate::common::file_per_sample_args());
+        c.args(["--param", "samples=40", "--param", "sample_median=1000", "--progress-secs", "0.5", "--writers", if what == "writers" { "4" } else { "1" }]);
+        c.env_remove("AEIOU_CONFIG").env("AWS_ENDPOINT_URL", &url).env("AWS_ACCESS_KEY_ID", USER).env("AWS_SECRET_ACCESS_KEY", &m.secret).env("AWS_REGION", "us-east-1").env("AWS_ALLOW_HTTP", "true");
+        let mut c = c.stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
+        let t = Instant::now();
+        while c.try_wait().unwrap().is_none() {
+            if t.elapsed() > Duration::from_secs(60) {
+                let _ = c.kill();
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let o = c.wait_with_output().unwrap();
+        let err = String::from_utf8_lossy(&o.stderr);
+        if o.status.code() != Some(1) || !err.contains("fh-") || err.contains("did not answer a request within 10 s of the stop: ") {
+            wrong.push(format!("{what}: {:?} after {:?}: {err} {:?}", o.status.code(), t.elapsed(), lines.lock().unwrap().iter().rev().take(4).collect::<Vec<_>>()));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

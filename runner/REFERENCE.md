@@ -3884,7 +3884,8 @@ does (Ctrl-C stops the run: since 2026-12-30, RC4, under `--s3 blocking` and in 
 which waited for the answer for ever. Once this host is stopped, by a signal or by another host's failure,
 an op's request is dropped at once (`object::block_until`, as an event loop drops its own); any
 other, a listing, a manifest, a datagen's object, has 10 s more (`object::block`, `STOP_WAIT`),
-as have the aborts of the uploads left). The connect timeout (5 s) stays: a server that accepts no
+as have the aborts of the uploads left; a datagen that fails is stopped in the same way, so
+its error does not wait for the other writers' objects or its progress manifest). The connect timeout (5 s) stays: a server that accepts no
 connection is down. The client keys of the environment (`AWS_TIMEOUT`,
 `AWS_CONNECT_TIMEOUT`, …) still apply for whoever wants a deadline. The retry policy is
 `object_store`'s, pinned in `object.rs` (`retry_config`): a request the store answers 5xx,

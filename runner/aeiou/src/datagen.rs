@@ -167,11 +167,15 @@ fn left(e: &anyhow::Error) -> bool {
     e.is::<Halted>() || crate::object::unanswered(e)
 }
 
-/// Dropped, it ends the threads beside a datagen's writes.
-struct Over<'a>(&'a AtomicBool, &'a std::sync::mpsc::Sender<()>);
+/// Dropped, it ends the threads beside a datagen's writes; and unless the writes went well
+/// (`.3`), stops the datagen (`.2`), so that no request still out is waited for without end (RC4).
+struct Over<'a>(&'a AtomicBool, &'a std::sync::mpsc::Sender<()>, &'a AtomicBool, std::cell::Cell<bool>);
 
 impl Drop for Over<'_> {
     fn drop(&mut self) {
+        if !self.3.get() {
+            self.2.store(true, Ordering::Relaxed);
+        }
         self.0.store(true, Ordering::Relaxed);
         let _ = self.1.send(());
     }
@@ -1170,7 +1174,7 @@ fn write_share(plan: &Plan<'_, '_>, opts: &DatagenOpts, spec: &PayloadSpec, mode
     let writers = opts.writers.max(1);
     let seed = meta.dataset_seed();
     let dedupe = spec.dedupe;
-    let failed = AtomicBool::new(false);
+    let failed = Arc::new(AtomicBool::new(false));
     let errors: Mutex<Vec<anyhow::Error>> = Mutex::new(Vec::new());
     let fail = |e: anyhow::Error| {
         errors.lock().unwrap().push(e);
@@ -1192,7 +1196,9 @@ fn write_share(plan: &Plan<'_, '_>, opts: &DatagenOpts, spec: &PayloadSpec, mode
                         let fail = &fail;
                         let failed = &failed;
                         let body = move || {
+                            // a stop, or another writer's failure
                             crate::object::stop_with(mode.halt.clone());
+                            crate::object::stop_with(failed.clone());
                             let mut filler = Filler::new(spec.compress);
                             let mut units = payload::Units::new(dedupe, *spf == 1);
                             let mut buf = Aligned::new();
@@ -2288,7 +2294,7 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
     let phase: Result<()> = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| std::thread::scope(|s| {
         // however this scope is left, a panic or a thread that cannot be started included, the
         // threads started below end, for which it waits
-        let _over = Over(&over, &stop);
+        let ends = Over(&over, &stop, &halt, false.into());
         let stops = halt.clone();
         let (ticker, log_m, halt, over, plans) = (&ticker, &log_m, &*halt, &over, &plans);
         thread_in(s, "the progress", move || {
@@ -2395,6 +2401,7 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
             }
             Ok(())
         })();
+        ends.3.set(r.is_ok());
         r
     })))
     .unwrap_or_else(|p| Err(crate::run::panicked(p)));

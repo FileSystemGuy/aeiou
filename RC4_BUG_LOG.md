@@ -1470,3 +1470,19 @@ number is not here until the user has accepted it.
   60 repeats of it (840 runs) had no hang and no panic. Whole aeiou test package on rc4-next5
   plus these three commits: 1210 run, 1207 passed; the 3 that failed need the user's sudo
   password (capture_ebpf ... as_root).
+
+## 114. A datagen that failed waited for ever for a store that does not answer
+
+- **Where:** runner/aeiou/src/datagen.rs, write_share and the write phase's scope (Over)
+- **Found by:** Reading where the start gate and stop_with meet: which flag ends which request
+  (area races, second leg).
+- **Defect:** A writer's failure, or a refused thread, told the other writers through a flag
+  their requests did not look at, and the thread that writes the progress manifest through none.
+  Only a stop from outside ended a request the store never answers.
+- **Fix:** The writers' requests look at that flag too, and a write phase left other than well
+  stops the datagen, so the requests still out end within 10 s.
+- **Evidence:** Object a_failed_datagen_does_not_wait_for_a_store_that_does_not_answer (one
+  object's answer bad while the other writers' objects, then the progress manifest, are held):
+  both cases still running after 60 s before, passes after. Whole aeiou test package on
+  rc4-next5 plus these three commits: 1210 run, 1207 passed; the 3 that failed need the user's
+  sudo password (capture_ebpf ... as_root).
