@@ -627,6 +627,27 @@ struct FileState {
     append: Option<i64>,
     /// A directory listed to its end since it was opened or rewound.
     listed: bool,
+    /// In a timeline's lane, who opened it.
+    by: OpenedBy,
+}
+
+/// Who opened a file a timeline's lane has open: a run gives a lane the actor's files open where
+/// the timeline begins, and none of another lane's, which issues on its own time (2026-12-30).
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum OpenedBy {
+    /// This walk itself (every actor's and sub-actor's file outside a timeline).
+    Here,
+    /// The actor, before the timeline.
+    Actor,
+    /// The lane that forked or submitted this one.
+    Lane,
+}
+
+/// The files a new lane of a timeline has open: those of its parent (`by`) under who opened them.
+fn lane_files(open: &mut HashMap<Arc<str>, FileState>, by: OpenedBy) {
+    for s in open.values_mut().filter(|s| s.by == OpenedBy::Here) {
+        s.by = by;
+    }
 }
 
 impl FileState {
@@ -2077,7 +2098,8 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     let lane = &mut run.lanes[cur];
                     let vm = lane.vm.as_mut().unwrap();
                     let join = vm.pending_fork.as_ref().map_or(true, |f| f.join);
-                    let snap = vm.snapshot();
+                    let mut snap = vm.snapshot();
+                    lane_files(&mut snap.open, OpenedBy::Lane);
                     vm.accept_fork();
                     let (clock, dclock) = (vm.clock, vm.dclock);
                     let mut key = lane.key.clone();
@@ -2126,12 +2148,13 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                     let slot = run.lanes[cur].vm.as_mut().unwrap().pending_answer.take();
                     let vm = run.lanes[cur].vm.as_ref().unwrap();
                     // the lane's frames as they stand: the body's ops carry the indices they would inline
-                    let snap = Self::snapshot_of(vm.model, vm.template, vm.actor, vm.actor_count, &vm.frames, &vm.scopes, &vm.phases, &vm.open, &vm.written, vm.at_shared(), body);
+                    let mut snap = Self::snapshot_of(vm.model, vm.template, vm.actor, vm.actor_count, &vm.frames, &vm.scopes, &vm.phases, &vm.open, &vm.written, vm.at_shared(), body);
+                    lane_files(&mut snap.open, OpenedBy::Lane);
                     let (clock, dclock, prevs) = (vm.clock, vm.dclock, vm.prev_slots.clone());
                     // the chunk keys the lane holds: a pure cache, given so a body a key does not
                     // hash its sequence again (an `answered` submits one a key, 2026-12-02)
                     let memo = vm.key_memo.clone();
-                    let from = run.fed.then(|| BodyFrom::Submitted(Box::new(Submitted { body, frames: vm.frames.len(), scopes: vm.scopes.len(), phases: vm.phases.len(), open: vm.open.clone(), written: vm.written.clone(), prevs: prevs.clone() })));
+                    let from = run.fed.then(|| BodyFrom::Submitted(Box::new(Submitted { body, frames: vm.frames.len(), scopes: vm.scopes.len(), phases: vm.phases.len(), open: snap.open.clone(), written: vm.written.clone(), prevs: prevs.clone() })));
                     let mut kid = Vm::resume(snap);
                     kid.key_memo = memo;
                     kid.tl = Some(run.shared.clone());
@@ -4152,7 +4175,8 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                             if lanes <= 0 {
                                 return other(format!("cache `{}`: on_evict lanes {lanes}, not positive", t.name));
                             }
-                            let snap = Self::snapshot_of(self.model, self.template, self.actor, self.actor_count, &self.frames, &self.scopes, &self.phases, &self.open, &self.written, self.at_shared(), &oe.body);
+                            let mut snap = Self::snapshot_of(self.model, self.template, self.actor, self.actor_count, &self.frames, &self.scopes, &self.phases, &self.open, &self.written, self.at_shared(), &oe.body);
+                            lane_files(&mut snap.open, OpenedBy::Actor);
                             Some((snap, lanes))
                         }
                         None => None,
@@ -4214,7 +4238,8 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 }
                 let shared = Arc::new(Mutex::new(TlShared { name, entries: HashMap::default(), tiers, resources: res, members, waiters: HashMap::default(), wake: Vec::new(), evicted: Vec::new(), demand: (0, 0), judged, groups: BTreeMap::new(), tally: Tally::default(), w_taken: false }));
                 let lane_keys = (*keyed == crate::ast::TlKeyed::Lanes).then_some(self.scopes.len());
-                let snap = Self::snapshot_of(self.model, self.template, self.actor, self.actor_count, &self.frames, &self.scopes, &self.phases, &self.open, &self.written, self.at_shared(), body);
+                let mut snap = Self::snapshot_of(self.model, self.template, self.actor, self.actor_count, &self.frames, &self.scopes, &self.phases, &self.open, &self.written, self.at_shared(), body);
+                lane_files(&mut snap.open, OpenedBy::Actor);
                 let eval = evict.iter().any(|(_, e)| e.timed.is_some()).then(|| Box::new(Vm::resume(snap.clone())));
                 let mut main = Vm::resume(snap);
                 main.tl = Some(shared.clone());
@@ -4951,6 +4976,8 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
 
     fn opened(&self, path: &Arc<str>, what: &str) -> ER<FileState> {
         match self.open.get(path) {
+            Some(s) if self.tl.is_some() && s.by == OpenedBy::Lane => other(format!("{what} on `{path}`, which another lane of the timeline opened: a lane has the files it opened itself and those the actor had open where the timeline begins, so open it in this lane")),
+            Some(s) if self.tl.is_some() && s.by == OpenedBy::Actor && what == "close" => other(format!("close on `{path}`, which the actor opened before the timeline: the actor closes it, after the timeline")),
             Some(s) => Ok(s.clone()),
             None => other(format!("{what} on `{path}`, which this actor has not opened")),
         }
@@ -4990,7 +5017,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 }
                 let size = if t.as_written.is_some() { self.written.get(&t.path).copied() } else { t.size };
                 let append = append.then(|| size.unwrap_or(0));
-                self.open.insert(t.path.clone(), FileState { pos: 0, size, as_written: t.as_written.clone(), capped: t.capped, append, listed: false });
+                self.open.insert(t.path.clone(), FileState { pos: 0, size, as_written: t.as_written.clone(), capped: t.capped, append, listed: false, by: OpenedBy::Here });
                 let aux = open_aux(flags, *mode);
                 self.emit(OpKind::Open, t, None, 0, 0, 0, aux, expect, false)
             }

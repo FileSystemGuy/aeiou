@@ -202,7 +202,7 @@ CASES = {
     # V24: a directory's position is shared as a file's is (RC3)
     "a readdir of an inherited directory": (body({"let": {"name": "dd", "value": {"dir": {"dataset": "d", "id": 0}}}}, {"open": {"file": {"ref": "dd"}, "flags": ["RDONLY", "DIRECTORY"]}},
                                                  {"parallel": {"index": "w", "width": 2, "body": [{"readdir": {"dir": {"ref": "dd"}, "repeat": "until_end"}}]}}),
-                                            "actors/a/body/2/parallel/body/0/readdir/dir: readdir of a handle this `parallel` or `loader` body did not open: its sub-actors share the "
+                                            "actors/a/body/2/parallel/body/0/readdir/dir: readdir of a handle this `parallel`, `loader`, or `timeline` body did not open: its sub-actors or lanes share the "
                                             "descriptor and its position, so which of them listed the entries would depend on timing; open the directory in the body (V24)"),
     "DIRECT under mmap": (lambda doc: (body({"open": {"file": obj("o"), "flags": ["WRONLY", "CREAT", "DIRECT"]}})(doc), doc.__setitem__("posix", "mmap")),
                           f"{A}/open/flags: open with DIRECT under `mmap`: its reads are page faults on a mapping, through the page cache"),

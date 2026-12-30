@@ -126,3 +126,21 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** Both named; CATALOG.md regenerated with --no-shapes. Words alone, no number.
 - **Evidence:** Red: the two lists differ at index 3. Green: 1 passed; the catalog's own checks
   4 passed.
+
+## 11. a timeline's lanes were planned with the actor's open files and run without them
+
+- **Where:** runner/aeiou/src/{vm,run,uring,validate}.rs, schema/check.py (V24)
+- **Found by:** Review, this area: writing an abstract for another check
+- **Defect:** An op in a timeline on a file the actor opened before it passed check and the dry
+  run, then failed EBADF under every backend, after the run's writes: a lane's descriptor table
+  began empty.
+- **Fix:** The run does it: each lane starts with the actor's files open where the timeline
+  begins, in the thread backends and the event loop (where the actor's own ops got a task of
+  their own; they were on lane 0's). V24 holds there, in both checkers. A file another lane
+  opened, and a close of the actor's file in a lane, are refused by the walk: no run ever did
+  either.
+- **Evidence:** Red: `Bad file descriptor (EBADF)`. Green under io_uring, libaio, sync,
+  posix-aio, mmap; 396 of 397 of the area's runner tests (the other was M8's new test, its
+  expected order wrong, since corrected); test_builder, test_checkers, test_man 299 passed.
+  Every committed AST still passes. One refusals.json case (V39) given an offset so that it
+  holds one error.

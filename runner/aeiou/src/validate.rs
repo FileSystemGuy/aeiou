@@ -298,7 +298,7 @@ type ReadOnly<'a> = (Option<&'a str>, Option<&'a str>);
 struct ActorState<'a> {
     channels: HashSet<&'a str>,
     written: HashSet<&'a str>,
-    /// Inside a `parallel` or `loader` body: the handles opened so far in the innermost one
+    /// Inside a `parallel`, `loader`, or `timeline` body: the handles opened so far in the innermost one
     /// (by their `Debug` form, as `check.py` compares them by their JSON), for V24.
     fork_opens: Option<Vec<String>>,
     /// V26: inside a `loader` body, the loader's name and the path of the body it is in.
@@ -2267,7 +2267,10 @@ impl<'a> Checker<'a> {
                     st.op_body = None;
                     st.in_on_evict = false;
                 }
+                // V24: a lane shares the descriptors the actor opened before the timeline (2026-12-30)
+                let outer = st.fork_opens.replace(Vec::new());
                 self.body(body, &p(pp, &["body"]), &scope.child().forked(), st);
+                st.fork_opens = outer;
                 st.timeline = None;
                 st.run_order = false;
                 st.fed.clear();
@@ -2720,9 +2723,9 @@ impl<'a> Checker<'a> {
             };
             if let Some((what, _)) = unpositioned.filter(|(_, h)| !opened.contains(&format!("{h:?}"))) {
                 if what == "readdir" {
-                    self.err(&p(pp, &["dir"]), "readdir of a handle this `parallel` or `loader` body did not open: its sub-actors share the descriptor and its position, so which of them listed the entries would depend on timing; open the directory in the body (V24)");
+                    self.err(&p(pp, &["dir"]), "readdir of a handle this `parallel`, `loader`, or `timeline` body did not open: its sub-actors or lanes share the descriptor and its position, so which of them listed the entries would depend on timing; open the directory in the body (V24)");
                 } else {
-                    self.err(&p(pp, &["file"]), format!("{what} that uses the file position of a handle this `parallel` or `loader` body did not open: its sub-actors share the descriptor and its position, so the offsets would depend on timing; give an `offset`, or open the handle in the body (V24)"));
+                    self.err(&p(pp, &["file"]), format!("{what} that uses the file position of a handle this `parallel`, `loader`, or `timeline` body did not open: its sub-actors or lanes share the descriptor and its position, so the offsets would depend on timing; give an `offset`, or open the handle in the body (V24)"));
                 }
             }
         }

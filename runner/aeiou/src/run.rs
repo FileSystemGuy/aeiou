@@ -4942,6 +4942,8 @@ pub(crate) const SPARE_LANES: usize = 4;
 
 /// What a timeline's driver hands a lane thread (`Runner::timeline`).
 enum LaneJob {
+    /// A lane takes the thread, with the files the actor had open where the timeline began.
+    Begin(Arc<FdTable>),
     Op(crate::plan::Record),
     /// Its lane ended: its files are checked and dropped, and the thread is free for another.
     End,
@@ -4986,6 +4988,7 @@ fn lane_thread(mut sink: Runner, (reads, writes): (bool, bool), jobs: mpsc::Rece
         }
         while let Ok(job) = jobs.recv() {
             match job {
+                LaneJob::Begin(fds) => sink.a.fds.inherited = Some(fds),
                 LaneJob::Op(r) => {
                     let (mut at, mut took) = (Instant::now(), 0);
                     let mut answer = None;
@@ -5112,6 +5115,8 @@ impl Runner {
         let mut seen: Vec<bool> = Vec::new();
         // planned time 0, once the threads of the lanes in the first horizon have their buffers
         let mut start: Option<Instant> = None;
+        // what the actor had open where the timeline began, which every lane has (2026-12-30)
+        let mut before: Option<Arc<FdTable>> = None;
         // at a certain failure (unless told to keep going): nothing more issues, what is in
         // flight completes
         let topts = self.sh.opts.timeline.clone();
@@ -5137,6 +5142,17 @@ impl Runner {
                     // around the timeline: alone, on the actor's own thread, before time zero or
                     // after the last lane's end
                     Planned::Op(r) if r.outside => {
+                        // after the lanes, a file they had is the actor's alone again once
+                        // their threads let go of it: its `close` closes it
+                        for w in held.iter_mut().filter_map(Option::take) {
+                            let _ = threads[w].0.send(LaneJob::End);
+                            free.push(w);
+                        }
+                        if let Some(fds) = before.take() {
+                            while Arc::strong_count(&fds) > 1 && !self.sh.aborted.load(Ordering::Relaxed) {
+                                std::thread::sleep(Duration::from_micros(10));
+                            }
+                        }
                         feed.issued(r);
                         let op = r.op();
                         self.a.check_align(&self.sh, &op)?;
@@ -5187,6 +5203,10 @@ impl Runner {
                     }
                 };
                 held[lane] = Some(w);
+                let fds = before.get_or_insert_with(|| self.a.fds.freeze());
+                if !fds.own.is_empty() {
+                    let _ = threads[w].0.send(LaneJob::Begin(fds.clone()));
+                }
             }
             // under run order a lane is known only as its first op is due: its thread is one
             // kept ready, the first of them before the clock starts

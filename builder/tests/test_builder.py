@@ -526,6 +526,14 @@ def test_a_sub_actor_positions_its_ops_on_an_inherited_handle():
         mutate(bad)
         errs = check.Check(bad, "x").run()
         assert any(needle in e and "(V24)" in e for e in errs), (needle, errs)
+    # a timeline's lanes share what the actor opened before it (2026-12-30, RC5)
+    tl = lambda *nodes: {"timeline": {"name": "tl", "body": list(nodes)}}
+    lanes = copy.deepcopy(ast)
+    lanes["actors"]["gpu"]["body"][1] = tl({"read": {"file": f, "len": 512, "offset": 0}})
+    assert not check.Check(copy.deepcopy(lanes), "x").run()
+    lanes["actors"]["gpu"]["body"][1] = tl({"read": {"file": f, "len": 512}})
+    errs = check.Check(lanes, "x").run()
+    assert any("timeline/body/0/read/file: read that uses the file position" in e and "(V24)" in e for e in errs), errs
 
 
 # ---- the harness ----

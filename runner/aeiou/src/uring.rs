@@ -524,6 +524,9 @@ struct TlDrive {
     ahead: Option<crate::plan::Planned>,
     start: Option<Instant>,
     lanes: Vec<Option<usize>>,
+    /// The task of the actor's own ops, around the timeline: what they open is the actor's, which
+    /// every lane begins with (2026-12-30, RC5; lane 0's until then).
+    own: Option<usize>,
     keep: usize,
     timer: Option<Instant>,
     /// At a certain failure (unless told to keep going): nothing more issues, what is in
@@ -1442,7 +1445,7 @@ impl<E: Engine> Loop<E> {
             let feed = crate::order::Feed::new(self.sh.opts.timeline.order_log.as_deref(), model.ast, template, actor);
             let mut ex = crate::exec::Exec::new();
             ex.configure(&self.sh.opts.timeline);
-            let d = TlDrive { plan, ex, ahead: None, start: None, lanes: Vec::new(), keep: crate::exec::RETIRE_FLOOR, timer: None, stopping: false, feed, around: None, planned: false };
+            let d = TlDrive { plan, ex, ahead: None, start: None, lanes: Vec::new(), own: None, keep: crate::exec::RETIRE_FLOOR, timer: None, stopping: false, feed, around: None, planned: false };
             return self.add_task(Prog::Tl(Box::new(d)), a, None, Role::Main, true);
         }
         let mut vm = Vm::new(model, template, actor, count);
@@ -1674,6 +1677,11 @@ impl<E: Engine> Loop<E> {
             if let Some(r) = around {
                 d.around = Some(r.seq);
                 d.feed.issued(&r);
+                // after the lanes, a file they had is the actor's alone again: its `close` closes it
+                let ended: Vec<usize> = d.lanes.iter_mut().filter_map(Option::take).collect();
+                for tid in ended {
+                    self.end_child(tid, id)?;
+                }
                 self.issue_x(id, r)?;
                 continue; // done inline, or in flight and left to its completion
             }
@@ -1780,22 +1788,27 @@ impl<E: Engine> Loop<E> {
     /// `true` when it completed inline (the executor then has more to give at once).
     fn issue_x(&mut self, coord: usize, r: crate::plan::Record) -> Result<bool> {
         let sh = self.sh.clone();
-        let lane = r.lane;
-        let task = {
+        let lane = if r.outside { None } else { Some(r.lane) };
+        let (task, own) = {
             let Prog::Tl(d) = &self.tasks[coord].prog else { unreachable!() };
-            d.lanes.get(lane).copied().flatten()
+            (lane.map_or(d.own, |l| d.lanes.get(l).copied().flatten()), d.own)
         };
         let task = match task {
             Some(t) => t,
             None => {
-                let (template, actor) = (self.tasks[coord].io.a.template, self.tasks[coord].io.a.actor);
-                let a = ActorState::new(&sh, template, actor, false, None, 0);
+                // with the files the actor had open where the timeline begins (2026-12-30)
+                let a = self.tasks[own.unwrap_or(coord)].io.a.child(&sh, 0);
                 let tid = self.add_task(Prog::XLane { coord, rec: None }, a, Some(coord), Role::Parallel { parent: coord }, true);
                 let Prog::Tl(d) = &mut self.tasks[coord].prog else { unreachable!() };
-                if d.lanes.len() <= lane {
-                    d.lanes.resize(lane + 1, None);
+                match lane {
+                    None => d.own = Some(tid),
+                    Some(lane) => {
+                        if d.lanes.len() <= lane {
+                            d.lanes.resize(lane + 1, None);
+                        }
+                        d.lanes[lane] = Some(tid);
+                    }
                 }
-                d.lanes[lane] = Some(tid);
                 tid
             }
         };
@@ -1832,7 +1845,7 @@ impl<E: Engine> Loop<E> {
             let label = format!("{}#{}", t.io.a.template, t.io.a.actor);
             self.sh.put_series(&label, d.ex.series_rows(0, None, true))?;
             t.io.a.st.add_timeline(&d.ex.finish());
-            d.lanes.iter().flatten().copied().collect()
+            d.lanes.iter().flatten().copied().chain(d.own).collect()
         };
         let mut r = Ok(());
         for l in lanes {

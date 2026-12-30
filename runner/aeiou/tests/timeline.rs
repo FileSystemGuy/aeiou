@@ -977,3 +977,55 @@ fn a_timeline_of_run_order_reports_no_lag_and_takes_no_ceiling() {
         assert_eq!(lag, json!({"lanes": 0, "p50_ns": null, "p99_ns": null, "max_ns": null, "run_order_lanes": 1}), "{posix}");
     }
 }
+
+/// A timeline's lanes read and write the files their actor opened before it, under every backend
+/// (2026-12-30, RC5): the dry run took such an abstract and the run ended in `EBADF`. The actor's
+/// `close` after it closes the file: none is open then. What another lane opened, or a `close` in
+/// a lane of the actor's file, is refused by the walk, and an op at the inherited file's position
+/// by the check (V24).
+#[test]
+fn lanes_have_the_files_the_actor_opened_before_the_timeline() {
+    let f = json!({"object": {"namespace": "kv", "fields": {"key": 1}}});
+    let g = json!({"object": {"namespace": "kv", "fields": {"key": 2}}});
+    let io = |k: &str, f: &Value, at: Value| json!({k: {"file": f, "offset": at, "len": 4096}});
+    let k = json!({"mul": [{"index": "k"}, 4096]});
+    let make = |lanes: Value| json!({"ast": "0.36", "name": "t",
+        "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 8192, "seed": 1}},
+        "actors": {"gpu": {"count": 1, "body": [
+            {"open": {"file": f, "flags": ["RDWR", "CREAT"]}}, io("write", &f, json!(0)), io("write", &f, json!(4096)),
+            {"timeline": {"name": "tl", "workers": [{"name": "w", "lanes": 1, "staging": 1 << 20}], "body": lanes}},
+            io("read", &f, json!(0)), {"close": {"file": f}}]}}}).to_string();
+    let good = make(json!([io("read", &f, json!(0)),
+        {"parallel": {"index": "k", "width": 2, "body": [{"compute": {"ns": 1_000_000}}, io("read", &f, k.clone()), io("write", &f, k)]}},
+        {"submit": {"workers": "w", "body": [io("read", &f, json!(4096))]}}]));
+    let dir = crate::common::tmpdir("timeline", "before");
+    let ast = dir.join("t.ast.json");
+    std::fs::write(&ast, crate::common::bound_once_text(&good)).unwrap();
+    let a = ast.to_str().unwrap();
+    let out = |args: &[&str]| std::process::Command::new(env!("CARGO_BIN_EXE_aeiou")).args(args).output().unwrap();
+    let fp = |o: &std::process::Output| String::from_utf8_lossy(&o.stdout).lines().find(|l| l.starts_with("fingerprint ")).map(str::to_string);
+    let dry = out(&["dry-run", a, "--replicas", "1"]);
+    assert!(dry.status.success(), "{}", String::from_utf8_lossy(&dry.stderr));
+    for posix in ["io_uring", "libaio", "sync", "posix-aio", "mmap"] {
+        let root = dir.join(posix);
+        std::fs::create_dir_all(&root).unwrap();
+        let r = out(&["run", a, "--replicas", "1", "--root", root.to_str().unwrap(), "--posix", posix, "--no-drop-caches"]);
+        assert!(r.status.success(), "{posix}: {}", String::from_utf8_lossy(&r.stderr));
+        assert_eq!(fp(&r), fp(&dry), "{posix}");
+        assert!(String::from_utf8_lossy(&r.stdout).contains("by kind: open=1 close=1 read=5 write=4"), "{posix}");
+    }
+    let open = |f: &Value| json!({"open": {"file": f, "flags": ["RDWR", "CREAT"]}});
+    let close = |f: &Value| json!({"close": {"file": f}});
+    for (lanes, what) in [
+        (json!([open(&g), {"parallel": {"index": "k", "width": 2, "body": [io("write", &g, json!(0))]}}, close(&g)]), "write on `kv/2`, which another lane of the timeline opened"),
+        (json!([open(&g), {"submit": {"workers": "w", "body": [io("write", &g, json!(0))]}}, close(&g)]), "write on `kv/2`, which another lane of the timeline opened"),
+        (json!([close(&f)]), "close on `kv/1`, which the actor opened before the timeline"),
+    ] {
+        std::fs::write(&ast, crate::common::bound_once_text(&make(lanes))).unwrap();
+        let o = out(&["dry-run", a, "--replicas", "1"]);
+        let e = String::from_utf8_lossy(&o.stderr);
+        assert!(!o.status.success() && e.contains(what), "{what}: {e}");
+    }
+    let e = format!("{:#}", aeiou::load_str(&make(json!([{"read": {"file": f, "len": 4096}}]))).err().expect("refused"));
+    assert!(e.contains("timeline/body/0/read/file") && e.contains("(V24)"), "{e}");
+}

@@ -612,7 +612,8 @@ each is a recorded decision and the golden tests pin them.
   workers' submissions in the walk's order); at one planned time such a lane goes after every
   other lane, eviction lanes first and the timeline's own lanes next, so worker lanes at one
   instant go in the order submitted. Its body starts from the submitting lane's frames,
-  bindings, phases, open files, and the values its `prev`s read as they stand, with no frame of its own, so its ops carry the
+  bindings, phases, ~~open files,~~ and the values its `prev`s read as they stand (of open files it
+  has the actor's from before the timeline alone, 2026-12-30), with no frame of its own, so its ops carry the
   indices they would carry inline and hash as the body written there would; the submitting lane
   goes on at once. Its worker lane, which the run issues it on (brief item 72 (7)), is the
   ordinal mod `lanes`. Neither it nor an eviction body reads `published` or `entry` (contract
@@ -665,7 +666,10 @@ each is a recorded decision and the golden tests pin them.
   (2026-12-29, RC2: planning them was the first ops' lateness, 200 to 500 ms for one op each
   250 µs, and the run invalid); each executor lane is a task, made when it first has a record
   and freed when the lane ends, with its own open files (an op on a file another lane opened
-  fails as not open), issuing through the loop's engine as an actor's op; a timer wakes the task
+  ~~fails as not open~~ is refused by the walk, the dry run's and the run's alike, and those the
+  actor had open where the timeline begins, read or written at an `offset` and closed by the actor
+  after it, are every lane's under every backend: 2026-12-30, RC5, where the dry run took both
+  and the run ended in `EBADF`), issuing through the loop's engine as an actor's op; a timer wakes the task
   for the next planned op. Under a blocking backend (`sync`, `posix-aio`, `mmap`; step 4,
   `run.rs`, `Runner::timeline`) the actor's thread holds the planner and the executor, and each
   live executor lane holds a thread: a lane takes a free thread, or a new one, 250 ms before its

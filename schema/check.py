@@ -1060,7 +1060,7 @@ class Check:
         self.namespaces = ast.get("namespaces", {})
         self.ops = Counter()
         self.traces = False
-        # inside a `parallel` or `loader` body: the handles opened so far in the innermost one (V24)
+        # inside a `parallel`, `loader`, or `timeline` body: the handles opened so far in the innermost one (V24)
         self.fork_opens = None
         # V26: inside a `loader` body, the loader's name and the path of the body it is in
         self.loader = None
@@ -2378,7 +2378,8 @@ class Check:
             self.in_on_evict, self.op_body = True, ("an `on_evict` body", "V35")
             self.body(b, bp, scope.child().forked())
             self.in_on_evict, self.op_body = False, None
-        self.body(a["body"], p + ["body"], scope.child().forked())
+        # V24: a lane shares the descriptors the actor opened before the timeline (2026-12-30)
+        self.fork_body(a["body"], p + ["body"], scope.child().forked())
         self.timeline = None
         self.timeline_order = None
         self.fed = set()
@@ -2573,9 +2574,9 @@ class Check:
                 key = "dir" if kind == "readdir" else "file"
                 if json.dumps(a[key], sort_keys=True) not in self.fork_opens:
                     if kind == "readdir":
-                        self.err(p + ["dir"], "readdir of a handle this `parallel` or `loader` body did not open: its sub-actors share the descriptor and its position, so which of them listed the entries would depend on timing; open the directory in the body (V24)")
+                        self.err(p + ["dir"], "readdir of a handle this `parallel`, `loader`, or `timeline` body did not open: its sub-actors or lanes share the descriptor and its position, so which of them listed the entries would depend on timing; open the directory in the body (V24)")
                     else:
-                        self.err(p + ["file"], f"{kind} that uses the file position of a handle this `parallel` or `loader` body did not open: its sub-actors share the descriptor and its position, so the offsets would depend on timing; give an `offset`, or open the handle in the body (V24)")
+                        self.err(p + ["file"], f"{kind} that uses the file position of a handle this `parallel`, `loader`, or `timeline` body did not open: its sub-actors or lanes share the descriptor and its position, so the offsets would depend on timing; give an `offset`, or open the handle in the body (V24)")
         if kind == "read" and rep == "until_eof":
             self.check_until_eof(a["file"], p, scope)
         # V50: a mode access(2) takes, F_OK alone or some of the permissions, each once
