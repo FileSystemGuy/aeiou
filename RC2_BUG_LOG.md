@@ -803,3 +803,12 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** Such a log gives the names it can, the plan's are checked with them, and a warning
   says that a path only the run named may stay.
 - **Evidence:** "its first line is ``" before; 30 of 30 after.
+
+## 72. Private state roots whose hosts changed ranks kept the other rank's files
+
+- **Where:** `runner/aeiou/src/state.rs`, `split_of`.
+- **Found by:** Review of the roots by rank.
+- **Defect:** What a root held was worked out for the host's rank now, not the one its files
+  were made under.
+- **Fix:** It is worked out from the ranks and rotation in the manifest.
+- **Evidence:** The root held the other rank's files before; not after.

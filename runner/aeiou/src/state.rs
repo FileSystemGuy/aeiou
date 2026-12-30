@@ -251,6 +251,21 @@ fn instances<'a>(model: &'a Model<'a>, ranks: i64, rank: i64, rotate: i64) -> Re
     Ok(out)
 }
 
+/// A host's place in a split of the instances: of how many ranks, which, and their rotation.
+type Split = (i64, i64, i64);
+
+/// The split whose instances' files a state (a manifest, or an entry of its `held`) left at a root
+/// this host is to answer for: on a root the hosts share now, this host's own part of whatever is
+/// there; on its own root, all that is there, the files of the rank the state was made as, which
+/// need not be this one, or of every instance when one host or all of them made it.
+fn split_of(state: &Value, shared: bool, mine: Split) -> Split {
+    match state["shared"].as_bool() {
+        _ if shared => mine,
+        Some(false) => (state["ranks"].as_i64().unwrap_or(1), state["rank"].as_i64().unwrap_or(0), state["rank_rotate"].as_i64().unwrap_or(0)),
+        _ => (1, 0, 0),
+    }
+}
+
 /// The table this host's instances leave at time zero, and, with `named`, the paths in the roots
 /// their ops from zero on name in the plan (ideal storage's walk).
 pub fn canonical(model: &Model<'_>, roots: &[String], ranks: i64, rank: i64, rotate: i64, mut named: Option<&mut HashSet<String>>) -> Result<Table> {
@@ -927,32 +942,34 @@ pub fn plan(loaded: &crate::Loaded, cfg: &Config, model: &Model<'_>, place: &Pla
     let planned = loaded.ast.actors.values().all(|a| !crate::ast::body_has_run_order(&a.body));
     // the names of the plan of each run that left a root dirty, where no log of it is read: by the
     // plan that run ran, which need not be this one (its names walked with its table when it is)
-    let mut ran_names: HashMap<String, HashSet<String>> = HashMap::new();
+    let mine: Split = (ranks, rank, rotate);
+    let mut ran_names: HashMap<(String, Split), HashSet<String>> = HashMap::new();
     let unlogged = |dirty: &Value| planned || marked_run(dirty).1.is_none();
-    let here = found.iter().any(|(_, f, _)| matches!(f, Found::Manifest { m, dirty: Some(d) } if unlogged(d) && state_of_run(m)["plan"] == ident));
+    let here = found.iter().any(|(_, f, s)| matches!(f, Found::Manifest { m, dirty: Some(d) } if unlogged(d) && state_of_run(m)["plan"] == ident && split_of(state_of_run(m), *s, mine) == mine));
     let mut names = HashSet::new();
     let want = canonical(model, &roots, ranks, rank, rotate, here.then_some(&mut names))?;
     if here {
-        ran_names.insert(ident.to_string(), names);
+        ran_names.insert((ident.to_string(), mine), names);
     }
     // each root's belief and its named paths
-    let mut olds: HashMap<String, Table> = HashMap::new();
+    let mut olds: HashMap<(String, Split), Table> = HashMap::new();
     let mut have = Table::default();
     let mut named = HashSet::new();
-    for (r, (dir, f, _)) in roots.iter().zip(&found) {
+    for (r, (dir, f, shared)) in roots.iter().zip(&found) {
         let Found::Manifest { m, dirty } = f else { continue };
         let unfinished = m["status"] != "complete";
         if unfinished {
             writeln!(log, "state root {}: its last datagen did not finish ({}); every file it may have left is written again or removed", dir.display(), m["status"])?;
         }
-        for plan in states_of(m).into_iter().map(|s| &s["plan"]) {
-            let key = plan.to_string();
+        for state in states_of(m) {
+            let (plan, split) = (&state["plan"], split_of(state, *shared, mine));
+            let key = (plan.to_string(), split);
             if !olds.contains_key(&key) {
-                let t = if *plan == ident {
+                let t = if *plan == ident && split == mine {
                     want.clone()
                 } else {
                     let om = model_of_plan(loaded, plan).with_context(|| format!("state root {}", dir.display()))?;
-                    canonical(om, &roots, ranks, rank, rotate, None)?
+                    canonical(om, &roots, split.0, split.1, split.2, None)?
                 };
                 olds.insert(key.clone(), t);
             }
@@ -970,15 +987,16 @@ pub fn plan(loaded: &crate::Loaded, cfg: &Config, model: &Model<'_>, place: &Pla
         if let Some(dirty) = dirty {
             let (run, order) = marked_run(dirty);
             let ran = &state_of_run(m)["plan"];
-            let key = ran.to_string();
+            let split = split_of(state_of_run(m), *shared, mine);
+            let key = (ran.to_string(), split);
             let mut logged = None;
             if let (false, Some(o)) = (planned, &order) {
-                logged = Some(named_by_run(model_of_plan(loaded, ran)?, &roots, ranks, rank, rotate, o)?);
+                logged = Some(named_by_run(model_of_plan(loaded, ran)?, &roots, split.0, split.1, split.2, o)?);
             }
             let whole = matches!(logged, Some((_, None)));
             if !whole && !ran_names.contains_key(&key) {
                 let mut names = HashSet::new();
-                canonical(model_of_plan(loaded, ran)?, &roots, ranks, rank, rotate, Some(&mut names))?;
+                canonical(model_of_plan(loaded, ran)?, &roots, split.0, split.1, split.2, Some(&mut names))?;
                 ran_names.insert(key.clone(), names);
             }
             let paths = match logged {

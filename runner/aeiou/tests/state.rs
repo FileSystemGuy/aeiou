@@ -1214,6 +1214,34 @@ fn a_reset_after_a_killed_run() {
     }
 }
 
+/// Private roots that changed hands, by a swap of the hosts' ranks, by a rotation, or made whole by
+/// one host before, hold after a datagen what their new rank's instances have, and no more (RC2
+/// review: each kept the other rank's files too).
+#[test]
+fn a_private_root_that_changes_rank_is_rid_of_the_old_one_s() {
+    let dir = common_tmp("swapped");
+    let ast = dir.join("toy.ast.json");
+    std::fs::write(&ast, doc().to_string()).unwrap();
+    let a = ast.to_str().unwrap();
+    let at = |i: i64| dir.join(format!("own{i}/kv"));
+    let p = plan(2, &[]);
+    let args = [a, "--root", dir.to_str().unwrap(), "--replicas", "2"];
+    let ep = |i: i64| vec!["--endpoint".to_string(), format!("kv={}", at(i).display())];
+    let held = |i: i64, instance: i64| {
+        let want: HashSet<String> = table(&p).files.into_keys().filter(|f| f["kv/".len()..].parse::<i64>().unwrap() / 1000 == instance).collect();
+        let got: HashSet<String> = snapshot(at(i).parent().unwrap()).into_keys().collect();
+        assert_eq!(got, want, "root {i} for instance {instance}");
+    };
+    // one host's datagen makes every instance's files at root 0, then two hosts have one each
+    ok(&aeiou(&[&["datagen"], &args[..], &["--endpoint", &ep(0)[1]]].concat()));
+    all_ok(&two("datagen", &args, &ep));
+    (held(0, 0), held(1, 1));
+    all_ok(&two("datagen", &args, &|rank| ep(1 - rank)));
+    (held(1, 0), held(0, 1));
+    all_ok(&two("datagen", &args, &ep));
+    (held(0, 0), held(1, 1));
+}
+
 /// Two hosts each with a root of its own at the same name (G3 on node-local flash): each host
 /// writes its root's manifest; the run on the same hosts and ranks checks them; a run that would
 /// read another host's root is refused, and so is one over roots of two fills.
