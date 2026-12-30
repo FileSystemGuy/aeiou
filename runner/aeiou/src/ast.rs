@@ -2064,8 +2064,8 @@ pub fn parse(text: &str) -> anyhow::Result<Ast> {
         let timed = crate::clock::names(&doc["actors"]);
         crate::clock::annotate(&mut ast, &timed);
         ast.uses_041 = Uses041 {
-            clock: crate::clock::uses(&doc, "clock", &["actors"]),
-            word: crate::clock::uses(&doc, "word", &["actors"]),
+            clock: crate::clock::uses(&doc, "clock"),
+            word: crate::clock::word_in_actors(&doc),
             hosts: crate::clock::reads_param(&doc, &["hosts", "host_ranks"]),
         };
     }
@@ -2074,11 +2074,11 @@ pub fn parse(text: &str) -> anyhow::Result<Ast> {
     }
     if text.contains("\"permute\"") {
         let doc: serde_json::Value = serde_json::from_str(text)?;
-        ast.uses_042 = Uses042 { permute: crate::clock::uses(&doc, "permute", &["actors"]) };
+        ast.uses_042 = Uses042 { permute: crate::clock::uses(&doc, "permute") };
     }
     if text.contains("\"name_matches\"") || text.contains("\"table\"") {
         let doc: serde_json::Value = serde_json::from_str(text)?;
-        let has = |k: &str| crate::clock::uses(&doc, k, &["actors", "namespaces"]);
+        let has = |k: &str| crate::clock::uses(&doc, k);
         ast.uses_043 = Uses043 { name_matches: has("name_matches"), table: has("table") };
     }
     crate::sites::annotate(&ast);

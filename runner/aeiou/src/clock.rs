@@ -346,10 +346,20 @@ fn has_key(v: &Value, key: &str, names: bool) -> bool {
     }
 }
 
-/// Whether an expression of kind `key` stands in one of the document `doc`'s `maps`. As
+/// The document's maps, each keyed by names, which hold every expression in it.
+const MAPS: [&str; 4] = ["params", "datasets", "namespaces", "actors"];
+
+/// Whether an expression of kind `key` stands anywhere in the document `doc` (RC2: a `permute` in
+/// a namespace's `size` was not seen, and the document carried a version without it). As
 /// `schema/check.py`'s `_uses`.
-pub fn uses(doc: &Value, key: &str, maps: &[&str]) -> bool {
-    maps.iter().any(|m| has_key(&doc[*m], key, true))
+pub fn uses(doc: &Value, key: &str) -> bool {
+    MAPS.iter().any(|m| has_key(&doc[*m], key, true))
+}
+
+/// Whether an actor of `doc` holds a `word`: a content's is its own, and one anywhere else is
+/// refused (V48).
+pub fn word_in_actors(doc: &Value) -> bool {
+    has_key(&doc["actors"], "word", true)
 }
 
 /// Whether the document `doc` anywhere reads one of the parameters `params` (`{param: NAME}`).
@@ -365,7 +375,7 @@ pub fn reads_param(doc: &Value, params: &[&str]) -> bool {
             _ => false,
         }
     }
-    ["params", "datasets", "namespaces", "actors"].iter().any(|m| walk(&doc[*m], params, true))
+    MAPS.iter().any(|m| walk(&doc[*m], params, true))
 }
 
 /// V46's refusals of the document `doc`, each `path: message` with the document's path.

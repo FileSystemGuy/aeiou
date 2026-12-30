@@ -46,7 +46,7 @@ RUNNER_SET = ("replicas", "gpus", "hosts", "host_ranks")
 # 0.34 and 0.35 below it.
 SINCE: list = [
     ("0.37", "a `compute`'s `recompute`", lambda ast: _any_node(ast, lambda k, a: k == "compute" and "recompute" in a)),
-    ("0.37", "a `demand_now`", lambda ast: _uses(ast, "demand_now", "actors")),
+    ("0.37", "a `demand_now`", lambda ast: _uses(ast, "demand_now")),
     ("0.37", "a timeline's `window`", lambda ast: _any_node(ast, lambda k, a: k == "timeline" and "window" in a)),
     ("0.37", "a store of `present: touch` in a measured group", lambda ast: _any_node(ast, lambda k, a: k == "group" and "measure" in a and _any_node(
         {"actors": {"x": {"body": a["body"]}}}, lambda k2, a2: k2 == "store" and a2.get("present") == "touch"))),
@@ -56,17 +56,18 @@ SINCE: list = [
     ("0.40", "a document's `sites`", lambda ast: "sites" in ast),
     ("0.41", "a `hook`", lambda ast: _any_node(ast, lambda k, a: k == "hook")),
     ("0.41", "an `emit`", lambda ast: _any_node(ast, lambda k, a: k == "emit")),
-    ("0.41", "a `clock`", lambda ast: _uses(ast, "clock", "actors")),
-    ("0.41", "a `word`", lambda ast: _uses(ast, "word", "actors")),
+    ("0.41", "a `clock`", lambda ast: _uses(ast, "clock")),
+    # a content's `word` is the next row's, and refused anywhere else (V48)
+    ("0.41", "a `word`", lambda ast: _has_key(ast.get("actors", {}), "word", names=True)),
     ("0.41", "a namespace's `content`", lambda ast: any("content" in n for n in ast.get("namespaces", {}).values())),
     ("0.41", "`hosts` or `host_ranks`", lambda ast: any(
-        _reads_param(ast.get(m, {}), ("hosts", "host_ranks"), names=True) for m in ("params", "datasets", "namespaces", "actors"))),
+        _reads_param(ast.get(m, {}), ("hosts", "host_ranks"), names=True) for m in MAPS)),
     ("0.42", "an `access`", lambda ast: _any_node(ast, lambda k, a: k == "access")),
-    ("0.42", "a `permute`", lambda ast: _uses(ast, "permute", "actors")),
+    ("0.42", "a `permute`", lambda ast: _uses(ast, "permute")),
     ("0.42", "a content's `field`", lambda ast: any(reads_field(n.get("content", {}).get("word"))
                                                     for n in ast.get("namespaces", {}).values())),
-    ("0.43", "a `name_matches`", lambda ast: _uses(ast, "name_matches", "actors", "namespaces")),
-    ("0.43", "a `table`", lambda ast: _uses(ast, "table", "actors", "namespaces")),
+    ("0.43", "a `name_matches`", lambda ast: _uses(ast, "name_matches")),
+    ("0.43", "a `table`", lambda ast: _uses(ast, "table")),
 ]
 
 
@@ -127,9 +128,14 @@ def _has_key(v, key: str, names=False) -> bool:
     return False
 
 
-def _uses(ast: dict, key: str, *maps) -> bool:
-    """Whether an expression of kind `key` stands in one of the document's `maps`."""
-    return any(_has_key(ast.get(m, {}), key, names=True) for m in maps)
+# the document's maps, each keyed by names, which hold every expression in it
+MAPS = ("params", "datasets", "namespaces", "actors")
+
+
+def _uses(ast: dict, key: str) -> bool:
+    """Whether an expression of kind `key` stands anywhere in the document (RC2: a `permute` in a
+    namespace's `size` was not seen, and the document carried a version without it)."""
+    return any(_has_key(ast.get(m, {}), key, names=True) for m in MAPS)
 
 
 def _any_node(ast: dict, test) -> bool:

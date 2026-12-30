@@ -1041,3 +1041,13 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** They tell a map of names from an expression.
 - **Evidence:** A field named `ref` crashed check.py and others were refused for their version
   before; accepted after, 10 cases.
+
+## 93. A `permute` or a `table` in a namespace, a dataset, or a parameter was not seen by the version
+
+- **Where:** `schema/check.py`, `_uses`; `runner/aeiou/src/clock.rs`, `uses`.
+- **Found by:** Review of the lowest-version rule.
+- **Defect:** Only the actors were searched, so a document that needs 0.42 or 0.43 passed as
+  0.36.
+- **Fix:** The whole document is searched.
+- **Evidence:** Accepted at 0.36 before; told the version it carries after. The 26 committed
+  documents keep theirs.
