@@ -258,6 +258,15 @@ def test_safetensors_refuses_a_tensor_the_tp_degree_does_not_divide(tmp_path):
     assert run([("lm_head.weight", [16, 3]), ("model.layers.0.mlp.down_proj.weight", [3, 16])], "8").returncode == 0
 
 
+def test_shards_that_hold_no_tensor_are_refused(tmp_path):
+    """A header of metadata alone is a valid file and no table: the arrays would be empty, which nothing can index."""
+    f, header = tmp_path / "empty.safetensors", b'{"__metadata__":{"format":"pt"}}'
+    f.write_bytes(len(header).to_bytes(8, "little") + header)
+    out = tmp_path / "e.params.json"
+    r = _run(["safetensors", ast_path("safetensors_load"), f, "-o", out])
+    assert r.returncode == 1 and "no tensors found" in r.stderr and not out.exists(), r.stdout + r.stderr
+
+
 # ---- npz ----
 
 def test_npz_framing_is_read_from_real_archives_and_compared_with_the_abstract(tmp_path):

@@ -576,3 +576,11 @@ user has accepted it.
 - **Defect:** The path was judged as written.
 - **Fix:** Judged by the file it reaches.
 - **Evidence:** The build passed before; refused after, and all 26 committed scripts build.
+
+## 60. No test held `aeiou-params`'s refusal of shards with no tensors
+
+- **Where:** `builder/tests/test_params.py`.
+- **Found by:** The tools' code broken in a copy, to see what the tests notice.
+- **Defect:** The refusal could go unnoticed.
+- **Fix:** A test.
+- **Evidence:** Fails with the refusal taken out.
