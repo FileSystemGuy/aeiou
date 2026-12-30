@@ -191,3 +191,29 @@ fn a_host_in_the_space_walk_hears_why_another_stopped_the_run() {
     }
     outs.into_iter().for_each(|h| drop(h.join()));
 }
+
+/// A namespace's manifest is finished when the run is, its slowest host's end, not rank 0's own:
+/// the next run's `--max-gap` counts from it (RC3).
+#[test]
+fn a_namespace_is_finished_when_its_slowest_host_is() {
+    let dir = crate::common::tmpdir("hosts", "finished");
+    let ast = dir.join("w.ast.json");
+    std::fs::write(&ast, STEPS).unwrap();
+    let (root, res, port) = (dir.join("root"), crate::common::results("hosts", "finished"), free_port());
+    std::fs::create_dir(&root).unwrap();
+    // the instance on rank 1 takes 2 s, rank 0's none
+    let prefix = res.prefix().display().to_string();
+    let args = ["--replicas", "2", "--param", "steps=2", "--param", "skew_ns=1000000000", "--results", &prefix];
+    let hosts: Vec<Child> = (0..2).map(|r| start("run", &ast, &root, &args, r, 2, port)).collect();
+    for c in hosts {
+        let o = c.wait_with_output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    }
+    let read = |p: &Path| -> serde_json::Value { serde_json::from_slice(&std::fs::read(p).unwrap()).unwrap() };
+    let took = |v: &serde_json::Value| v["finished"].as_f64().unwrap() - v["started"].as_f64().unwrap();
+    let m = read(&root.join("out/.aeiou-namespace.json"));
+    let run = if m["finished"].is_null() { &m["run"] } else { &m };
+    assert!((2.0..10.0).contains(&took(run)), "{m}");
+    let d = read(&res.report());
+    assert!((2.0..10.0).contains(&took(&d)), "{} to {}", d["started"], d["finished"]);
+}

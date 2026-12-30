@@ -745,3 +745,11 @@ user has accepted it.
   of the reason.
 - **Fix:** The reason the coordinator gave is said.
 - **Evidence:** That text before; `not the same run: seed 2 differs` on every host after.
+
+## 78. A namespace's manifest was finished when rank 0 was, not when the run was
+
+- **Where:** `main.rs`, `run_connected`.
+- **Found by:** A checkpoint read straight after a run whose rank 1 was 4 s slower.
+- **Defect:** `--max-gap 2` refused it as written 4 s ago.
+- **Fix:** The slowest host's end.
+- **Evidence:** 0.038 s for a run of 2 s before, at least 2 s after.

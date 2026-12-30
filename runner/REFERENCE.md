@@ -2842,7 +2842,9 @@ instances [{template, actor, elapsed_ns, takes, stall_ns, compute_ns, take_recor
 - **Units and number forms.** Times are integer nanoseconds (`_ns`), sizes bytes, rates
   per second of `elapsed`; `started`, `finished`, and `gap_s` are seconds (`finished` is
   `started` plus the time the host measured on its monotonic clock, 2026-10-15: never before
-  `started`, whatever the wall clock or another host's does). The fingerprint
+  `started`, whatever the wall clock or another host's does; of several hosts, rank 0's and
+  the namespace manifests' `finished`, which `--max-gap` counts from, is the slowest host's end,
+  2026-12-29, RC3: it was rank 0's own). The fingerprint
   and the hashes are hex strings: a 64-bit value is not exact as a JSON number in most
   readers. The nanosecond sums and an unlimited `RLIMIT` (2^64 − 1) are plain integers;
   Python reads them exactly, `jq` before 1.7 and JavaScript round above 2^53.

@@ -2581,7 +2581,8 @@ fn run_connected(
 
     // `finished` is `started` plus the time this host measured on its monotonic clock: the wall
     // clock may step (NTP, a WSL resume), and with several hosts `started` is rank 0's gate time,
-    // so this host's own wall clock could read `finished < started` (RC1 review)
+    // so this host's own wall clock could read `finished < started` (RC1 review); rank 0 of several
+    // moves it to the slowest host's end once the reports are merged
     // a lock's constraints known at the gate, on every host's facts: rank 0 judges them once
     // every Hello is in and before its own `ready`, so the gate cannot open on a failure (the
     // coordinator tells every host why); the other hosts judge nothing
@@ -2690,7 +2691,7 @@ fn run_connected(
 
     // the verdict: manifests for what was written and the fingerprint check, on the merged
     // report when there are several hosts
-    let verdict = |out: &mut dyn Write, report: &Report| -> Result<()> {
+    let verdict = |out: &mut dyn Write, report: &Report, finished: f64| -> Result<()> {
         for p in run::write_namespace_manifests(loaded, cfg, &opts, &opts, report, started, finished)? {
             writeln!(out, "namespace manifest {}", p.display())?;
         }
@@ -2765,7 +2766,7 @@ fn run_connected(
                 v.name(&aeiou::gate::paths_of(&report.stats.mutations, &v.unnamed()));
                 answers(out, doc, &v, &aeiou::gate::Clocks::default(), opts.stale_window_ns)?;
             }
-            verdict(out, &report)?;
+            verdict(out, &report, finished)?;
             after(out, doc, &report)
         }
         (Some(t), None) => {
@@ -2806,6 +2807,10 @@ fn run_connected(
             }
             doc.merged = Some(aeiou::report::result(&merged, doc.full_takes)?);
             doc.fingerprint = Some(merged.stats.fingerprint);
+            // the run is finished when its slowest host is, not this one: the manifests' time,
+            // which a later run's --max-gap counts from, and the report's (RC3)
+            let finished = finished.max(started + merged.elapsed.as_secs_f64());
+            doc.finished = Some(finished);
             doc.whole_run = true;
             writeln!(out, "--- all {} hosts ({})", merged.ranks.len(), merged.host)?;
             for r in &merged.ranks {
@@ -2845,7 +2850,7 @@ fn run_connected(
             let end = |ok, error| s.end(aeiou::coord::End { ok, fingerprint: merged.stats.fingerprint, error, stopped: merged.stats.stopped });
             // the other hosts hear the verdict once the constraints known after the run are
             // judged too: one marked `invalid` makes the run invalid on every host (RC2)
-            match judged.and_then(|()| verdict(out, &merged)).and_then(|()| after(out, doc, &merged)) {
+            match judged.and_then(|()| verdict(out, &merged, finished)).and_then(|()| after(out, doc, &merged)) {
                 Ok(()) => {
                     end(true, None);
                     Ok(())
