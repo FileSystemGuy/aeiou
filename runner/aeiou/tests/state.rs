@@ -515,7 +515,7 @@ fn a_marker_already_reset_is_void() {
     // another run's is not
     let ok2 = state::check(p.loaded, p.cfg, p.model, &place, 1, 0, 0).unwrap();
     assert_eq!(ok.len(), ok2.len());
-    state::mark(&ok2, 0, None).unwrap();
+    state::mark(&ok2, 0, None).unwrap().started();
     assert!(state::check(p.loaded, p.cfg, p.model, &place, 1, 0, 0).is_err());
 }
 
@@ -565,7 +565,7 @@ fn the_run_checks_the_state_at_the_gate() {
     let other = plan(1, &[("meas", "2000")]);
     let e = format!("{:#}", state::check(other.loaded, other.cfg, other.model, &place, 1, 0, 0).err().unwrap());
     assert!(e.contains("another plan") && e.contains("meas"), "{e}");
-    state::mark(&ok, 0, Some(Path::new("/results/run-x"))).unwrap();
+    state::mark(&ok, 0, Some(Path::new("/results/run-x"))).unwrap().started();
     let e = format!("{:#}", state::check(p.loaded, p.cfg, p.model, &place, 1, 0, 0).err().unwrap());
     assert!(e.contains("not reset since") && e.contains("/results/run-x"), "{e}");
 }
@@ -1487,3 +1487,28 @@ fn a_run_with_an_idle_instance_is_replayed_and_reset() {
     }
 }
 
+/// A root that cannot be marked leaves none marked: no op was issued (RC3 review: the first of two
+/// stayed dirty, and the next run was refused until a datagen).
+#[test]
+fn a_marking_that_fails_is_taken_back() {
+    let (p, root) = two_roots();
+    make(&p, &root);
+    let endpoints = aeiou::endpoint::Endpoints::default();
+    let place = Place { root: &root, endpoints: &endpoints, writers: 1, compress: 1 };
+    let roots = state::check(p.loaded, p.cfg, p.model, &place, 1, 0, 0).unwrap();
+    // the marker's temporary name, taken by a directory
+    let taken = root.join("kv/.aeiou-state.tmp");
+    std::fs::create_dir(&taken).unwrap();
+    assert!(state::mark(&roots, 0, None).is_err());
+    std::fs::remove_dir(&taken).unwrap();
+    assert!(!root.join("ks").join(state::DIRTY).exists());
+    let checked = || state::check(p.loaded, p.cfg, p.model, &place, 1, 0, 0);
+    assert_eq!(checked().unwrap().len(), 2);
+    // nor does a failure between the marking and the gate; from the gate on the markers stay
+    let marked = state::mark(&roots, 0, None).unwrap();
+    assert!(checked().is_err() && marked.roots.len() == 2);
+    drop(marked);
+    assert_eq!(checked().unwrap().len(), 2);
+    state::mark(&roots, 0, None).unwrap().started();
+    assert!(checked().is_err());
+}

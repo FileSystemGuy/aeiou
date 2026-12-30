@@ -435,3 +435,12 @@ user has accepted it.
 - **Defect:** No log is written for such an instance, and the replay took it as lost.
 - **Fix:** It is told apart from a log that is really gone, still refused by name.
 - **Evidence:** `gpu.1.order: No such file` before; the run's fingerprint after.
+
+## 44. A run that failed as it marked its state roots left the first dirty
+
+- **Where:** `state.rs` `mark`, `main.rs`.
+- **Found by:** Second reading of the planner and the state.
+- **Defect:** Round 1's bug 62's fix took the marker back on other ways out, not when the second
+  root could not be marked.
+- **Fix:** Taken back on any return before the start gate.
+- **Evidence:** `.aeiou-state.dirty` left before, gone after.

@@ -2618,12 +2618,12 @@ fn run_connected(
     // finds the marker of the very run it is in. The time between
     // the fill and this run is the submitter's, and reported: what a system did to the state in
     // it (dedupe, tiering by age) is its own (WGRulesToDo 42)
-    let mut marked = Vec::new();
+    let mut marked = aeiou::state::Marked { roots: Vec::new() };
     if let Some(roots) = STATE_ROOTS.get() {
         let now = aeiou::datagen::now_f64();
         let mut rows = Vec::new();
         marked = aeiou::state::mark(roots, a.rank, RUN_DIR.get().map(|p| p.as_path()))?;
-        for x in &marked {
+        for x in &marked.roots {
             let what = match &x.fill {
                 None => "empty, as this plan's state at time zero is".to_string(),
                 Some(f) => format!("fill {} written in {:.1} s, ended {:.1} s before this run", f["id"].as_str().unwrap_or("?"), f["end"].as_f64().unwrap_or(0.0) - f["start"].as_f64().unwrap_or(0.0), now - f["end"].as_f64().unwrap_or(now)),
@@ -2637,10 +2637,8 @@ fn run_connected(
     let mut started = aeiou::clock::wall_s();
     let mut since = std::time::Instant::now();
     if let Some(t) = tcp {
-        let (t0, hosts) = t.ready().map_err(|e| {
-            aeiou::state::unmark(&marked);
-            anyhow!("start gate: {e:#}")
-        })?;
+        let (t0, hosts) = t.ready().map_err(|e| anyhow!("start gate: {e:#}"))?;
+        marked.started();
         started = t0;
         since = std::time::Instant::now();
         writeln!(out, "start gate: {} host(s) ready: {}", hosts.len(), hosts.join(", "))?;
@@ -2662,6 +2660,7 @@ fn run_connected(
         }
         out.flush()?;
     }
+    marked.started();
     // the run's clock (contract 0.41) starts at the gate, rank 0's time on every host
     aeiou::clock::start(started);
     aeiou::hook::bind(a.hooks.clone(), RUN_DIR.get().cloned());

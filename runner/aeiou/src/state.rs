@@ -1464,26 +1464,41 @@ pub fn fills(roots: &[Root]) -> Vec<String> {
     v
 }
 
-/// Take back the markers `mark` wrote for a run whose gate did not open: no op of it was issued. One
-/// that cannot be removed stays, and the state is reset as after a run.
-pub fn unmark(marked: &[&Root]) {
-    for x in marked {
-        let _ = std::fs::remove_file(x.dir.join(DIRTY));
+/// The roots `mark` marked. Dropped before `started`, it takes the markers back: the gate did not
+/// open, whatever failed first, and no op of the run was issued. A marker that cannot be removed
+/// stays, and the state is reset as after a run.
+pub struct Marked<'r> {
+    pub roots: Vec<&'r Root>,
+}
+
+impl Marked<'_> {
+    /// The gate opened: ops may have been issued, and the markers stay.
+    pub fn started(&mut self) {
+        self.roots.clear();
+    }
+}
+
+impl Drop for Marked<'_> {
+    fn drop(&mut self) {
+        for x in &self.roots {
+            let _ = std::fs::remove_file(x.dir.join(DIRTY));
+        }
     }
 }
 
 /// Mark each state root this host is to mark dirty before the run's first op (rank 0 the shared
 /// ones, every host its own): the run's directory, which holds its order log, so a reset finds
 /// it unasked.
-pub fn mark<'r>(roots: &'r [Root], rank: i64, run_dir: Option<&Path>) -> Result<Vec<&'r Root>> {
-    let mut marked = Vec::new();
+pub fn mark<'r>(roots: &'r [Root], rank: i64, run_dir: Option<&Path>) -> Result<Marked<'r>> {
+    let mut marked = Marked { roots: Vec::new() };
     for x in roots {
         if x.shared == Some(true) && rank != 0 {
             continue;
         }
         std::fs::create_dir_all(&x.dir).with_context(|| format!("creating {}", x.dir.display()))?;
+        // (before it is written: one renamed into place may still fail to be flushed)
+        marked.roots.push(x);
         write_json(&x.dir.join(DIRTY), &json!({"aeiou_state_dirty": FORMAT, "run": run_dir.map(|p| p.display().to_string()), "host": crate::run::hostname(), "rank": rank, "at": unix_ns() as f64 / 1e9}))?;
-        marked.push(x);
     }
     Ok(marked)
 }
