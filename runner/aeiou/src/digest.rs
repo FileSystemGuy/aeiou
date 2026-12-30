@@ -3147,6 +3147,9 @@ pub fn analyze(open: &Opener, first: &str, root: Option<&str>, exclude: &[String
 /// Refuse a `--root` that is not the one an exported trace file carries: a directory, or, for an
 /// object log's export, a bucket and prefix.
 pub fn its_root(carried: &str, root: &str) -> Result<()> {
+    if carried.is_empty() {
+        bail!("an exported trace file of an abstract's dry run has no root, its paths being relative to a run's --root; leave --root {root} out");
+    }
     if strace::abspath(root) != carried && root.trim_matches('/') != carried {
         bail!("an exported trace file carries its root ({carried}); --root {root} is not it");
     }

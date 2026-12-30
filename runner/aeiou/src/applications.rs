@@ -241,6 +241,9 @@ pub fn load(root: &Path) -> Result<Records> {
     if !root.is_dir() {
         return Err(anyhow!("{}: no such directory of application records", root.display()));
     }
+    if !root.join("attributes.toml").is_file() {
+        return Err(anyhow!("{}: no application records (no attributes.toml in it, their vocabulary)", root.display()));
+    }
     let read = |p: &Path| std::fs::read_to_string(p).map_err(|e| e.to_string());
     let mut entries: Vec<_> = std::fs::read_dir(root)?.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.is_dir()).collect();
     entries.sort();

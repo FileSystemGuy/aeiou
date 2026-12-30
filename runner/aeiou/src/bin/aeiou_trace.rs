@@ -712,6 +712,9 @@ fn sha256_of(path: &str) -> Result<String> {
 /// records it, no record resolved yet.
 fn stated_application(records: &applications::Records, stated: &str) -> Result<Value> {
     let (name, version) = stated.split_once('@').unwrap_or((stated, ""));
+    if name.is_empty() {
+        return Err(usage::err(format!("--application {stated}: expected NAME[@VERSION], and the name is empty; one of {}", records.apps.keys().cloned().collect::<Vec<_>>().join(", "))));
+    }
     let Some(app) = records.apps.get(name) else {
         return Err(usage::err(&format!("--application {name}: no such application record; one of {}", records.apps.keys().cloned().collect::<Vec<_>>().join(", "))));
     };
@@ -793,7 +796,7 @@ fn digest_cmd(a: DigestArgs) -> Result<()> {
     }
     let records = if asking || a.application.is_some() || a.applications.is_some() {
         Some(match &a.applications {
-            Some(dir) => applications::load(std::path::Path::new(dir))?,
+            Some(dir) => applications::load(std::path::Path::new(dir)).map_err(|e| anyhow!("--applications {e:#}"))?,
             None => applications::shipped(),
         })
     } else {

@@ -781,3 +781,14 @@ A fix that moves a published number is not here until the user has accepted it.
   error, exit 1; a closed stream is /dev/null.
 - **Evidence:** test_usage::test_output_a_full_disk_refuses_is_a_failure_said_in_one_line fails
   before (exit 120) and passes after.
+
+## 66. messages of aeiou-trace digest did not name what was wrong
+
+- **Where:** runner/aeiou/src/applications.rs, digest.rs, runner/aeiou/src/bin/aeiou_trace.rs
+- **Found by:** Wrong values for --applications, --application and --root.
+- **Defect:** --applications of a directory that holds no records said only `attributes.toml: No
+  such file`; a dry run's own trace, whose root is empty, was refused under --root without
+  saying to leave --root out; `--application @1` named no application.
+- **Fix:** Each message names the option, the path, and the way out.
+- **Evidence:** trace_tool::the_trace_tool_names_what_is_wrong_with_a_record_and_a_root fails
+  before and passes after.

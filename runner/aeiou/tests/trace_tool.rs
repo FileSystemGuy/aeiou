@@ -2140,3 +2140,27 @@ fn an_option_of_the_trace_tool_with_no_effect_says_so() {
         assert!(o.status.code() == Some(2) && text(&o).1.contains(want), "{args:?}: {}", text(&o).1);
     }
 }
+
+/// RC5: messages that named neither the option nor what is wrong.
+#[test]
+fn the_trace_tool_names_what_is_wrong_with_a_record_and_a_root() {
+    let d = tmp("named");
+    let t = d.join("t.txt");
+    std::fs::copy(fixture("export-0070bb6a.in"), &t).unwrap();
+    let o = tool(&["digest", s(&t), "--root", "/d", "--applications", s(&d)]);
+    assert!(text(&o).1.contains(&format!("--applications {}: no application records (no attributes.toml in it", s(&d))), "{}", text(&o).1);
+    let o = tool(&["digest", s(&t), "--root", "/d", "--application", "@1"]);
+    assert!(o.status.code() == Some(2) && text(&o).1.contains("--application @1: expected NAME[@VERSION], and the name is empty"), "{}", text(&o).1);
+    // a dry run's trace has no root
+    let e = d.join("e.jsonl");
+    let ast = d.join("w.ast.json");
+    std::fs::write(&ast, r#"{"ast": "0.36", "name": "w", "datasets": {"d": {"layout": "whole", "access": "map", "pattern": "d/f{id}", "count": 2, "size": {"const": 4096}, "seed": 1}},
+        "actors": {"gpu": {"body": [{"let": {"name": "f", "value": {"file": {"dataset": "d", "id": 0}}}}, {"open": {"file": {"ref": "f"}, "flags": ["RDONLY"]}}, {"read": {"file": {"ref": "f"}, "len": 4096}}, {"close": {"file": {"ref": "f"}}}]}}}"#).unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_aeiou")).args(["dry-run", s(&ast), "--replicas", "1", "--emit-trace", s(&e)]).env_remove("AEIOU_CONFIG").output().unwrap();
+    assert!(o.status.success(), "{}", text(&o).1);
+    for sub in ["metrics", "digest"] {
+        let o = tool(&[sub, s(&e), "--root", "/data"]);
+        assert!(o.status.code() == Some(1) && text(&o).1.contains("has no root, its paths being relative to a run's --root; leave --root /data out"), "{}", text(&o).1);
+        assert!(tool(&[sub, s(&e)]).status.success());
+    }
+}
