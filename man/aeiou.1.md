@@ -1084,6 +1084,16 @@ every `parallel`; and the depth of consecutive dependent `parallel`s. Order-depe
 metrics are taken one instance at a time in the round-robin order of its sub-actors, then
 summed over instances. Histograms of bytes use quarter-octave buckets.
 
+## THE RUN'S REPORT
+
+*Percentiles.* Those of op latencies, stalls, step computes and delays, lateness, and barrier
+releases come from histograms of four buckets a factor of two, and each is its bucket's lower
+edge: at most the true one, and at most a fifth under it. Means and maxima are exact, and so are
+the percentiles of measured groups, evictions, and lag. In the JSON report the same histograms give their
+buckets (`buckets`), so the bound above a percentile is the next bucket's edge. An `emit`'s
+percentile, which a use case's constraint may judge, is its bucket's upper edge instead: never
+under the true one.
+
 ## SEVERAL HOSTS
 
 `aeiou run --ranks R --rank r --coordinator HOST:PORT` on each of *R* hosts, rank 0 first;

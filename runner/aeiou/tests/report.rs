@@ -350,3 +350,28 @@ fn the_mmap_backend_s_own_fstat_calls_are_reported() {
     assert_eq!(d["result"]["mmap"]["fstat_calls"], 0, "the abstract asks every size first: {text}");
     assert!(text.contains("backend fstat 0"), "{text}");
 }
+
+/// RC4 review: a percentile is its bucket's lower edge, which nothing a person is given said, and
+/// that of a histogram of zeros was 1 ns beside a maximum of 0.
+#[test]
+fn a_percentile_is_never_over_the_maximum_and_says_what_it_is() {
+    let hist = |v: &[u64]| {
+        let mut h = aeiou::run::LatHist::default();
+        v.iter().for_each(|x| h.add(*x));
+        h
+    };
+    let zeros = hist(&[0; 50]);
+    assert_eq!((zeros.quantile(0.5), zeros.quantile(0.99), zeros.max), (0, 0, 0));
+    for x in [8u64, 9, 999, 1_000, 105_000_000, 134_217_727, 134_217_728, 4_000_000_000] {
+        let q = hist(&[x; 3]).quantile(0.99);
+        assert!(q <= x && 5 * q >= 4 * x, "{q} for {x}: at most a fifth under");
+    }
+    let dir = crate::common::tmpdir("report", "edge");
+    let ast = dir.join("c.ast.json");
+    let doc = serde_json::json!({"ast": "0.36", "name": "c", "namespaces": {"w": {"pattern": "w/{k}", "fields": {"k": "int"}, "size": 0, "seed": 1}},
+        "actors": {"gpu": {"body": [{"stat": {"file": {"object": {"namespace": "w", "fields": {"k": 0}}}, "expect": ["ENOENT"]}}]}}});
+    std::fs::write(&ast, doc.to_string()).unwrap();
+    let o = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou")).arg("run").arg(&ast).args(["--replicas", "1", "--no-drop-caches", "--root"]).arg(dir.join("root")).output().unwrap();
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(o.status.success() && out.contains("its bucket's lower edge, at most a fifth under the true one):"), "{out}");
+}

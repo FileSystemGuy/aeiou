@@ -2990,7 +2990,7 @@ instances [{template, actor, elapsed_ns, takes, stall_ns, compute_ns, take_recor
   Python reads them exactly, `jq` before 1.7 and JavaScript round above 2^53.
 - **Histograms in full.** `buckets` lists the non-empty buckets as `[lower bound, count]`,
   four per octave; a bucket ends where the next bound of that scale begins (`LatHist` in
-  `run.rs`). The quantiles are bucket lower bounds, as in the text report (an `emit`'s, which a
+  `run.rs`). The quantiles are bucket lower bounds, never over `max_ns` (2026-12-30), as in the text report, which says so (an `emit`'s, which a
   constraint may judge, are the upper: §17), so a tool that wants
   other quantiles or merges runs uses the buckets.
 - **Nothing per file.** ~~Created objects are a count; the namespace manifest has the list

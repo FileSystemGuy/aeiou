@@ -834,3 +834,14 @@ number is not here until the user has accepted it.
   shows.
 - **Evidence:** a_failing_datagen_host_fails_the_others_with_its_reason and
   a_failed_datagen_whose_manifest_cannot_be_written_says_so failed before, pass after.
+
+## 66. The report did not say that its percentiles are the lower edges of buckets
+
+- **Where:** runner/aeiou/src/run.rs, LatHist::quantile and write_report; aeiou(1); REFERENCE 12
+- **Found by:** Comparing the report's p50 with latencies known from outside.
+- **Defect:** A latency percentile is its bucket's lower edge, up to a fifth under the true one,
+  and nothing said so.
+- **Fix:** The latency header and aeiou(1) say it, and no percentile is printed above the
+  maximum. How one is computed does not change.
+- **Evidence:** a_percentile_is_never_over_the_maximum_and_says_what_it_is: failed before,
+  passes after.

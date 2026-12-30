@@ -577,9 +577,10 @@ impl LatHist {
     }
 
     /// The lower bound of the bucket holding quantile `q` (0..1): what the latencies are
-    /// reported by, never over the true quantile.
+    /// reported by, never over the true quantile, nor over the greatest value (0 and 1 share a
+    /// bucket).
     pub fn quantile(&self, q: f64) -> u64 {
-        self.bucket(q).map_or(0, Self::lower)
+        self.bucket(q).map_or(0, |i| Self::lower(i).min(self.max))
     }
 
     /// The upper edge of the bucket holding quantile `q`, at most the greatest value: never under
@@ -4296,7 +4297,7 @@ pub fn write_report(out: &mut impl Write, r: &Report) -> std::io::Result<()> {
     let counts: Vec<String> = OpKind::ALL.iter().filter_map(|k| s.counts.get(k).map(|n| format!("{}={}", k.name(), n))).collect();
     writeln!(out, "by kind: {}", counts.join(" "))?;
     write_timeline(out, s)?;
-    writeln!(out, "latency (mean/p50/p99/max):")?;
+    writeln!(out, "latency (mean/p50/p99/max; a percentile here, of a step, a stall, or a lateness is its bucket's lower edge, at most a fifth under the true one):")?;
     for k in OpKind::ALL {
         if let Some(h) = s.lat.get(&k) {
             writeln!(out, "  {:<10} {:>9} {:>9} {:>9} {:>9}   n={}", k.name(), us(h.mean()), us(h.quantile(0.5)), us(h.quantile(0.99)), us(h.max), h.count)?;
