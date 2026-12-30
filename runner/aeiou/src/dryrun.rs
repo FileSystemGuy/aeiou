@@ -4,8 +4,9 @@
 
 use std::collections::BTreeMap;
 use std::io::Write;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 
@@ -94,9 +95,50 @@ pub struct DryRun {
     /// it), and each executor lane's context lane.
     pub plan: Option<i64>,
     tl_lanes: std::collections::HashMap<crate::vm::Exec, usize>,
+    /// The ops walked, a window's history among them, for `Progress`.
+    walked: u64,
+}
+
+/// The ops every walk of this process has walked, added in thousands (`DryRun::walked`).
+static WALKED: AtomicU64 = AtomicU64::new(0);
+/// How often a long walk says that it goes on.
+pub const PROGRESS: Duration = Duration::from_secs(10);
+
+/// While it lives, a line every `every` of how long a walk has taken and the ops it has walked: a
+/// case's walk is minutes, and says nothing else until it is over (RC3 review). A walk shorter
+/// than `every` has none.
+pub struct Progress(Option<(std::sync::mpsc::Sender<()>, std::thread::JoinHandle<()>)>);
+
+impl Progress {
+    pub fn start(every: Duration, say: impl Fn(&str) + Send + 'static) -> Progress {
+        let (done, wait) = std::sync::mpsc::channel::<()>();
+        let (from, t0) = (WALKED.load(Ordering::Relaxed), Instant::now());
+        let told = std::thread::spawn(move || {
+            while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = wait.recv_timeout(every) {
+                say(&format!("walking, {} s, {} ops so far", t0.elapsed().as_secs(), WALKED.load(Ordering::Relaxed) - from));
+            }
+        });
+        Progress(Some((done, told)))
+    }
+}
+
+impl Drop for Progress {
+    fn drop(&mut self) {
+        if let Some((done, told)) = self.0.take() {
+            drop(done);
+            let _ = told.join();
+        }
+    }
 }
 
 impl DryRun {
+    fn count_walked(&mut self) {
+        self.walked += 1;
+        if self.walked % 1024 == 0 {
+            WALKED.fetch_add(1024, Ordering::Relaxed);
+        }
+    }
+
     pub fn new(filter: Option<Filter>) -> Self {
         DryRun { filter, ..Default::default() }
     }
@@ -188,11 +230,13 @@ impl<'m, 'a> Sink<'m, 'a> for DryRun {
 
     fn history(&mut self, op: &Op, _plan: i64) -> Result<()> {
         self.history.add(op);
+        self.count_walked();
         Ok(())
     }
 
     fn op(&mut self, op: &Op, ctx: &OpCtx) -> Result<()> {
         self.total.add(op);
+        self.count_walked();
         if let Some(e) = &mut self.emitted {
             let mut w = crate::emit::Walked::of(self.lane, op);
             w.plan = self.plan;
@@ -561,4 +605,27 @@ fn write_stats(out: &mut impl Write, d: &DryRun, indent: &str) -> std::io::Resul
         s.expect_ops
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// RC3 review: a walk past the period says that it goes on, with what it has walked, each
+    /// period; one under it says nothing.
+    #[test]
+    fn a_long_walk_says_that_it_goes_on() {
+        let said = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let keep = said.clone();
+        let p = Progress::start(Duration::from_millis(20), move |l| keep.lock().unwrap().push(l.to_string()));
+        while said.lock().unwrap().len() < 2 {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        drop(p);
+        let n = said.lock().unwrap().len();
+        assert!(said.lock().unwrap().iter().all(|l| l.starts_with("walking, ") && l.ends_with(" ops so far")), "{said:?}");
+        let keep = said.clone();
+        drop(Progress::start(PROGRESS, move |l| keep.lock().unwrap().push(l.to_string())));
+        assert_eq!(said.lock().unwrap().len(), n);
+    }
 }

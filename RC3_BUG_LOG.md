@@ -1037,3 +1037,11 @@ user has accepted it.
   them equal.
 - **Fix:** The message names the number and the option.
 - **Evidence:** Tested on one host; the several-host path is the same code.
+
+## 109. A dry run printed nothing, its options among it, until its walk was over
+
+- **Where:** `main.rs`, `dryrun.rs`.
+- **Found by:** The Scout case's dry run watched: 590 s of silence.
+- **Defect:** Nobody could tell it from a hang, or see a wrong option.
+- **Fix:** The options first, then a line on standard error every 10 s.
+- **Evidence:** Empty before; standard output else the same bytes on three cases after.

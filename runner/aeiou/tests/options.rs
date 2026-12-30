@@ -509,3 +509,17 @@ fn a_run_under_paths_that_are_not_utf8_is_reported() {
     let err = String::from_utf8_lossy(&o.stderr);
     assert!(o.status.code() == Some(2) && err.contains("not UTF-8, and rank 0 gives the run's directory to the other hosts as text"), "{err}");
 }
+
+/// RC3 review: a long walk printed nothing, its options among it, until it was over. The options
+/// come first, so a walk that fails has them; a short walk says nothing on standard error.
+#[test]
+fn a_dry_run_prints_its_options_before_the_walk() {
+    let d = tmpdir("before");
+    let ast = d.join("z.ast.json");
+    std::fs::write(&ast, r#"{"ast": "0.36", "name": "z", "params": {"z": {"default": 0}}, "actors": {"gpu": {"body": [{"compute": {"ns": {"div": [1, {"param": "z"}]}}}]}}}"#).unwrap();
+    let run = |extra: &[&str]| out(Command::new(env!("CARGO_BIN_EXE_aeiou")).arg("dry-run").arg(&ast).args(["--replicas", "1"]).args(extra).env_remove("AEIOU_CONFIG"));
+    let (ok, text, _) = run(&[]);
+    assert!(!ok && text.starts_with("abstract z  sha256 ") && row(&block(&(text.clone() + "\n")), "replicas").1 == "1", "{text}");
+    let (ok, _, err) = run(&["--param", "z=1"]);
+    assert_eq!((ok, err.as_str()), (true, ""));
+}

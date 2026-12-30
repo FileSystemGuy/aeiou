@@ -3224,6 +3224,12 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
     if a.instances.is_some() {
         let _ = aeiou::vm::INSTANCES.set(a.instance_let.clone());
     }
+    // the options before anything is done, the walk of a case being minutes
+    let mut out = std::io::BufWriter::new(stdout());
+    writeln!(out, "abstract {}  sha256 {}", loaded.ast.name, loaded.sha256)?;
+    l.print(&mut out)?;
+    out.flush()?;
+    let progress = dryrun::Progress::start(dryrun::PROGRESS, |line| aeiou::eprintln_or_drop!("aeiou dry-run: {line}"));
     let mut report = dryrun::run_ordered(&model, threads, filter, metrics, log.as_deref())?;
     if let Some(path) = &a.instances {
         let mut text = String::new();
@@ -3272,9 +3278,7 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
         None => None,
     };
 
-    let mut out = std::io::BufWriter::new(stdout());
-    writeln!(out, "abstract {}  sha256 {}", loaded.ast.name, loaded.sha256)?;
-    l.print(&mut out)?;
+    drop(progress);
     if loaded.ast.posix.is_some() || loaded.ast.cache.is_some() {
         writeln!(out, "declared {}", aeiou::backend::declared(&loaded.ast)?.describe())?;
     }
@@ -3311,7 +3315,9 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
     // plan has a history: a walk of its own, which a reader of its cost sees apart
     let roots = aeiou::state::roots(&loaded.ast)?;
     if !roots.is_empty() && aeiou::vm::window_history(&model)? > 0 {
+        out.flush()?;
         let t0 = std::time::Instant::now();
+        let _progress = dryrun::Progress::start(dryrun::PROGRESS, |line| aeiou::eprintln_or_drop!("aeiou dry-run: the state at time zero: {line}"));
         let table = aeiou::state::canonical(&model, &roots, 1, 0, 0, None)?;
         for r in &roots {
             let (files, bytes) = table.count(&roots, r);
