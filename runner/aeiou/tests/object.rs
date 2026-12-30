@@ -866,6 +866,29 @@ fn an_access_of_an_object_is_a_head() {
     }
 }
 
+/// A prefix is listed once an open, as a directory is: a second `readdir` finds no entry until an
+/// `lseek` to 0 or another open (RC3), under either engine.
+#[test]
+fn a_prefix_is_listed_once_an_open_until_it_is_rewound() {
+    let m = minio("a_prefix_is_listed_once_an_open_until_it_is_rewound");
+    let dir = tmpdir("relist");
+    let ast = dir.join("t.ast.json");
+    let list = r#"{"readdir": {"dir": {"ref": "dd"}, "repeat": "until_end"}}"#;
+    std::fs::write(&ast, format!(r#"{{"ast": "0.36", "name": "t",
+        "datasets": {{"x": {{"pattern": "x/{{id mod 4}}/{{id}}", "layout": "whole", "access": "indexed", "count": 16, "size": {{"const": 100}}, "seed": 4, "protocol": "s3"}}}},
+        "actors": {{"a": {{"body": [{{"let": {{"name": "dd", "value": {{"dir": {{"dataset": "x", "id": 1}}}}}}}},
+          {{"open": {{"file": {{"ref": "dd"}}, "flags": ["RDONLY", "DIRECTORY"]}}}}, {list}, {list},
+          {{"lseek": {{"file": {{"ref": "dd"}}, "offset": 0, "whence": "SET"}}}}, {list}, {{"close": {{"file": {{"ref": "dd"}}}}}}]}}}}}}"#)).unwrap();
+    let (a, root) = (ast.to_str().unwrap(), dir.join("root"));
+    let r = root.to_str().unwrap();
+    ok(&aeiou(Some(&m), &["datagen", a, "--root", r, "--endpoint", "x=s3://bench/relist"]));
+    let want = fingerprint(&ok(&aeiou(None, &["dry-run", a, "--replicas", "1"])));
+    for s3 in ["blocking", "async"] {
+        let out = ok(&aeiou(Some(&m), &["run", a, "--replicas", "1", "--root", r, "--no-drop-caches", "--endpoint", "x=s3://bench/relist", "--s3", s3, "--expect-fingerprint", &want]));
+        assert!(out.contains("fingerprint matches") && out.contains("readdir=3"), "{s3}: {out}");
+    }
+}
+
 /// A run that fails while the store has yet to answer the request that begins an upload
 /// (`CreateMultipartUpload`) leaves no upload on the store either: the store makes the upload
 /// whether or not its answer is taken, so the request runs on a task of its own, which the run

@@ -2500,9 +2500,13 @@ class Check:
         if self.fork_opens is not None:
             if kind == "open":
                 self.fork_opens.append(json.dumps(a["file"], sort_keys=True))
-            elif (kind in ("read", "write") and "offset" not in a) or kind == "lseek":
-                if json.dumps(a["file"], sort_keys=True) not in self.fork_opens:
-                    self.err(p + ["file"], f"{kind} that uses the file position of a handle this `parallel` or `loader` body did not open: its sub-actors share the descriptor and its position, so the offsets would depend on timing; give an `offset`, or open the handle in the body (V24)")
+            elif (kind in ("read", "write") and "offset" not in a) or kind in ("lseek", "readdir"):
+                key = "dir" if kind == "readdir" else "file"
+                if json.dumps(a[key], sort_keys=True) not in self.fork_opens:
+                    if kind == "readdir":
+                        self.err(p + ["dir"], "readdir of a handle this `parallel` or `loader` body did not open: its sub-actors share the descriptor and its position, so which of them listed the entries would depend on timing; open the directory in the body (V24)")
+                    else:
+                        self.err(p + ["file"], f"{kind} that uses the file position of a handle this `parallel` or `loader` body did not open: its sub-actors share the descriptor and its position, so the offsets would depend on timing; give an `offset`, or open the handle in the body (V24)")
         if kind == "read" and rep == "until_eof":
             self.check_until_eof(a["file"], p, scope)
         # V50: a mode access(2) takes, F_OK alone or some of the permissions, each once

@@ -121,6 +121,8 @@ pub struct Handle {
     pub rest: String,
     pub upload: Option<std::sync::Mutex<Option<Upload>>>,
     pub unlinked: std::sync::atomic::AtomicBool,
+    /// A directory's handle listed to its end and not rewound: the next `readdir` finds nothing.
+    pub listed: std::sync::atomic::AtomicBool,
 }
 
 impl Handle {
@@ -301,7 +303,7 @@ pub(crate) fn start<'a>(store: &Arc<Store>, rest: String, sh: &crate::run::Share
                 Ok(u) => u.map(|u| std::sync::Mutex::new(Some(u))),
                 Err(e) => return Step::Done(Err(e)),
             };
-            let file = crate::backend::OpenFile::object(Handle { store: store.clone(), rest, upload, unlinked: Default::default() });
+            let file = crate::backend::OpenFile::object(Handle { store: store.clone(), rest, upload, unlinked: Default::default(), listed: Default::default() });
             a.opened(sh, op.path, op.aux, file);
             Step::Done(Ok(0))
         }
@@ -351,7 +353,15 @@ pub(crate) fn start<'a>(store: &Arc<Store>, rest: String, sh: &crate::run::Share
                 Answer::Wrote(file, up, r)
             }))
         }
-        OpKind::Lseek | OpKind::Fadvise | OpKind::Fsync | OpKind::Fdatasync => Step::Done(a.fd(op.path).map(|_| 0)),
+        OpKind::Lseek => {
+            // a listed directory's only seek is to its start (`rewinddir`)
+            let f = fd!();
+            if let Some(h) = f.as_object() {
+                h.listed.store(false, std::sync::atomic::Ordering::Relaxed);
+            }
+            Step::Done(Ok(0))
+        }
+        OpKind::Fadvise | OpKind::Fsync | OpKind::Fdatasync => Step::Done(a.fd(op.path).map(|_| 0)),
         OpKind::Ioctl => {
             fd!();
             Step::Done(match crate::ast::IoctlRequest::from_code(op.aux) {
@@ -379,7 +389,10 @@ pub(crate) fn start<'a>(store: &Arc<Store>, rest: String, sh: &crate::run::Share
             Step::Send(Box::pin(async move { Answer::Done(f.await.map(|_| 0)) }))
         }
         OpKind::Readdir => {
-            fd!();
+            let h = fd!();
+            if h.as_object().is_some_and(|h| h.listed.swap(true, std::sync::atomic::Ordering::Relaxed)) {
+                return Step::Done(Ok(0));
+            }
             let f = store.list_dir(&rest);
             Step::Send(Box::pin(async move { Answer::Done(f.await.map(|n| n as i64)) }))
         }

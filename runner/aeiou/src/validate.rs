@@ -2667,10 +2667,13 @@ impl<'a> Checker<'a> {
                 Node::Read { file, offset: None, .. } => Some(("read", file)),
                 Node::Write { file, offset: None, .. } => Some(("write", file)),
                 Node::Lseek { file, .. } => Some(("lseek", file)),
+                Node::Readdir { dir, .. } => Some(("readdir", dir)),
                 _ => None,
             };
-            if let Some((what, file)) = unpositioned {
-                if !opened.contains(&format!("{file:?}")) {
+            if let Some((what, _)) = unpositioned.filter(|(_, h)| !opened.contains(&format!("{h:?}"))) {
+                if what == "readdir" {
+                    self.err(&p(pp, &["dir"]), "readdir of a handle this `parallel` or `loader` body did not open: its sub-actors share the descriptor and its position, so which of them listed the entries would depend on timing; open the directory in the body (V24)");
+                } else {
                     self.err(&p(pp, &["file"]), format!("{what} that uses the file position of a handle this `parallel` or `loader` body did not open: its sub-actors share the descriptor and its position, so the offsets would depend on timing; give an `offset`, or open the handle in the body (V24)"));
                 }
             }

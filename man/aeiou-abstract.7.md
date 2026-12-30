@@ -120,7 +120,7 @@ A body is an array of statements: sixteen control forms and eighteen operations.
 | `truncate {file, len, expect}` | `truncate(2)` of the path, open or not (contract 0.14). |
 | `ftruncate {file, len, expect}`, `fallocate {file, offset, len, mode, expect}` | `mode`, `fallocate`'s flags by name (contract 0.14): `KEEP_SIZE PUNCH_HOLE COLLAPSE_RANGE ZERO_RANGE INSERT_RANGE UNSHARE_RANGE WRITE_ZEROES`; absent, mode 0. |
 | `mkdir {dir, mode, expect}`, `rmdir {dir, expect}`, `rename {from, to, expect}` | |
-| `readdir {dir, repeat: until_end, expect}` | One listing, `getdents64` until exhausted. |
+| `readdir {dir, repeat: until_end, expect}` | One listing, `getdents64` until exhausted; a second of one `open` gives no entry, unless an `lseek` to 0 (`SET`) comes between. |
 
 `expect` on an operation lists the errno names that count as success (`ENOENT` on a `stat`
 that probes for a file); any other failure aborts the run.

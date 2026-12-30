@@ -623,6 +623,8 @@ struct FileState {
     capped: bool,
     /// Opened with `APPEND`: where the next write goes, the end of the file as known.
     append: Option<i64>,
+    /// A directory listed to its end since it was opened or rewound.
+    listed: bool,
 }
 
 impl FileState {
@@ -4904,7 +4906,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 }
                 let size = if t.as_written { self.written.get(&t.path).copied() } else { t.size };
                 let append = append.then(|| size.unwrap_or(0));
-                self.open.insert(t.path.clone(), FileState { pos: 0, size, as_written: t.as_written, capped: t.capped, append });
+                self.open.insert(t.path.clone(), FileState { pos: 0, size, as_written: t.as_written, capped: t.capped, append, listed: false });
                 let aux = open_aux(flags, *mode);
                 self.emit(OpKind::Open, t, None, 0, 0, 0, aux, expect, false)
             }
@@ -5007,7 +5009,11 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 if pos < 0 {
                     return other(format!("lseek to {pos} on `{}`", t.path));
                 }
-                self.open.get_mut(&t.path).unwrap().pos = pos;
+                if st.listed && (*whence, off) != (Whence::SET, 0) {
+                    return other(format!("lseek of the listed directory `{}`: its position there is the file system's own, and only an lseek to 0 (`SET`) starts it again", t.path));
+                }
+                let open = self.open.get_mut(&t.path).unwrap();
+                (open.pos, open.listed) = (pos, false);
                 self.emit(OpKind::Lseek, t, None, off, 0, pos, *whence as u64, &None, false)
             }
             Node::Ioctl { file, request, expect } => {
@@ -5103,7 +5109,11 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             Node::Readdir { dir, expect, .. } => {
                 let t = self.target(dir)?;
                 self.opened(&t.path, "readdir")?;
-                let entries = t.entries.unwrap_or(-1);
+                // the kernel keeps a directory's position: listed to its end, it gives nothing
+                // more until it is rewound or opened again (names made since are the file
+                // system's to show, where the entries are not known)
+                let listed = std::mem::replace(&mut self.open.get_mut(&t.path).unwrap().listed, true);
+                let entries = t.entries.map_or(-1, |n| if listed { 0 } else { n });
                 self.emit(OpKind::Readdir, t, None, 0, 0, entries, 0, expect, false)
             }
             _ => unreachable!("control node in op()"),

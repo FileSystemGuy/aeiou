@@ -169,7 +169,7 @@ backend*), `params`, `datasets`, `namespaces`, `actors`, `provenance`.
 | `truncate {file, len, expect}` | `truncate(2)` of the path, open or not (contract 0.14, `DESIGN_REVIEW.md` §3.92): a changing op, as `ftruncate`. |
 | `ftruncate {file, len, expect}`, `fallocate {file, offset, len, mode, expect}` | `fallocate`'s `mode` (contract 0.14) is its flags by name, `KEEP_SIZE`, `PUNCH_HOLE`, `COLLAPSE_RANGE`, `ZERO_RANGE`, `INSERT_RANGE`, `UNSHARE_RANGE`, `WRITE_ZEROES`; absent or empty, mode 0 (allocate and extend), the only mode before 0.14; a mode the kernel takes (V29); part of the op and of the fingerprint. |
 | `mkdir {dir, mode, expect}`, `rmdir {dir, expect}`, `rename {from, to, expect}` | |
-| `readdir {dir, repeat: until_end, expect}` | `getdents64` until exhausted. |
+| `readdir {dir, repeat: until_end, expect}` | `getdents64` until exhausted. A second of one `open` gives no entry, unless an `lseek` to 0 (`SET`) comes between, as the kernel does. |
 
 **Expressions** (scalar, positional, integer arithmetic with floor `div`, ceiling `ceil_div`,
 whatever the signs, and Euclidean `mod`, never negative):
@@ -579,7 +579,8 @@ checkers enforce.
   (`DESIGN_REVIEW.md` §3.75).
 - **V24 a sub-actor positions its ops on an inherited handle** (added 2026-10-14, contract
   0.10, no committed AST affected). In a `parallel` or `loader` body, a `read` or `write`
-  without an `offset`, and any `lseek`, names a handle that body opened earlier (an `open` of
+  without an `offset`, and any `lseek` or `readdir` (since 2026-12-29, RC3: a directory's position
+  is its listing), names a handle that body opened earlier (an `open` of
   the same handle expression, in document order, in the innermost such body). A handle the
   parent opened is a descriptor the sub-actors share, with one kernel file position, so
   where such an op lands would depend on which sub-actor ran first; the runner's model gives

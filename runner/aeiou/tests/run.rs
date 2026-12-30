@@ -1990,3 +1990,25 @@ fn an_append_open_reads_from_the_start_and_writes_at_the_end() {
         {"read": {"file": f, "len": 10}}, {"lseek": {"file": f, "offset": 100, "whence": "SET"}}, {"write": {"file": f, "len": 500}},
         {"lseek": {"file": f, "offset": -1100, "whence": "CUR"}}, {"read": {"file": f, "len": 4096}}, {"close": {"file": f}}]));
 }
+
+/// A directory has a position too: a second `readdir` of one open finds the end, and an `lseek`
+/// to 0 (`rewinddir`) or another open starts it again (RC3: the dry run gave every listing the
+/// whole directory, and the run blamed the corpus). Another position of a listed directory is the
+/// file system's own, so an `lseek` to one is refused when walked.
+#[test]
+fn a_directory_is_listed_once_an_open_until_it_is_rewound() {
+    let d = serde_json::json!({"ref": "dd"});
+    let list = serde_json::json!({"readdir": {"dir": d, "repeat": "until_end"}});
+    let open = serde_json::json!({"open": {"file": d, "flags": ["RDONLY", "DIRECTORY"]}});
+    let bind = serde_json::json!({"let": {"name": "dd", "value": {"dir": {"dataset": "x", "id": 1}}}});
+    let seek = |off: i64, whence: &str| serde_json::json!({"lseek": {"file": d, "offset": off, "whence": whence}});
+    runs_as_planned("readdir-twice", serde_json::json!([bind, open, seek(0, "CUR"), list, list, seek(0, "SET"), list, {"close": {"file": d}}, open, list, {"close": {"file": d}}]));
+    for (off, whence) in [(0, "CUR"), (1, "SET")] {
+        let doc = serde_json::json!({"ast": "0.36", "name": "t",
+            "datasets": {"x": {"pattern": "x/{id mod 4}/{id}", "layout": "whole", "access": "indexed", "count": 16, "size": {"const": 100}, "seed": 4}},
+            "actors": {"a": {"body": [bind, open, list, seek(off, whence)]}}});
+        let model = model_of(&doc.to_string());
+        let e = format!("{:#}", dryrun::run(model, 1, None).err().expect("refused"));
+        assert!(e.contains("lseek of the listed directory `x/1`"), "{e}");
+    }
+}

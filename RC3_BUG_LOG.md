@@ -1000,3 +1000,12 @@ user has accepted it.
 - **Defect:** The open put the position at the end, though only writes go there.
 - **Fix:** The position is 0, and writes append.
 - **Evidence:** The new test fails before, passes after.
+
+## 105. A second `readdir` of one open directory was planned as the whole listing, and found nothing
+
+- **Where:** `vm.rs`, `validate.rs`, `schema/check.py` (V24), the object engine.
+- **Found by:** The same documents run.
+- **Defect:** A descriptor listed to its end gives no more until it is rewound.
+- **Fix:** Planned as 0 entries until `lseek 0 SET` or a new open; a `readdir` of an inherited
+  handle is refused.
+- **Evidence:** `expected 4 entries, found 0` before; the plan's fingerprint after.

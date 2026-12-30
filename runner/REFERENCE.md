@@ -804,7 +804,10 @@ each is a recorded decision and the golden tests pin them.
   `write` without `offset` uses and advances it; `lseek` moves it. Under `APPEND` a `write`
   without `offset` goes to the end as known, wherever the position is, and leaves the position
   after it, as the kernel does (2026-12-29, RC3: the position was the end from the open, so a read
-  before any write was planned at the end).
+  before any write was planned at the end). A directory's position is its listing: `readdir`
+  leaves it at the end, where another gives no entry, until an `lseek` to 0 (`SET`) or another
+  `open`; any other `lseek` of a listed directory is refused, its positions being the file
+  system's own (2026-12-29, RC3: each `readdir` was planned as the whole listing). A read's expected count is
   `clamp(size − offset, 0, len)` when the size is known. `until_eof` issues reads of `len`
   until the known size is exhausted, then one more (returning 0). An `as_written` object's
   size is the end of the furthest write this actor issued to it through the same path at this
@@ -3588,8 +3591,8 @@ sample), and `aeiou datagen`.
 | `read` at the effective offset | one `GET` of `bytes=off-(off+len-1)` streamed into the actor's buffer ring (one copy, from the HTTP client's buffers); a range over the end is a short read, a start at or past it the server's 416, a read of 0 bytes |
 | `access` (contract 0.42) | `HEAD`, as `stat`: `ENOENT` for a missing object, any mode found when it is there (a store has no permissions to ask) |
 | `stat`, `fstat` | `HEAD`; a 404 is followed by a `LIST` below the key, size 0 when it finds one (a directory), `ENOENT` otherwise. `fstat` of a handle being written is its written size, sent nothing; `stat` of an object not yet closed is `ENOENT`, as the store has none |
-| `readdir` | `LIST` with the delimiter `/` (`list_with_delimiter`, every page): objects plus common prefixes, names beginning `.aeiou` not counted, nor the directory's own marker, a key that ends in `/` as a console's "Create folder" makes (2026-12-29, RC3) |
-| `lseek`, `fadvise`, `fsync`, `fdatasync` | none (an upload is durable at its `close`; a seek away from the end shows at the next write) |
+| `readdir` | `LIST` with the delimiter `/` (`list_with_delimiter`, every page): objects plus common prefixes, names beginning `.aeiou` not counted, nor the directory's own marker, a key that ends in `/` as a console's "Create folder" makes (2026-12-29, RC3); none, and no entry, for a directory listed since it was opened or rewound |
+| `lseek`, `fadvise`, `fsync`, `fdatasync` | none (an upload is durable at its `close`; a seek away from the end shows at the next write; an `lseek` of a listed directory starts its listing again) |
 | `ioctl` | none; `TCGETS` is `ENOTTY`, as for a regular file |
 | `unlink` | `DELETE` of the key (2026-12-29, RC3: until then a bulk `DeleteObjects` of one key, `POST /BUCKET?delete`, `object_store`'s own choice, which not every store implements and `objectlog.rs` reads as no unlink); a missing key is no error, as S3 has it, so an `expect: [ENOENT]` is never used. A handle open for writing on the path (the actor's, or one it inherited) is marked, and its close makes no object |
 | `rename` | a copy on the server (`CopyObject`) and a `DELETE` of the source: two requests, not atomic, a reader between them sees both names; the target may be under another endpoint's prefix in the same bucket (on the same server); one in another bucket or outside the object store is `EXDEV`. S3 copies at most 5 GiB in one `CopyObject`, and `object_store` 0.14.2 has no multipart copy (`UploadPartCopy`): a copy that fails is followed by a `HEAD` of the source, and one over 5 GiB is `EFBIG`, naming the limit (2026-10-15); a store that copies more (MinIO) renames it. A source the actor has open for writing, its upload unsent, is `EBUSY`: its object is made by its close (V18), so the copy would find none, or an older one, and the close would put the object back at the old name, where POSIX renames the open file; a handle open for writing on the target makes no object at its close, as at an `unlink` (2026-10-15) |
