@@ -1184,3 +1184,14 @@ number is not here until the user has accepted it.
 - **Evidence:** builder/tests/test_kinds.py puts a string and a float at every place the schema
   has an expression and holds the two checkers to one refusal; it failed on those three before
   and passes. The checkers agree on all 26 committed abstracts.
+
+## 94. `ceil_div` refused -2^63 whatever it was divided by.
+
+- **Where:** runner/aeiou/src/vm.rs
+- **Found by:** An independent interpreter written from the documents, and random and mutated
+  documents run through both checkers and the walk.
+- **Defect:** ceil_div negated its first operand, so -2^63 was refused whatever it was divided
+  by.
+- **Fix:** It divides and rounds up, and refuses only -2^63 by -1.
+- **Evidence:** bounds::ceil_div_of_the_least_integer failed before and passes. One case of
+  golden.rs asserted the refusal of -2^63 by 1; it asserts that by -1 now.

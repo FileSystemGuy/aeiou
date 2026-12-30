@@ -1244,7 +1244,7 @@ fn integer_arithmetic_past_64_bits_is_refused_not_wrapped() {
     let field = |e: &str| format!(r#"{{"stat": {{"file": {{"object": {{"namespace": "o", "fields": {{"v": {e}}}}}}}}}}}"#);
     refused(&doc("", &field(r#"{"div": [{"param": "min"}, -1]}"#)), "div: overflow");
     refused(&doc("", &field(r#"{"mod": [{"param": "min"}, -1]}"#)), "mod: overflow");
-    refused(&doc("", &field(r#"{"ceil_div": [{"param": "min"}, 1]}"#)), "ceil_div: overflow");
+    refused(&doc("", &field(r#"{"ceil_div": [{"param": "min"}, -1]}"#)), "ceil_div: overflow");
     refused(&doc("", &field(r#"{"add": [1e19, 0]}"#)), "float 10000000000000000000 where an integer is needed is outside the 64-bit integers");
 }
 

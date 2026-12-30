@@ -2823,7 +2823,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             ExprNode::Mul(a) => self.arith(a, |x, y| x.checked_mul(y), |x, y| x * y, "mul")?,
             ExprNode::Div(a) => self.arith(a, |x, y| floor_div(x, y), |x, y| (x / y).floor(), "div")?,
             ExprNode::Mod(a) => self.arith(a, |x, y| if y == 0 { None } else { x.checked_rem_euclid(y) }, |x, y| x.rem_euclid(y), "mod")?,
-            ExprNode::CeilDiv(a) => self.arith(a, |x, y| x.checked_neg().and_then(|n| floor_div(n, y)).and_then(i64::checked_neg), |x, y| (x / y).ceil(), "ceil_div")?,
+            ExprNode::CeilDiv(a) => self.arith(a, |x, y| x.checked_div(y).map(|q| q + (x % y != 0 && (x < 0) == (y < 0)) as i64), |x, y| (x / y).ceil(), "ceil_div")?,
             ExprNode::Min(a) => self.arith(a, |x, y| Some(x.min(y)), f64::min, "min")?,
             ExprNode::Max(a) => self.arith(a, |x, y| Some(x.max(y)), f64::max, "max")?,
             ExprNode::Neg(x) => match self.expr(x)? {

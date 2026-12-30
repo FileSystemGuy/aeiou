@@ -147,3 +147,17 @@ fn a_negative_repeat_is_refused_and_one_of_0_is_none() {
     refused("answered", &answered(-2), &[], "answered: count -2");
     assert!(dry("answered", &answered(0), &[]).status.success(), "{}", text(&dry("answered", &answered(0), &[])));
 }
+
+/// `ceil_div` is `ceil(x / y)` over the whole range: it had refused -2^63, whose quotient fits.
+#[test]
+fn ceil_div_of_the_least_integer() {
+    let ops = |x: i64, y: i64| dry("ceil", &doc(json!([stat(json!({"ceil_div": [{"sub": [x + 1, {"param": "n"}]}, y]}))])), &["--gpu", "0"]);
+    for (x, y, want) in [(i64::MIN, 25, "-368934881474191032"), (i64::MIN, 1, "-9223372036854775808"), (i64::MIN, -25, "368934881474191033"),
+                         (7, 2, "4"), (-7, 2, "-3"), (7, -2, "-3"), (-7, -2, "4"), (6, -2, "-3"), (0, 5, "0"), (i64::MAX - 1, 2, "4611686018427387903")] {
+        let o = ops(x, y);
+        assert!(text(&o).lines().any(|l| l.split_whitespace().nth(2) == Some("stat") && l.split_whitespace().any(|w| w.ends_with(&format!("o/{want}")))), "{x} / {y}, wanted {want}: {}", text(&o));
+    }
+    for (x, y) in [(i64::MIN, -1), (5, 0)] {
+        assert!(text(&ops(x, y)).contains("ceil_div"), "{}", text(&ops(x, y)));
+    }
+}
