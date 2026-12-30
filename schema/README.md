@@ -651,7 +651,11 @@ checkers enforce.
   `batches`, `capacity`, `seq`, `ns`, an op's `len`, `offset`, and `repeat`, a handle's
   `id`, `chunk`, and `index`, `at` and `elem` indices, `uniform` bounds) or a number (the
   other distributions' arguments); in addition a bool for an operand of arithmetic and a
-  float for a condition (`if`, `and`, `or`, `not`); a `size` or a `pick`'s `dist` may also
+  float for a condition (`if`, `and`, `or`, `not`, a keyed group's `close`, and, since
+  2026-12-30, a cache's `evict` `when` and an `answer`'s `plan`), and anything but an integer or a
+  string for a `phase`'s `name` (2026-12-30: the walk had been the first to refuse these three;
+  every place the schema has an expression is held to this rule by a walk of the schema,
+  `builder/tests/test_kinds.py`); a `size` or a `pick`'s `dist` may also
   be a distribution. An `int` field of a namespace object takes an integer or a float, a
   `str` field a string. A `null` where the key is optional is the key left out, as the
   runner reads it (since 2026-12-29 by both checkers on every optional key that holds an

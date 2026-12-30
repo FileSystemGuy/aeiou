@@ -1172,3 +1172,15 @@ number is not here until the user has accepted it.
 - **Fix:** Refused by the walk by name; 0 is still none.
 - **Evidence:** bounds::a_negative_repeat_is_refused_and_one_of_0_is_none failed before (the dry
   run succeeded) and passes.
+
+## 93. three expressions passed both checkers whatever their kind.
+
+- **Where:** schema/check.py, runner/aeiou/src/validate.rs, schema/README.md (V27)
+- **Found by:** The review found two; a test that walks the schema for every expression found
+  the third.
+- **Defect:** A cache's evict when, an answer's plan, and a phase's name were judged by neither
+  checker's kind rule, so a string for a condition passed the check and failed the walk.
+- **Fix:** Both checkers judge them, with one wording.
+- **Evidence:** builder/tests/test_kinds.py puts a string and a float at every place the schema
+  has an expression and holds the two checkers to one refusal; it failed on those three before
+  and passes. The checkers agree on all 26 committed abstracts.

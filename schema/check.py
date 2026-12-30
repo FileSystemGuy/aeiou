@@ -1601,6 +1601,8 @@ class Check:
     NOT_OPERAND = NOT_NUMBER | {"bool"}
     # a condition is a bool or an integer
     NOT_CONDITION = NOT_NUMBER | {"float"}
+    # a phase's name is an integer or a string
+    NOT_NAME = {"float", "bool", "none", "dist", "array", "handle", "seq"}
 
     @staticmethod
     def pkind(v):
@@ -2067,6 +2069,7 @@ class Check:
 
     def n_phase(self, a, p, scope):
         self.expr(a["name"], p + ["name"], scope)
+        self.typed(a["name"], p + ["name"], scope, "an integer or a string", self.NOT_NAME)
         self.body(a["body"], p + ["body"], scope)
 
     def reads_state(self, what, p):
@@ -2155,6 +2158,7 @@ class Check:
                     self.err(p + ["match"], f"answer: `match` names {e}, which its `op` does not expect (V39)")
             self.body([op], opp, scope)
         self.expr(a["plan"], p + ["plan"], scope)
+        self.typed(a["plan"], p + ["plan"], scope, "a condition", self.NOT_CONDITION)
         for k in ("then", "else"):
             bans = []
             evict_bans(a.get(k, []), p + [k], bans)
@@ -2296,7 +2300,9 @@ class Check:
                     self.in_evict = t["name"]
                     self.expr(ev[k], ep + [k], scope)
                     self.in_evict = None
-                    if k != "when":
+                    if k == "when":
+                        self.typed(ev[k], ep + [k], scope, "a condition", self.NOT_CONDITION)
+                    else:
                         self.typed(ev[k], ep + [k], scope)
             if "on_evict" in t:
                 oe, op = t["on_evict"], tp + ["on_evict"]

@@ -220,6 +220,8 @@ const NOT_NUMBER: &[&str] = &["str", "none", "dist", "array", "handle", "seq"];
 const NOT_OPERAND: &[&str] = &["str", "none", "dist", "array", "handle", "bool", "seq"];
 /// A condition is a bool or an integer.
 const NOT_CONDITION: &[&str] = &["str", "none", "dist", "array", "handle", "float", "seq"];
+/// A phase's name is an integer or a string.
+const NOT_NAME: &[&str] = &["float", "bool", "none", "dist", "array", "handle", "seq"];
 /// A `str` field of a namespace object takes a string.
 const NOT_STRING: &[&str] = &["int", "float", "bool", "none", "dist", "array", "handle", "seq"];
 
@@ -1976,6 +1978,7 @@ impl<'a> Checker<'a> {
             }
             Node::Phase { name, body } => {
                 self.expr(name, &p(pp, &["name"]), scope, st, None);
+                self.typed(name, &p(pp, &["name"]), scope, "an integer or a string", NOT_NAME);
                 self.body(body, &p(pp, &["body"]), scope, st);
             }
             Node::Submit { workers, join, body } => {
@@ -2172,7 +2175,9 @@ impl<'a> Checker<'a> {
                             st.in_evict = Some(t.name.as_str());
                             self.expr(e, &fp, scope, st, None);
                             st.in_evict = None;
-                            if k != "when" {
+                            if k == "when" {
+                                self.typed(e, &fp, scope, "a condition", NOT_CONDITION);
+                            } else {
                                 self.int(e, &fp, scope);
                             }
                         }
@@ -2350,6 +2355,7 @@ impl<'a> Checker<'a> {
                     self.body(std::slice::from_ref(&**op), &opp, scope, st);
                 }
                 self.expr(plan, &p(pp, &["plan"]), scope, st, None);
+                self.typed(plan, &p(pp, &["plan"]), scope, "a condition", NOT_CONDITION);
                 for (k, b) in [("then", then), ("else", otherwise)] {
                     let bp = p(pp, &[k]);
                     let mut bans = Vec::new();

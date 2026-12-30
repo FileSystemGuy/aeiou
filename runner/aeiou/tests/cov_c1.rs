@@ -327,7 +327,8 @@ fn a_loop_a_fork_or_a_phase_out_of_range_is_refused_when_walked() {
     fails(&walked(json!([{"loop": {"index": "i", "from": i64::MIN, "to": i64::MAX, "body": []}}])), "is more than 2^63-1 iterations");
     fails(&walked(json!([{"parallel": {"index": "p", "width": {"neg": 1}, "body": []}}])), "parallel `p`: width -1");
     fails(&walked(json!([{"loader": {"name": "q", "index": "b", "workers": 0, "prefetch": 1, "batches": 1, "body": []}}])), "loader: workers 0, prefetch 1, batches 1");
-    fails(&walked(json!([{"phase": {"name": true, "body": []}}])), "phase name is bool");
+    fails(&walked(json!([{"phase": {"name": true, "body": []}}])), "expected an integer or a string, got a bool (V27)");
+    fails(&walked(json!([{"phase": {"name": {"cond": {"if": {"eq": [1, 1]}, "then": true, "else": 7}}, "body": []}}])), "phase name is bool");
     // a phase named by an integer is labelled with it
     assert_eq!(walk(&walked(json!([{"phase": {"name": 7, "body": [stat("d", 0)]}}]))), ["[7] stat d/0 off=0 len=0 bytes=0 aux=0"]);
     // a document loaded from text has no directory to find a trace in
