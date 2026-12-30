@@ -2712,6 +2712,9 @@ fn space_gate(a: &RunOptions, ast: &aeiou::ast::Ast, model: &aeiou::eval::Model<
         writeln!(out, "space: this host's instances write at least {written}: {} of {} walked whole when the walk's {} s were up", mine.extent.whole, mine.extent.of, space::WALK.as_secs())?;
     }
     doc.set("space", serde_json::json!(rows));
+    for said in model.writers.unsure() {
+        writeln!(out, "{said}")?;
+    }
     Ok(())
 }
 
@@ -3683,6 +3686,9 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
     // (one instance alone may have nothing to do)
     if let Some(w) = whole.then(|| loaded.did_nothing(report.total.total.ops, c.contains_key(&aeiou::vm::OpKind::Read) || c.contains_key(&aeiou::vm::OpKind::Write), "planned")).flatten() {
         writeln!(out, "WARNING: {w}")?;
+    }
+    for said in model.writers.unsure() {
+        writeln!(out, "{said}")?;
     }
     for p in projections {
         dryrun::write_projection(&mut out, p)?;

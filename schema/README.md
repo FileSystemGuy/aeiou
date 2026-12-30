@@ -469,7 +469,9 @@ runner's evaluation, and V16 the runner's at `aeiou run`; every other rule, V1 t
   of any of them that the abstract shows; where every instance writes it and that end is not
   shown (an append, a truncation, or a position that differs between them), the runner refuses
   `size`, `until_eof`, and `lseek` from `END` on it, and a read that states its length returns
-  all of it (2026-12-30, RC4; `runner/REFERENCE.md` §2, "File positions").
+  all of it (2026-12-30, RC4; `runner/REFERENCE.md` §2, "File positions"). Any other write the
+  abstract does not show the end or the time of is not counted, and the plan warns that the size is
+  not sure (2026-12-30, RC5).
 - **V5 Finite and timing-free by construction.** Every loop bound, width, repeat, and
   condition is an expression, and expressions have no inputs except the seed, the actor id,
   the site, indices, parameters, and dataset metadata. ~~There is no clock, no completion order,

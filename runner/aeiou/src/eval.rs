@@ -485,8 +485,8 @@ pub enum HVal {
     Inventory { ds: usize },
     /// A namespace object with its formatted path and computed size (`None` = as_written), and,
     /// when its namespace's content reads them (contract 0.42), its integer fields' values in
-    /// the namespace's field order.
-    Object { ns: usize, path: Arc<str>, size: Option<i64>, ints: Option<Arc<[i64]>>, others: crate::writers::Others },
+    /// the namespace's field order. An as_written one is `named` by its fields (`writers.rs`).
+    Object { ns: usize, path: Arc<str>, size: Option<i64>, ints: Option<Arc<[i64]>>, named: Option<crate::writers::Named> },
 }
 
 impl<'a> Value<'a> {

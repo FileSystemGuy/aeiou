@@ -1206,3 +1206,18 @@ A fix that moves a published number is not here until the user has accepted it.
   the end
 - **Evidence:** limits::a_trace_s_open_files_are_every_lane_s_most: 1 for 8 before; one
   expectation in tests/trace.rs went from 2 to 3
+
+## 102. A lane's file read back by its parent was planned empty where one lane wrote it
+
+- **Where:** runner/aeiou/src/writers.rs, Writers::size; vm.rs, size_now; main.rs
+- **Found by:** Backends review, B1; the third fault of this rule (RC4 25 and 122)
+- **Defect:** A write under a parallel that one lane could issue (width 1, or a lane a condition
+  chose) was taken for the reader's own, so the read was planned to return nothing and the run
+  stopped there with exit 1
+- **Fix:** The rule is written down at Writers::size and decided by the loops and lanes the
+  write and the read share, the walk's own last truncation, and the barriers; a size the
+  document does not settle is said by dry-run and by run before the gate
+- **Evidence:** M4 with one lane and m5c: planned 0 bytes and exit 1 before, planned whole and
+  exit 0 after. 40,000 drawn small documents against an interpreter of their files: no read
+  planned wrong without a word. 618 tests of the area pass. 44 dry runs of the cases with an
+  as_written namespace: no fingerprint moved, no warning

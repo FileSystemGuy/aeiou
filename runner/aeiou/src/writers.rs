@@ -1,41 +1,64 @@
-//! Whose writes an `as_written` object holds, read off the document (rule V4; RC4, 2026-12-30).
-//! A walk knows its own writes and no other's, so the end of its furthest one is the object's
-//! size unless another instance or another lane writes the object too, further: ior-hard's one
+//! Whose writes an `as_written` object holds, read off the document (rule V4; RC4, revised in RC5,
+//! 2026-12-30). A walk knows its own writes and no other's, so the end of its furthest one is the
+//! object's size unless another instance or a lane writes the object too, further: ior-hard's one
 //! file, on several hosts read past the reader's own last block. For one object, by its fields,
-//! each write of its namespace is asked whether another walk issues it to that object, and where
-//! the furthest such write ends, by the ranges of the instances and the indices around it. What
-//! is not shown to be another's write to the same object changes nothing: the walk's own end
-//! stands. The answer is the document's, at its parameters and `replicas`, on any number of hosts.
+//! each write of its namespace is asked whether another walk issued it to that object by now, and
+//! where the furthest such write ends, by the ranges of the instances and the indices around it
+//! (`Writers::size` says what must be decided). What the document does not show is not counted,
+//! and the plan says that the size is not sure. The answer is the document's, at its parameters
+//! and `replicas`, on any number of hosts.
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use crate::ast::{any_node, each_child, ActorAttr, Expr, ExprLike, ExprNode, FallocFlag, Handle, Literal, Node, OpenFlag, PValue, Repeat, Whence};
-use crate::eval::{Model, Params, Value};
+use crate::eval::{Model, Params};
 
-/// What the document shows other walks to write of one object, a write each; none where the end
-/// of the walk's own furthest write is the object's. Cloned with its file's state at every op, so
-/// the common one is held in place.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub enum Others {
-    #[default]
-    None,
-    One(Wrote),
-    Many(Arc<[Wrote]>),
+/// An `as_written` object as a walk names it: its namespace, and its fields in the namespace's
+/// order. Cloned with its file's state at every op, so it is shared; what other walks write of
+/// it is asked at a read that passes the walk's own writes (`Writers::size`), not at its name.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Named {
+    pub ns: usize,
+    pub fields: Arc<[Option<Field>]>,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub enum Field {
+    Int(i64),
+    Str(Arc<str>),
+}
+
+/// A moment of a walk: the statement it is at, and the value of each loop and lane around it,
+/// outermost first.
+#[derive(Debug, Clone, Copy)]
+pub struct Moment<'r, 'a> {
+    pub at: Place,
+    pub around: &'r [(&'a str, i64)],
+}
+
+/// The walk that asks.
+#[derive(Debug, Clone, Copy)]
+pub struct Reader<'r, 'a> {
+    pub actor: &'r str,
+    pub me: i64,
+    pub now: Moment<'r, 'a>,
+    /// Where the walk last set the object's size whatever was in it (a truncation, a removal).
+    pub cut: Option<Moment<'r, 'a>>,
+}
+
+/// An object's size at a moment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Wrote {
-    /// Where the furthest ends; `None` where every instance writes, to ends that differ and are
-    /// not known.
-    to: Option<i64>,
-    /// What it does not come before: in another actor, the global barriers alone.
-    from: Place,
-    mine: bool,
+pub struct Size {
+    /// `None` where every instance writes, to ends that differ and are not known.
+    pub end: Option<i64>,
+    /// Another walk's write may end further than `end` says, or the end it says may not be made
+    /// yet: not shown, or lanes that run at once.
+    pub unsure: bool,
 }
 
-/// Where a statement stands: in the document (for a write, where the outermost loop around it
-/// does), and the global barriers its actor has passed, where the document gives their count.
+/// Where a statement stands in the document, and the global barriers its actor has passed, where
+/// the document gives their count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Place {
     at: usize,
@@ -45,40 +68,6 @@ pub struct Place {
 impl Place {
     /// After every statement.
     pub const END: Place = Place { at: usize::MAX, barriers: None };
-}
-
-impl Others {
-    /// The object's size at the statement `at` gives the place of (`Writers::at`), for a walk
-    /// whose own furthest write ends at `own`: what the others write in statements still to come
-    /// is not in it. `None` where it is not known.
-    pub fn size(&self, own: i64, at: impl Fn() -> Place) -> Option<i64> {
-        let all = match self {
-            Others::None => return Some(own),
-            Others::One(w) => std::slice::from_ref(w),
-            Others::Many(v) => v,
-        };
-        if all.iter().all(|w| w.to.is_some_and(|n| n <= own)) {
-            return Some(own);
-        }
-        let at = at();
-        let past = |w: &&Wrote| if w.mine { w.from.at <= at.at } else { w.from.barriers.zip(at.barriers).is_none_or(|(w, r)| w <= r) };
-        all.iter().filter(past).try_fold(own, |n, w| Some(n.max(w.to?)))
-    }
-}
-
-/// The walks an object may be shared by: an actor's instances, or a fork's lanes by its index.
-#[derive(Clone, Copy, PartialEq)]
-enum Axis<'a> {
-    Actor,
-    Lane(&'a str),
-}
-
-/// What tells the walks of an axis apart at a write: the field that does, or the one a condition
-/// lets through; each as text, two writes agreeing when it is one.
-#[derive(PartialEq)]
-enum By {
-    Name(String),
-    Guard(String),
 }
 
 /// Where a write is: at an offset it states whatever the open (a truncate, a fallocate), at one
@@ -108,12 +97,13 @@ struct Site<'a> {
     ns: &'a str,
     fields: &'a BTreeMap<String, Expr>,
     around: Vec<Around<'a>>,
-    lanes: Vec<&'a str>,
+    /// Its place, and that of the outermost loop or timeline around it.
+    place: usize,
+    /// The global barriers passed before it.
+    passed: Option<usize>,
     stands: Place,
     /// What says where it ends, for a write, whose end is a function of them.
     extent: Option<Extent<'a>>,
-    /// By the axes around the write, the actor's first; `None` where nothing does.
-    by: Vec<Option<By>>,
     /// Issued by a body the walk that reads never sees the writes of (a worker's, an eviction's).
     apart: bool,
     /// The same objects in every instance, and under the same conditions.
@@ -121,6 +111,8 @@ struct Site<'a> {
     /// Every instance writes to the same end, as far as the statement itself says.
     alike: bool,
     at: At,
+    /// It leaves the object empty: an open with `TRUNC`, or a removal.
+    cut: bool,
     /// The namespaces a rename's source may be in: its extent is the target's.
     from: Vec<&'a str>,
 }
@@ -131,8 +123,7 @@ const DEPTH: usize = 64;
 struct Scan<'a> {
     actor: &'a str,
     lets: HashMap<&'a str, &'a ExprLike>,
-    lanes: Vec<&'a str>,
-    conds: Vec<(&'a Expr, bool)>,
+    conds: Vec<&'a Expr>,
     around: Vec<Around<'a>>,
     /// Each statement's place in the document, by its address.
     places: crate::fasthash::HashMap<usize, Place>,
@@ -149,8 +140,13 @@ struct Scan<'a> {
 /// Every write to an `as_written` namespace, by namespace; of a model being built, none.
 #[derive(Default)]
 pub struct Writers<'a> {
-    /// A namespace's sites; none where each of its objects has one writer, or all write it alike.
+    /// The namespaces' fields, in their order.
+    fields: Vec<Vec<&'a str>>,
+    /// A namespace's sites.
     sites: Vec<Vec<Site<'a>>>,
+    /// A namespace's opens with `TRUNC` and its removals.
+    cuts: Vec<Vec<Site<'a>>>,
+    shortened: Vec<bool>,
     /// Whether each writes to the same end whichever instance issues it, all told.
     alike: Vec<Vec<bool>>,
     /// The namespaces a file of which is opened to append: no position but its end.
@@ -160,6 +156,8 @@ pub struct Writers<'a> {
     lets: HashMap<&'a str, HashMap<&'a str, &'a ExprLike>>,
     counts: HashMap<&'a str, i64>,
     params: Option<&'a Params>,
+    /// Of each namespace, the first path whose size was asked for and is not sure.
+    unsure: Mutex<BTreeMap<usize, String>>,
 }
 
 /// The writes of a model's document (`build_model`, the rest of the model made).
@@ -175,26 +173,32 @@ pub fn of<'a>(model: &Model<'a>) -> Writers<'a> {
     let (mut sites, mut adrift, mut appended) = (Vec::new(), Vec::new(), Vec::new());
     for (name, a) in &ast.actors {
         counts.extend(counted.iter().find(|(k, _)| k == name).map(|(_, n)| (name.as_str(), *n)));
-        let mut s = Scan { actor: name, lets: HashMap::new(), lanes: vec![], conds: vec![], around: vec![], places, outer: None, barriers: Some(0), apart: false, sites, adrift, appended };
+        let mut s = Scan { actor: name, lets: HashMap::new(), conds: vec![], around: vec![], places, outer: None, barriers: Some(0), apart: false, sites, adrift, appended };
         s.bind(&a.body);
         s.body(&a.body);
         (sites, adrift, appended, places) = (s.sites, s.adrift, s.appended, s.places);
         lets.insert(name.as_str(), s.lets);
     }
+    let (cuts, sites): (Vec<Site<'a>>, Vec<Site<'a>>) = sites.into_iter().partition(|s| s.cut);
     let one = |s: &Site<'_>| alike_at(s, &sites, &adrift, &appended, 0);
     let by_ns: Vec<Vec<bool>> = model.namespaces.iter().map(|ns| sites.iter().filter(|s| s.ns == ns.name).map(one).collect()).collect();
-    let mut out: Vec<Vec<Site<'a>>> = model.namespaces.iter().map(|_| Vec::new()).collect();
-    for s in sites {
-        if let Some(i) = model.namespaces.iter().position(|ns| ns.name == s.ns) {
-            out[i].push(s);
+    let sorted = |sites: Vec<Site<'a>>| {
+        let mut out: Vec<Vec<Site<'a>>> = model.namespaces.iter().map(|_| Vec::new()).collect();
+        for s in sites {
+            if let Some(i) = model.namespaces.iter().position(|ns| ns.name == s.ns) {
+                out[i].push(s);
+            }
         }
-    }
-    for (v, alike) in out.iter_mut().zip(&by_ns) {
-        if one_writer(v, &counts, alike.iter().all(|a| *a)) {
-            v.clear();
-        }
-    }
-    Writers { sites: out, alike: by_ns, appended, places, lets, counts, params: Some(model.params) }
+        out
+    };
+    let (out, cuts) = (sorted(sites), sorted(cuts));
+    let shortened = out.iter().zip(&cuts).map(|(sites, cuts)| {
+        let actors: std::collections::BTreeSet<&str> = sites.iter().chain(cuts).map(|s| s.actor).collect();
+        sites.iter().filter(|s| s.extent.is_none() && s.at == At::Stated && s.from.is_empty()).chain(cuts)
+            .any(|s| actors.len() > 1 || s.apart || s.indices().any(|i| i.1) || s.common && counts.get(s.actor).is_none_or(|n| *n > 1))
+    }).collect();
+    let fields = model.namespaces.iter().map(|ns| ns.fields.keys().map(|f| f.as_str()).collect()).collect();
+    Writers { fields, sites: out, cuts, shortened, alike: by_ns, appended, places, lets, counts, params: Some(model.params), unsure: Default::default() }
 }
 
 /// Whether every instance that issues `s` writes to one end.
@@ -205,18 +209,6 @@ fn alike_at(s: &Site<'_>, sites: &[Site<'_>], adrift: &[&str], appended: &[&str]
         At::Position => !adrift.contains(&s.ns),
     };
     depth < DEPTH && s.alike && held && s.from.iter().all(|f| sites.iter().filter(|x| x.ns == *f).all(|x| alike_at(x, sites, adrift, appended, depth + 1)))
-}
-
-/// Whether each object of a namespace of these sites has one writer, told apart by one field or
-/// one condition at every site, or is written alike by every instance.
-fn one_writer(sites: &[Site<'_>], counts: &HashMap<&str, i64>, alike: bool) -> bool {
-    let Some(first) = sites.first() else { return true };
-    let many = |s: &Site| counts.get(s.actor).is_none_or(|n| *n > 1);
-    let same = alike && sites.iter().all(|s| s.common);
-    sites.iter().all(|s| {
-        s.actor == first.actor && !s.apart && s.by.len() == first.by.len()
-            && s.by.iter().zip(&first.by).enumerate().all(|(axis, (b, f))| (axis == 0 && (same || !many(s))) || (b.is_some() && b == f))
-    })
 }
 
 /// The index an actor's instances are told by, among the names of its lanes and loops.
@@ -269,40 +261,119 @@ struct Walks<'w, 'a> {
 }
 
 impl<'a> Writers<'a> {
-    /// What walks other than instance `me` of `actor` write of the object of namespace `ns` with
-    /// the field values `value` gives.
-    pub fn others<'v>(&self, ns: usize, actor: &str, me: i64, value: &dyn Fn(&str) -> Option<&'v Value<'a>>) -> Others where 'a: 'v {
-        let Some(sites) = self.sites.get(ns).filter(|s| !s.is_empty()) else { return Others::default() };
+    /// The size of object `o` for the walk `r`, whose own writes to it end at `own`: the furthest
+    /// end of its own and of every other walk's made by now. What it must decide of each write:
+    ///
+    /// - whether it can name the object (`meet`: by the fields and the conditions around it);
+    /// - when, against now and the walk's last truncation (`cases`): by the loops the two stand in
+    ///   together, an earlier turn of one or this one, and by their order in the document;
+    /// - whose it is. The walk's own are in `own`. A lane's are its own alone: the walk that forked
+    ///   it, one forked after it, and the same lane at another turn of a loop never saw them,
+    ///   however many lanes there are (RC5: a `parallel` of one was taken for the reader itself).
+    ///   The other instances' are not, and only a barrier says that they are made by now, or were
+    ///   before the walk's truncation; but where every instance writes alike they end where the
+    ///   walk's own do;
+    /// - where it ends (`end`).
+    ///
+    /// What one of these does not show is not counted, and is said (`unsure`, `note`).
+    pub fn size<'v>(&self, o: &'v Named, own: i64, r: &Reader<'_, 'a>) -> Size where 'a: 'v {
+        let mut size = Size { end: Some(own), unsure: false };
+        let Some(sites) = self.sites.get(o.ns) else { return size };
+        let value = |f: &str| self.fields[o.ns].iter().position(|n| *n == f).and_then(|i| o.fields.get(i)?.as_ref());
         let found: Vec<(usize, Walks, Same)> = sites.iter().enumerate().map(|(i, s)| {
             let mut x = Walks { w: self, s, narrowed: Vec::new() };
-            let same = x.meet(value);
+            let same = x.meet(&value);
             (i, x, same)
         }).filter(|f| f.2 != Same::Never).collect();
-        let mut wrote = Vec::new();
-        for (i, x, same) in &found {
-            let (s, alike) = (x.s, self.alike[ns][*i]);
-            // a write every instance issues, alone in what may name the object, is what named it
-            if *same != Same::Yes && !(s.common && found.len() == 1) {
+        let sole = found.len() == 1;
+        let mut wrote: Vec<(&Site, i64, Vec<&str>)> = Vec::new();
+        for (i, x, same) in found {
+            let (s, alike) = (x.s, self.alike[o.ns][i]);
+            let many = self.counts.get(s.actor).is_none_or(|n| *n > 1);
+            for (x, same, at_once) in self.others(x, same, &value, s.common && alike, r) {
+                let to = x.end().filter(|_| same == Same::Yes && !(s.at == At::Sought && self.appended.contains(&s.ns)));
+                match to {
+                    Some(to) => {
+                        size.unsure |= at_once && to > own;
+                        size.end = size.end.map(|n| n.max(to));
+                        if to > 0 {
+                            wrote.push((s, to, x.differs()));
+                        }
+                    }
+                    // a write every instance issues, alone in what may name the object, is what
+                    // named it
+                    None if !alike && s.common && many && (same == Same::Yes || sole) => size.end = None,
+                    None => size.unsure = true,
+                }
+            }
+        }
+        // another's truncation or removal, after what it may have taken away
+        for s in &self.cuts[o.ns] {
+            let after = |(w, _, by): &(&Site, i64, Vec<&str>)| w.actor != s.actor || w.place < s.place || by.iter().any(|b| s.indices().any(|(n, _)| n == *b));
+            if own == 0 && !wrote.iter().any(after) {
                 continue;
             }
-            let here = s.actor == actor && !s.apart;
-            if here && x.point(ID) == Some(me) && s.lanes.iter().all(|l| x.point(l).is_some()) {
-                continue; // this walk's own
+            let mut x = Walks { w: self, s, narrowed: Vec::new() };
+            let same = x.meet(&value);
+            size.unsure |= same != Same::Never && !self.others(x, same, &value, s.common, r).is_empty();
+        }
+        size
+    }
+
+    /// The walks other than `r` that issued the write `x` by now, a case at a time: those it may
+    /// be, whether it is shown to be to the object, and whether it is not shown to be made.
+    /// `alike`: every instance does as `r` does.
+    fn others<'w, 'v>(&'w self, x: Walks<'w, 'a>, same: Same, value: &dyn Fn(&str) -> Option<&'v Field>, alike: bool, r: &Reader<'_, 'a>) -> Vec<(Walks<'w, 'a>, Same, bool)> {
+        let s = x.s;
+        // no barrier between it and the reader
+        let beside = s.passed.is_some() && s.passed == r.now.at.barriers;
+        if s.actor != r.actor {
+            let by_now = s.stands.barriers.zip(r.now.at.barriers).is_none_or(|(w, r)| w <= r);
+            return if by_now { vec![(x, same, beside)] } else { vec![] };
+        }
+        if s.apart {
+            return if s.stands.at <= r.now.at.at { vec![(x, same, false)] } else { vec![] };
+        }
+        let mut out = Vec::new();
+        // the walk's own cut is after another instance's write before it only past a barrier
+        let cut = r.cut.as_ref().filter(|c| s.place <= c.at.at && s.passed.zip(c.at.barriers).is_none_or(|(w, c)| w >= c));
+        let late = cut.map(|_| s.cases(&Reader { cut: None, ..*r })).unwrap_or_default().into_iter().filter(|c| c.mine).map(|c| (c, true));
+        for (c, late) in s.cases(r).into_iter().map(|c| (c, false)).chain(late) {
+            let mut x = Walks { w: self, s, narrowed: x.narrowed.clone() };
+            let mut same = c.pins.iter().fold(same, |same, (name, lo, hi)| match x.pin(name, *lo, *hi) {
+                Same::Yes => same,
+                n => n.or(same),
+            });
+            if same != Same::Never {
+                same = x.meet(value).or(same);
             }
-            if here && s.common && alike && s.lanes.is_empty() {
-                continue; // what the others write is what this walk does, as it does it
-            }
-            let ends = *same == Same::Yes && !(s.at == At::Sought && self.appended.contains(&s.ns));
-            let to = x.end().filter(|_| ends);
-            if to.is_some() || (!alike && s.common && self.counts.get(s.actor).is_none_or(|n| *n > 1)) {
-                wrote.push(Wrote { to, from: s.stands, mine: s.actor == actor });
+            // never, this walk's own, or another's that does as it does
+            if same != Same::Never && !(c.mine && (x.point(ID) == Some(r.me) || alike)) {
+                out.push((x, same, c.at_once || late || c.mine && beside));
             }
         }
-        match wrote[..] {
-            [] => Others::None,
-            [w] => Others::One(w),
-            _ => Others::Many(wrote.into()),
+        out
+    }
+
+    /// Whether another walk may truncate or remove an object of this one's: then even a read
+    /// inside its own writes is asked for its size.
+    pub fn shortened(&self, ns: usize) -> bool {
+        self.shortened.get(ns).is_some_and(|s| *s)
+    }
+
+    /// Say of the object `path` that its size was asked for and is not sure.
+    pub fn note(&self, ns: usize, path: &str) {
+        let mut u = self.unsure.lock().unwrap_or_else(|e| e.into_inner());
+        let first = u.entry(ns).or_insert_with(|| path.to_string());
+        if path < first.as_str() {
+            *first = path.to_string();
         }
+    }
+
+    /// What to tell the person of the objects so noted, one a namespace.
+    pub fn unsure(&self) -> Vec<String> {
+        let say = |path: &String| format!("WARNING: the size of `{path}` (as_written, V4) is not sure: the abstract does not show where every other instance's or lane's write to it ends, or that it is made by then; a read there that finds more or fewer bytes than planned stops the run. Read it once the lanes that write it have ended, set its size with an `ftruncate`, or name the file by the index that tells its writers apart");
+        self.unsure.lock().unwrap_or_else(|e| e.into_inner()).values().map(say).collect()
     }
 
     /// The place of the statement `n` in the document.
@@ -311,10 +382,99 @@ impl<'a> Writers<'a> {
     }
 }
 
+/// Some turns of the loops and lanes a write and another moment stand in together: the values
+/// each may have, of those named.
+struct Case<'a> {
+    pins: Vec<(&'a str, i64, i64)>,
+    /// The walk's own where the instance is: no lane is between them.
+    mine: bool,
+    /// Another lane's of a fork the walk is in, and so at no set time.
+    at_once: bool,
+}
+
+impl<'a> Site<'a> {
+    /// The loops and lanes around both the write and `m`, outermost first: each one's name,
+    /// whether it is a fork's, and its value at `m`.
+    fn shared(&self, m: &Moment<'_, 'a>) -> Vec<(&'a str, bool, i64)> {
+        self.indices().zip(m.around).take_while(|((n, _), (at, _))| n == at).map(|((n, fork), (_, v))| (n, fork, *v)).collect()
+    }
+
+    fn indices(&self) -> impl Iterator<Item = (&'a str, bool)> + '_ {
+        self.around.iter().filter_map(|a| match a {
+            Around::Index { name, width, .. } => Some((*name, *width)),
+            Around::If(..) => None,
+        })
+    }
+
+    /// When the write was made, by its own actor's walks, after `r.cut` and before `r.now`: an
+    /// earlier turn of one of the loops they stand in together and any of those within it, or
+    /// this turn of all of them where the document has the write first.
+    fn cases(&self, r: &Reader<'_, 'a>) -> Vec<Case<'a>> {
+        let lanes_past = |n: usize| self.indices().skip(n).any(|(_, fork)| fork);
+        let upto = |v: &[(&'a str, bool, i64)]| v.iter().map(|(n, _, x)| (*n, *x, *x)).collect::<Vec<_>>();
+        let mut before = Vec::new();
+        let now = self.shared(&r.now);
+        for (k, (name, fork, v)) in now.iter().enumerate() {
+            let mut with = |lo, hi| {
+                let mut pins = upto(&now[..k]);
+                pins.push((*name, lo, hi));
+                before.push(Case { pins, mine: !fork && !lanes_past(k + 1), at_once: *fork });
+            };
+            with(i64::MIN, v.saturating_sub(1));
+            if *fork {
+                with(v.saturating_add(1), i64::MAX);
+            }
+        }
+        if if now.is_empty() { self.stands.at <= r.now.at.at } else { self.place < r.now.at.at } {
+            before.push(Case { pins: upto(&now), mine: !lanes_past(now.len()), at_once: false });
+        }
+        let Some(cut) = &r.cut else { return before };
+        let mut after = Vec::new();
+        let then = self.shared(cut);
+        for (k, (name, fork, v)) in then.iter().enumerate() {
+            let mut with = |lo, hi| {
+                let mut pins = upto(&then[..k]);
+                pins.push((*name, lo, hi));
+                after.push(pins);
+            };
+            with(v.saturating_add(1), i64::MAX);
+            if *fork {
+                with(i64::MIN, v.saturating_sub(1));
+            }
+        }
+        if self.place > cut.at.at {
+            after.push(upto(&then));
+        }
+        before.iter().flat_map(|b| after.iter().map(move |a| Case { pins: b.pins.iter().chain(a).copied().collect(), ..*b })).collect()
+    }
+}
+
+impl Same {
+    /// Both to hold.
+    fn or(self, b: Same) -> Same {
+        match (self, b) {
+            (Same::Never, _) | (_, Same::Never) => Same::Never,
+            (Same::Yes, Same::Yes) => Same::Yes,
+            _ => Same::Open,
+        }
+    }
+}
+
 impl<'a> Walks<'_, 'a> {
+    /// The index `name` narrowed to its values from `lo` to `hi`.
+    fn pin(&mut self, name: &'a str, lo: i64, hi: i64) -> Same {
+        let Some(now) = self.span(name).and_then(|s| s.within(lo, hi)) else { return Same::Open };
+        if now.lo > now.hi {
+            return Same::Never;
+        }
+        self.narrowed.retain(|n| n.0 != name);
+        self.narrowed.push((name, now));
+        Same::Yes
+    }
+
     /// Narrows the walks to those that write the object, each field and each condition in turn
     /// until none says more.
-    fn meet<'v>(&mut self, value: &dyn Fn(&str) -> Option<&'v Value<'a>>) -> Same where 'a: 'v {
+    fn meet<'v>(&mut self, value: &dyn Fn(&str) -> Option<&'v Field>) -> Same {
         loop {
             let before = self.narrowed.clone();
             let mut same = Same::Yes;
@@ -388,19 +548,18 @@ impl<'a> Walks<'_, 'a> {
     }
 
     /// Whether the field `e` has the value `v`.
-    fn named(&mut self, e: &'a Expr, v: &Value<'a>) -> Same {
+    fn named(&mut self, e: &'a Expr, v: &Field) -> Same {
         match v {
-            Value::Str(v) => match self.literal(e) {
+            Field::Str(v) => match self.literal(e) {
                 Some(Literal::Str(s)) if s.as_str() == &**v => Same::Yes,
                 Some(Literal::Str(_)) => Same::Never,
                 _ => Same::Open,
             },
-            Value::Int(v) => match self.eval(e, 0) {
+            Field::Int(v) => match self.eval(e, 0) {
                 Some((lo, hi)) if *v < lo || *v > hi => Same::Never,
                 Some((lo, hi)) if lo == hi => Same::Yes,
                 _ => self.narrow(e, Span { lo: *v, hi: *v, step: 1 }, 0),
             },
-            _ => Same::Open,
         }
     }
 
@@ -543,6 +702,13 @@ impl<'a> Walks<'_, 'a> {
             }
             _ => each_child(self.bare(e), &mut |c| self.read(c, grows, out, depth + 1)),
         }
+    }
+
+    /// The indices that are not one value and that the end of the write is a function of.
+    fn differs(&self) -> Vec<&'a str> {
+        let mut read = Vec::new();
+        self.s.extent.iter().flatten().flatten().for_each(|e| self.read(e, true, &mut read, 0));
+        read.into_iter().map(|r| r.0).collect()
     }
 
     /// The furthest end of the write over the walks left; `None` where it is not known.
@@ -691,39 +857,43 @@ impl<'a> Scan<'a> {
                     Some(Repeat::UntilEof(_)) => {}
                     None => self.moves(file, &[len]),
                 },
-                Node::Open { file, flags, .. } if flags.contains(&OpenFlag::APPEND) => {
-                    let found = self.objects(file);
-                    self.adrift.extend(found.iter().map(|o| o.0));
-                    self.appended.extend(found.iter().map(|o| o.0));
+                Node::Open { file, flags, .. } => {
+                    if flags.contains(&OpenFlag::APPEND) {
+                        let found = self.objects(file);
+                        self.adrift.extend(found.iter().map(|o| o.0));
+                        self.appended.extend(found.iter().map(|o| o.0));
+                    }
+                    if flags.contains(&OpenFlag::TRUNC) {
+                        self.site(file, [None; 3], At::Stated, false, vec![], true);
+                    }
                 }
+                Node::Unlink(f) => self.site(&f.file, [None; 3], At::Stated, false, vec![], true),
                 Node::Parallel { index, body, .. } | Node::Loader { index, body, .. } => {
                     self.around.push(match n {
                         Node::Parallel { width, from, step, .. } => Around::Index { name: index, from: from.as_ref(), to: width, step: step.as_ref(), width: true },
                         Node::Loader { batches, .. } => Around::Index { name: index, from: None, to: batches, step: None, width: true },
                         _ => unreachable!(),
                     });
-                    self.lanes.push(index);
                     self.body(body);
-                    self.lanes.pop();
                     self.around.pop();
                 }
                 Node::Loop { index, from, to, step, body } => {
                     self.around.push(Around::Index { name: index, from: from.as_ref(), to, step: step.as_ref(), width: false });
                     // how often it runs is a condition of what it writes
                     let n = self.conds.len();
-                    self.conds.extend([from.as_ref(), Some(to), step.as_ref()].into_iter().flatten().map(|e| (e, false)));
+                    self.conds.extend([from.as_ref(), Some(to), step.as_ref()].into_iter().flatten());
                     self.body(body);
                     self.conds.truncate(n);
                     self.around.pop();
                 }
                 Node::Cond { test, then, otherwise } => {
-                    self.conds.push((test, true));
+                    self.conds.push(test);
                     self.around.push(Around::If(test, true));
                     self.body(then);
                     self.around.pop();
                     self.conds.pop();
                     if let Some(o) = otherwise {
-                        self.conds.push((test, false));
+                        self.conds.push(test);
                         self.around.push(Around::If(test, false));
                         self.body(o);
                         self.around.pop();
@@ -756,28 +926,25 @@ impl<'a> Scan<'a> {
     /// A write through `h`: a site for each object it may name. `ends`: a write to the end its
     /// `extent` gives, where that names an offset.
     fn write(&mut self, h: &'a Handle, extent: Extent<'a>, at: At, ends: bool, from: Vec<&'a str>) {
+        self.site(h, extent, at, ends, from, false)
+    }
+
+    fn site(&mut self, h: &'a Handle, extent: Extent<'a>, at: At, ends: bool, from: Vec<&'a str>, cut: bool) {
         let found = self.objects(h);
         // one of several, by a condition: which is not shown
         let ends = ends && found.len() == 1;
         for (ns, fields) in found {
-            let axes = std::iter::once(Axis::Actor).chain(self.lanes.iter().map(|l| Axis::Lane(l)));
-            let by = axes
-                .map(|x| {
-                    let named = fields.iter().find(|(_, e)| self.tells(e, x, 0)).map(|(f, e)| By::Name(format!("{f}: {}", self.text(e))));
-                    named.or_else(|| self.conds.iter().find_map(|(t, yes)| if *yes { self.lets_one(t, x) } else { None }))
-                })
-                .collect();
-            let when = self.conds.iter().all(|c| self.same_for_all(c.0, 0));
+            let when = self.conds.iter().all(|c| self.same_for_all(c, 0));
             let common = when && fields.values().all(|e| self.same_for_all(e, 0));
             let alike = when && extent.into_iter().flatten().all(|e| self.same_for_all(e, 0));
             let known = (ends && at != At::Position).then_some(extent);
-            self.sites.push(Site { actor: self.actor, ns, fields, around: self.around.clone(), lanes: self.lanes.clone(), stands: self.outer.unwrap_or(Place { at: self.places.len() - 1, barriers: self.barriers }), extent: known, by, apart: self.apart, common, alike, at, from: from.clone() });
+            self.sites.push(Site { actor: self.actor, ns, fields, around: self.around.clone(), place: self.places.len() - 1, passed: self.barriers, stands: self.outer.unwrap_or(Place { at: self.places.len() - 1, barriers: self.barriers }), extent: known, apart: self.apart, common, alike, at, cut, from: from.clone() });
         }
     }
 
     /// A statement that moves the position of `h`'s file by `by`.
     fn moves(&mut self, h: &'a Handle, by: &[&'a Expr]) {
-        if !by.iter().copied().chain(self.conds.iter().map(|c| c.0)).all(|e| self.same_for_all(e, 0)) {
+        if !by.iter().copied().chain(self.conds.iter().copied()).all(|e| self.same_for_all(e, 0)) {
             let found = self.objects(h);
             self.adrift.extend(found.into_iter().map(|o| o.0));
         }
@@ -826,57 +993,6 @@ impl<'a> Scan<'a> {
     fn bound(&self, name: &str) -> Option<&'a Expr> {
         match self.lets.get(name) {
             Some(ExprLike::Expr(e)) => Some(e),
-            _ => None,
-        }
-    }
-
-    /// `e` as text, a binding of it by what it is bound to.
-    fn text(&self, e: &'a Expr) -> String {
-        let mut e = e;
-        for _ in 0..DEPTH {
-            match e {
-                Expr::Node(n) => match n.as_ref() {
-                    ExprNode::Ref(name) => match self.bound(name) {
-                        Some(b) => e = b,
-                        None => break,
-                    },
-                    _ => break,
-                },
-                _ => break,
-            }
-        }
-        format!("{e:?}")
-    }
-
-    /// Whether `e` moves with the axis's index, so that no two of its walks give one value: the
-    /// index itself, a sum or a product it is in, and it modulo the instances. A quotient, a
-    /// smaller modulus, a `min`, or a draw may give two walks one value.
-    fn tells(&self, e: &'a Expr, axis: Axis<'a>, depth: usize) -> bool {
-        let Expr::Node(n) = e else { return false };
-        if depth >= DEPTH {
-            return false;
-        }
-        match n.as_ref() {
-            ExprNode::Actor(ActorAttr::Id) => axis == Axis::Actor,
-            ExprNode::Index(name) => axis == Axis::Lane(name),
-            ExprNode::Ref(name) | ExprNode::At { name, .. } => self.bound(name).is_some_and(|b| self.tells(b, axis, depth + 1)),
-            ExprNode::Add(a) | ExprNode::Sub(a) | ExprNode::Mul(a) => a.iter().any(|x| self.tells(x, axis, depth + 1)),
-            ExprNode::Neg(x) => self.tells(x, axis, depth + 1),
-            ExprNode::Mod([x, m]) => {
-                let all = matches!(m, Expr::Node(m) if matches!(m.as_ref(), ExprNode::Actor(ActorAttr::Count)) || matches!(m.as_ref(), ExprNode::Param(p) if p == "replicas" || p == "gpus"));
-                axis == Axis::Actor && all && self.tells(x, axis, depth + 1)
-            }
-            ExprNode::Permute(p) => self.tells(&p.at, axis, depth + 1),
-            _ => false,
-        }
-    }
-
-    /// The one walk of an axis a condition holds for: `index = value`, or an `and` with one.
-    fn lets_one(&self, test: &'a Expr, axis: Axis<'a>) -> Option<By> {
-        let Expr::Node(n) = test else { return None };
-        match n.as_ref() {
-            ExprNode::Eq([a, b]) => [(a, b), (b, a)].into_iter().find(|(x, v)| self.tells(x, axis, 0) && self.same_for_all(v, 0)).map(|(x, v)| By::Guard(format!("{} = {}", self.text(x), self.text(v)))),
-            ExprNode::And(v) => v.iter().find_map(|t| self.lets_one(t, axis)),
             _ => None,
         }
     }

@@ -219,8 +219,9 @@ fn an_objects_writers_are_read_off_the_document() {
     let lanes = |k: Value| json!([{"parallel": {"index": "p", "width": 2, "body": with(object(k), write())}}]);
     // the size of the object instance 1 names, of which it wrote 100 bytes
     let size = |body: Value, k: i64, n: i64| {
-        let (m, k) = (model(&doc(body), n), aeiou::eval::Value::Int(k));
-        m.writers.others(0, "a", 1, &|_| Some(&k)).size(100, || aeiou::writers::Place::END)
+        use aeiou::writers::{Field, Moment, Named, Place, Reader};
+        let o = Named { ns: 0, fields: [Some(Field::Int(k))].into() };
+        model(&doc(body), n).writers.size(&o, 100, &Reader { actor: "a", me: 1.min(n - 1), now: Moment { at: Place::END, around: &[] }, cut: None }).end
     };
     for (what, body, k, want) in [
         ("one name for all, written alike", own(json!(7)), 7, Some(100)),
@@ -349,4 +350,308 @@ fn a_shared_object_s_size_is_the_furthest_writer_s_and_refused_where_that_is_not
         }
     }
     assert_eq!(run(json!(7), rw, whole.to_vec(), &eof).unwrap(), [(0, 80), (80, 80), (160, 40), (200, 0)]);
+}
+
+/// A lane's file read back by the walk that forked it, whatever the number of lanes, and one a
+/// condition's lane alone writes: never planned empty without a word (RC5).
+#[test]
+fn a_lane_s_file_is_read_back_whole_by_its_parent() {
+    let f = || json!({"ref": "f"});
+    let g = |k: Value| json!({"let": {"name": "g", "value": {"object": {"namespace": "o", "fields": {"k": k}}}}});
+    let read = |k: Value| json!([g(k), {"open": {"file": {"ref": "g"}, "flags": ["RDONLY"]}}, {"read": {"file": {"ref": "g"}, "len": 4096, "offset": 0}}, {"close": {"file": {"ref": "g"}}}]);
+    let made = |k: Value| json!([object(k), {"open": {"file": f(), "flags": ["RDWR", "CREAT", "TRUNC"]}}, {"write": {"file": f(), "len": 4096, "offset": 0}}, {"close": {"file": f()}}]);
+    for width in 1..4 {
+        // a file a lane, all read back in a loop
+        let each = json!([{"parallel": {"index": "p", "width": width, "body": made(json!({"index": "p"}))}}, {"loop": {"index": "i", "to": width, "body": read(json!({"index": "i"}))}}]);
+        // the first lane alone writes
+        let first = json!([{"parallel": {"index": "p", "width": width, "body": [{"cond": {"if": {"eq": [{"index": "p"}, 0]}, "then": made(json!(0))}}]}}, {"loop": {"index": "i", "to": 1, "body": read(json!(0))}}]);
+        for (body, n) in [(each, width), (first, 1)] {
+            let m = model(&doc(body), 1);
+            assert_eq!(run_actor(m, "a", 0, 1, Reads::default()).unwrap().0, vec![(0, 4096); n], "width {width}");
+            assert!(m.writers.unsure().is_empty(), "{:?}", m.writers.unsure());
+        }
+    }
+}
+
+/// A file a lane empties is shorter than its parent's own writes: said, of a read inside them too,
+/// and not of one before the lane, nor of a lane that empties a file nothing was written to.
+#[test]
+fn a_lane_that_empties_a_file_leaves_its_size_not_sure() {
+    let f = || json!({"ref": "f"});
+    let open = |flags: Value| json!({"open": {"file": f(), "flags": flags}});
+    let (write, read) = (json!({"write": {"file": f(), "len": 100, "offset": 0}}), json!({"read": {"file": f(), "len": 50, "offset": 0}}));
+    let (trunc, made) = (open(json!(["RDWR", "CREAT", "TRUNC"])), open(json!(["RDWR", "CREAT"])));
+    let lane = |body: Vec<Value>| json!({"parallel": {"index": "p", "width": 1, "body": body}});
+    for (what, body, sure) in [
+        ("emptied after the write", vec![made.clone(), write.clone(), lane(vec![trunc.clone()]), read.clone()], false),
+        ("cut after the write", vec![made.clone(), write.clone(), lane(vec![json!({"ftruncate": {"file": f(), "len": 10}})]), read.clone()], false),
+        ("read before", vec![made.clone(), write.clone(), read.clone(), lane(vec![trunc.clone()])], true),
+        ("made by the lane", vec![lane(vec![trunc.clone(), write.clone()]), made.clone(), read.clone()], true),
+    ] {
+        let m = model(&doc(with(object(json!(7)), body)), 1);
+        assert_eq!(run_actor(m, "a", 0, 1, Reads::default()).unwrap().0, [(0, 50)], "{what}");
+        assert_eq!(m.writers.unsure().is_empty(), sure, "{what}: {:?}", m.writers.unsure());
+    }
+}
+
+/// A small document's statements, for one file each of two: what the oracle runs and what is
+/// written as an abstract.
+#[derive(Clone, Debug)]
+enum St {
+    Write { f: usize, len: i64, by: Vec<(usize, i64)>, at: i64 },
+    Cut { f: usize, len: i64 },
+    Trunc { f: usize },
+    Read { f: usize, eof: bool, site: usize },
+    /// The index's number, how often, and whether its turns are lanes.
+    Turns { i: usize, n: i64, lanes: bool, body: Vec<St> },
+    /// The body where index `i` (the instance for `None`) is `v`.
+    When { i: Option<usize>, v: i64, body: Vec<St> },
+    Wait,
+}
+
+/// The file's sizes as the statements run, lanes one after another, forward or backward, and
+/// instances likewise between two barriers.
+struct Truth {
+    size: [i64; 2],
+    back: bool,
+    /// By the read's site, the instance, and the indices around it: the size it found, or `None`
+    /// where what it finds is any of several.
+    found: std::collections::BTreeMap<(usize, i64, Vec<i64>), Option<i64>>,
+    /// Where the walks are, and where each was at what changed a file's size, and whether that
+    /// was a cut.
+    on: Vec<Step>,
+    did: Vec<(usize, bool, Vec<Step>)>,
+    #[allow(clippy::type_complexity)]
+    reads: Vec<(usize, (usize, i64, Vec<i64>), Vec<Step>)>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Step {
+    /// A part, a statement, or a loop's turn.
+    Next(i64),
+    /// An instance or a lane.
+    Beside(i64),
+}
+
+/// Whether two statements ran beside one another.
+fn beside(a: &[Step], b: &[Step]) -> bool {
+    a.iter().zip(b).find(|(a, b)| a != b).is_some_and(|(a, _)| matches!(a, Step::Beside(_)))
+}
+
+impl Truth {
+    fn run(&mut self, me: i64, body: &[St], at: &mut Vec<(usize, i64)>) {
+        for (n, s) in body.iter().enumerate() {
+            self.on.push(Step::Next(n as i64));
+            if let St::Write { f, .. } | St::Cut { f, .. } | St::Trunc { f } = s {
+                self.did.push((*f, !matches!(s, St::Write { .. }), self.on.clone()));
+            }
+            let v = |i: usize| at.iter().find(|x| x.0 == i).unwrap().1;
+            match s {
+                St::Write { f, len, by, at } => self.size[*f] = self.size[*f].max(at + by.iter().map(|(i, k)| if *i == 99 { me * k } else { v(*i) * k }).sum::<i64>() + len),
+                St::Cut { f, len } => self.size[*f] = *len,
+                St::Trunc { f } => self.size[*f] = 0,
+                St::Read { f, site, .. } => {
+                    let did: Vec<_> = self.did.iter().filter(|d| d.0 == *f).collect();
+                    let either = did.iter().enumerate().any(|(i, a)| did[..i].iter().any(|b| (a.1 || b.1) && beside(&a.2, &b.2)));
+                    self.reads.push((*f, (*site, me, at.iter().map(|x| x.1).collect()), self.on.clone()));
+                    self.found.insert((*site, me, at.iter().map(|x| x.1).collect()), (!either).then_some(self.size[*f]));
+                }
+                St::Turns { i, n, lanes, body } => {
+                    for k in 0..*n {
+                        let k = if *lanes && self.back { n - 1 - k } else { k };
+                        at.push((*i, k));
+                        self.on.push(if *lanes { Step::Beside(k) } else { Step::Next(k) });
+                        self.run(me, body, at);
+                        self.on.pop();
+                        at.pop();
+                    }
+                }
+                St::When { i, v: want, body } => {
+                    if i.map_or(me, v) == *want {
+                        self.run(me, body, at);
+                    }
+                }
+                St::Wait => {}
+            }
+            self.on.pop();
+        }
+    }
+}
+
+struct Draw(u64);
+
+impl Draw {
+    fn of(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % n as u64) as usize
+    }
+
+    /// Statements under the indices `around`; `next` numbers the indices and the reads.
+    fn body(&mut self, depth: usize, around: &[usize], many: bool, next: &mut (usize, usize)) -> Vec<St> {
+        let mut out = Vec::new();
+        for _ in 0..1 + self.of(3) {
+            let f = (self.of(4) == 0) as usize;
+            out.push(match self.of(if depth < 3 { 12 } else { 7 }) {
+                0..=2 => {
+                    let mut by: Vec<(usize, i64)> = around.iter().filter(|_| self.of(3) > 0).copied().collect::<Vec<_>>().into_iter().map(|i| (i, [10, 30, 70][self.of(3)])).collect();
+                    if many && self.of(2) == 0 {
+                        by.push((99, 40));
+                    }
+                    St::Write { f, len: [5, 10, 25][self.of(3)], by, at: [0, 0, 20][self.of(3)] }
+                }
+                3 => St::Cut { f, len: [0, 15, 60][self.of(3)] },
+                4 if !many => St::Trunc { f },
+                4..=6 => {
+                    next.1 += 1;
+                    St::Read { f, eof: self.of(2) == 0, site: next.1 }
+                }
+                7..=10 => {
+                    let i = next.0;
+                    next.0 += 1;
+                    let inner: Vec<usize> = around.iter().copied().chain([i]).collect();
+                    St::Turns { i, n: self.of(4) as i64, lanes: self.of(3) > 0, body: self.body(depth + 1, &inner, many, next) }
+                }
+                _ => {
+                    let i = if around.is_empty() || many && self.of(2) == 0 { None } else { Some(around[self.of(around.len())]) };
+                    St::When { i, v: self.of(3) as i64, body: self.body(depth + 1, around, many, next) }
+                }
+            });
+        }
+        out
+    }
+}
+
+fn index(i: usize) -> Value {
+    if i == 99 { json!({"actor": "id"}) } else { json!({"index": format!("i{i}")}) }
+}
+
+fn nodes(body: &[St]) -> Vec<Value> {
+    let r = |f: &usize| json!({"ref": format!("f{f}")});
+    body.iter().map(|s| match s {
+        St::Write { f, len, by, at } => json!({"write": {"file": r(f), "len": len, "offset": by.iter().fold(json!(at), |e, (i, k)| json!({"add": [e, {"mul": [index(*i), k]}]}))}}),
+        St::Cut { f, len } => json!({"ftruncate": {"file": r(f), "len": len}}),
+        St::Trunc { f } => json!({"open": {"file": r(f), "flags": ["RDWR", "CREAT", "TRUNC"]}}),
+        // the site is in the length, so an op says which read it is
+        St::Read { f, eof: true, site } => json!({"read": {"file": r(f), "len": 1_000_000 + site, "offset": 0, "repeat": "until_eof"}}),
+        St::Read { f, eof: false, site } => json!({"read": {"file": r(f), "len": 1_000_000 + site, "offset": 0}}),
+        St::Turns { i, n, lanes: true, body } => json!({"parallel": {"index": format!("i{i}"), "width": n, "body": nodes(body)}}),
+        St::Turns { i, n, lanes: false, body } => json!({"loop": {"index": format!("i{i}"), "to": n, "body": nodes(body)}}),
+        St::When { i, v, body } => json!({"cond": {"if": {"eq": [index(i.unwrap_or(99)), v]}, "then": nodes(body)}}),
+        St::Wait => json!({"barrier": {"scope": "global"}}),
+    }).collect()
+}
+
+/// Every read's length stated.
+fn stated(v: &mut Value) {
+    match v {
+        Value::Object(o) => {
+            if o.get("repeat").is_some_and(|r| r == "until_eof") {
+                o.remove("repeat");
+            }
+            o.values_mut().for_each(stated);
+        }
+        Value::Array(a) => a.iter_mut().for_each(stated),
+        _ => {}
+    }
+}
+
+/// By the read's site, the instance, and the indices: the bytes planned at offset 0.
+#[derive(Default)]
+struct Planned(std::collections::BTreeMap<(usize, i64, Vec<i64>), i64>);
+
+impl<'m, 'a> Sink<'m, 'a> for Planned {
+    fn op(&mut self, op: &Op, c: &OpCtx) -> anyhow::Result<()> {
+        if op.kind == OpKind::Read && op.offset == 0 {
+            // of an `until_eof` on an empty file the one read
+            self.0.entry(((op.len - 1_000_000) as usize, c.actor, c.indices.to_vec())).or_insert(op.bytes);
+        }
+        Ok(())
+    }
+}
+
+/// What `Writers::size` must decide, against files written by brute force: small documents of
+/// loops, lanes (none, one, or more, one in another), conditions, truncations, and one instance
+/// or several between barriers. A read whose size does not hang on which lane or instance came
+/// first is planned as it will be found, or the plan says that it is not sure; and one planned
+/// wrong without a word is the bug this is here for (RC5: a `parallel` of one lane, and a lane a
+/// condition chose, were taken for the reader's own writes: planned to return nothing).
+#[test]
+fn a_read_is_planned_as_it_is_found_or_the_plan_says_it_is_not_sure() {
+    let mut d = Draw(0x9E3779B97F4A7C15);
+    let (mut right, mut said, mut open, mut shared, mut racy) = (0, 0, 0, 0, 0);
+    let cases: usize = std::env::var("AEIOU_TEST_WRITERS").ok().map_or(3000, |n| n.parse().unwrap());
+    for case in 0..cases {
+        let count = [1, 1, 2, 3][d.of(4)];
+        let mut next = (0, 0);
+        let mut parts: Vec<Vec<St>> = Vec::new();
+        for _ in 0..if count > 1 { 2 } else { 1 } {
+            parts.push(d.body(0, &[], count > 1, &mut next));
+            parts.push(vec![St::Wait]);
+        }
+        let mut found = Vec::new();
+        for back in [false, true] {
+            let mut t = Truth { size: [0; 2], back, found: Default::default(), on: vec![], did: vec![], reads: vec![] };
+            for (i, p) in parts.iter().enumerate() {
+                for k in 0..count {
+                    let k = if back { count - 1 - k } else { k };
+                    t.on = vec![Step::Next(i as i64), Step::Beside(k)];
+                    t.run(k, p, &mut Vec::new());
+                }
+            }
+            for (f, key, on) in std::mem::take(&mut t.reads) {
+                if t.did.iter().any(|d| d.0 == f && beside(&d.2, &on)) {
+                    t.found.insert(key, None);
+                }
+            }
+            found.push(t.found);
+        }
+        let mut body = Vec::new();
+        for f in 0..2 {
+            body.push(json!({"let": {"name": format!("f{f}"), "value": {"object": {"namespace": "o", "fields": {"k": f}}}}}));
+            // one instance's file is there empty, and its walk knows it; every instance's is made by each
+            body.push(json!({"open": {"file": {"ref": format!("f{f}")}, "flags": ["RDWR", "CREAT", "TRUNC"]}}));
+        }
+        body.push(json!({"barrier": {"scope": "global"}}));
+        body.extend(nodes(&parts.concat()));
+        let mut doc = doc(json!(body));
+        doc["actors"]["a"]["count"] = json!(count);
+        // V4: `until_eof` is for a handle the document writes through
+        if aeiou::load_str(&doc.to_string()).is_err_and(|e| format!("{e:#}").contains("until_eof on an as_written object needs")) {
+            stated(&mut doc);
+        }
+        let m = model(&doc, 1);
+        let mut planned = Planned::default();
+        let mut refused = false;
+        for id in 0..count {
+            match run_actor(m, "a", id, count, Planned::default()) {
+                Ok(p) => planned.0.extend(p.0),
+                Err(e) if format!("{e:#}").contains("every instance writes this as_written object") => refused = true,
+                Err(e) => panic!("{e:#}\n{doc}"),
+            }
+        }
+        let unsure = m.writers.unsure();
+        for (k, bytes) in planned.0 {
+            let (a, b) = (found[0][&k], found[1][&k]);
+            let Some(a) = a.filter(|_| a == b) else {
+                racy += 1; // whichever comes first
+                continue;
+            };
+            // a size no walk can know, of a read that states its length: the read asks for all
+            let whole = bytes == 1_000_000 + k.0 as i64;
+            if bytes == a {
+                right += 1;
+                shared += (a > 0) as usize;
+            } else if whole && count > 1 {
+                open += 1;
+            } else {
+                assert!(!unsure.is_empty(), "case {case}, read {k:?} planned {bytes}, found {a}: {doc}");
+                said += 1;
+            }
+        }
+        let _ = refused;
+    }
+    eprintln!("{right} right ({shared} not empty), {said} said not sure, {open} asked whole, {racy} of any of several");
+    assert!(shared > cases / 4 && said * 20 < right && open * 20 < right, "{right} {shared} {said} {open}");
 }

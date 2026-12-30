@@ -870,10 +870,19 @@ each is a recorded decision and the golden tests pin them.
   (literals, parameters, the instance, the loop and lane indices, and sums, products, quotients,
   and remainders of one of these with a constant), the conditions and the loops around it can be
   met with them, and its offset, length, and count say where the furthest ends (stated, or after
-  an `lseek` from `SET` or the `open` just before it). A write in a later statement of the same
+  an `lseek` from `SET` or the `open` just before it). ~~A write in a later statement of the same
   actor, outside a loop that holds both, or past a later global barrier in another actor, is not
   yet made. What is not shown (a name made by a draw, two indices in one field) counts for
-  nothing: the walk's own end stands. Where every instance writes the object, to ends that differ
+  nothing: the walk's own end stands.~~ Which writes are made by then follows the loops the write
+  and the read stand in together (2026-12-30, RC5): those of an earlier turn of one, or of this
+  turn in an earlier statement, and none from before the walk's own last truncation or removal of
+  the object; in another actor, those before no later global barrier. A lane's writes are another
+  walk's to the one that forked it, whatever the number of lanes (until then a `parallel` of width 1,
+  or a lane chosen by a condition, was taken for the reader's own, and its file read back was
+  planned empty). What is not shown (a name made by a draw, two indices in one field, a lane
+  running beside the read, one that truncated what another walk wrote) is not counted, and where a size or a read's count hangs on it
+  `aeiou dry-run`, and `aeiou run` at its space check before the gate, print `WARNING: the size of
+  … is not sure`, once a namespace. Where every instance writes the object, to ends that differ
   and are not known (an append, a truncation, a position that differs), a read that states its
   length returns what it asks for, and the other three are refused, with the path. It is the
   document's answer, the same on any number of hosts.
