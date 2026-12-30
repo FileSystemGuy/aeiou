@@ -2788,8 +2788,12 @@ fn run_connected(
         v.sort_by(|x, y| x.name.cmp(&y.name));
         v
     };
+    // each marked as this run's before it is looked at; given back as it was should the gate not
+    // open; before the cold start, so that no directory is warm for them
+    let marks = std::cell::RefCell::new(run::Marks::default());
     if a.rank == 0 {
-        let cleaned = run::prepare_namespaces(&loaded.ast, &opts, a.clean_namespaces)?;
+        marks.replace(run::mark_namespaces(&loaded.ast, &opts)?);
+        let cleaned = run::prepare_marked(&loaded.ast, &opts, a.clean_namespaces, &mut marks.borrow_mut())?;
         for c in &cleaned {
             use aeiou::endpoint::Place;
             // where it is, not its name below --root, which is empty when it is --root itself
@@ -2819,9 +2823,6 @@ fn run_connected(
     // after the roots are emptied, so what --clean-namespaces freed counts as free
     space_gate(a, &loaded.ast, model, &opts, &aborted, tcp, server, out, doc)?;
     out.flush()?;
-    // the roots' marks, taken back should the gate not open; before the cold start, so that no
-    // directory is warm for them
-    let mut started_roots = if a.rank == 0 { Some(run::mark_namespaces(&loaded.ast, &opts)?) } else { None };
 
     // the cold start: after the checks and the namespace preparation, before the gate, so
     // every host has dropped before any op is issued and the drop is outside `elapsed`
@@ -2933,9 +2934,7 @@ fn run_connected(
         out.flush()?;
     }
     marked.started();
-    if let Some(m) = &mut started_roots {
-        m.started();
-    }
+    marks.borrow_mut().started();
     // the run's clock (contract 0.41) starts at the gate, rank 0's time on every host
     aeiou::clock::start(started);
     // known from here on, of a run that fails too
@@ -2983,7 +2982,7 @@ fn run_connected(
     // report when there are several hosts
     let verdict = |out: &mut dyn Write, report: &Report, finished: f64| -> Result<()> {
         marked.still_held()?;
-        for p in run::write_namespace_manifests(loaded, cfg, &opts, &opts, report, started, finished)? {
+        for p in run::write_namespace_manifests(loaded, cfg, &opts, &opts, report, started, finished, Some(&mut marks.borrow_mut()))? {
             writeln!(out, "namespace manifest {}", p.display())?;
         }
         if let Some(w) = nothing(report) {

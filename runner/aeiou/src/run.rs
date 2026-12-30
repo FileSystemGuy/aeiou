@@ -29,6 +29,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::ast::{Ast, Node};
+use crate::claim::{self, At, Claim, Leave};
 use crate::endpoint::{resolved, Place};
 use crate::backend::{errno_is, errno_name, Backend, BackendKind, MmapConsume, MmapMode, MmapStats, OpenFile, ALIGN};
 use crate::coord::{Coordinator, Local};
@@ -3485,7 +3486,7 @@ pub fn check_input_namespaces(loaded: &crate::Loaded, cfg: &Config, root: &(impl
 /// `input`), written last and atomically, with the run's identity and the rank records of
 /// `report` (every host's, when it is the coordinator's merged report); no list of the objects,
 /// whose names are the plan's (A4's fix 3, manifest version 2).
-pub fn write_namespace_manifests(loaded: &crate::Loaded, cfg: &Config, root: &(impl Place + ?Sized), _opts: &RunOpts, report: &Report, started: f64, finished: f64) -> Result<Vec<PathBuf>> {
+pub fn write_namespace_manifests(loaded: &crate::Loaded, cfg: &Config, root: &(impl Place + ?Sized), _opts: &RunOpts, report: &Report, started: f64, finished: f64, mut marks: Option<&mut Marks>) -> Result<Vec<PathBuf>> {
     let ast = &loaded.ast;
     let mut by_root: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (name, n) in &ast.namespaces {
@@ -3495,6 +3496,9 @@ pub fn write_namespace_manifests(loaded: &crate::Loaded, cfg: &Config, root: &(i
         }
     }
     let mut written = Vec::new();
+    if let Some(m) = &marks {
+        m.still_held()?;
+    }
     for (rel, names) in by_root {
         let mut namespaces = BTreeMap::new();
         for name in &names {
@@ -3519,7 +3523,9 @@ pub fn write_namespace_manifests(loaded: &crate::Loaded, cfg: &Config, root: &(i
         });
         // one left beside the manifest says nothing the manifest does not (a store that takes no
         // `DELETE`): not the run's failure
-        let _ = unmark_namespace(root, &rel);
+        if let Some(m) = &mut marks {
+            m.done(&rel);
+        }
     }
     Ok(written)
 }
@@ -3532,6 +3538,12 @@ pub fn write_namespace_manifests(loaded: &crate::Loaded, cfg: &Config, root: &(i
 /// and to empty, never the outer's leftover (RC3 review). Creates the output roots; one in an object store is a
 /// prefix, which a `LIST` finds empty or a `DELETE` of every key below it empties.
 pub fn prepare_namespaces(ast: &Ast, root: &(impl Place + ?Sized), clean: bool) -> Result<Vec<String>> {
+    prepare_marked(ast, root, clean, &mut mark_namespaces(ast, root)?)
+}
+
+/// `prepare_namespaces` under the roots' marks, taken before: nothing is looked at, judged, or
+/// deleted while another run has the root.
+pub fn prepare_marked(ast: &Ast, root: &(impl Place + ?Sized), clean: bool, marks: &mut Marks) -> Result<Vec<String>> {
     let mut kept_rels: Vec<String> = Vec::new();
     let mut output_rels: Vec<String> = Vec::new();
     for name in ast.datasets.keys() {
@@ -3588,7 +3600,7 @@ pub fn prepare_namespaces(ast: &Ast, root: &(impl Place + ?Sized), clean: bool) 
                     skip.push(format!("{below}/"));
                 }
             }
-            let stale: Vec<String> = if held { Vec::new() } else { store.keys_below(&rest)?.into_iter().filter(|k| *k != payload::join_key(&rest, NAMESPACE_STARTED) && !skip.iter().any(|d| k.starts_with(d.as_str()))).collect() };
+            let stale: Vec<String> = if held { Vec::new() } else { store.keys_below(&rest)?.into_iter().filter(|k| !k.starts_with(&payload::join_key(&rest, NAMESPACE_STARTED)) && !skip.iter().any(|d| k.starts_with(d.as_str()))).collect() };
             if !stale.is_empty() {
                 let entries = format!("{} objects, e.g. {}", stale.len(), store.show(&stale[0]));
                 let foreign = stale.iter().find(|k| FOREIGN.iter().any(|(m, _)| **k == *m || k.ends_with(&format!("/{m}"))));
@@ -3596,9 +3608,7 @@ pub fn prepare_namespaces(ast: &Ast, root: &(impl Place + ?Sized), clean: bool) 
                 let (rest, whole) = (rest.trim_matches('/'), rest.trim_matches('/').split('/').count());
                 for n in 0..=whole {
                     let at = rest.split('/').take(n).collect::<Vec<_>>().join("/");
-                    for sign in [payload::NAMESPACE_MANIFEST_NAME, NAMESPACE_STARTED] {
-                        signed = signed || store.get(&payload::join_key(&at, sign))?.is_some();
-                    }
+                    signed = signed || store.get(&payload::join_key(&at, payload::NAMESPACE_MANIFEST_NAME))?.is_some() || marks.sign(At::Key(store.clone(), at))?;
                 }
                 judge_leftovers(name, &store.show(rest), &entries, foreign.map(|k| store.show(k)), signed, clean)?;
                 found.push((name, rel, Stale::Keys(store, rest.to_string(), stale)));
@@ -3623,23 +3633,18 @@ pub fn prepare_namespaces(ast: &Ast, root: &(impl Place + ?Sized), clean: bool) 
             }
             // this root's sign, or that of a run whose namespace held this directory
             let top = root.at("");
-            let signed = dir.ancestors().take_while(|d| **d == *dir || d.starts_with(&top)).any(|d| [payload::NAMESPACE_MANIFEST_NAME, NAMESPACE_STARTED].iter().any(|f| d.join(f).exists()));
+            let mut signed = false;
+            for d in dir.ancestors().take_while(|d| **d == *dir || d.starts_with(&top)) {
+                signed = signed || d.join(payload::NAMESPACE_MANIFEST_NAME).exists() || marks.sign(At::Dir(d.to_path_buf()))?;
+            }
             judge_leftovers(name, &dir.display().to_string(), &entries, foreign.map(|p| p.display().to_string()), signed, clean)?;
             found.push((name, rel, Stale::Files(stale)));
         }
     }
-    // each root signed before anything of any is deleted, its manifest among the first: a clean
-    // that is stopped, or that fails, leaves what the next one may empty
-    let mut marked = BTreeSet::new();
-    for (_, rel, stale) in &found {
-        let there = match stale {
-            Stale::Keys(store, rest, _) => store.get(&payload::join_key(rest, NAMESPACE_STARTED))?.is_some(),
-            Stale::Files(_) => root.at(rel).join(NAMESPACE_STARTED).exists(),
-        };
-        if !there {
-            mark_namespace(ast, root, rel)?;
-            marked.insert(rel.clone());
-        }
+    // from here to each root's being empty its mark is a run's sign: a clean that is stopped, or that
+    // fails, leaves what the next one may empty
+    for (_, rel, _) in &found {
+        marks.leave(rel, Leave::Sign);
     }
     let mut cleaned = Vec::new();
     for (name, rel, stale) in found {
@@ -3665,9 +3670,7 @@ pub fn prepare_namespaces(ast: &Ast, root: &(impl Place + ?Sized), clean: bool) 
                 }
             }
         }
-        if marked.contains(&rel) {
-            unmark_namespace(root, &rel)?;
-        }
+        marks.leave(&rel, Leave::Before);
         cleaned.push(rel);
     }
     Ok(cleaned)
@@ -3677,9 +3680,8 @@ pub fn prepare_namespaces(ast: &Ast, root: &(impl Place + ?Sized), clean: bool) 
 /// state's or its mark. No run deletes what they stand for (`judge_leftovers`).
 const FOREIGN: [(&str, &str); 3] = [(payload::MANIFEST_NAME, "dataset"), (crate::state::MANIFEST, "state"), (crate::state::DIRTY, "state")];
 
-/// At an output namespace's root from before a run's first op to its manifest
-/// (`mark_namespaces`), and while `--clean-namespaces` empties it: the sign that what is there,
-/// should the run die, is a run's.
+/// At an output namespace's root from before a run looks at it to its manifest (`mark_namespaces`):
+/// the run's claim of it (`claim.rs`) and, should the run die, the sign that what is there is a run's.
 pub const NAMESPACE_STARTED: &str = ".aeiou-namespace.started";
 
 /// Whether what a namespace's root holds may be deleted: the refusal, or nothing. A dataset or a
@@ -3736,60 +3738,83 @@ fn output_roots(ast: &Ast) -> Result<BTreeSet<String>> {
     Ok(out)
 }
 
-/// The roots `mark_namespaces` marked. Dropped before `started`, it takes the marks back: the gate
-/// did not open, and no op was issued.
-pub struct MarkedNamespaces<'a, P: Place + ?Sized> {
-    root: &'a P,
-    rels: Vec<String>,
+/// Whether two roots are one, however their directories are spelled.
+fn same_place(a: &At, b: &At) -> bool {
+    match (a, b) {
+        (At::Dir(a), At::Dir(b)) => resolved(a) == resolved(b),
+        (At::Key(..), At::Key(..)) => a.show_root() == b.show_root(),
+        _ => false,
+    }
 }
 
-impl<P: Place + ?Sized> MarkedNamespaces<'_, P> {
+/// The output namespace roots a run has marked, each its claim. Dropped before `started`, each root
+/// is left with the mark it had, a dead run's or none: the gate did not open, and no op was issued.
+/// Dropped after, the marks stay without their owner, as the sign of a run that did not end well.
+#[derive(Default)]
+pub struct Marks(Vec<(String, Claim)>);
+
+impl Marks {
     /// The gate opened: the marks stay until the manifests are written.
     pub fn started(&mut self) {
-        self.rels.clear();
+        self.0.iter_mut().for_each(|(_, c)| c.leave = Leave::Sign);
     }
-}
 
-impl<P: Place + ?Sized> Drop for MarkedNamespaces<'_, P> {
-    fn drop(&mut self) {
-        for rel in &self.rels {
-            let _ = unmark_namespace(self.root, rel);
+    fn leave(&mut self, rel: &str, what: Leave) {
+        self.0.iter_mut().filter(|(r, _)| r == rel).for_each(|(_, c)| c.leave = what);
+    }
+
+    /// Whether a run's mark was at `at`: a root of this run's, before it was marked, or another
+    /// directory above one.
+    fn sign(&self, at: At) -> Result<bool> {
+        if let Some((_, c)) = self.0.iter().find(|(_, c)| same_place(c.at(), &at)) {
+            return Ok(c.followed());
         }
+        at.has(NAMESPACE_STARTED)
+    }
+
+    /// That every root is still this run's: another command took over the claim of one a person
+    /// said was a dead run's, and what the root holds is then not known.
+    fn still_held(&self) -> Result<()> {
+        for (_, c) in &self.0 {
+            if !c.mine()? {
+                bail!("namespace root {}: this run's mark there ({NAMESPACE_STARTED}) was taken over while it was at work, so what the root holds is not known to be this run's: the run is invalid", c.at().show_root());
+            }
+        }
+        Ok(())
+    }
+
+    /// The root's manifest is written: its mark goes.
+    fn done(&mut self, rel: &str) {
+        self.leave(rel, Leave::Nothing);
+        self.0.retain(|(r, _)| r != rel);
     }
 }
 
-/// Mark every output namespace root as written by a run, before its first op (rank 0, after
-/// `prepare_namespaces`): a run that dies leaves `NAMESPACE_STARTED`, by which
-/// `--clean-namespaces` knows its files. `write_namespace_manifests` removes it.
-pub fn mark_namespaces<'a, P: Place + ?Sized>(ast: &Ast, root: &'a P) -> Result<MarkedNamespaces<'a, P>> {
-    let mut marked = MarkedNamespaces { root, rels: Vec::new() };
+/// Mark every output namespace root as this run's (rank 0, for every host) before it is looked at:
+/// of two runs begun together at one root one is refused, and a run that dies leaves
+/// `NAMESPACE_STARTED`, by which `--clean-namespaces` knows its files. Makes the directories.
+pub fn mark_namespaces(ast: &Ast, root: &(impl Place + ?Sized)) -> Result<Marks> {
+    let token = format!("{:016x}", claim::random());
+    let mut marks = Marks::default();
     for rel in output_roots(ast)? {
-        marked.rels.push(rel.clone());
-        mark_namespace(ast, root, &rel)?;
-    }
-    Ok(marked)
-}
-
-fn mark_namespace(ast: &Ast, root: &(impl Place + ?Sized), rel: &str) -> Result<()> {
-    match root.object(rel) {
-        Some((store, rest)) => store.put(&payload::join_key(&rest, NAMESPACE_STARTED), ast.name.clone().into_bytes())?,
-        None => {
-            let p = root.at(rel).join(NAMESPACE_STARTED);
-            std::fs::write(&p, &ast.name).with_context(|| format!("writing {}", p.display()))?
+        let at = match root.object(&rel) {
+            Some((store, rest)) => At::Key(store, rest.trim_matches('/').to_string()),
+            None => {
+                let dir = root.at(&rel);
+                std::fs::create_dir_all(&dir).with_context(|| format!("creating namespace root {}", dir.display()))?;
+                At::Dir(dir)
+            }
+        };
+        let shown = at.show_root();
+        // two names' roots may be one place
+        if marks.0.iter().any(|(_, c)| same_place(c.at(), &at)) {
+            continue;
         }
+        let mut c = claim::take(at, NAMESPACE_STARTED, claim::owner(&token, "aeiou run"), serde_json::json!({"abstract": ast.name}), &|_| false).with_context(|| format!("namespace root {shown}"))?;
+        c.leave = Leave::Before;
+        marks.0.push((rel, c));
     }
-    Ok(())
-}
-
-fn unmark_namespace(root: &(impl Place + ?Sized), rel: &str) -> Result<()> {
-    match root.object(rel) {
-        Some((store, rest)) => crate::object::block(store.delete(&payload::join_key(&rest, NAMESPACE_STARTED)))?,
-        None => match std::fs::remove_file(root.at(rel).join(NAMESPACE_STARTED)) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
-            _ => {}
-        },
-    }
-    Ok(())
+    Ok(marks)
 }
 
 /// What is in a namespace's directory `dir`, `real` once resolved, and is no other name's: each
@@ -3804,7 +3829,7 @@ fn leftovers(dir: &std::path::Path, real: &std::path::Path, kept: &[PathBuf], ou
         let (p, t) = (entry.path(), entry.file_type().with_context(|| format!("{}", dir.display()))?);
         let at = if t.is_symlink() { resolved(&p) } else { real.join(entry.file_name()) };
         // another host's st_blksize probe, there for an instant (V13 keeps generated names off it)
-        if kept.iter().any(|d| d.starts_with(&at) || at.starts_with(d)) || outputs.iter().any(|d| at.starts_with(d)) || entry.file_name().to_string_lossy().starts_with(BLKSIZE_PROBE_PREFIX) || entry.file_name() == NAMESPACE_STARTED {
+        if kept.iter().any(|d| d.starts_with(&at) || at.starts_with(d)) || outputs.iter().any(|d| at.starts_with(d)) || entry.file_name().to_string_lossy().starts_with(BLKSIZE_PROBE_PREFIX) || entry.file_name().to_string_lossy().starts_with(NAMESPACE_STARTED) {
             continue;
         }
         if outputs.iter().any(|d| d.starts_with(&at)) {

@@ -584,6 +584,75 @@ fn a_run_that_dies_leaves_its_roots_to_be_emptied() {
     assert!(text.contains("f.9") && !text.contains("is not empty"), "{text}");
 }
 
+/// A run held at its hook, its ops issued, until `end`.
+struct HeldRun {
+    kid: std::process::Child,
+    go: PathBuf,
+}
+
+impl HeldRun {
+    fn begin(ast: &Path, root: &Path, go: PathBuf) -> HeldRun {
+        let at = go.with_extension("at");
+        let hook = format!("sync=touch {}; while [ ! -e {} ]; do sleep 0.01; done", at.display(), go.display());
+        let kid = aeiou().arg("run").arg(ast).args(["--replicas", "1", "--no-drop-caches", "--hook", &hook, "--root"]).arg(root).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+        let t = std::time::Instant::now();
+        while !at.exists() {
+            assert!(t.elapsed() < std::time::Duration::from_secs(60), "the run never came to its hook");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        HeldRun { kid, go }
+    }
+
+    fn end(self) -> (bool, String) {
+        std::fs::write(&self.go, "").unwrap();
+        let o = self.kid.wait_with_output().unwrap();
+        (o.status.success(), out(&o))
+    }
+}
+
+/// While a run is at work on a namespace's root another is refused, `--clean-namespaces` or not,
+/// told whose the root is, and changes nothing (RC5 review: both ran and both passed over one root,
+/// and the flag emptied it under the first). One whose mark was taken over by hand all the same is
+/// invalid and writes no manifest over what is there.
+#[test]
+fn a_root_a_run_is_at_work_on_is_no_other_run_s() {
+    let t = crate::common::tmpdir("callouts", "live");
+    let ast = write(&t, &doc(&[("sync", "run")]));
+    let root = t.join("root");
+    std::fs::create_dir_all(&root).unwrap();
+    let sign = root.join(".aeiou-namespace.started");
+    let other = |more: &[&str]| {
+        let o = aeiou().arg("run").arg(&ast).args(["--replicas", "1", "--no-drop-caches", "--root"]).arg(&root).args(more).output().unwrap();
+        (o.status.success(), out(&o))
+    };
+    let run = HeldRun::begin(&ast, &root, t.join("go1"));
+    let mark = std::fs::read(&sign).unwrap();
+    for more in [&[][..], &["--clean-namespaces"]] {
+        let (ok, text) = other(more);
+        assert!(!ok && text.contains("in use by `aeiou run` on ") && text.contains(&format!("pid {}, begun ", run.kid.id())) && !text.contains("clean-namespaces to delete"), "{text}");
+        assert!(root.join("f.0").exists() && std::fs::read(&sign).unwrap() == mark);
+    }
+    let (ok, text) = run.end();
+    assert!(ok && text.contains("namespace manifest ") && !sign.exists(), "{text}");
+    // a run elsewhere may be dead, which this host cannot see: the one command that says so
+    let mut o = aeiou::claim::owner("x", "aeiou run");
+    (o["host"], o["boot_id"], o["machine_id"]) = (json!("far"), json!("b"), json!("m"));
+    std::fs::write(&sign, json!({"owner": o}).to_string()).unwrap();
+    let (ok, text) = other(&["--clean-namespaces"]);
+    let command = format!("truncate -s 0 '{}'", sign.display());
+    assert!(!ok && text.contains("on far, pid ") && text.contains(&command) && root.join("f.0").exists(), "{text}");
+    assert!(Command::new("sh").args(["-c", &command]).status().unwrap().success());
+    let (ok, text) = other(&["--clean-namespaces"]);
+    assert!(ok && !sign.exists(), "{text}");
+    // the mark of a live run taken over by hand
+    std::fs::remove_file(root.join("f.0")).unwrap();
+    std::fs::remove_file(root.join(".aeiou-namespace.json")).unwrap();
+    let run = HeldRun::begin(&ast, &root, t.join("go2"));
+    std::fs::write(&sign, "").unwrap();
+    let (ok, text) = run.end();
+    assert!(!ok && text.contains("was taken over while it was at work") && !root.join(".aeiou-namespace.json").exists(), "{text}");
+}
+
 /// RC3 review: `--write-compress` was refused of an abstract whose every namespace declares its
 /// content, and taken in silence, as another workload, of one whose other namespace is written
 /// no file, as one of directories (IO500's mdtest). What counts is what a `write` names: refused where every

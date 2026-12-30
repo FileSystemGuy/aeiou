@@ -821,7 +821,8 @@ turns it off, and the last one on the line wins.
   that holds another workload's dataset or state, at any depth, and one with no sign that a
   run has written there (`.aeiou-namespace.json`, or the `.aeiou-namespace.started` a run that
   died leaves) are refused with the flag too, and nothing is deleted: give the workload a
-  `--root` of its own. On several hosts only rank 0 does it.
+  `--root` of its own. So is a root another run is at work on: let it end, or stop it. On several
+  hosts only rank 0 does it.
 - **--[no-]ignore-limits**
 
   Start even when the estimated open files, threads, mappings, or threads' buffers

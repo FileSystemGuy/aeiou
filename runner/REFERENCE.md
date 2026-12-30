@@ -1200,13 +1200,22 @@ What runs where, and what is checked. The design reasoning is `DESIGN_REVIEW.md`
   leftovers). A root that holds, at any depth, a `.aeiou-dataset.json`, `.aeiou-state.json`, or
   `.aeiou-state.dirty` that is not this workload's is refused with the flag or without, and so
   is one with no sign of a run, at it or at a directory above it under `--root`: the manifest
-  `.aeiou-namespace.json`, or `.aeiou-namespace.started`, which rank 0 writes at every output
-  root after its checks and before the cold start, takes back when the gate does not open, and
-  removes once the manifest is written, so a run that died leaves it. `--clean-namespaces` writes it
-  too, at every root it empties before it deletes anything, and removes it from each once that
-  is empty: a clean that was stopped or failed is done by the next (2026-12-30, RC4: the manifest
-  went among the first, and what was left was refused as nobody's). Every root is judged
+  `.aeiou-namespace.json`, or `.aeiou-namespace.started`, the run's mark. Rank 0 makes the mark at
+  every output root before it looks at what is there, takes it back when the gate does not open
+  (a dead run's that was there is put back), and removes it once the manifest is written, so a run
+  that died leaves it; and so does a clean that was stopped or failed, which the next one
+  finishes (2026-12-30, RC4: the manifest went among the first, and what was left was refused as
+  nobody's). Every root is judged
   before anything is deleted. The mark is no op, and is never counted as an entry of the root.
+  The mark is also the run's claim of the root (2026-12-30, RC5; `claim.rs`, §5 "Claims"): it says
+  whose it is, and another run on that root is refused while it is at work, with
+  `--clean-namespaces` or without, told which command on which host and since when, and not told
+  to give the flag (two runs begun together on one empty root both found it empty, shared it, and
+  passed, and the flag emptied a root under a live run). A mark whose process is dead is only a
+  sign, and is taken over without a word; one of a host this one cannot see is given up by the
+  command in the refusal. A run whose mark was taken over by hand while it lived is invalid and
+  writes no manifest. The marks are one file and one link a root, before the gate, where
+  the mark was written before; after the last op, one read more before each removal.
 - **Ranks.** `--rank r --ranks R` give this host its GPU id range, contiguous blocks of
   `ceil(G / R)`; `--rank-rotate k` makes it run rank `(r + k) mod R`'s range instead. Nothing
   in the op stream depends on the host, so rotating a read run against the write run's host

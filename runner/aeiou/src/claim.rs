@@ -48,6 +48,19 @@ struct Seen {
 }
 
 impl At {
+    /// The root itself.
+    pub fn show_root(&self) -> String {
+        match self {
+            At::Dir(d) => d.display().to_string(),
+            At::Key(s, rest) => s.show(rest),
+        }
+    }
+
+    /// Whether the file `name` is there.
+    pub fn has(&self, name: &str) -> Result<bool> {
+        Ok(self.read(name)?.is_some())
+    }
+
     fn show(&self, name: &str) -> String {
         match self {
             At::Dir(d) => d.join(name).display().to_string(),
@@ -305,6 +318,10 @@ impl Claim {
     /// Whether the claim at the root is still this one.
     pub fn mine(&self) -> Result<bool> {
         Ok(self.at.read(self.name)?.is_some_and(|s| s.raw == self.body))
+    }
+
+    pub fn at(&self) -> &At {
+        &self.at
     }
 
     /// Its root, a directory.

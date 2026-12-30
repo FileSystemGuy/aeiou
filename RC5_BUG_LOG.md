@@ -1638,3 +1638,17 @@ A fix that moves a published number is not here until the user has accepted it.
   the gate and the last op.
 - **Evidence:** Test a_state_is_not_reset_under_a_live_run fails on 0.10.1's binary (the datagen
   succeeds), passes now.
+
+## 141. two runs begun together on one empty output namespace shared it, and both passed.
+
+- **Where:** runner/aeiou/src/run.rs mark_namespaces, prepare_marked, Marks; main.rs
+- **Found by:** Reviewer lifecycle, L4: run_race2.py, two runs begun together on one empty root
+- **Defect:** Both found the root empty, wrote into it, and passed: one manifest over 601
+  entries of two seeds. On S3 the same (3 of 3 begun together passed, 10 rounds of 10).
+- **Fix:** The mark .aeiou-namespace.started is the run's claim, taken before the root is looked
+  at; a second run is refused with --clean-namespaces or without, told whose the root is, and
+  not told to give the flag. A store without conditional PUT is asked once and refuses by a
+  look.
+- **Evidence:** Tests a_root_a_run_is_at_work_on_is_no_other_run_s and
+  object::a_prefix_in_use_is_refused fail on 0.10.1's binary, pass now. run_race2.py after: 6 of
+  6 pairs, one passes. s3ns.py after: 10 of 10.

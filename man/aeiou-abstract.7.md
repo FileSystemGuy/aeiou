@@ -349,6 +349,9 @@ warns when this host wrote part of the GPU range it is about to run (`--require-
 
 While a run is writing or `--clean-namespaces` is emptying it, and after one of these that died,
 the root holds `.aeiou-namespace.started` in its place, by which `--clean-namespaces` knows the files for a run's.
+It says which command on which host is at work there, and another run on that root is refused while
+it is, the flag given or not; a refusal that cannot tell whether that run is alive, being on another
+host, gives the one command that gives the mark up.
 
 A run refuses a non-empty output namespace root unless `--clean-namespaces` is given (and
 with it one that holds another workload's dataset or state, or that no run has written), and

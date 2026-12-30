@@ -398,7 +398,7 @@ fn kv_shared_store_filled_by_one_engine_and_read_by_a_cold_one() {
     assert_eq!((wr.stats.fingerprint, wr.stats.ops), (wfp, wops));
     let renames = wr.stats.counts[&aeiou::vm::OpKind::Rename];
     assert!(renames > 0 && wr.stats.counts[&aeiou::vm::OpKind::Write] == 2 * renames, "a header and a chunk per stored file");
-    run::write_namespace_manifests(wl, wcfg, &root, &wo, &wr, t0, run::unix_now()).unwrap();
+    run::write_namespace_manifests(wl, wcfg, &root, &wo, &wr, t0, run::unix_now(), None).unwrap();
     aeiou::payload::NamespaceManifest::read(&root.join("kv")).unwrap();
 
     let (rl, rcfg, rmodel) = leaked_model("lmcache_shared_fs_reader", config(2, 5, &crate::common::lmcache(&params)));
@@ -489,7 +489,7 @@ fn write_then_restore_through_the_namespace_manifest() {
     assert_eq!(wr.stats.spans.keys().collect::<Vec<_>>(), ["shard"]);
     assert_eq!(wr.stats.spans["shard"].len(), 2 * 2);
     let t1 = run::unix_now();
-    let written = run::write_namespace_manifests(wl, wcfg, &root, &wo, &wr, t0, t1).unwrap();
+    let written = run::write_namespace_manifests(wl, wcfg, &root, &wo, &wr, t0, t1, None).unwrap();
     assert_eq!(written.len(), 1);
     assert!(root.join("ckpt/.aeiou-namespace.json").exists());
     let m = aeiou::payload::NamespaceManifest::read(&root.join("ckpt")).unwrap();

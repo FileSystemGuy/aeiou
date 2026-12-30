@@ -1455,6 +1455,8 @@ enum Act {
     Hold,
     /// Answer it here, 200 with this body.
     Say(&'static str),
+    /// Answer it here, 501.
+    Lack,
 }
 
 /// A proxy to `m` that reads the requests one by one: it does with each what `act` says, and
@@ -1496,6 +1498,7 @@ fn reading_proxy(m: &Minio, act: impl Fn(&str, &str) -> Act + Send + Sync + 'sta
                     match act {
                         Act::Reset => return None,
                         Act::Say(b) => return write!(c, "HTTP/1.1 200 OK\r\nContent-Type: application/xml\r\nContent-Length: {}\r\n\r\n{b}", b.len()).ok(),
+                        Act::Lack => return c.write_all(b"HTTP/1.1 501 Not Implemented\r\nContent-Length: 0\r\n\r\n").ok(),
                         Act::Hold => {
                             let _ = from_c.read(&mut [0u8]);
                             return None;
@@ -1573,7 +1576,8 @@ fn an_unlink_is_a_delete_and_is_sent_again() {
         let lines = lines.lock().unwrap().clone();
         assert!(!lines.iter().any(|l| l.contains("?delete")), "{lines:?}");
         // (the root's mark, made before the run and taken away after it)
-        assert_eq!(lines.iter().filter(|l| l.ends_with("/.aeiou-namespace.started")).count(), 2, "{lines:?}");
+        let mark = |m: &str| lines.iter().filter(|l| l.starts_with(m) && l.ends_with("/.aeiou-namespace.started")).count();
+        assert_eq!((mark("PUT "), mark("DELETE ")), (1, 1), "{lines:?}");
         let of = |k: &str| lines.iter().filter(|l| **l == format!("DELETE /bench/{s3}/{k}")).count();
         let out = ok(&o);
         // the rename's was reset once and sent again
@@ -1581,6 +1585,39 @@ fn an_unlink_is_a_delete_and_is_sent_again() {
         assert!(out.lines().any(|l| l.starts_with("object retries 1  (")), "{out}");
         assert_eq!(res.json()["result"]["object"]["retries"], 1);
         assert!(!curl(&m, &format!("/bench/{s3}/f0"), &["-I"]).status.success() && !curl(&m, &format!("/bench/{s3}/f1"), &["-I"]).status.success());
+    }
+}
+
+/// A prefix a run is at work on is no other's, as a directory is (RC5 review: neither was
+/// guarded), by a conditional `PUT`; a store that has none is asked once, not ten times, and still
+/// refuses the second by a look.
+#[test]
+fn a_prefix_in_use_is_refused() {
+    let m = minio("a_prefix_in_use_is_refused");
+    let dir = tmpdir("inuse");
+    let ast = on_objects(&dir, "inuse", &put_object(4096));
+    let far = {
+        let mut o = aeiou::claim::owner("x", "aeiou run");
+        (o["host"], o["boot_id"], o["machine_id"]) = ("far".into(), "b".into(), "m".into());
+        serde_json::json!({"owner": o}).to_string()
+    };
+    for (prefix, lacks) in [("has", false), ("lacks", true)] {
+        let (url, lines) = reading_proxy(&m, move |line, head| if lacks && line.starts_with("PUT ") && head.to_ascii_lowercase().contains("\r\nif-") { Act::Lack } else { Act::Pass });
+        let sign = format!("/bench/{prefix}/.aeiou-namespace.started");
+        assert!(curl(&m, &sign, &["-X", "PUT", "--data-binary", &far]).status.success());
+        for more in [&["--replicas", "1"][..], &["--replicas", "1", "--clean-namespaces"]] {
+            let (o, _) = run_at(&m, &url, &dir, &ast, prefix, more);
+            refused(&o, "in use by `aeiou run` on far, pid ");
+            refused(&o, &format!("aws s3api put-object --bucket 'bench' --key '{prefix}/.aeiou-namespace.started'"));
+        }
+        // what that command does
+        assert!(curl(&m, &sign, &["-X", "PUT", "--data-binary", ""]).status.success());
+        let (o, res) = run_at(&m, &url, &dir, &ast, prefix, &["--replicas", "1"]);
+        ok(&o);
+        assert_eq!(res.json()["result"]["object"]["retries"], 0);
+        assert!(!curl(&m, &sign, &["-I"]).status.success());
+        let puts = lines.lock().unwrap().iter().filter(|l| l.starts_with("PUT ") && l.ends_with(".started")).count();
+        assert_eq!(puts, if lacks { 2 } else { 1 });
     }
 }
 
