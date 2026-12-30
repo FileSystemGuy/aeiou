@@ -2625,7 +2625,8 @@ space: namespace `out`: 730.06 MiB to write, 15.51 GiB free (every write counted
   checked only so far (...)` (`in the part of the plan walked, 3 of 8 instance(s) to the end` where
   an instance was not begun or has no timeline). It refuses the run when it alone does not fit;
   else the run goes on. How far a walk comes is the machine's speed, so two starts may give two
-  bounds; nothing of the run depends on it.
+  bounds; nothing of the run depends on it. A walk ended by another host's failure says that
+  failure, as the gate does (2026-12-29, RC3).
 - **No upper bound stands in for the rest.** A KV tier's cache has a `capacity` and it does not
   bound the tier's files: a victim leaves the cache's count at its eviction's tick and its file
   when the storage has done the `unlink`, on eviction lanes that may fall behind without limit

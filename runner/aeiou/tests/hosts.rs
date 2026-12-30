@@ -163,3 +163,31 @@ fn a_part_stopped_short_is_never_a_complete_corpus() {
         assert_eq!(m.state, "writing");
     }
 }
+
+const STEPS: &str = r#"{"ast": "0.36", "name": "w", "params": {"steps": {"default": 5, "unit": "count", "doc": "steps"}, "step_ns": {"default": 0, "unit": "count", "doc": "step"}, "skew_ns": {"default": 0, "unit": "count", "doc": "more a step an instance id"}},
+"namespaces": {"out": {"pattern": "out/r{r}.s{s}", "fields": {"r": "int", "s": "int"}, "size": 4096, "seed": 3}},
+"actors": {"rank": {"count": {"param": "replicas"}, "body": [{"loop": {"index": "s", "to": {"param": "steps"}, "body": [
+ {"let": {"name": "f", "value": {"object": {"namespace": "out", "fields": {"r": {"actor": "id"}, "s": {"index": "s"}}}}}},
+ {"open": {"file": {"ref": "f"}, "flags": ["WRONLY", "CREAT"]}}, {"write": {"file": {"ref": "f"}, "len": 4096}}, {"close": {"file": {"ref": "f"}}},
+ {"compute": {"ns": {"add": [{"param": "step_ns"}, {"mul": [{"actor": "id"}, {"param": "skew_ns"}]}]}}}]}}]}}}"#;
+
+/// A host still counting what its plan writes when another is refused says why the run ends, as
+/// a host at the gate does (RC3: "stopped while the run's writes were counted").
+#[test]
+fn a_host_in_the_space_walk_hears_why_another_stopped_the_run() {
+    let dir = crate::common::tmpdir("hosts", "walk");
+    let ast = dir.join("w.ast.json");
+    std::fs::write(&ast, STEPS).unwrap();
+    let port = free_port();
+    // a plan far past the walk's 10 s
+    let args = ["--replicas", "3", "--param", "steps=300000000"];
+    let mut hosts: Vec<Child> = (0..2).map(|r| start("run", &ast, &dir, &args, r, 3, port)).collect();
+    let outs: Vec<_> = hosts.iter_mut().map(|c| until(c.stdout.take().unwrap(), "space: walking")).collect();
+    hosts.push(start("run", &ast, &dir, &[&args[..], &["--seed", "2"]].concat(), 2, 3, port));
+    let ends: Vec<_> = hosts.iter_mut().map(|c| ended(c, Duration::from_secs(60))).collect();
+    for (rank, (code, err)) in ends.iter().enumerate() {
+        assert_eq!(*code, Some(1), "rank {rank}: {err}");
+        assert!(err.contains("not the same run: seed 2 differs from rank ") && !err.contains("writes were counted"), "rank {rank}: {err}");
+    }
+    outs.into_iter().for_each(|h| drop(h.join()));
+}

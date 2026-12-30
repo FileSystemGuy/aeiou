@@ -736,3 +736,12 @@ user has accepted it.
 - **Fix:** Each part says whether it was halted, and one never sent counts too.
 - **Evidence:** A host by hand that claims a run, then stops: Ok with a file never written
   before; `Stopped`, manifest `writing`, after.
+
+## 77. A host in the space walk did not say why another host ended the run
+
+- **Where:** `main.rs`, `space_gate`.
+- **Found by:** Refusals of one host seen from the others.
+- **Defect:** Round 1's space check gave `stopped while the run's writes were counted` in place
+  of the reason.
+- **Fix:** The reason the coordinator gave is said.
+- **Evidence:** That text before; `not the same run: seed 2 differs` on every host after.

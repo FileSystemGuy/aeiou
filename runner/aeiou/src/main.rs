@@ -2424,14 +2424,17 @@ fn space_gate(a: &RunOptions, ast: &aeiou::ast::Ast, model: &aeiou::eval::Model<
     }
     let rels: Vec<String> = roots.keys().cloned().collect();
     let t0 = std::time::Instant::now();
+    // a walk another host's failure ended says that failure, as the gate does (RC3); a signal's
+    // own message is `run_cmd`'s
+    let why = |e: anyhow::Error| tcp.filter(|_| stop.load(std::sync::atomic::Ordering::Relaxed)).and_then(|t| t.abort_reason()).map_or(e, |r| anyhow!("{r}"));
     // under --ignore-space nothing is walked, a budget spent before it begins; what this host
     // would have written is then what a host that does check knows it lacks
     let mine = if a.ignore_space {
-        space::needs(model, &rels, a.ranks, a.rank, a.rank_rotate, stop, &|| true)?
+        space::needs(model, &rels, a.ranks, a.rank, a.rank_rotate, stop, &|| true).map_err(why)?
     } else {
         writeln!(out, "space: walking the plan of this host's instances for what they write, {} s at most", space::WALK.as_secs())?;
         out.flush()?;
-        space::needs(model, &rels, a.ranks, a.rank, a.rank_rotate, stop, &|| t0.elapsed() >= space::WALK)?
+        space::needs(model, &rels, a.ranks, a.rank, a.rank_rotate, stop, &|| t0.elapsed() >= space::WALK).map_err(why)?
     };
     // every host sends and rank 0 gathers whatever each was told to ignore: one round, always
     if let Some(t) = tcp {
