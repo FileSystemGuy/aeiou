@@ -1575,9 +1575,37 @@ fn a_failing_datagen_host_fails_the_others_with_its_reason() {
             assert!(stderr.contains("rank 2 ("), "rank {rank}: {stderr}");
         }
     }
+    // rank 0 names the way on, as a stopped datagen does (RC4 review: the error alone was printed)
+    let (at, zero) = (root.join("train"), String::from_utf8_lossy(&outs[0].stderr));
+    assert!(zero.contains(&format!("`aeiou datagen --resume {0}` finishes the corpus, `--settle {0}` keeps what it reached", at.display())) && !zero.contains("could not be written"), "{zero}");
     // what was finished is recorded, and that no datagen is writing
     let m = aeiou::payload::Manifest::read(&root.join("train")).unwrap();
     assert!(m.state == "writing" && !m.progress["stopped"].is_null(), "{}", m.progress);
+}
+
+/// A datagen whose last manifest fails too says that what the manifest lists is not all that was
+/// done (RC4 review: a full file system lost the record in silence).
+#[test]
+fn a_failed_datagen_whose_manifest_cannot_be_written_says_so() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = tmpdir("dg-lost");
+    let at = root.join("train");
+    let mut c = Command::new(env!("CARGO_BIN_EXE_aeiou"));
+    c.arg("datagen").arg(crate::common::file_per_sample_as_it_was()).arg("--root").arg(&*root);
+    c.args(["--param", "samples=40000", "--param", "files_per_directory=50", "--param", "sample_median=4096", "--writers", "1"]);
+    let child = c.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+    let t = std::time::Instant::now();
+    while !at.join("00001").exists() {
+        assert!(t.elapsed().as_secs() < 60);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let o = child.wait_with_output().unwrap();
+    std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(o.status.code() == Some(1) && err.contains(&format!("--resume {}", at.display())) && err.contains("could not be written this last time ("), "{err}");
+    let p = aeiou::payload::Manifest::read(&at).unwrap().progress;
+    assert!(p["stopped"].is_null() && p["claimed"] == 0, "{p}");
 }
 
 /// The event-loop blocks of a run on two hosts (RC1 review, bug 54): rank 0's merged report

@@ -1705,7 +1705,7 @@ pub fn settle_manifest(m: &Manifest, meta: &DsMeta<'_>) -> Result<Manifest> {
     let desc = m.state == payload::STATE_SHRINKING;
     let s = if desc { n.max(from.unwrap_or(n).min(claimed * spf)) } else { from.unwrap_or(0).max(n.min(claimed * spf)) };
     if s == 0 {
-        bail!("nothing was handed out, so a settled corpus would be empty: remove it instead");
+        bail!("its manifest says that no file was handed out, so a settled corpus would be empty: `--resume` writes it whole, or remove the directory");
     }
     let near = |(a, b): (i64, i64)| if desc { (a.max(claimed), b) } else { (a, b.min(claimed)) };
     let mut t: Vec<(i64, i64)> = m.unfinished().into_iter().map(near).collect();
@@ -2350,12 +2350,42 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
     });
     let mut sink = std::io::sink();
     let quiet: Mutex<&mut (dyn Write + Send)> = Mutex::new(&mut sink);
+    // the dataset roots, as --resume and --settle take them, and the commands that go on
+    let go_on = || {
+        let roots: Vec<String> = plans.iter().map(|p| match &p.object {
+            Some((store, rest)) => store.show(rest),
+            None => p.root.display().to_string(),
+        }).collect();
+        let at = if roots.len() == 1 { roots[0].clone() } else { "ROOT".to_string() };
+        let mut msg = String::new();
+        if !roots.is_empty() {
+            msg += &format!("; the manifest records what is finished: `aeiou datagen --resume {at}` finishes the corpus, `--settle {at}` keeps what it reached");
+        }
+        if roots.len() > 1 {
+            msg += &format!(" (ROOT each of {})", roots.join(", "));
+        }
+        if opts.state.is_some() {
+            msg += "; the state is not finished: the same `aeiou datagen` again makes it";
+            if !roots.is_empty() {
+                msg += ", once the corpus is complete";
+            }
+        }
+        msg
+    };
     if let Err(e) = phase {
         // what is finished, recorded before the error is reported
-        if rank == 0 || hosts.is_some() {
-            let _ = ticker.tick(&quiet, true);
+        // (tried twice: it is what tells a resume that no datagen is writing, and the storage has
+        // just failed one)
+        let noted = if rank == 0 || hosts.is_some() { ticker.tick(&quiet, true).or_else(|_| ticker.tick(&quiet, true)) } else { Ok(()) };
+        if rank != 0 {
+            return Err(e);
         }
-        return Err(e);
+        // once the cause is mended, a failed datagen goes on as a stopped one does; a manifest that
+        // could not be written now lists too much as unfinished, never too little
+        return Err(match noted {
+            Ok(()) => anyhow::anyhow!("{e:#}{}", go_on()),
+            Err(w) => anyhow::anyhow!("{e:#}{}; that manifest could not be written this last time ({w:#}), so it lists files that are done as unfinished: `--resume` writes them again, and `--settle` waits until it is two progress windows old", go_on()),
+        });
     }
     let log = log_m.into_inner().unwrap();
     if stopped_short(&parts) {
@@ -2379,24 +2409,7 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
         if rank == 0 {
             ticker.tick(&quiet, true)?;
             msg = if ranks > 1 { format!("all {ranks} ranks stopped") } else { "stopped".into() };
-            // the dataset roots, as --resume and --settle take them
-            let roots: Vec<String> = plans.iter().map(|p| match &p.object {
-                Some((store, rest)) => store.show(rest),
-                None => p.root.display().to_string(),
-            }).collect();
-            let at = if roots.len() == 1 { roots[0].clone() } else { "ROOT".to_string() };
-            if !roots.is_empty() {
-                msg += &format!("; the manifest records what is finished: `aeiou datagen --resume {at}` finishes the corpus, `--settle {at}` keeps what it reached");
-            }
-            if roots.len() > 1 {
-                msg += &format!(" (ROOT each of {})", roots.join(", "));
-            }
-            if opts.state.is_some() {
-                msg += "; the state is not finished: the same `aeiou datagen` again makes it";
-                if !roots.is_empty() {
-                    msg += ", once the corpus is complete";
-                }
-            }
+            msg += &go_on();
             if let Some(server) = hosts.and_then(|h| h.server) {
                 server.finish(false, 0, Some("stopped".into()));
             }

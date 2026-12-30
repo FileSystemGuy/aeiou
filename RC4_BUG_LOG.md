@@ -821,3 +821,16 @@ number is not here until the user has accepted it.
   return is dropped.
 - **Evidence:** Two new tests in test_launch.py failed on the old script and pass on the new
   one.
+
+## 65. A failed datagen did not say how to go on
+
+- **Where:** runner/aeiou/src/datagen.rs, go_on and the settle message
+- **Found by:** A datagen into a full tmpfs, then --settle at once.
+- **Defect:** A stopped datagen names --resume and --settle, a failed one named neither, nor
+  said that its manifest could not be written. --settle then spoke of a process to stop where
+  none ran.
+- **Fix:** A failure names both commands, and says so when the last manifest could not be
+  written. --settle of a manifest that handed out nothing says that this is what the manifest
+  shows.
+- **Evidence:** a_failing_datagen_host_fails_the_others_with_its_reason and
+  a_failed_datagen_whose_manifest_cannot_be_written_says_so failed before, pass after.

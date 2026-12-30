@@ -141,7 +141,10 @@ rank stopped, and every host exits 130 (143 the host a `SIGTERM` reached). The s
 unchanged, so `--resume ROOT` finishes the corpus and `--settle ROOT` keeps what it reached.
 A second signal exits at once; the manifest
 of the last window is still true. A host that fails stops the others the same way, as a
-failure: every host prints the failing host's rank and error and exits 1.
+failure: every host prints the failing host's rank and error and exits 1, and rank 0 the same two
+commands to go on with once the cause is mended. Should the manifest itself be past writing (a full
+file system), it says so: the last one stands, `--resume` writes again what it does not know was
+done, and `--settle` is refused until it is two progress windows old.
 
 `datagen --resume ROOT` finishes a dataset a datagen left `writing`, `growing`, or
 `shrinking` (killed, crashed, or failed), from the manifest at ROOT alone: the dataset, its place, the payload, and the

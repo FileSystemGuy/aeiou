@@ -400,7 +400,7 @@ fn a_datagen_that_would_mix_corpora_or_ranks_is_refused() {
     w.progress = serde_json::json!({"settle": {"asked": 4, "count": 2}, "claimed": 2});
     assert_eq!(aeiou::datagen::settle_manifest(&w, meta).unwrap().progress, w.progress);
     w.progress = serde_json::json!({"claimed": 0, "unfinished": [[0, 4]]});
-    assert!(aeiou::datagen::settle_manifest(&w, meta).unwrap_err().to_string().contains("nothing was handed out, so a settled corpus would be empty"));
+    assert!(aeiou::datagen::settle_manifest(&w, meta).unwrap_err().to_string().contains("no file was handed out, so a settled corpus would be empty"));
     w.progress = serde_json::json!({"unfinished": [[0, 4]]});
     assert!(aeiou::datagen::settle_manifest(&w, meta).unwrap_err().to_string().contains("records no claim boundary"));
 }
