@@ -1668,6 +1668,24 @@ def test_chat_sends_seeded_conversations_round_robin(engine, tmp_path):
     assert {m["content"] for ms in second for m in ms if m["role"] == "assistant"} == {replies[k] for k in ("0 0", "1 0", "2 0")}
 
 
+def test_chat_and_replay_refuse_replies_saved_by_a_shorter_run(engine, tmp_path):
+    """`--replay` sends a second server the first one's requests byte for byte: a turn the saved run never reached was
+    given this server's own reply instead, with nothing said (RC5)."""
+    saved, data = tmp_path / "replies.json", tmp_path / "sharegpt.json"
+    data.write_text(json.dumps(SHAREGPT))
+    args = ("--url", engine.url, "--conversations", 2, "--system-words", 5, "--turn-words", 4, "--max-tokens", 3)
+    assert _run(KV / "chat.py", *args, "--turns", 2, "--save", saved).returncode == 0
+    assert _run(KV / "chat.py", *args, "--turns", 3, "--replay", saved).returncode == 0       # the last turn's reply enters no history
+    engine.seen.clear()
+    r = _run(KV / "chat.py", *args, "--turns", 4, "--replay", saved)
+    assert r.returncode == 1 and r.stderr.strip() == f"chat.py: {saved}: no reply for conversation 0 turn 2: it was saved by a shorter run", r.stderr
+    assert not engine.seen
+    args = (data, "--url", engine.url, "--active", 2, "--system-words", 20, "--max-reply", 50)
+    assert _run(KV / "replay.py", *args, "--requests", 3, "--save", saved).returncode == 0
+    r = _run(KV / "replay.py", *args, "--requests", 7, "--replay", saved)
+    assert r.returncode == 1 and re.fullmatch(rf"replay.py: {saved}: no reply for conversation \d turn \d: it was saved by a shorter run\n", r.stderr), r.stderr
+
+
 # --- kits of applications not installed here: their own logic, apart from the library ------------
 
 FAISS = ROOT / "workloads" / "vector-search" / "faiss-ivf-ondisk" / "kit"

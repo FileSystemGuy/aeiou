@@ -121,9 +121,11 @@ def main():
             print("conv %d %s after %d turns" % (c["id"], "ended" if c["t"] == len(c["turns"]) else "cut", c["t"]), flush=True)
             active[i] = start()
         msgs, want = nxt
+        key = "%d %d" % (c["id"], c["t"])
+        if a.replay and key not in said:
+            raise SystemExit("replay.py: %s: no reply for conversation %d turn %d: it was saved by a shorter run" % (a.replay, c["id"], c["t"]))
         t0 = time.monotonic()
         out = post("/v1/chat/completions", {"messages": msgs, "max_tokens": want, "ignore_eos": True, "skip_special_tokens": False, "temperature": 0})
-        key = "%d %d" % (c["id"], c["t"])
         reply = out["choices"][0]["message"]["content"]
         replies[key] = reply
         c["msgs"] = msgs + [{"role": "assistant", "content": said.get(key, reply)}]

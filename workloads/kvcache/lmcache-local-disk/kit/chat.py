@@ -45,6 +45,10 @@ def main():
     turns = [[text(random.Random(a.seed * 1000003 + c * 1009 + t), a.turn_words) for t in range(a.turns)] for c in range(a.conversations)]
 
     said = json.load(open(a.replay)) if a.replay else {}
+    for t in range(a.turns - 1 if a.replay else 0):    # the last turn's reply enters no history
+        for c in range(a.conversations):
+            if "%d %d" % (c, t) not in said:
+                raise SystemExit("chat.py: %s: no reply for conversation %d turn %d: it was saved by a shorter run" % (a.replay, c, t))
     replies = {}
 
     def one(c, t):

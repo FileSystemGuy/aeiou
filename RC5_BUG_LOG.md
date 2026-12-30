@@ -978,3 +978,13 @@ A fix that moves a published number is not here until the user has accepted it.
   capture was a step short
 - **Fix:** The scenario ends there, naming the request, the engine, and the error
 - **Evidence:** The test failed before (the scenario went on), passes after; 4 tests passed
+
+## 84. chat.py and replay.py --replay sent this server's own replies where the saved run had none
+
+- **Where:** workloads/kvcache/lmcache-local-disk/kit/chat.py and replay.py
+- **Found by:** Replies saved by a run of 2 turns replayed over 4
+- **Defect:** A missing reply fell back to the present server's, so the requests were not the
+  first run's byte for byte, with nothing said
+- **Fix:** A missing reply is refused, naming its conversation and turn; chat.py checks before
+  it sends anything
+- **Evidence:** The test failed before (exit 0), passes after
