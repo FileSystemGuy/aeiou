@@ -119,7 +119,7 @@ fn loads_against_its_sha256_and_indexes_lanes_opens_and_dependencies() {
     assert_eq!(tf.inputs, vec!["shared", "own"]);
     assert_eq!(tf.read_extent["shared"], 8192);
     assert_eq!(tf.read_extent["own"], 250);
-    assert_eq!(tf.peak_open, 2);
+    assert_eq!(tf.peak_open, 3); // lane 0's `shared` and `out/new`, and one of lane 1's
     // path order: the reader's open of out/final waits for the rename (a changing op before it)
     let g_open_final = tf.lines[14].g0;
     let dep = tf.deps(g_open_final);

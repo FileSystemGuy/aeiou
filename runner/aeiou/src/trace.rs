@@ -350,7 +350,8 @@ pub struct TraceFile {
     /// Paths the trace names without creating them (opens, stats, unlinks), each by its name
     /// before the run, whatever the trace renamed since: must exist.
     pub inputs: Vec<String>,
-    /// The most descriptors live at once, walking the file in line order.
+    /// A bound on the descriptors live at once: each lane's most, summed, however the lanes keep
+    /// pace (2026-12-30, RC5: the most in line order, which a replay passes).
     pub peak_open: u64,
     /// Ops in the file, members of a group counted each.
     pub ops: u64,
@@ -422,7 +423,11 @@ impl TraceFile {
         let mut seen_input: HashSet<String> = HashSet::new();
         let mut extent: HashMap<String, i64> = HashMap::new();
         let mut reads: std::collections::BTreeSet<String> = Default::default();
-        let (mut live, mut peak, mut ops) = (0u64, 0u64, 0u64);
+        let mut ops = 0u64;
+        // lanes run beside one another at whatever pace the storage gives, so the most open at
+        // once is every lane at its own most: per lane, those its opens hold now, and the most
+        let mut live: Vec<(u64, u64)> = Vec::new();
+        let mut by: Vec<usize> = Vec::new(); // per open id, the lane that opened it
         let mut input = |p: &str, names: &Names| {
             if let Some(o) = names.input(p) {
                 if seen_input.insert(o.clone()) {
@@ -430,23 +435,25 @@ impl TraceFile {
                 }
             }
         };
-        // per open id, the ordinal of the last op that names it, and whether any closes it: its
-        // descriptor lives until then, or, never closed, to the end
-        let mut last: Vec<(u64, bool)> = Vec::new();
+        // per open id, the ordinal of the last op that names it, whether any closes it, and its
+        // lane: its descriptor lives until then, or, never closed or let go by another lane,
+        // which may come to it at any time, to the end
+        let mut last: Vec<(u64, bool, usize)> = Vec::new();
         let mut g = 0u64;
         for line in &self.lines {
             for op in line.op.members() {
                 g += 1;
                 if let LineOp::Open { .. } = op {
-                    last.push((g, false));
+                    last.push((g, false, line.lane));
                 } else if let Some(l) = op.fd().and_then(|fd| last.get_mut(fd)) {
-                    *l = (g, l.1 || matches!(op, LineOp::Close { .. }));
+                    *l = (g, l.1 || matches!(op, LineOp::Close { .. }), line.lane);
                 }
             }
         }
         for (i, line) in self.lines.iter_mut().enumerate() {
             while lanes.len() <= line.lane {
                 lanes.push(Vec::new());
+                live.push((0, 0));
             }
             lanes[line.lane].push(i);
             line.g0 = ops as usize;
@@ -462,9 +469,11 @@ impl TraceFile {
                     opens.push(OpenInfo { path: path.clone(), uses: 0, closes: 0, after: 0, writable: flags.iter().any(|f| matches!(f, OpenFlag::WRONLY | OpenFlag::RDWR)), failed, direct: flags.contains(&OpenFlag::DIRECT), written: 0, unordered: None });
                     pos.push(0);
                     of.push(None);
+                    by.push(line.lane);
                     if !failed {
-                        live += 1;
-                        peak = peak.max(live);
+                        let (now, most) = &mut live[line.lane];
+                        *now += 1;
+                        *most = (*now).max(*most);
                         if flags.contains(&OpenFlag::CREAT) {
                             names.make(path);
                         } else {
@@ -489,8 +498,8 @@ impl TraceFile {
                             info.after += usize::from(info.closes > 0);
                         }
                     }
-                    if last[fd] == (ops, true) {
-                        live = live.saturating_sub(1);
+                    if last[fd] == (ops, true, by[fd]) {
+                        live[by[fd]].0 = live[by[fd]].0.saturating_sub(1);
                     }
                     match op {
                         LineOp::Write { offset, ret, .. } if ret.count() > 0 => {
@@ -570,7 +579,7 @@ impl TraceFile {
         self.read_extent = extent;
         self.reads = reads.into_iter().collect();
         self.inputs = inputs;
-        self.peak_open = peak;
+        self.peak_open = live.iter().map(|l| l.1).sum();
         self.ops = ops;
         Ok(())
     }

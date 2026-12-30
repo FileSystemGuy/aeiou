@@ -476,6 +476,29 @@ fn the_estimate_holds_a_trace_s_submit_members() {
     assert!(r.threads_peak > 1 + 2, "a member beside the actor and the lanes: {}", r.threads_peak);
 }
 
+/// A trace's lanes run beside one another at the pace the storage gives, so its open files are
+/// each lane's most, summed (RC5: a trace whose lanes had each opened its file after the one
+/// before had closed was "open files ~1", and its replay ended in EMFILE part-way).
+#[test]
+fn a_trace_s_open_files_are_every_lane_s_most() {
+    use sha2::Digest;
+    let dir = tmpdir("lane-files");
+    let (open, close) = (|l: i64, fd: i64| serde_json::json!({"lane": l, "op": "open", "fd": fd, "path": "a", "flags": ["RDONLY"]}), |l: i64, fd: i64| serde_json::json!({"lane": l, "op": "close", "fd": fd}));
+    let peak = |name: &str, lanes: i64, lines: Vec<serde_json::Value>| {
+        let head = serde_json::json!({"aeiou_trace": 1, "lanes": lanes});
+        let text: String = [vec![head], lines].concat().iter().map(|l| format!("{l}\n")).collect();
+        std::fs::write(dir.join(name), &text).unwrap();
+        let sha: String = sha2::Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+        let ast = dir.join(format!("{name}.ast.json"));
+        std::fs::write(&ast, serde_json::json!({"ast": "0.36", "name": "t", "actors": {"a": {"count": 1, "body": [{"trace": {"file": name, "sha256": sha}}]}}}).to_string()).unwrap();
+        aeiou::load(&ast).unwrap().traces[name].peak_open
+    };
+    // eight lanes, one after another in the file, two files each in turn
+    assert_eq!(peak("turns", 8, (0..8).flat_map(|l| [open(l, 2 * l), close(l, 2 * l), open(l, 2 * l + 1), close(l, 2 * l + 1)]).collect()), 8);
+    // opened by one lane and closed by the other, whenever that comes to it
+    assert_eq!(peak("handed", 2, (0..5).flat_map(|k| [open(0, k), close(1, k)]).collect()), 5);
+}
+
 /// What `cmd` does at each room from none to `rooms`: an exit it may have, and never a panic nor
 /// a wait (RC4). The rooms at which it was refused a thread and said so.
 fn refusals(what: &str, rooms: u64, bin: &str, args: &[&str], may: impl Fn(i32, &str) -> bool) -> usize {

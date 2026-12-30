@@ -3352,7 +3352,9 @@ trace with a nonempty `creates` in an actor template whose resolved instance cou
 one is refused (the copies would write the same files);
 one with no creates may run in `G` instances, which is `G` clients replaying one
 application's sequence against the same files, not a model of `G` ranks. The limits of §11
-count a trace's lanes as threads and its peak of open ids as files. The JSON report (§12)
+count a trace's lanes as threads and ~~its peak of open ids~~ the most open ids of each lane,
+summed, as files (2026-12-30, RC5: the peak in line order is passed by lanes that run beside one
+another; an id another lane closes last counts to the end). The JSON report (§12)
 carries `traces: [{file, sha256, lanes, lines, ops, opens, creates, notes}]`.
 
 **Emitted by the dry run (2026-11-01, `DESIGN_REVIEW.md` §3.89 stage 4).** `aeiou dry-run

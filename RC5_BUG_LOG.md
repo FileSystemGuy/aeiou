@@ -1194,3 +1194,15 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** Such a close is a close line of the opener's id, which stays open until its own close
 - **Evidence:** emit::a_file_closed_by_each_lane_and_by_its_opener_is_emitted: 'close of `o0`
   with no open of it' before; after, the trace is written and its replay runs
+
+## 101. The limits check took a trace's open files for the most in line order
+
+- **Where:** runner/aeiou/src/trace.rs, index (peak_open)
+- **Found by:** Backends review, B3: 300 lanes under ulimit -n 60 ended in EMFILE after the gate
+  had passed them
+- **Defect:** Lanes run beside one another at the storage's pace, so more files are open than in
+  line order
+- **Fix:** The estimate is each lane's most, summed; an id another lane lets go last counts to
+  the end
+- **Evidence:** limits::a_trace_s_open_files_are_every_lane_s_most: 1 for 8 before; one
+  expectation in tests/trace.rs went from 2 to 3
