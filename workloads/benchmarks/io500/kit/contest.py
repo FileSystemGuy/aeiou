@@ -23,7 +23,7 @@ every arm; aeiou's report adds each phase's. Writes OUT/contest.json and OUT/con
 
 Every invocation checks first, and asks nothing: ssh to each host in batch mode, the binaries on
 each, the data directory empty and the same directory on every host, OUT apart from it and, on
-several hosts, shared; and, with the aeiou arm in the contest, every setting of the configuration
+several hosts, shared; the launcher starting every rank asked; and, with the aeiou arm in the contest, every setting of the configuration
 that arm cannot follow (an `API` with options, a shared ior-easy file, ...), which is refused: a
 comparison of different work is worse than none (2026-12-29). Python's standard library only.
 """
@@ -400,6 +400,27 @@ def preflight(args, hosts, datadir, out, problems=()):
         raise Refused("\n".join(problems))
 
 
+PROBE_S = 120                # how long the launcher has to start a word on every host
+
+
+def launches(args, hosts):
+    """Why the launcher does not start the ranks asked, or None: a word said by each process of the command an IO500
+    arm is started by. (It cannot tell an `mpirun` of another MPI than IO500's, whose ranks each run alone: `check_ranks`.)"""
+    asked, word = len(hosts) * args.ranks_per_host, "aeiou-contest-rank"
+    argv = mpirun(args, hosts, args.ranks_per_host, ["sh", "-c", f"echo {word}"])
+    try:
+        r = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=PROBE_S)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return f"{shlex.join(argv)}: {e}"
+    if r.returncode != 0:
+        return f"{shlex.join(argv)} exited {r.returncode}: {r.stderr.strip()[-2000:]}"
+    n = r.stdout.count(word)
+    if n != asked:
+        return (f"{shlex.join(argv)} started {n} process(es), not {asked} ({len(hosts)} host(s) × --ranks-per-host "
+                f"{args.ranks_per_host}): is there an -np in --mpi-args?")
+    return None
+
+
 # ---- the rounds -------------------------------------------------------------------------------
 
 def results_of(datadir):
@@ -422,9 +443,24 @@ def leftovers(datadir):
         raise Refused(f"{datadir}: not empty after an arm: {sorted(p.name for p in datadir.iterdir())[:10]}")
 
 
+POLL_S = 5                   # between two looks at what a running IO500 has said
+
+
+def check_ranks(arm, results, asked):
+    """Refuses an IO500 arm whose files name another number of ranks than `asked`, what aeiou's arm runs on: IOR's
+    `tasks : N`, mdtest's `N tasks, M files`, and IO500's own `procs = N`, written as it starts. An `mpirun` of
+    another MPI than IO500's starts every rank as a job of one, and exits 0 (RC5)."""
+    for p in sorted(results.glob("*.txt")):
+        m = re.search(r"^(?:tasks\s*:\s*(\d+)|(\d+) tasks, \d+ files|procs\s*=\s*(\d+))[ \t]*\n", p.read_text(errors="replace"), re.M)
+        if m and int(m.group(m.lastindex)) != asked:
+            raise Refused(f"{arm}: IO500 ran on {m.group(m.lastindex)} rank(s), not the {asked} asked (hosts × --ranks-per-host), "
+                          f"says {p}: the arms would not be compared at one load. Is --mpirun the MPI's that IO500 was built with?")
+
+
 def run_arm(args, arm, hosts, rdir, cfg, extended, counts, datadir, binaries):
     rdir.mkdir(parents=True, exist_ok=True)
     mode = ["--mode=extended"] if extended else []
+    asked = len(hosts) * args.ranks_per_host
     before = {h: cpu_seconds(h) for h in hosts}
     t0 = time.monotonic()
     if arm in ("io500", "io500-unverified"):
@@ -432,9 +468,21 @@ def run_arm(args, arm, hosts, rdir, cfg, extended, counts, datadir, binaries):
         (rdir / "config.ini").write_text(ini_text(c))
         argv = mpirun(args, hosts, args.ranks_per_host, [str(binaries[arm]), str(rdir / "config.ini"), *mode])
         with open(rdir / "stdout.txt", "w") as log:
-            r = subprocess.run(argv, cwd=args.workdir, stdout=log, stderr=subprocess.STDOUT)
-        if r.returncode != 0:
-            raise Refused(f"{arm}: {' '.join(argv)} exited {r.returncode} (its output: {rdir / 'stdout.txt'})")
+            p = subprocess.Popen(argv, cwd=args.workdir, stdout=log, stderr=subprocess.STDOUT)
+            try:
+                while p.poll() is None:
+                    check_ranks(arm, rdir / "results", asked)      # in its first seconds, not after its hours
+                    try:
+                        p.wait(POLL_S)
+                    except subprocess.TimeoutExpired:
+                        pass
+            finally:
+                if p.poll() is None:
+                    p.terminate()                                  # the launcher ends its ranks
+                    p.wait()
+        if p.returncode != 0:
+            raise Refused(f"{arm}: {' '.join(argv)} exited {p.returncode} (its output: {rdir / 'stdout.txt'})")
+        check_ranks(arm, rdir / "results", asked)
         phases, formulas = parse_summary((rdir / "results" / "result_summary.txt").read_text())
         result = {"phases": phases, "formula": formulas}
     else:
@@ -561,6 +609,8 @@ def main(argv=None):
             cannot.append(f"{a.config}: with the settings above the arms would do different work, a comparison of nothing: "
                           "take them out, or leave the aeiou arm out (--arms io500,io500-unverified)")
         preflight(a, hosts, datadir.resolve(), a.out, cannot)
+        if short := launches(a, hosts):
+            raise Refused(short)
         binaries = {"io500": a.io500 / "io500"}
         if "io500-unverified" in arms:
             binaries["io500-unverified"] = patch_io500(a.io500, a.out / "io500-unverified", a.make)

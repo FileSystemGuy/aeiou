@@ -819,3 +819,17 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Evidence:** test_lock::test_a_build_names_the_committed_file_it_cannot_read and
   test_catalog::test_a_file_of_the_tree_it_cannot_write_is_named fail before (tracebacks) and
   pass after.
+
+## 69. contest.py compared an IO500 that ran on other ranks than aeiou, and exited 0
+
+- **Where:** workloads/benchmarks/io500/kit/contest.py (`launches`, `check_ranks`,
+  `arm_counts`), QUICKSTART.md
+- **Found by:** A stand-in IO500 whose result files say 1 task under `--ranks-per-host 2`: the
+  report said 2 ranks and the exit was 0
+- **Defect:** The ranks IO500's own files record were read and thrown away, so an mpirun of
+  another MPI, which starts N separate runs of one rank, was scored against aeiou at N ranks
+- **Fix:** A probe of the launcher before the first arm counts the ranks it starts; IO500's
+  result.txt is read as it runs and the arm is stopped when it names another number; the files
+  of every IO500 arm are checked before the next arm starts
+- **Evidence:** 4 test cases failed before (exit 0, or the next arm started) and pass after; 22
+  contest tests passed. A real mismatched MPI was not at hand: the ranks came from stand-ins

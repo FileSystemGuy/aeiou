@@ -263,6 +263,7 @@ Before anything runs, the script checks:
 
 - ssh reaches every host without a prompt;
 - both binaries are on every host;
+- the launcher starts as many processes as asked, hosts × `--ranks-per-host`;
 - the output directory holds no earlier contest's rounds (the rebuilt IO500 in it is used again);
 - on several hosts, the data and output directories are the same on every one;
 - the output directory is on another file system than the data directory (the link probe
@@ -272,7 +273,9 @@ Before anything runs, the script checks:
   An `API` with options (`POSIX --posix.odirect`), `filePerProc = FALSE`, or a phase switched off
   (`run = FALSE`) would have the arms do different work, so each such setting is named and refused. Without the aeiou arm nothing is.
 
-It reports every problem at once and asks nothing. The output directory gets `contest.md` and
+It reports every problem at once and asks nothing. An `mpirun` of another MPI than IO500's
+starts each rank as a job of its own, which only IO500's result files tell: an IO500 arm is
+stopped as soon as they name another number of ranks than asked. The output directory gets `contest.md` and
 `contest.json`. They give each phase's score, IO500's way (GiB/s or kIOPS), as its median and
 range for each arm, along with each arm's client CPU on every host. The formula row is IO500's
 formula over that arm's phases: an IO500 score only for the `io500` arm.

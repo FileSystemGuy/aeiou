@@ -2912,12 +2912,12 @@ res = pathlib.Path(c["global"]["resultdir"]); res.mkdir(parents=True, exist_ok=T
 data = pathlib.Path(c["global"]["datadir"]); data.mkdir(parents=True, exist_ok=True)
 (data / "x").write_text(""); (data / "x").unlink()
 w = lambda n, t: (res / n).write_text(t)
-w("ior-easy-write.txt", "tasks               : 2\nxfersize            : 4096 bytes\nstonewalling pairs accessed min: 2 max: 2 --\n")
-w("ior-hard-write.txt", "tasks               : 2\nstonewalling pairs accessed min: 3 max: 3 --\n")
+w("ior-easy-write.txt", "tasks               : RANKS\nxfersize            : 4096 bytes\nstonewalling pairs accessed min: 2 max: 2 --\n")
+w("ior-hard-write.txt", "tasks               : RANKS\nstonewalling pairs accessed min: 3 max: 3 --\n")
 for p, n in (("mdtest-easy", 2), ("mdtest-hard", 2)):
-    w(f"{p}-write.txt", "2 tasks, 4 files\n"); w(f"{p}-write.csv", f"rank,items\nall,{n},1.0\n")
+    w(f"{p}-write.txt", "RANKS tasks, 4 files\n"); w(f"{p}-write.csv", f"rank,items\nall,{n},1.0\n")
 w("find.csv", "runtime: 1 rate: 1\n")
-w("ior-rnd4K-easy-read.txt", "tasks               : 2\nstonewalling pairs accessed min: 2 max: 2 --\n")
+w("ior-rnd4K-easy-read.txt", "tasks               : RANKS\nstonewalling pairs accessed min: 2 max: 2 --\n")
 lines = ["[RESULT] %s %f %s : time 1.0 seconds" % (p, 1.5, "GiB/s" if p.startswith("ior") else "kIOPS")
          for p in ("ior-easy-write", "mdtest-easy-write", "ior-hard-write", "mdtest-hard-write", "find", "ior-easy-read",
                    "mdtest-easy-stat", "ior-hard-read", "mdtest-hard-stat", "mdtest-easy-delete", "mdtest-hard-read",
@@ -2925,11 +2925,23 @@ lines = ["[RESULT] %s %f %s : time 1.0 seconds" % (p, 1.5, "GiB/s" if p.startswi
 w("result_summary.txt", "\n".join(lines) + "\n[SCORE ] Bandwidth 1.5 GiB/s : IOPS 1.5 kiops : TOTAL 1.5\n")
 data.rmdir()
 '''
-FAKE_MPIRUN = "#!/bin/sh\nshift 4\nexec \"$@\"\n"
+# It starts IO500 once, whose files say how many ranks it had, and the contest's own probe once a rank.
+FAKE_MPIRUN = """#!/bin/sh
+n=$2
+shift 4
+if [ "$1" = sh ]; then
+    while [ "$n" -gt 0 ]; do "$@"; n=$((n - 1)); done
+else
+    exec "$@"
+fi
+"""
+
+
+RANKS_OF = {"localhost": 2, "localhost,127.0.0.1": 4}
 
 
 @pytest.mark.skipif(not RUNNER_BIN.exists(), reason="runner binary not built")
-@pytest.mark.parametrize("hosts", ["localhost", "localhost,127.0.0.1"])
+@pytest.mark.parametrize("hosts", RANKS_OF)
 def test_contest_runs_every_arm_and_reports_them(tmp_path, monkeypatch, capsys, hosts):
     """A whole contest on this host, and on two of its names (RC4: aeiou's arm stopped at ior-hard's
     read-back on any two hosts): IO500 (a fake writing its result files), the unverified IO500
@@ -2939,9 +2951,10 @@ def test_contest_runs_every_arm_and_reports_them(tmp_path, monkeypatch, capsys, 
     src = tmp_path / "io500"
     make = _fake_io500(src)
     fake = tmp_path / "fake_io500"
-    fake.write_text(FAKE_IO500)
+    io500 = FAKE_IO500.replace("RANKS", str(RANKS_OF[hosts]))
+    fake.write_text(io500)
     fake.chmod(0o755)
-    (src / "io500").write_text(FAKE_IO500)
+    (src / "io500").write_text(io500)
     (src / "io500").chmod(0o755)
     monkeypatch.setenv("FAKE_IO500", str(fake))
     launcher = tmp_path / "mpirun"
@@ -2961,6 +2974,7 @@ def test_contest_runs_every_arm_and_reports_them(tmp_path, monkeypatch, capsys, 
         got = json.loads((out / "contest.json").read_text())
         assert got["meta"]["counts"] == {"transfers": 2, "xfer": 4096, "segments": 3, "easy_items": 2, "hard_items": 2, "reads": 2}
         assert [list(r) for r in got["rounds"]] == [["io500", "io500-unverified", "aeiou"], ["io500-unverified", "aeiou", "io500"]]
+        assert got["meta"]["ranks"] == RANKS_OF[hosts]
         s = got["summary"]
         assert s["io500"]["phases"]["find"]["score"]["median"] == 1.5 and s["io500"]["formula"]["median"] == pytest.approx(1.5)
         assert set(s["aeiou"]["phases"]) >= {"ior-easy-write", "mdtest-hard-delete", "find", "ior-rnd4K-easy-read"}
@@ -2988,6 +3002,61 @@ def test_contest_runs_every_arm_and_reports_them(tmp_path, monkeypatch, capsys, 
     finally:
         shutil.rmtree(data, ignore_errors=True)
         shutil.rmtree(f"{data}.results", ignore_errors=True)
+
+
+def _io500_arm(tmp_path, c, io500, launcher=FAKE_MPIRUN, ranks=4, arm="io500"):
+    """`run_arm` of an IO500 arm on this host: `io500` a script (its configuration $1), under `launcher`."""
+    for name, text in (("io500", io500), ("mpirun", launcher)):
+        (tmp_path / name).write_text(text)
+        (tmp_path / name).chmod(0o755)
+    a = type("A", (), {"mpirun": str(tmp_path / "mpirun"), "mpi_args": "", "ranks_per_host": ranks, "workdir": tmp_path})()
+    (tmp_path / "x.ini").write_text(f"[global]\ndatadir = {tmp_path / 'data'}\n")
+    return c.run_arm(a, arm, ["localhost"], tmp_path / "r", c.read_ini(tmp_path / "x.ini"), False, COUNTS if arm != "io500" else None,
+                     tmp_path / "data", {arm: tmp_path / "io500"})
+
+
+@pytest.mark.parametrize("arm", ["io500", "io500-unverified"])
+def test_contest_refuses_an_io500_that_ran_on_other_ranks_than_asked(tmp_path, arm):
+    """An `mpirun` of another MPI than IO500's starts every rank as a job of one: its files say `tasks : 1`. The contest
+    compared that with aeiou on all the ranks (RC5): either IO500 arm is refused, whichever file says it."""
+    c = _contest()
+    say = "#!/bin/sh\nr=$(dirname $1)/results; mkdir -p $r; : > $r/result_summary.txt\n"
+    for name, line in (("ior-easy-write.txt", "tasks               : %d"), ("mdtest-hard-write.txt", "%d tasks, 4 files"),
+                       ("result.txt", "procs           = %d")):
+        said = say + f"echo '{line % 1}' > $r/{name}\n"
+        with pytest.raises(c.Refused, match=rf"{arm}: IO500 ran on 1 rank\(s\), not the 4 asked .*{name}"):
+            _io500_arm(tmp_path, c, said, arm=arm)
+        shutil.rmtree(tmp_path / "r")
+    assert _io500_arm(tmp_path, c, say + "echo 'tasks               : 4' > $r/ior-easy-write.txt\n", arm=arm)["phases"] == {}
+
+
+def test_contest_stops_io500_as_soon_as_it_says_its_ranks(tmp_path):
+    """IO500 writes the ranks it has at its start (result.txt's `procs`): wrong, it is stopped there, not hours later."""
+    c = _contest()
+    c.POLL_S = 0.05
+    said = "#!/bin/sh\necho $$ > $(dirname $1)/pid; r=$(dirname $1)/results; mkdir -p $r; printf '[run]\\nprocs           = 1\\n' > $r/result.txt\nexec sleep 300\n"
+    t = time.monotonic()
+    with pytest.raises(c.Refused, match="ran on 1 rank"):
+        _io500_arm(tmp_path, c, said)
+    assert time.monotonic() - t < 100
+    with pytest.raises(ProcessLookupError):
+        os.kill(int((tmp_path / "r" / "pid").read_text()), 0)
+
+
+def test_contest_checks_that_the_launcher_starts_every_rank(tmp_path):
+    """Before any arm, a program that says one word under the launcher, as the arms are started: `--mpi-args "-np 1"`
+    or a host short of slots is known in a second."""
+    c = _contest()
+    a = type("A", (), {"mpirun": str(tmp_path / "mpirun"), "mpi_args": "", "ranks_per_host": 2})()
+    (tmp_path / "mpirun").write_text(FAKE_MPIRUN)
+    (tmp_path / "mpirun").chmod(0o755)
+    assert c.launches(a, ["localhost"]) is None
+    (tmp_path / "mpirun").write_text("#!/bin/sh\nshift 4\nexec \"$@\"\n")
+    assert "started 1 process(es), not 2" in c.launches(a, ["localhost"])
+    (tmp_path / "mpirun").write_text("#!/bin/sh\necho not enough slots >&2\nexit 1\n")
+    assert "not enough slots" in c.launches(a, ["localhost"])
+    a.mpirun = str(tmp_path / "none")
+    assert "none" in c.launches(a, ["localhost"])
 
 
 def test_contest_takes_its_paths_relative_to_where_it_is_called(tmp_path, monkeypatch):
@@ -3018,6 +3087,7 @@ def test_contest_runs_io500_first_in_round_1_however_the_arms_are_given(tmp_path
         return {"phases": {}, "formula": {}, "cpu_s": {"h": {"user": 1.0, "system": 1.0}}, "wall_s": 1.0}
 
     monkeypatch.setattr(c, "preflight", lambda *a: None)
+    monkeypatch.setattr(c, "launches", lambda *a: None)
     monkeypatch.setattr(c, "run_arm", arm)
     monkeypatch.setattr(c.io500_counts, "counts", lambda d: ({"suite": {"n": 1}}, None))
     assert c.main(["--io500", str(tmp_path), "--config", str(tmp_path / "x.ini"), "--aeiou", "/x", "--ranks-per-host", "1",
@@ -3083,6 +3153,7 @@ def _contest_main(tmp_path, monkeypatch, config, *extra, results=None):
     (tmp_path / "io500").write_text("#!/bin/sh\n")
     (tmp_path / "io500").chmod(0o755)
     monkeypatch.setattr(c, "same_file_system", lambda out, datadir: None)
+    monkeypatch.setattr(c, "launches", lambda *a: None)
     monkeypatch.setattr(c, "run_arm", arm)
     monkeypatch.setattr(c, "patch_io500", lambda *a: tmp_path / "io500")
     rc = c.main(["--io500", str(tmp_path), "--config", str(ini), "--aeiou", str(tmp_path / "io500"), "--ranks-per-host", "2",
