@@ -1237,3 +1237,44 @@ fn an_object_namespace_reports_no_st_blksize_and_takes_the_fallback() {
     assert!(out.contains("storage-reported: b=4096 (st_blksize of `o`: the fallback, none reported)"), "{out}");
     assert!(!root.join("out").exists(), "nothing probed on the local root for an object namespace");
 }
+
+/// `ast` run on `s3://bench/PREFIX` through `url`, a server's or a proxy's, with its report.
+fn run_at(m: &Minio, url: &str, dir: &Path, ast: &Path, prefix: &str, extra: &[&str]) -> (Output, crate::common::Results) {
+    let res = crate::common::results("object", "at");
+    let mut c = Command::new(env!("CARGO_BIN_EXE_aeiou"));
+    c.args(["run", ast.to_str().unwrap(), "--root", dir.join("root").to_str().unwrap(), "--endpoint", &format!("o=s3://bench/{prefix}"), "--results", res.prefix().to_str().unwrap()]).args(extra);
+    c.env_remove("AEIOU_CONFIG").env("AWS_ENDPOINT_URL", url).env("AWS_ACCESS_KEY_ID", USER).env("AWS_SECRET_ACCESS_KEY", &m.secret).env("AWS_REGION", "us-east-1").env("AWS_ALLOW_HTTP", "true");
+    (c.output().unwrap(), res)
+}
+
+/// `open`, `write` of `len`, and `close` of the object bound to `f`.
+fn put_object(len: u64) -> String {
+    format!(r#"{{"open": {{"file": {{"ref": "f"}}, "flags": ["WRONLY", "CREAT", "TRUNC"]}}}}, {{"write": {{"file": {{"ref": "f"}}, "len": {len}}}}}, {{"close": {{"file": {{"ref": "f"}}}}}}"#)
+}
+
+/// A write's part buffer goes back to the pool of the thread that filled it, whichever of the
+/// runtime's threads the store let go of it on: under `--s3 async` each object's last part went
+/// to a worker's pool, where nothing takes one, and the loop made another, 8 MiB resident for
+/// every object closed (RC3 review: 1.6 GB for 200 objects of 4 KiB).
+#[test]
+fn a_loop_writing_many_objects_keeps_no_buffer_for_each() {
+    let m = minio("a_loop_writing_many_objects_keeps_no_buffer_for_each");
+    let dir = tmpdir("many");
+    let ast = dir.join("many.ast.json");
+    std::fs::write(
+        &ast,
+        format!(
+            r#"{{"ast": "0.36", "name": "many",
+                "namespaces": {{"o": {{"pattern": "o/f{{k}}", "fields": {{"k": "int"}}, "size": "as_written", "seed": 1, "protocol": "s3"}}}},
+                "actors": {{"gpu": {{"body": [{{"loop": {{"index": "i", "to": 60, "body": [{{"let": {{"name": "f", "value": {{"object": {{"namespace": "o", "fields": {{"k": {{"index": "i"}}}}}}}}}}}}, {}]}}}}]}}}}}}"#,
+            put_object(4096)
+        ),
+    )
+    .unwrap();
+    for s3 in ["blocking", "async"] {
+        let (o, res) = run_at(&m, &m.url, &dir, &ast, s3, &["--replicas", "1", "--s3", s3]);
+        ok(&o);
+        let rss = res.json()["result"]["counters"]["maxrss_bytes"].as_u64().unwrap();
+        assert!(rss < 200 << 20, "--s3 {s3}: {} MiB resident for 60 objects of 4 KiB written one after another", rss >> 20);
+    }
+}

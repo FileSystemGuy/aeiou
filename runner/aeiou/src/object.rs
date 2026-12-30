@@ -532,7 +532,9 @@ mod imp {
         static POOL: Pool = Pool::default();
     }
 
-    /// A part handed to the store: its first `len` bytes; back to `home` when dropped.
+    /// A part's buffer, its first `len` bytes made: filled by the writes, then handed to the
+    /// store; back to `home`, the pool of the thread that took it, when dropped, on whichever
+    /// thread that is (under `--s3 async` a worker's: 2026-12-29, RC3 review).
     struct Part {
         v: Vec<u8>,
         len: usize,
@@ -561,8 +563,10 @@ mod imp {
     }
 
     /// A part buffer from this thread's pool, or a new one when it has none.
-    fn take_part(n: usize) -> Vec<u8> {
-        POOL.with(|p| p.lock().unwrap().pop()).filter(|v| v.len() == n).unwrap_or_else(|| new_part(n))
+    fn take_part(n: usize) -> Part {
+        let home = POOL.with(|p| p.clone());
+        let v = home.lock().unwrap().pop();
+        Part { v: v.filter(|v| v.len() == n).unwrap_or_else(|| new_part(n)), len: 0, home }
     }
 
     /// Before the clock of a write of `len` bytes to an object: this thread's pool holds the
@@ -588,17 +592,15 @@ mod imp {
         }
     }
 
-    /// An object being written through one handle: the part being filled (`buf`, its first
-    /// `filled` bytes made), what has been written, and the multipart upload once a part has
-    /// gone out. Dropped unfinished (a run that failed), it aborts the upload, so the store
+    /// An object being written through one handle: the part being filled (`None` before its
+    /// first byte), what has been written, and the multipart upload once a part has gone out. Dropped unfinished (a run that failed), it aborts the upload, so the store
     /// keeps no parts.
     pub struct Upload {
         s3: AmazonS3,
         key: Path,
         show: String,
         part: usize,
-        buf: Vec<u8>,
-        filled: usize,
+        buf: Option<Part>,
         written: u64,
         multi: Option<Box<dyn MultipartUpload>>,
         /// Parts sent (or being sent): S3 takes at most `MAX_PARTS`.
@@ -611,16 +613,10 @@ mod imp {
             self.written
         }
 
-        /// The first `filled` bytes of the part being filled, as a payload (its buffer goes
-        /// back to this thread's pool when the store lets go of it).
+        /// The part being filled, as a payload (its buffer goes back to the pool it came from
+        /// when the store lets go of it).
         fn payload(&mut self) -> PutPayload {
-            let v = std::mem::take(&mut self.buf);
-            let len = std::mem::take(&mut self.filled);
-            if v.is_empty() {
-                return PutPayload::default();
-            }
-            let home = POOL.with(|p| p.clone());
-            PutPayload::from(bytes::Bytes::from_owner(Part { v, len, home }))
+            self.buf.take().map_or_else(PutPayload::default, |p| PutPayload::from(bytes::Bytes::from_owner(p)))
         }
 
         /// `len` bytes at `offset`, which must be the end of what is written (else
@@ -636,15 +632,13 @@ mod imp {
             let mut full = Vec::new();
             let mut at = 0u64;
             while at < len {
-                if self.buf.is_empty() {
-                    self.buf = take_part(self.part);
-                }
-                let take = ((len - at) as usize).min(self.part - self.filled);
-                fill(offset + at, &mut self.buf[self.filled..self.filled + take]);
-                self.filled += take;
+                let buf = self.buf.get_or_insert_with(|| take_part(self.part));
+                let take = ((len - at) as usize).min(self.part - buf.len);
+                fill(offset + at, &mut buf.v[buf.len..buf.len + take]);
+                buf.len += take;
                 at += take as u64;
                 self.written += take as u64;
-                if self.filled == self.part {
+                if buf.len == self.part {
                     full.push(self.payload());
                 }
             }
@@ -676,7 +670,7 @@ mod imp {
                 let data = self.payload();
                 return self.s3.put(&self.key, data).await.map(|_| ()).map_err(|e| io_err(&self.show, e));
             }
-            if self.filled > 0 {
+            if self.buf.is_some() {
                 let last = self.payload();
                 self.send(Parts(vec![last])).await?;
             }
@@ -1057,7 +1051,7 @@ mod imp {
         /// An upload of the object at `rest`, in parts of `--object-part-mib`; nothing is
         /// sent until a part fills or the handle closes.
         pub fn upload(&self, rest: &str) -> io::Result<Upload> {
-            Ok(Upload { s3: self.s3.clone(), key: self.key(rest)?, show: self.show(rest), part: super::part_size() as usize, buf: Vec::new(), filled: 0, written: 0, multi: None, parts: 0 })
+            Ok(Upload { s3: self.s3.clone(), key: self.key(rest)?, show: self.show(rest), part: super::part_size() as usize, buf: None, written: 0, multi: None, parts: 0 })
         }
 
         /// `DELETE` (a missing key is no error, as S3 has it).
@@ -1247,7 +1241,7 @@ mod imp {
         fn a_part_buffer_is_made_before_the_write_and_filled_again() {
             let n = super::super::part_size() as usize;
             let s3 = AmazonS3Builder::new().with_bucket_name("b").with_region("us-east-1").with_endpoint("http://127.0.0.1:9").with_allow_http(true).build().unwrap();
-            let mut up = Upload { s3, key: Path::from("k"), show: "s3://b/k".into(), part: n, buf: Vec::new(), filled: 0, written: 0, multi: None, parts: 0 };
+            let mut up = Upload { s3, key: Path::from("k"), show: "s3://b/k".into(), part: n, buf: None, written: 0, multi: None, parts: 0 };
             let pooled = || POOL.with(|p| p.lock().unwrap().iter().map(|v| v.as_ptr() as usize).collect::<Vec<_>>());
             reserve(n as u64 + 1);
             let made = pooled();
@@ -1257,13 +1251,22 @@ mod imp {
             // the full part and the one being filled are the pool's, not new
             assert_eq!(pooled().len(), 1);
             assert!(made.contains(&(parts.0[0].as_ref()[0].as_ptr() as usize)));
-            assert!(made.contains(&(up.buf.as_ptr() as usize)));
+            assert!(made.contains(&(up.buf.as_ref().unwrap().v.as_ptr() as usize)));
             // the store done with the part, it is back
             drop(parts);
             assert_eq!(pooled().len(), 2);
             assert!(pooled().iter().all(|p| made.contains(p)));
             reserve(1);
             assert_eq!(pooled().len(), 2, "no buffer made where the pool has them");
+            // the last part, handed to the store on another thread (a worker under `--s3 async`,
+            // which runs the close) and let go of there, is back in the pool it was taken from
+            let up = std::thread::spawn(move || {
+                drop(up.payload());
+                assert_eq!(POOL.with(|p| p.lock().unwrap().len()), 0, "nothing takes a part from a worker's pool");
+            });
+            up.join().unwrap();
+            assert_eq!(pooled().len(), 3);
+            assert!(pooled().iter().all(|p| made.contains(p)));
         }
 
         #[test]
@@ -1308,7 +1311,7 @@ mod imp {
             let log = Arc::new(Mutex::new(Vec::new()));
             let part = 5usize << 20;
             let fake = Fake { log: log.clone(), parts: super::super::MAX_PARTS - 1, ..Fake::default() };
-            let mut up = Upload { s3, key: Path::from("k"), show: "s3://b/k".into(), part, buf: Vec::new(), filled: 0, written: 0, multi: Some(Box::new(fake)), parts: super::super::MAX_PARTS - 1 };
+            let mut up = Upload { s3, key: Path::from("k"), show: "s3://b/k".into(), part, buf: None, written: 0, multi: Some(Box::new(fake)), parts: super::super::MAX_PARTS - 1 };
             // part 10,000 goes out
             block(up.send(Parts(vec![PutPayload::from(vec![0; 1])]))).unwrap();
             assert_eq!(*log.lock().unwrap(), ["part 10000 1"]);

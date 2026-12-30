@@ -3552,7 +3552,10 @@ refused without an object name) sets the part size; `aeiou datagen` keeps 8 MiB.
 buffers in a pool per actor thread (or event loop), made and pre-faulted before a write's
 clock starts (`object::reserve`, as `run::Ring` is for a POSIX write) and filled again once
 the store lets go of them (2026-10-15: each part was a new, zero-filled allocation inside the
-write's latency, charging the backend more than its API). S3 takes at most 10,000 parts
+write's latency, charging the backend more than its API), each back in the pool of the thread
+that took it, on whichever thread the store lets go of it (2026-12-29, RC3: under `--s3 async`
+an object's last part went to a runtime worker's pool, which nothing takes from, and the loop
+made another for every object). S3 takes at most 10,000 parts
 and 5 TiB per object, so a run's upload, whose size is not known up front, refuses the write
 that would send part 10,001 or pass 5 TiB (`EFBIG`, naming the limit) before sending it; a
 failed upload is aborted, so the store keeps no parts of it. Under `--s3 async` an event loop

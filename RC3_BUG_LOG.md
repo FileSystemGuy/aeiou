@@ -298,3 +298,13 @@ user has accepted it.
 - **Fix:** The shapes' numbers, and a test that holds the op totals, counts, and bytes to them.
 - **Evidence:** `test_every_case_readme_s_numbers_are_its_shape_s` names them before, passes
   after. Ratios and shares are not held.
+
+## 30. `--s3 async` kept an 8 MiB part buffer for every object written
+
+- **Where:** `runner/aeiou/src/object.rs`, `Part`, `Upload`.
+- **Found by:** Review of the object engine against a real MinIO: memory against objects
+  written.
+- **Defect:** The buffer was given back to the pool of the tokio thread that finished the
+  upload, which nothing reads: 4,000 small objects would take 32 GB.
+- **Fix:** A buffer goes back to where writers take them.
+- **Evidence:** 200 objects of 4 KiB: 1.58 GiB before, 23 MiB after.
