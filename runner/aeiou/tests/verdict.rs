@@ -99,6 +99,48 @@ fn an_emits_percentile_is_not_under_the_value() {
     assert_eq!(r["emit.h.p50"], r["emit.h.max"], "one value: {r}");
 }
 
+/// A run stopped at a certain failure: its computes are those it reached, and its counts, demand,
+/// and recompute time, which are the whole plan's, are not known, in the text, the JSON, and a
+/// constraint, which does not make the run an error.
+#[test]
+fn a_stopped_runs_report_is_of_the_part_that_ran() {
+    // one lane: ten files made back to back, so its lag passes any ceiling, then a second of computes
+    let mut lane = vec![json!({"demand": {"values": {"s": 0}}})];
+    for k in 0..200 {
+        let f = json!({"ref": format!("f{k}")});
+        lane.extend([json!({"let": {"name": format!("f{k}"), "value": {"object": {"namespace": "kv", "fields": {"key": k}}}}}), json!({"count": {"name": "made", "n": 1}}),
+            json!({"group": {"name": format!("g{k}"), "measure": "m", "body": [{"open": {"file": f, "flags": ["WRONLY", "CREAT"]}}, {"write": {"file": f, "len": 1}}, {"close": {"file": f}}]}}), json!({"compute": {"ns": 5_000_000}})]);
+    }
+    let doc = kv("0.39", json!([{"timeline": {"name": "tl", "body": lane}}]));
+    for posix in ["sync", "io_uring"] {
+        let (code, out, rep) = run(&format!("stopped-{posix}"), &doc, json!([c("count.made", "ge", json!(1))]), &["--posix", posix, "--lag-ceiling", "0.0000001"]);
+        assert_eq!(code, 3, "{out}");
+        let r = &rep["result"];
+        assert_eq!(r["timeline"]["stopped"], true, "{out}");
+        assert!(r["compute_ns"].as_u64().unwrap() < 500_000_000, "{posix}: {} of 1 s", r["compute_ns"]);
+        for k in ["counts", "open", "recompute", "caches"] {
+            assert_eq!(r["timeline"][k], Value::Null, "{posix} {k}");
+        }
+        assert_eq!((&r["demand"], &rep["identity"]["demand"]), (&Value::Null, &Value::Null));
+        assert!(out.contains("not known of a run that stopped: its counts, demand, recompute time, and caches' fill"), "{out}");
+    }
+    let (code, _, rep) = run("whole", &doc, json!([c("count.made", "eq", json!(200))]), &[]);
+    assert_eq!((code, &rep["result"]["compute_ns"], &rep["result"]["timeline"]["counts"]["made"]["total"]), (0, &json!(1_000_000_000), &json!(200)));
+}
+
+/// Stopped by a constraint already lost, the run did not pass: a constraint over a count, not
+/// known of it, does not pass either, and is no error; nor, marked `invalid`, does it make the
+/// run invalid, for nothing was found of it.
+#[test]
+fn a_stopped_runs_count_is_not_known_and_not_an_error() {
+    let doc = kv("0.39", json!([{"timeline": {"name": "tl", "body": [{"group": {"name": "g", "measure": "m", "body": [stat(json!(1))]}}, {"count": {"name": "n", "n": 1}}, {"compute": {"ns": 2_000_000_000}}, stat(json!(2))]}}]));
+    let mut n = c("count.n", "ge", json!(1));
+    n["invalid"] = json!(true);
+    let (code, out, _) = run("lost", &doc, json!([c("group.m.max_s", "le", json!(0)), n]), &[]);
+    assert_eq!(code, 3, "{out}");
+    assert!(out.contains("the run stopped there") && out.contains("FAIL count.n ge 1  (result.count.n = no value: the run stopped before its plan's end)"), "{out}");
+}
+
 /// A quantile's rank is ceil(p x n / 100), exact for every whole percentile: as floats 0.28 x 25
 /// is above 7, whose rank was 8.
 #[test]

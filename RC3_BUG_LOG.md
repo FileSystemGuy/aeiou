@@ -127,3 +127,13 @@ user has accepted it.
 - **Fix:** A declared count is 0; a group's statistics with nothing judged fail with that
   reason.
 - **Evidence:** Exit 1 before; pass, and exit 3 with the reason, after.
+
+## 12. A stopped run's report mixed the part that ran with the plan's
+
+- **Where:** `exec.rs` `Exec::unreached`, `run.rs`, `uring.rs`, `report.rs`, `case.rs`.
+- **Found by:** The same small runs, stopped by the lag ceiling.
+- **Defect:** `compute` was the whole plan's, and the counts and the demand were left out in
+  silence.
+- **Fix:** The compute reached, and the rest said to be not known (null).
+- **Evidence:** 1 s of compute reported of a run stopped at 0.07 s before; the part that ran
+  after.

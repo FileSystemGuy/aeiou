@@ -3667,8 +3667,10 @@ fn assemble(ast: &Ast, sh: Arc<Shared>, counts: Vec<(&'static str, i64)>, rank_r
     let mut stats = std::mem::take(&mut *sh.stats.lock().unwrap());
     // a `count` that never fired is 0 and a measured group with nothing judged has no instance,
     // each said rather than left out (RC3)
-    for n in ast.count_names() {
-        stats.tally.counts.entry(n).or_default();
+    if !stats.stopped {
+        for n in ast.count_names() {
+            stats.tally.counts.entry(n).or_default();
+        }
     }
     for n in ast.span_names() {
         stats.spans.entry(n).or_default();
@@ -3815,16 +3817,23 @@ fn write_timeline(out: &mut impl Write, s: &Stats) -> std::io::Result<()> {
             writeln!(out, "  {:<10} {:>9} {:>9} {:>9} {:>9} {:>9}   window p99 {} of {} window(s)   n={}{added}", name, t(m.sum), t(m.p50), t(m.p90), t(m.p99), t(m.max), t(m.window_p99), m.windows.len(), m.count)?;
         }
     }
-    for (name, c) in &s.tally.counts {
+    // the walk's tallies are taken as it ends: of a run that stopped, or of the hosts whose part
+    // did not, they are no run's
+    let none = crate::vm::Tally::default();
+    let tally = if s.stopped { &none } else { &s.tally };
+    if s.stopped {
+        writeln!(out, "not known of a run that stopped: its counts, demand, recompute time, and caches' fill")?;
+    }
+    for (name, c) in &tally.counts {
         writeln!(out, "count {name}: {} from time zero, {} in the judged window", c.total, c.judged)?;
     }
-    for (name, n) in &s.tally.open {
+    for (name, n) in &tally.open {
         writeln!(out, "measured group {name}: {n} judged instance(s) nothing closed (left open by the cut), not counted")?;
     }
-    if s.tally.recomputes > 0 {
-        writeln!(out, "recompute: {} compute(s) with a recompute part, {} in all", s.tally.recomputes, us(s.tally.recompute_ns.max(0) as u64))?;
+    if tally.recomputes > 0 {
+        writeln!(out, "recompute: {} compute(s) with a recompute part, {} in all", tally.recomputes, us(tally.recompute_ns.max(0) as u64))?;
     }
-    for (when, fills) in [("at W", &s.tally.at_w), ("at the end", &s.tally.at_end)] {
+    for (when, fills) in [("at W", &tally.at_w), ("at the end", &tally.at_end)] {
         if fills.is_empty() {
             continue;
         }
@@ -4052,7 +4061,7 @@ pub fn write_report(out: &mut impl Write, r: &Report) -> std::io::Result<()> {
         }
     }
     writeln!(out, "fingerprint {:016x}", s.fingerprint)?;
-    if s.demands > 0 {
+    if s.demands > 0 && !s.stopped {
         writeln!(out, "demand {:016x} ({} statements)", s.demand, s.demands)?;
     }
     Ok(())
@@ -4694,6 +4703,7 @@ impl Runner {
             self.sh.put_series(&label, ex.series_rows(now, lead, false))?;
             if stopping {
                 if ex.in_flight() == 0 {
+                    self.a.st.compute_ns = self.a.st.compute_ns.saturating_sub(ex.unreached(now) as u64);
                     self.sh.put_series(&label, ex.series_rows(now, None, true))?;
                     // the ops it issued are judged with the other instances' (RC2)
                     feed.stop(&plan)?;

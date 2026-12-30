@@ -233,15 +233,17 @@ fn timeline(s: &Stats) -> Option<Value> {
     let e = crate::exec::summarize_evictions(&s.evictions);
     let evictions = json!({"batches": e.batches, "duration": {"p50_ns": e.p50, "p99_ns": e.p99, "max_ns": e.max},
         "overage": {"batches": e.late, "max_ns": e.late_max, "sum_ns": e.late_sum}});
+    // the walk's tallies, null of a run that stopped before its end
+    let walked = |v: Value| if s.stopped { Value::Null } else { v };
     let lag_ceiling = s.lag_ceiling.map_or(Value::Null, |(at, l)| json!({"at_ns": at, "lag_ns": l}));
     Some(json!({"window_s": crate::exec::WINDOW_NS / 1_000_000_000, "groups": spans, "lag": lag, "staging": staging,
         "lateness": hist(&s.lateness), "lateness_p99_max_ns": crate::exec::LATENESS_P99_MAX_NS,
         "lateness_is": "an op's hand-over less its ready, without the making of writes' bytes (fill.each); its p99 is held to lateness_p99_max_ns unless the timeline has a window",
         "lag_ceiling_crossed": lag_ceiling, "certain_failure": s.certain, "stopped": s.stopped,
         "edge_waits": {"ops": s.edge_waits, "sum_ns": s.edge_wait_ns}, "evictions": evictions,
-        "recompute": {"computes": s.tally.recomputes, "sum_ns": s.tally.recompute_ns},
-        "caches": {"at_w": &s.tally.at_w, "at_end": &s.tally.at_end},
-        "counts": &s.tally.counts, "open": &s.tally.open,
+        "recompute": walked(json!({"computes": s.tally.recomputes, "sum_ns": s.tally.recompute_ns})),
+        "caches": walked(json!({"at_w": &s.tally.at_w, "at_end": &s.tally.at_end})),
+        "counts": walked(json!(&s.tally.counts)), "open": walked(json!(&s.tally.open)),
         "series": s.series.as_ref().map_or(Value::Null, |p| json!({"seconds": p.seconds,
             "peak_read_bytes": {"s": p.read_bytes.0, "bytes": p.read_bytes.1}, "peak_write_bytes": {"s": p.write_bytes.0, "bytes": p.write_bytes.1},
             "peak_ops": {"s": p.ops.0, "ops": p.ops.1}, "peak_live_lanes": {"s": p.live_lanes.0, "lanes": p.live_lanes.1},
@@ -323,7 +325,8 @@ pub fn result(r: &Report, full_takes: bool) -> anyhow::Result<Value> {
     m.insert("templates".into(), Value::Object(templates));
     m.insert("elapsed_ns".into(), json!(r.elapsed.as_nanos() as u64));
     m.insert("fingerprint".into(), json!(format!("{:016x}", r.stats.fingerprint)));
-    if r.stats.demands > 0 {
+    // of a run that stopped, the walk's sums are not known: another host's, or none
+    if r.stats.demands > 0 && !r.stats.stopped {
         m.insert("demand".into(), json!(format!("{:016x}", r.stats.demand)));
         m.insert("demand_statements".into(), json!(r.stats.demands));
     }

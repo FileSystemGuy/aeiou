@@ -1626,6 +1626,7 @@ impl<E: Engine> Loop<E> {
             let label = format!("{}#{}", t.io.a.template, t.io.a.actor);
             self.sh.put_series(&label, d.ex.series_rows(now, lead, false))?;
             if d.stopping && d.ex.in_flight() == 0 {
+                t.io.a.st.compute_ns = t.io.a.st.compute_ns.saturating_sub(d.ex.unreached(now) as u64);
                 // the ops it issued are judged with the other instances' (RC2)
                 d.feed.stop(&d.plan)?;
                 let (file, changes) = d.feed.take_gate(self.sh.opts.rank)?;

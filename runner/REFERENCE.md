@@ -724,7 +724,13 @@ each is a recorded decision and the golden tests pin them.
   invalid run), and its order log ends at the last op fed without a gap. The text
   report adds `timeline lateness (…)` and `certain failure: … ; the run stopped there`; the JSON
   report's `timeline` adds `lateness` (a histogram), `lateness_p99_max_ns`,
-  `lag_ceiling_crossed`, `certain_failure`, and `stopped`. Stopping is per host: another host's
+  `lag_ceiling_crossed`, `certain_failure`, and `stopped`. A stopped run's `compute` is of the
+  computes its lanes reached, and what the walk sums to its end is not known of it (2026-12-29,
+  RC3: the computes were the plan's, up to 10 s ahead, and the sums left out with no word): the
+  text says so, the JSON's `demand` is absent and its `timeline`'s `counts`, `open`,
+  `recompute`, and `caches` null, on the merged report too when any host stopped, and a
+  constraint over a count does not pass, `no value: the run stopped before its plan's end`,
+  without making the run invalid. Stopping is per host: another host's
   timeline goes on (a coordinated stop is not built).
 - **The series and the edge waits** (2026-11-14, step 5). ~~`--series FILE`~~ `--series`, `rank-R.series.jsonl` in the run's directory since 2026-12-03 (the user's choice:
   a file of its own, so the reports stay small and memory flat) writes, for each instance, a
@@ -2724,7 +2730,7 @@ timeline {window_s, groups {measure (every one the abstract declares; with a cou
           lateness {…a latency histogram…}, lateness_p99_max_ns, lateness_is (what it counts and judges, in words), lag_ceiling_crossed {at_ns, lag_ns} | null,
           certain_failure, stopped, edge_waits {ops, sum_ns},
           recompute {computes, sum_ns}, caches {at_w {name: fill}, at_end {name: fill}},
-          counts {name: {total, judged}}, open {measure: n},
+          counts {name: {total, judged}}, open {measure: n} (these four null of a stopped run),
           series {seconds, peak_read_bytes {s, bytes}, peak_write_bytes {s, bytes}, peak_ops {s, ops},
                   peak_live_lanes {s, lanes}, peak_backlog {s, writes}, peak_evict_queued {s, ops}} | null}
           (only for a run with a timeline; §2 "D and lag, reported", 2026-11-14),

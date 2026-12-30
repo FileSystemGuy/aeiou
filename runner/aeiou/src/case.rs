@@ -741,8 +741,9 @@ pub fn judge(lock: &Lock, when: When, get: &dyn Fn(&str) -> Option<Num>, absent:
         }
         let names: BTreeSet<String> = names_in(&c.expr).into_iter().collect();
         let passed = !names.iter().any(|n| absent.contains_key(n)) && eval(&c.expr, get).with_context(|| format!("constraint `{}`", c.text))?.truth();
+        let invalid = c.invalid && !names.iter().any(|n| absent.get(n) == Some(&STOPPED));
         let numbers = names.into_iter().map(|n| { let v = absent.get(&n).map(|why| format!("no value: {why}")).or_else(|| get(&n).map(Num::show)).unwrap_or_default(); (n, v) }).collect();
-        out.push(Verdict { text: c.text.clone(), doc: c.doc.clone(), invalid: c.invalid, when, passed, numbers });
+        out.push(Verdict { text: c.text.clone(), doc: c.doc.clone(), invalid, when, passed, numbers });
     }
     Ok(out)
 }
@@ -831,7 +832,9 @@ pub fn results(report: &crate::run::Report, wanted: &[String]) -> BTreeMap<Strin
         let m = crate::exec::summarize(ds);
         out.insert(format!("result.group.{name}.count"), Num::I(m.count as i64));
         out.insert(format!("result.group.{name}.sum_s"), s(m.sum));
-        out.insert(format!("result.group.{name}.open"), Num::I(report.stats.tally.open.get(name.as_str()).copied().unwrap_or(0) as i64));
+        if !report.stats.stopped {
+            out.insert(format!("result.group.{name}.open"), Num::I(report.stats.tally.open.get(name.as_str()).copied().unwrap_or(0) as i64));
+        }
         // nothing judged: how many, and no more (`absent`)
         if ds.is_empty() {
             continue;
@@ -850,7 +853,7 @@ pub fn results(report: &crate::run::Report, wanted: &[String]) -> BTreeMap<Strin
         }
     }
     // a keyed group whose every judged instance was left open has no D, its count alone
-    for (name, n) in &report.stats.tally.open {
+    for (name, n) in report.stats.tally.open.iter().filter(|_| !report.stats.stopped) {
         out.entry(format!("result.group.{name}.open")).or_insert(Num::I(*n as i64));
     }
     // each `emit` and each phase's marks (contract 0.41)
@@ -858,7 +861,7 @@ pub fn results(report: &crate::run::Report, wanted: &[String]) -> BTreeMap<Strin
         out.insert(format!("result.{name}"), Num::F(v));
     }
     // each `count` (contract 0.39): from time zero on, and the judged window's part
-    for (name, c) in &report.stats.tally.counts {
+    for (name, c) in report.stats.tally.counts.iter().filter(|_| !report.stats.stopped) {
         out.insert(format!("result.count.{name}"), Num::I(c.total));
         out.insert(format!("result.count.{name}.judged"), Num::I(c.judged));
     }
@@ -889,10 +892,19 @@ pub fn results(report: &crate::run::Report, wanted: &[String]) -> BTreeMap<Strin
 /// Why a statistic of a measured group has no value: none of its instances was judged.
 pub const NONE_JUDGED: &str = "no instance of the group was judged";
 
+/// Why a count has no value, or a group's statistic: the run stopped at a certain failure. What was
+/// not found does not make a run invalid (`judge`).
+pub const STOPPED: &str = "the run stopped before its plan's end";
+
 /// Of the names a lock's constraints read (`wanted`), those with no value in this run, whose
 /// `results` are `known`, each with why: a constraint over one does not pass (`judge`).
 pub fn absent(report: &crate::run::Report, wanted: &[String], known: &BTreeMap<String, Num>) -> BTreeMap<String, &'static str> {
-    let none = |n: &str| span_name(n).is_some_and(|(g, _)| report.stats.spans.get(g).is_none_or(|ds| ds.is_empty())).then_some(NONE_JUDGED);
+    let stopped = report.stats.stopped;
+    let none = |n: &str| match span_name(n) {
+        Some((g, stat)) if stat == "open" || report.stats.spans.get(g).is_none_or(|ds| ds.is_empty()) => Some(if stopped { STOPPED } else { NONE_JUDGED }),
+        None if stopped && count_name(n).is_some() => Some(STOPPED),
+        _ => None,
+    };
     wanted.iter().filter(|n| !known.contains_key(*n)).filter_map(|n| Some((n.clone(), none(n)?))).collect()
 }
 

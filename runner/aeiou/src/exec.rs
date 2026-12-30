@@ -66,6 +66,17 @@ enum Item {
     Joined { parent: usize, span: u64 },
 }
 
+impl Item {
+    /// Its planned time; `None` for a mark that has none.
+    fn plan(&self) -> Option<i64> {
+        match self {
+            Item::Op(r) => Some(r.plan),
+            Item::Spawn { plan, .. } | Item::Gate { plan, .. } | Item::Join { plan, .. } | Item::JoinBodies { plan, .. } | Item::End { plan } | Item::SpanBegin { plan, .. } | Item::SpanEnd { plan, .. } => Some(*plan),
+            Item::Joined { .. } => None,
+        }
+    }
+}
+
 /// A span a lane is in: its name, planned start, launch, the workers whose staging its reads
 /// draw on, whether it is judged (contract 0.37), and the host's lateness on its lane's ops so
 /// far.
@@ -418,12 +429,16 @@ pub struct Exec {
     last_batch: HashMap<usize, usize>,
     gate_batch: HashMap<usize, usize>,
     series: Option<SeriesAcc>,
+    /// The computes pushed that the clock had not reached when last looked (lane, planned start,
+    /// ns), and how many are held before the next look (`unreached`).
+    computes: Vec<(usize, i64, i64)>,
+    computes_keep: usize,
     pub stats: Stats,
 }
 
 impl Exec {
     pub fn new() -> Self {
-        Exec { lanes: Vec::new(), outstanding: HashSet::new(), next_seq: 0, fed: false, flight: HashMap::new(), ready: HashMap::new(), staged: HashMap::new(), gate_writes: HashMap::new(), waiters: HashMap::new(), gates: Vec::new(), timers: BinaryHeap::new(), dirty: Vec::new(), ended: Vec::new(), ceiling_ns: None, watching: false, pushed_to: 0, open_win: HashMap::new(), win_d: BTreeMap::new(), live: 0, queue_lanes: Vec::new(), batches: HashMap::new(), batch_n: 0, batch_of: HashMap::new(), last_batch: HashMap::new(), gate_batch: HashMap::new(), series: None, stats: Stats::default() }
+        Exec { lanes: Vec::new(), outstanding: HashSet::new(), next_seq: 0, fed: false, flight: HashMap::new(), ready: HashMap::new(), staged: HashMap::new(), gate_writes: HashMap::new(), waiters: HashMap::new(), gates: Vec::new(), timers: BinaryHeap::new(), dirty: Vec::new(), ended: Vec::new(), ceiling_ns: None, watching: false, pushed_to: 0, open_win: HashMap::new(), win_d: BTreeMap::new(), live: 0, queue_lanes: Vec::new(), batches: HashMap::new(), batch_n: 0, batch_of: HashMap::new(), last_batch: HashMap::new(), gate_batch: HashMap::new(), series: None, computes: Vec::new(), computes_keep: 1024, stats: Stats::default() }
     }
 
     fn lane(&mut self, l: usize) -> &mut Lane {
@@ -543,8 +558,9 @@ impl Exec {
                 }
                 self.dirty.push(l);
             }
-            Planned::Compute { lane, .. } => {
+            Planned::Compute { lane, plan, ns } => {
                 self.lane(lane);
+                self.computes.push((lane, plan, ns));
             }
             Planned::Fork { parent, kids, join, plan } => {
                 let g = self.gate(kids.clone());
@@ -676,6 +692,9 @@ impl Exec {
 
     /// The records to issue at `now`, each once.
     pub fn poll(&mut self, now: i64) -> Vec<Record> {
+        if self.computes.len() >= self.computes_keep {
+            self.unreached(now);
+        }
         while let Some(Reverse((t, l))) = self.timers.peek().copied() {
             if t > now {
                 break;
@@ -1148,6 +1167,21 @@ impl Exec {
     /// was taken for done, and a later op on its path did not wait for it).
     pub fn done(&self, seq: u64) -> bool {
         seq < self.next_seq && !self.outstanding.contains(&seq)
+    }
+
+    /// The time of the computes pushed that no lane has reached at `now`, ns: a driver counts a
+    /// compute as it pushes it, a horizon ahead, and a run that stops takes these back. A lane
+    /// has reached one when nothing before it is left and its planned start, with the lane's lag,
+    /// is past.
+    pub fn unreached(&mut self, now: i64) -> i64 {
+        let lanes = &self.lanes;
+        self.computes.retain(|&(l, plan, _)| {
+            let lane = &lanes[l];
+            let due = plan.saturating_add(if lane.queue { 0 } else { lane.l });
+            lane.busy.is_some() || due > now || lane.q.front().is_some_and(|i| i.plan().is_none_or(|p| p <= plan))
+        });
+        self.computes_keep = (2 * self.computes.len()).max(1024);
+        self.computes.iter().map(|c| c.2.max(0)).sum()
     }
 
     /// Ops in flight.
