@@ -614,3 +614,41 @@ for name, sent, read in ((b's-5', 99, 1), (b't-6', 99, 65536), (b'u-7', 1, 65536
     assert_eq!((r["answers_not_seen"].as_u64(), r["requests_not_seen"].as_u64(), r["responses_unpaired"].as_u64()), (Some(1), Some(1), Some(1)), "{r}");
     assert!(said.contains("WARNING: requests.jsonl: 1 answer(s) whose head was not seen"), "{said}");
 }
+
+/// A capture killed outright keeps its request log, which `--convert` makes `requests.jsonl` of;
+/// until then a reader says so, and a capture still running is not converted under its command.
+#[test]
+fn a_killed_capture_s_requests_are_converted() {
+    let d = tmp("killed");
+    let www = d.join("www");
+    std::fs::create_dir(&www).unwrap();
+    let srv = server(&www, None);
+    let url = format!("http://127.0.0.1:{}", srv.port);
+    let (out, ready, go) = (d.join("cap"), d.join("ready"), d.join("go"));
+    let script = format!("curl -s -o /dev/null {url}/b/x; touch {}; until [ -e {} ]; do sleep 0.05; done", s(&ready), s(&go));
+    let mut c = Command::new(bin());
+    c.args(["capture", "--source", "strace", "--endpoint", &url, "-o", s(&out)]).args(WAIVE).args(["--", "timeout", "60", "sh", "-c", &script]);
+    let mut child = c.env_remove("http_proxy").stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    let wait = |p: &Path| {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while !p.exists() {
+            assert!(std::time::Instant::now() < end, "no {}", p.display());
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    };
+    wait(&ready);
+    let run = |args: &[&str]| Command::new(bin()).args(args).output().unwrap();
+    let o = run(&["capture", "--convert", s(&out)]);
+    assert!(!o.status.success() && err(&o).contains("is writing it"), "{}", err(&o));
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let o = run(&["metrics", s(&out), "--root", "b"]);
+    assert!(!o.status.success() && err(&o).contains("--convert") && !err(&o).contains("--requests none"), "{}", err(&o));
+    let o = run(&["capture", "--convert", s(&out)]);
+    std::fs::write(&go, "").unwrap();
+    assert!(o.status.success(), "{}", err(&o));
+    let (_, q) = requests(&out);
+    assert_eq!((q.len(), q[0]["target"].as_str(), q[0]["status"].as_u64()), (1, Some("/b/x"), Some(404)), "{q:?}");
+    let rec = record(&out);
+    assert_eq!((rec["requests"]["requests"].as_u64(), rec["complete"].as_bool()), (Some(1), Some(false)), "{rec}");
+}

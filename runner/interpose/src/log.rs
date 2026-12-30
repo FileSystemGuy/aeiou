@@ -163,7 +163,7 @@ pub struct Reading {
     /// Records reserved and never finished: their process ended while writing them.
     pub torn: u64,
     /// Bytes past the last record that could be read (a record cut short, or reserved space a
-    /// process never began, or the tail a dropped record left).
+    /// process never began, the tail a dropped record left, or what the file no longer holds).
     pub unreadable_bytes: u64,
 }
 
@@ -181,6 +181,8 @@ pub fn read(buf: &[u8], mut f: impl FnMut(u16, &[u8])) -> Result<Reading, String
     let mut r = Reading { capacity: n(CAPACITY_AT), dropped: n(DROPPED_AT), dropped_bytes: n(DROPPED_BYTES_AT), ..Default::default() };
     let limit = n(NEXT_AT).min(r.capacity).min(buf.len() as u64);
     r.used = limit;
+    // what a file cut short (a copy, a full disk) no longer holds
+    let missing = n(NEXT_AT).min(r.capacity).saturating_sub(limit);
     let mut at = HEADER;
     while at + 8 <= limit {
         let i = at as usize;
@@ -197,7 +199,7 @@ pub fn read(buf: &[u8], mut f: impl FnMut(u16, &[u8])) -> Result<Reading, String
         }
         at += len;
     }
-    r.unreadable_bytes = limit - at;
+    r.unreadable_bytes = limit.saturating_sub(at) + missing;
     Ok(r)
 }
 

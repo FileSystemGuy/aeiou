@@ -73,12 +73,12 @@ fn usage_errors_list_everything_missing_at_once() {
     let o = capture(&["--buffer", "3MiB", "--root", s(&d), "-o", s(&out), "--", "true"]);
     assert_eq!(o.status.code(), Some(2));
     assert!(text(&o).1.contains("--buffer 3MiB: a power of two from 64KiB to 2GiB"), "{}", text(&o).1);
-    // --convert takes no other option, and needs a capture made under eBPF
+    // --convert takes no other option, and needs a capture that kept its records
     let o = capture(&["--convert", s(&d), "-o", s(&out)]);
     assert_eq!(o.status.code(), Some(2), "{}", text(&o).1);
     let o = capture(&["--convert", s(&d)]);
     assert_eq!(o.status.code(), Some(1));
-    assert!(text(&o).1.contains("no syscalls.bin (a capture under --source ebpf keeps one"), "{}", text(&o).1);
+    assert!(text(&o).1.contains("no syscalls.bin (a capture under --source ebpf keeps one) nor requests.bin (one with --requests shim)"), "{}", text(&o).1);
     // several ranks: the source is named, the coordinator given
     let o = capture(&["--ranks", "2", "--rank", "0", "--root", s(&d), "-o", s(&out), "--", "true"]);
     assert_eq!(o.status.code(), Some(2));

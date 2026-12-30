@@ -376,6 +376,12 @@ impl Connections {
 /// return the record's account: the requests, the log's counts, and the processes the library
 /// reached against those the trace saw begin (`execs`).
 pub fn convert(log: &Path, out: &Path, execs: &[(u32, String)]) -> Result<Value> {
+    converted(log, out, execs, true)
+}
+
+/// `convert`, the log left as it is unless `cut`: a killed capture's command may run on, and
+/// would record into the file replaced.
+pub fn converted(log: &Path, out: &Path, execs: &[(u32, String)], cut: bool) -> Result<Value> {
     let mut f = std::fs::File::open(log).with_context(|| log.display().to_string())?;
     let mut header = [0u8; aeiou_interpose::log::HEADER as usize];
     f.read_exact(&mut header).with_context(|| log.display().to_string())?;
@@ -386,9 +392,11 @@ pub fn convert(log: &Path, out: &Path, execs: &[(u32, String)]) -> Result<Value>
     drop(f);
     // a new file in its place, never this one cut: a process the capture left running may have
     // it mapped, and a store past a file's end is a SIGBUS. With no room for it, the log stays whole
-    let cut = log.with_extension("bin.tmp");
-    if crate::saved::write(&cut, &buf).and_then(|()| std::fs::rename(&cut, log)).is_err() {
-        let _ = std::fs::remove_file(&cut);
+    if cut && std::fs::metadata(log)?.len() > buf.len() as u64 {
+        let cut = log.with_extension("bin.tmp");
+        if crate::saved::write(&cut, &buf).and_then(|()| std::fs::rename(&cut, log)).is_err() {
+            let _ = std::fs::remove_file(&cut);
+        }
     }
 
     let mut records = Vec::new();
@@ -558,7 +566,7 @@ pub fn convert(log: &Path, out: &Path, execs: &[(u32, String)]) -> Result<Value>
     });
     let because = incomplete_because(&counts);
     let tmp = out.with_extension("jsonl.tmp");
-    {
+    let write = || -> Result<()> {
         let mut w = std::io::BufWriter::new(std::fs::File::create(&tmp).with_context(|| tmp.display().to_string())?);
         let mut head = json!({
             "aeiou_requests": 1,
@@ -576,8 +584,11 @@ pub fn convert(log: &Path, out: &Path, execs: &[(u32, String)]) -> Result<Value>
             writeln!(w, "{q}")?;
         }
         crate::saved::finish(w).with_context(|| tmp.display().to_string())?;
-    }
-    std::fs::rename(&tmp, out).with_context(|| out.display().to_string())?;
+        std::fs::rename(&tmp, out).with_context(|| out.display().to_string())
+    };
+    write().inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })?;
 
     // every exec the trace saw is a process the library should have loaded in
     let mut execd: BTreeMap<u32, Vec<&str>> = BTreeMap::new();
@@ -779,6 +790,36 @@ mod tests {
         // a page past the end of the log as it was cut, still this process's to write
         assert!(l.append(99, &[&[1; 8192]]));
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_log_cut_short_is_read_as_far_as_it_goes_and_called_incomplete() {
+        let d = std::env::temp_dir().join(format!("aeiou-requests-short-{}", std::process::id()));
+        let _gone = crate::testing::Gone::at(&d);
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir(&d).unwrap();
+        let log = d.join(LOG);
+        create_log(&log, 1 << 16).unwrap();
+        let f = std::fs::OpenOptions::new().read(true).write(true).open(&log).unwrap();
+        let l = unsafe { aeiou_interpose::log::Log::map(std::os::fd::AsRawFd::as_raw_fd(&f)) }.unwrap();
+        for i in 1..=3u64 {
+            let (_, _, head) = sent(i, rec::VIA_SOCKET, 3, 3, "k");
+            l.append(rec::HEAD, &[&rec::Stamp { time_ns: i, pid: 5, tid: 6 }.bytes(), &head]);
+        }
+        // whole, and not replaced for a command that runs on; then cut in the third record
+        let r = converted_as(&log, &d);
+        assert_eq!((r["requests"].as_u64(), r["complete"].as_bool(), std::fs::metadata(&log).unwrap().len()), (Some(3), Some(true), 1 << 16), "{r}");
+        let used = r["log"]["used"].as_u64().unwrap();
+        f.set_len(used - 9).unwrap();
+        let r = converted_as(&log, &d);
+        assert_eq!((r["requests"].as_u64(), r["complete"].as_bool()), (Some(2), Some(false)), "{r}");
+        assert!(r["incomplete_because"][0].as_str().unwrap().ends_with("at the end of the request log not read"), "{r}");
+        assert!(!d.join("requests.jsonl.tmp").exists());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    fn converted_as(log: &Path, d: &Path) -> Value {
+        super::converted(log, &d.join(FILE), &[], false).unwrap()
     }
 
     #[test]

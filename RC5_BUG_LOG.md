@@ -1474,3 +1474,15 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** requests.complete and incomplete_because in capture.json and the first line of
   requests.jsonl; notes.capture_incomplete in each document; compare warns.
 - **Evidence:** Red, run against the unfixed aeiou-trace and library: complete null. Green.
+
+## 126. A request log could never be converted after the capture
+
+- **Where:** capture.rs convert_again, requests_failed; requests.rs converted; interpose log.rs
+  read
+- **Found by:** Review: kill -9 of a capture; a disk full at its end
+- **Defect:** A failed conversion lost the record; --convert read only syscalls.bin.
+- **Fix:** The failure is recorded; --convert converts requests.bin under either source, refuses
+  a running capture; a log cut short is read as far as it goes and called incomplete.
+- **Evidence:** Red, run against the unfixed aeiou-trace and library: "no syscalls.bin ... one
+  under strace has nothing to convert". Green: a killed strace capture converted, its request
+  there. Unit test of a log cut in its third record: 2 requests, complete false.

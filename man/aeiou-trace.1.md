@@ -438,7 +438,8 @@ whose last word is pass, pwd, passphrase, sig, hmac, or bearer: `DB_PASS=X`), of
 (`Authorization: X`, also joined to an option's name by `=`), and the password of every URL (`scheme://user:password@host`, in
 `--endpoint` too) and what signs a presigned one (`X-Amz-Signature`, `X-Amz-Credential`, a
 SAS's `sig`, and any parameter so named) replaced by `<redacted>`, the places listed; a secret passed by position is not recognized, and `--argv none` keeps the
-program's name alone. `--convert DIR` writes `trace.txt` again from `syscalls.bin`. It needs
+program's name alone. `--convert DIR` writes `trace.txt` again from `syscalls.bin`
+(and `requests.jsonl` from `requests.bin`). It needs
 root, or the file capabilities `cap_bpf,cap_perfmon` (`cap_sys_admin` before Linux 5.8) granted
 once by an administrator on a node-local copy of `aeiou-trace` (`setcap
 cap_bpf,cap_perfmon+ep`; not over NFS, which carries no capabilities), and a kernel with BTF
@@ -1025,9 +1026,12 @@ of each node's trace and offset. A set's requests are not read as one: read a no
   `recorded`.
 - **--convert** *DIR*
 
-  Write `DIR/trace.txt` again from `DIR/syscalls.bin` with this binary's converter, and update
-  `DIR/capture.json` (`trace`, `conversion`, `converted_again`); starts nothing and takes no
-  other option. A converter's fix reaches a capture without asking its owner for another.
+  Write `DIR/trace.txt` again from `DIR/syscalls.bin` with this binary's converter, and
+  `DIR/requests.jsonl` from `DIR/requests.bin` (since 2026-12-30), each where the capture has
+  the records, and update `DIR/capture.json` (`trace`, `conversion`, `requests`,
+  `converted_again`); starts nothing and takes no other option. A converter's fix reaches a
+  capture without asking its owner for another, and a capture that was killed, or found its disk
+  full at its end, is read as far as it had recorded. One still running is refused.
 - **--cold**
 
   `sync`, then `3` into `/proc/sys/vm/drop_caches` before the command starts (root only; the

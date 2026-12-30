@@ -1382,6 +1382,8 @@ fn taken(dir: &Path) -> String {
     let whose = format!("pid {pid} on {}, begun at {}", p["host"].as_str().unwrap_or("?"), p["began"]);
     let kept = if dir.join(crate::ebpf::FILE).exists() {
         format!("its records as far as it wrote them are kept, and aeiou-trace capture --convert {d} writes their trace.txt")
+    } else if dir.join(crate::requests::LOG).exists() {
+        format!("its trace.txt is what strace had written, and aeiou-trace capture --convert {d} writes {} of the requests recorded", crate::requests::FILE)
     } else {
         "its trace.txt is what strace had written".to_string()
     };
@@ -1935,29 +1937,15 @@ fn capture(o: Opts, ended: &mut End) -> Result<()> {
     anchors.extend(o.endpoints.iter().map(|(u, _)| crate::requests::anchor(u, &format!("aeiou-anchor-{anchor_id}-end"))));
     let requests = match &library {
         Some(lib) => {
-            let mut r = crate::requests::convert(&log, &out.join(crate::requests::FILE), &crate::requests::execs(&trace)?)?;
+            // the requests' own trouble (a disk full by now) loses no more than them: the log is
+            // kept, and the record written
+            let r = crate::requests::execs(&trace).and_then(|e| crate::requests::convert(&log, &out.join(crate::requests::FILE), &e));
+            let mut r = r.unwrap_or_else(|e| requests_failed(&e));
             let (_, sha) = sha256_file(lib)?;
             r["source"] = json!("shim");
             r["library"] = json!({"path": lib, "sha256": sha});
             r["visible_calls"] = json!(crate::requests::VISIBLE);
-            let l = &r["log"];
-            if l["dropped"].as_u64().unwrap_or(0) > 0 {
-                say(&format!(
-                    "WARNING: the request log was full: {} record(s) dropped ({} bytes) of a {}-byte log; capture again with a larger --requests-buffer",
-                    l["dropped"], l["dropped_bytes"], l["capacity"]
-                ));
-            }
-            if let Some(w) = crate::requests::not_followed(&r) {
-                say(&format!("WARNING: {}: {w}", crate::requests::FILE));
-            }
-            let missed = r["processes"]["not_reached"].as_array().cloned().unwrap_or_default();
-            if !missed.is_empty() {
-                let names: Vec<String> = missed.iter().map(|p| format!("{} (pid {})", p["exe"].as_str().unwrap_or("?"), p["pid"])).collect();
-                say(&format!("WARNING: {} process(es) began without the library (LD_PRELOAD dropped from its environment, or a static or setuid binary); their requests are not in {}: {}", missed.len(), crate::requests::FILE, names.join(", ")));
-            }
-            for p in r["processes"]["connected_without_heads"].as_array().cloned().unwrap_or_default() {
-                say(&format!("note: {} (pid {}) connected to {} and the library saw no HTTP head: TLS inside the program, HTTP/2, or not HTTP", p["exe"].as_str().unwrap_or("?"), p["pid"], p["peers"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")).unwrap_or_default()));
-            }
+            say_requests(&r);
             r
         }
         None if o.requests => json!({"source": "none", "why": format!("the requests check failed and was waived: {}", requests_check.map(|c| c.detail).unwrap_or_default())}),
@@ -2099,21 +2087,81 @@ fn capture(o: Opts, ended: &mut End) -> Result<()> {
     Ok(())
 }
 
+/// The record's account of a request log that could not be converted.
+fn requests_failed(e: &anyhow::Error) -> Value {
+    let mut r = json!({"file": Value::Null, "log": {"file": crate::requests::LOG}, "complete": false, "error": format!("{e:#}")});
+    r["incomplete_because"] = json!(crate::requests::incomplete_because(&r));
+    r
+}
+
+/// What a conversion's account of the requests has to say to the person.
+fn say_requests(r: &Value) {
+    if r["error"].is_string() {
+        say(&format!("WARNING: {}", crate::requests::incomplete_because(r).join("; ")));
+    }
+    let l = &r["log"];
+    if l["dropped"].as_u64().unwrap_or(0) > 0 {
+        say(&format!(
+            "WARNING: the request log was full: {} record(s) dropped ({} bytes) of a {}-byte log; capture again with a larger --requests-buffer",
+            l["dropped"], l["dropped_bytes"], l["capacity"]
+        ));
+    }
+    if let Some(w) = crate::requests::not_followed(&r) {
+        say(&format!("WARNING: {}: {w}", crate::requests::FILE));
+    }
+    let missed = r["processes"]["not_reached"].as_array().cloned().unwrap_or_default();
+    if !missed.is_empty() {
+        let names: Vec<String> = missed.iter().map(|p| format!("{} (pid {})", p["exe"].as_str().unwrap_or("?"), p["pid"])).collect();
+        say(&format!("WARNING: {} process(es) began without the library (LD_PRELOAD dropped from its environment, or a static or setuid binary); their requests are not in {}: {}", missed.len(), crate::requests::FILE, names.join(", ")));
+    }
+    for p in r["processes"]["connected_without_heads"].as_array().cloned().unwrap_or_default() {
+        say(&format!("note: {} (pid {}) connected to {} and the library saw no HTTP head: TLS inside the program, HTTP/2, or not HTTP", p["exe"].as_str().unwrap_or("?"), p["pid"], p["peers"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")).unwrap_or_default()));
+    }
+}
+
 /// `--convert DIR`: the capture's `trace.txt` written again from its `syscalls.bin`, and its
-/// record's `trace` and `conversion` updated, with when and by which version.
+/// `requests.jsonl` from its `requests.bin`, each where the capture has the records, and its
+/// record's `trace`, `conversion`, and `requests` updated, with when and by which version.
 pub fn convert_again(dir: &Path) -> Result<()> {
-    let bin = dir.join(crate::ebpf::FILE);
-    if !bin.is_file() {
-        bail!("{}: no {} (a capture under --source ebpf keeps one; one under strace has nothing to convert)", dir.display(), crate::ebpf::FILE);
+    let (bin, log) = (dir.join(crate::ebpf::FILE), dir.join(crate::requests::LOG));
+    if !bin.is_file() && !log.is_file() {
+        bail!("{}: no {} (a capture under --source ebpf keeps one) nor {} (one with --requests shim): nothing to convert", dir.display(), crate::ebpf::FILE, crate::requests::LOG);
     }
     let rec_path = dir.join("capture.json");
     let mut rec: Value = serde_json::from_str(&std::fs::read_to_string(&rec_path).with_context(|| rec_path.display().to_string())?).with_context(|| rec_path.display().to_string())?;
+    let p = &rec["in_progress"];
+    if let Some(pid) = p["pid"].as_u64().filter(|_| p["host"].as_str() == Some(hostname().as_str())) {
+        if started_at(pid).is_some_and(|t| Some(t) == p["started_ticks"].as_u64()) {
+            bail!("{}: a capture (pid {pid}) is writing it; it converts its own records at its end", dir.display());
+        }
+    }
     let trace = dir.join("trace.txt");
+    if bin.is_file() {
+        convert_trace(&bin, &trace, &mut rec)?;
+    }
+    if log.is_file() {
+        // a trace is asked only which processes began
+        let execs = if trace.is_file() { crate::requests::execs(&trace)? } else { Vec::new() };
+        let mut r = crate::requests::converted(&log, &dir.join(crate::requests::FILE), &execs, false)?;
+        for k in ["library", "visible_calls"] {
+            r[k] = rec["requests"][k].clone();
+        }
+        r["source"] = json!("shim");
+        say_requests(&r);
+        say(&format!("written: {} ({} requests)", dir.join(crate::requests::FILE).display(), r["requests"]));
+        rec["requests"] = r;
+    }
+    rec["converted_again"] = json!({"by": format!("aeiou-trace {}", env!("CARGO_PKG_VERSION")), "at": unix_now()});
+    write_json(&rec_path, &rec)
+}
+
+/// The eBPF source's records as `trace.txt`, and what of them the record `rec` says.
+fn convert_trace(bin: &Path, trace: &Path, rec: &mut Value) -> Result<()> {
     // the check's verdict at the capture's end, which syscalls.bin's header cannot hold (the
     // start passed where the end was taken: the end is taken only then)
     let why = first_touch_why(rec["faults"]["first_touch_observed"].as_bool().map(|o| o || rec["faults"]["first_touch_at_end"].is_boolean()), rec["faults"]["first_touch_at_end"].as_bool());
-    let stats = crate::ebpf_text::convert(&bin, &trace, why)?;
-    let (bytes, sha) = sha256_file(&trace)?;
+    let stats = crate::ebpf_text::convert(bin, trace, why)?;
+    let (bytes, sha) = sha256_file(trace)?;
     rec["trace"] = json!({"file": "trace.txt", "bytes": bytes, "sha256": sha});
     rec["conversion"] = stats.json();
     let mut because = if rec["in_progress"].is_object() { vec![DID_NOT_FINISH.to_string()] } else { vec![] };
@@ -2124,8 +2172,6 @@ pub fn convert_again(dir: &Path) -> Result<()> {
     } else {
         rec["incomplete_because"] = json!(because);
     }
-    rec["converted_again"] = json!({"by": format!("aeiou-trace {}", env!("CARGO_PKG_VERSION")), "at": unix_now()});
-    write_json(&rec_path, &rec)?;
     say(&format!("written: {} ({} calls)", trace.display(), stats.calls));
     Ok(())
 }

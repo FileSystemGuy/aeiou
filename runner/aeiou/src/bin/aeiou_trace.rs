@@ -84,7 +84,7 @@ struct CaptureArgs {
     /// Run the checks (with --ranks, on every node and across them) and start nothing; -o is checked and not made
     #[arg(long)]
     check: bool,
-    /// Write DIR/trace.txt again from DIR/syscalls.bin, the eBPF source's records, with this aeiou-trace's converter, and update DIR/capture.json; starts nothing, takes no other option
+    /// Write DIR/trace.txt again from DIR/syscalls.bin, the eBPF source's records, and DIR/requests.jsonl from DIR/requests.bin, the capture library's, with this aeiou-trace's converter, and update DIR/capture.json; starts nothing, takes no other option
     #[arg(long, value_name = "DIR", conflicts_with_all = ["out", "check", "command", "root", "endpoint"])]
     convert: Option<String>,
     /// The capture this node joins (the same on every node); default $SLURM_JOB_ID when set. Captures of one id may share a host
@@ -396,6 +396,8 @@ fn in_capture(trace: String, roots: &[&str], cwd: Option<String>) -> Result<(Str
     if !path.exists() {
         return Err(anyhow!("{}: no such file: {}", path.display(), if file == "trace.txt" {
             "not a whole capture".to_string()
+        } else if dir.join(aeiou::requests::LOG).exists() {
+            format!("the capture did not finish, or had no room for it; aeiou-trace capture --convert {trace} writes it from {}", aeiou::requests::LOG)
         } else {
             format!("captured without the library (--requests none). It is read for --root {0}, which is no directory here and so taken for a bucket's name: a directory is given by its whole path", roots[0])
         }));
