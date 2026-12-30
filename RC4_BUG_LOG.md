@@ -766,3 +766,14 @@ number is not here until the user has accepted it.
   (`names_not_utf8`).
 - **Evidence:** Passes after (names_that_are_no_utf_8_stay_apart); before: both names a\ufffd,
   no note.
+
+## 61. Every eBPF capture of libaio said it had a context without requests
+
+- **Where:** strace.rs, io_setup
+- **Found by:** A random libaio program captured with eBPF.
+- **Defect:** That source prints where io_setup put the context, not the context, so no
+  io_submit ever matched it.
+- **Fix:** Only a context printed as strace does, in brackets, is noted.
+- **Evidence:** Passes after (an_io_setup_of_an_ebpf_capture_is_not_a_context_without_requests);
+  before: not run on the unfixed build; captures by the old binary show
+  aio_contexts_without_io_submit: 1.

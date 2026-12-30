@@ -2066,3 +2066,13 @@ fn names_that_are_no_utf_8_stay_apart() {
     assert_eq!(x[1..].iter().map(|l| l["path"].clone()).collect::<Vec<_>>(), [json!("a\\xff"), json!("a\\xfe"), json!("é"), json!("a\\xff")]);
     assert_eq!(x[0]["notes"]["names_not_utf8"], json!(2), "{}", x[0]);
 }
+
+/// An eBPF capture's `io_setup` holds where the context was put, not the context: it is no
+/// context without an `io_submit` (2026-12-30, RC4), which is said of an strace's alone.
+#[test]
+fn an_io_setup_of_an_ebpf_capture_is_not_a_context_without_requests() {
+    let t = |ctx: &str| strace_of(&[r#"openat(AT_FDCWD</d>, "a", O_RDONLY) = 3</d/a>"#, &format!("io_setup(64, {ctx}) = 0")]);
+    let note = |tag: &str, ctx: &str| exported(tag, t(ctx).as_bytes(), "/d").0[0]["notes"].get("aio_contexts_without_io_submit").cloned();
+    assert_eq!(note("setup-ebpf", "0x7fff14ceecb8"), None);
+    assert_eq!(note("setup-strace", "[0x73fec5e14000]"), Some(json!(1)));
+}

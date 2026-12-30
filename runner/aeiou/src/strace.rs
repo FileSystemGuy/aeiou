@@ -2886,9 +2886,10 @@ impl Tracer {
             return Ok(());
         }
         if name == "io_setup" {
-            // `io_setup(nr, [ctx]) = 0`: a context no `io_submit` names by the end is noted
-            if ret == 0 && inst.is_some() && a.len() > 1 {
-                *self.aio_unused.entry(a[1].trim_matches(['[', ']']).to_string()).or_insert(0) += 1;
+            // `io_setup(nr, [ctx]) = 0`: a context no `io_submit` names by the end is noted; the
+            // eBPF source prints where the context was put, which says nothing of it
+            if let (0, Some(_), Some(ctx)) = (ret, inst, a.get(1).and_then(|c| c.strip_prefix('[')?.strip_suffix(']'))) {
+                *self.aio_unused.entry(ctx.to_string()).or_insert(0) += 1;
             }
             return Ok(());
         }
