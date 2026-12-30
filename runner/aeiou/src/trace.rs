@@ -344,6 +344,9 @@ pub struct TraceFile {
     /// the farthest read past what the trace had written there, so the file under `--root` must
     /// be at least that long.
     pub read_extent: HashMap<String, i64>,
+    /// The paths of `inputs` whose own bytes the trace reads, mapped or not, in order: what a
+    /// run of it reads and did not make (`cold`).
+    pub reads: Vec<String>,
     /// Paths the trace names without creating them (opens, stats, unlinks), each by its name
     /// before the run, whatever the trace renamed since: must exist.
     pub inputs: Vec<String>,
@@ -399,7 +402,7 @@ impl TraceFile {
         if let Some(l) = lines.iter().find(|l| l.lane >= most) {
             bail!("trace `{name}`: line {}: lane {} out of range ({} lane(s){})", l.no, l.lane, most, if header.lanes != 0 { " in the header" } else { ", one per line at most" });
         }
-        let mut tf = TraceFile { name: name.to_string(), path: path.to_path_buf(), sha256: got, header, lines, lanes: Vec::new(), opens: Vec::new(), read_extent: HashMap::new(), inputs: Vec::new(), peak_open: 0, ops: 0, deps: Vec::new(), dep_at: Vec::new(), changed: Vec::new() };
+        let mut tf = TraceFile { name: name.to_string(), path: path.to_path_buf(), sha256: got, header, lines, lanes: Vec::new(), opens: Vec::new(), read_extent: HashMap::new(), reads: Vec::new(), inputs: Vec::new(), peak_open: 0, ops: 0, deps: Vec::new(), dep_at: Vec::new(), changed: Vec::new() };
         tf.index()?;
         tf.path_order();
         Ok(tf)
@@ -418,6 +421,7 @@ impl TraceFile {
         let mut inputs: Vec<String> = Vec::new();
         let mut seen_input: HashSet<String> = HashSet::new();
         let mut extent: HashMap<String, i64> = HashMap::new();
+        let mut reads: std::collections::BTreeSet<String> = Default::default();
         let (mut live, mut peak, mut ops) = (0u64, 0u64, 0u64);
         let mut input = |p: &str, names: &Names| {
             if let Some(o) = names.input(p) {
@@ -518,6 +522,11 @@ impl TraceFile {
                                 let e = extent.entry(o.clone()).or_insert(0);
                                 *e = (*e).max(end);
                             }
+                            if let Some(o) = of[fd].as_ref().filter(|o| ret.count() > 0 && wrote.get(*o).is_none_or(|w| end > *w)) {
+                                if !reads.contains(o) {
+                                    reads.insert(o.clone());
+                                }
+                            }
                         }
                         _ => {}
                     }
@@ -557,6 +566,7 @@ impl TraceFile {
         self.lanes = lanes;
         self.opens = opens;
         self.read_extent = extent;
+        self.reads = reads.into_iter().collect();
         self.inputs = inputs;
         self.peak_open = peak;
         self.ops = ops;

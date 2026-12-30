@@ -525,3 +525,14 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Evidence:** run::a_positioned_write_on_an_append_open_goes_to_the_end and the writers test
   failed before and pass after. A traced pwrite on an O_APPEND file replays at the end under
   four backends.
+
+## 46. --require-cold passed a replay whose files were all in the page cache
+
+- **Where:** runner/aeiou/src/cold.rs, trace.rs, main.rs; man/aeiou.1.md; runner/REFERENCE.md
+- **Found by:** A search for siblings of the bugs in the three earlier logs (RC4 10)
+- **Defect:** Only datasets and namespaces were sampled. A run of a trace alone sampled nothing,
+  exited 0, and told the user to give the flag they had given.
+- **Fix:** The files a trace reads and did not make are sampled too, and a run that reads
+  nothing made before it says so.
+- **Evidence:** trace::require_cold_samples_the_files_a_trace_reads failed before (exit 0) and
+  passes.

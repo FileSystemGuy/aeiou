@@ -800,14 +800,14 @@ turns it off, and the last one on the line wins.
 - **--[no-]require-cold**
 
   Fail if this host would read input objects it wrote itself, or if pages of a dataset, an input
-  namespace, or a state are in its page cache at the start (`mincore` over 256 sampled files of
-  each; a namespace's are the first its directories list). The kernel tells
+  namespace, a state, or the files a `trace` reads and did not make are in its page cache at the
+  start (`mincore` over 256 sampled files of each; a namespace's are the first its directories list). The kernel tells
   that only to a file's owner, a user who may write it, or root: for anyone else the run is
   refused as not judged. *Layered.*
 - **--[no-]drop-caches**
 
   On every host, before the start gate: `sync`, then drop the page cache, dentries, and
-  inodes (3 into `/proc/sys/vm/drop_caches`), then sample the datasets' residency. On by
+  inodes (3 into `/proc/sys/vm/drop_caches`), then sample the residency of what the run reads. On by
   default, so a run starts with every client cold; it needs root, and the run refuses when it
   fails: `--no-drop-caches` on a host without root, a run that started warm. *Layered.*
 - **--[no-]clean-namespaces**

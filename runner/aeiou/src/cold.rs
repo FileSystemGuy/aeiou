@@ -86,13 +86,16 @@ pub struct DropRecord {
     pub after: CacheSizes,
 }
 
-/// One dataset's residency sample, or an input or state namespace's.
+/// One dataset's residency sample, an input or state namespace's, or a trace's.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Residency {
     pub dataset: String,
     /// `dataset` is a namespace's name.
     #[serde(default)]
     pub namespace: bool,
+    /// `dataset` is the file of a `trace` node, whose inputs these are.
+    #[serde(default)]
+    pub trace: bool,
     /// Files (or chunk objects) examined, of `of` in the dataset; a namespace's are not counted.
     pub files: u64,
     pub of: Option<u64>,
@@ -105,8 +108,24 @@ pub struct Residency {
 }
 
 impl Residency {
+    fn kind(&self) -> &'static str {
+        match (self.namespace, self.trace) {
+            (true, _) => "namespace",
+            (_, true) => "trace",
+            _ => "dataset",
+        }
+    }
+
     fn what(&self) -> String {
-        format!("{} `{}`", if self.namespace { "namespace" } else { "dataset" }, self.dataset)
+        format!("{} `{}`", self.kind(), self.dataset)
+    }
+
+    /// One more of its files, as `file_residency` found it.
+    fn add(&mut self, found: Option<(u64, u64)>) {
+        match found {
+            Some((pages, resident)) => (self.files, self.pages, self.resident) = (self.files + 1, self.pages + pages, self.resident + resident),
+            None => self.untold += 1,
+        }
     }
 }
 
@@ -115,6 +134,10 @@ impl Residency {
 pub struct ColdStart {
     pub host: String,
     pub dropped: Option<DropRecord>,
+    /// The residency was looked at (`--require-cold` or `--drop-caches`), whatever there was to
+    /// look at: none of it is what the run makes itself.
+    #[serde(default)]
+    pub sampled: bool,
     pub residency: Vec<Residency>,
 }
 
@@ -211,7 +234,8 @@ pub fn file_residency(path: &Path) -> Result<Option<(u64, u64)>> {
     Ok(Some(total))
 }
 
-/// The residency sample of every dataset under `root`.
+/// The residency sample of what the run reads and did not make: every dataset under `root`, the
+/// input and state namespaces, and the inputs of its traces.
 pub fn residency(model: &Model<'_>, root: &(impl crate::endpoint::Place + ?Sized)) -> Result<Vec<Residency>> {
     let mut out = Vec::new();
     for meta in &model.datasets {
@@ -230,17 +254,33 @@ pub fn residency(model: &Model<'_>, root: &(impl crate::endpoint::Place + ?Sized
                 // an object store has no page cache of this host's to sample
                 break;
             }
-            let Some((pages, resident)) = file_residency(&root.at(&rel)).with_context(|| format!("dataset `{}`", meta.name()))? else {
-                r.untold += 1;
-                continue;
-            };
-            r.files += 1;
-            r.pages += pages;
-            r.resident += resident;
+            r.add(file_residency(&root.at(&rel)).with_context(|| r.what())?);
         }
         out.push(r);
     }
     out.extend(namespace_residency(model, root)?);
+    out.extend(trace_residency(model, root)?);
+    Ok(out)
+}
+
+/// The sample of every trace that reads files it did not make: up to `SAMPLE_FILES` of them,
+/// evenly spaced in the order of their names.
+fn trace_residency(model: &Model<'_>, root: &(impl crate::endpoint::Place + ?Sized)) -> Result<Vec<Residency>> {
+    let mut traces: Vec<_> = model.traces.values().collect();
+    traces.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut out = Vec::new();
+    for t in traces {
+        let files: Vec<&String> = t.reads.iter().filter(|p| root.object(p).is_none()).collect();
+        if files.is_empty() {
+            continue;
+        }
+        let n = files.len().min(SAMPLE_FILES as usize);
+        let mut r = Residency { dataset: t.name.clone(), trace: true, of: Some(files.len() as u64), ..Default::default() };
+        for k in 0..n {
+            r.add(file_residency(&root.at(files[k * files.len() / n])).with_context(|| r.what())?);
+        }
+        out.push(r);
+    }
     Ok(out)
 }
 
@@ -274,12 +314,7 @@ fn namespace_residency(model: &Model<'_>, root: &(impl crate::endpoint::Place + 
                 }
                 match e.file_type() {
                     Ok(t) if t.is_dir() => dirs.push(e.path()),
-                    Ok(t) if t.is_file() => {
-                        match file_residency(&e.path()).with_context(|| r.what())? {
-                            Some((pages, resident)) => (r.files, r.pages, r.resident) = (r.files + 1, r.pages + pages, r.resident + resident),
-                            None => r.untold += 1,
-                        }
-                    }
+                    Ok(t) if t.is_file() => r.add(file_residency(&e.path()).with_context(|| r.what())?),
                     _ => {}
                 }
             }
@@ -293,7 +328,8 @@ fn namespace_residency(model: &Model<'_>, root: &(impl crate::endpoint::Place + 
 /// asked, the residency sample when either flag is given, and the `--require-cold` refusal.
 pub fn start(model: &Model<'_>, opts: &RunOpts) -> Result<ColdStart> {
     let dropped = if opts.drop_caches { Some(drop_caches()?) } else { None };
-    let residency = if opts.drop_caches || opts.require_cold { residency(model, opts)? } else { Vec::new() };
+    let sampled = opts.drop_caches || opts.require_cold;
+    let residency = if sampled { residency(model, opts)? } else { Vec::new() };
     if opts.require_cold {
         if let Some(r) = residency.iter().find(|r| r.resident > 0) {
             bail!(
@@ -314,7 +350,7 @@ pub fn start(model: &Model<'_>, opts: &RunOpts) -> Result<ColdStart> {
             );
         }
     }
-    Ok(ColdStart { host: crate::run::hostname(), dropped, residency })
+    Ok(ColdStart { host: crate::run::hostname(), dropped, sampled, residency })
 }
 
 /// The report's lines for one host.
@@ -334,14 +370,21 @@ pub fn write(out: &mut impl std::io::Write, c: &ColdStart) -> std::io::Result<()
             d.before.inodes,
             d.after.inodes
         )?,
-        None => writeln!(out, "cold start {}: caches not dropped{}", c.host, if c.residency.is_empty() { ", residency not sampled (--require-cold or --drop-caches samples it)" } else { "" })?,
+        None => {
+            let how = match (c.sampled, c.residency.is_empty()) {
+                (false, _) => ", residency not sampled (--require-cold or --drop-caches samples it)",
+                (true, true) => "; the run reads nothing that was there before it, so no residency to sample",
+                (true, false) => "",
+            };
+            writeln!(out, "cold start {}: caches not dropped{how}", c.host)?
+        }
     }
     for r in &c.residency {
         writeln!(
             out,
             "cold start {}: {} {}: {}{} files sampled, {} of {} pages resident ({:.1} %)",
             c.host,
-            if r.namespace { "namespace" } else { "dataset" },
+            r.kind(),
             r.dataset,
             r.files,
             r.of.map(|n| format!(" of {n}")).unwrap_or_default(),
@@ -350,7 +393,7 @@ pub fn write(out: &mut impl std::io::Write, c: &ColdStart) -> std::io::Result<()
             if r.pages > 0 { 100.0 * r.resident as f64 / r.pages as f64 } else { 0.0 }
         )?;
         if r.untold > 0 {
-            writeln!(out, "cold start {}: {} {}: residency not known of {} more sampled files: the kernel tells it to a file's owner, who may write it, or CAP_FOWNER", c.host, if r.namespace { "namespace" } else { "dataset" }, r.dataset, r.untold)?;
+            writeln!(out, "cold start {}: {} {}: residency not known of {} more sampled files: the kernel tells it to a file's owner, who may write it, or CAP_FOWNER", c.host, r.kind(), r.dataset, r.untold)?;
         }
     }
     if c.residency.iter().any(|r| r.resident > 0) {
@@ -407,7 +450,7 @@ mod tests {
         assert!(!told(0, 1000, false, false) && !told(1000, 0, false, false));
         let r = Residency { dataset: "d".into(), of: Some(9), untold: 4, ..Default::default() };
         let mut out = Vec::new();
-        write(&mut out, &ColdStart { host: "h".into(), dropped: None, residency: vec![r] }).unwrap();
+        write(&mut out, &ColdStart { host: "h".into(), sampled: true, residency: vec![r], ..Default::default() }).unwrap();
         let s = String::from_utf8(out).unwrap();
         assert!(s.contains("residency not known of 4 more sampled files") && !s.contains("WARNING"), "{s}");
     }
@@ -484,6 +527,7 @@ mod tests {
         let c = ColdStart {
             host: "h".into(),
             dropped: Some(DropRecord { sync_ns: 1_500_000_000, drop_ns: 250_000_000, before: sizes(9), after: sizes(2) }),
+            sampled: true,
             residency: vec![Residency { dataset: "d".into(), files: 2, of: Some(5), pages: 8, resident: 2, ..Default::default() }, Residency { dataset: "e".into(), of: Some(0), ..Default::default() }],
         };
         let mut out = Vec::new();

@@ -713,6 +713,38 @@ fn a_traced_error_that_does_not_recur_is_warned_of() {
     assert!(out.contains("WARNING: 1 call(s) the trace shows failing succeeded in this run: mkdir EEXIST 1; the system under test differs from the traced one"), "{out}");
 }
 
+/// `--require-cold` samples what a trace reads and did not make, as it does a dataset (RC5: a run
+/// of a trace alone sampled nothing, passed on a warm host, and said the flag given would have
+/// sampled); a file it only looks at, or writes, is none of it.
+#[test]
+fn require_cold_samples_the_files_a_trace_reads() {
+    let lines = r#"
+{"aeiou_trace":1,"lanes":1,"creates":["made"]}
+{"lane":0,"op":"stat","path":"seen","ret":0}
+{"lane":0,"op":"open","fd":0,"path":"made","flags":["RDWR","CREAT"]}
+{"lane":0,"op":"write","fd":0,"offset":0,"len":4096,"ret":4096}
+{"lane":0,"op":"read","fd":0,"offset":0,"len":4096,"ret":4096}
+{"lane":0,"op":"close","fd":0}
+{"lane":0,"op":"open","fd":1,"path":"in","flags":["RDONLY"]}
+{"lane":0,"op":"read","fd":1,"offset":0,"len":4096,"ret":4096}
+{"lane":0,"op":"close","fd":1}
+"#;
+    let warm = |r: &Path| {
+        std::fs::write(r.join("in"), vec![7u8; 8192]).unwrap();
+        std::fs::write(r.join("seen"), vec![7u8; 8192]).unwrap();
+        assert_eq!(std::fs::read(r.join("in")).unwrap().len(), 8192);
+    };
+    for (posix, code, out, _d) in runs("cold", lines, warm, &["--require-cold"]) {
+        assert_eq!(code, Some(1), "{posix}: {out}");
+        assert!(out.contains("trace `t.jsonl`: 2 of 2 sampled pages (1 files) are in this host's page cache at the start (--require-cold)"), "{posix}: {out}");
+    }
+    // nothing it reads is there before it: sampled, and nothing found
+    let own: String = lines.lines().filter(|l| !l.contains("\"fd\":1") && !l.contains("seen")).map(|l| format!("{l}\n")).collect();
+    let (_, code, out, _d) = runs("cold-own", &own, |_| {}, &["--require-cold"]).remove(0);
+    assert_eq!(code, Some(0), "{out}");
+    assert!(out.contains("caches not dropped; the run reads nothing that was there before it") && !out.contains("samples it"), "{out}");
+}
+
 /// An open's explicit mode 0 creates a file with mode 0, where it became 0644, and hashes apart
 /// from an open with no mode (`FS_API_SWEEP.md` S-21).
 #[test]

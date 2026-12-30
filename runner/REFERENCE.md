@@ -68,7 +68,7 @@ aeiou/src/
   coord.rs     the Coordinator trait, the in-process implementation, the TCP client and the server for several hosts
   gate.rs      the gate after a run whose timeline follows the run: the answers and changes recorded, the judge (§2)
   cold.rs      the cold start before the gate: `--drop-caches`, the kernel's cache sizes around it, the
-               `mincore` residency sample of every dataset, the `--require-cold` refusal
+               `mincore` residency sample of what the run reads, the `--require-cold` refusal
   counters.rs  the host counters around a run: task and io-wq worker peaks sampled from `/proc`,
                `getrusage`, and the `mountstats` delta of the mount `--root` is on (§4)
   limits.rs    the limits before the gate: the estimate of open files and threads from a bounded walk,
@@ -1261,6 +1261,10 @@ What runs where, and what is checked. The design reasoning is `DESIGN_REVIEW.md`
     their directories list (their names are the plan's, not a formula of an id): files written on
     this machine under another host's name, or read by an earlier run, passed `--require-cold`.
     A row of one has `namespace` true and no count of its files (`of` null).
+    And the files a `trace` node reads and did not make, a row a trace (`trace` true), evenly
+    spaced in the order of their names (2026-12-30, RC5: a run of a trace alone sampled nothing, so
+    `--require-cold` passed on a warm host). `sampled` says whether the look was asked for, so a
+    run that reads nothing it did not make is told that, not to give the flag it gave.
   A tmpfs is its own page cache: nothing drops and every page is resident, which the check
   reports truthfully. What a drop cannot reach (`fscache`, the NFSv4 client state) needs a
   remount, which is the launcher's job, not the runner's.
@@ -2983,7 +2987,7 @@ latency {kind: {count, sum_ns, mean_ns, p50_ns, p90_ns, p99_ns, p999_ns, max_ns,
 compute_ns, steps {compute, delay: hist, slowest_delays [{delay_ns, template, instance, step}]},
 io_ns, fill {bytes, ns, each {…a histogram of a write's…}}, barriers, barrier_wait_ns, takes, puts, expected_errors, unreproduced_errors {"op ERRNO": n}, threads, threads_peak,
 departure_releases {scope: n}, warnings [text],
-counters {…§4…, coord_cpu_ns}, barrier_release {…a latency histogram…} | null, io_uring, libaio, mmap (null unless that backend ran), cold [{host, dropped, residency [{dataset, namespace, files, of | null, pages, resident, untold}]}],
+counters {…§4…, coord_cpu_ns}, barrier_release {…a latency histogram…} | null, io_uring, libaio, mmap (null unless that backend ran), cold [{host, dropped, sampled, residency [{dataset, namespace, trace, files, of | null, pages, resident, untold}]}],
 object {retries, retries_by_cause {cause: n}} (null without an object endpoint; §16, 2026-10-15),
 take_summary {per_instance, instances, takes, stall_ns, compute_ns, stall_mean_ns, stall_p99_ns, stall_max_ns, busy,
               steps [{from, to, takes, stall_mean_ns, stall_p99_ns, stall_max_ns, busy}]},

@@ -809,14 +809,14 @@ struct RunCmd {
     #[arg(long, allow_negative_numbers = true, value_name = "SECS", help_heading = "Checks")]
     max_gap: Option<f64>,
     /// Fail if this host would read input objects it wrote itself, or if pages of a dataset, an
-    /// input namespace, or a state are in its page cache at the start (mincore over 256
-    /// sampled files of each).
+    /// input namespace, a state, or the files a trace reads are in its page cache at the start
+    /// (mincore over 256 sampled files of each).
     #[arg(long = "[no-]require-cold", alias = "require-cold", overrides_with_all = ["require_cold", "no_require_cold"], help_heading = "Checks")]
     require_cold: bool,
     #[arg(long = "no-require-cold", hide = true, overrides_with_all = ["no_require_cold", "require_cold"])]
     no_require_cold: bool,
     /// On every host, before the start gate: sync, then drop the page cache, dentries, and
-    /// inodes (3 into /proc/sys/vm/drop_caches), then sample the datasets' residency. On by
+    /// inodes (3 into /proc/sys/vm/drop_caches), then sample the residency of what the run reads. On by
     /// default (a run starts with every client cold); needs root, and the run refuses when it
     /// fails; turned off on a host without root, a run that started warm.
     #[arg(long = "[no-]drop-caches", alias = "drop-caches", overrides_with_all = ["drop_caches", "no_drop_caches"], help_heading = "Checks")]
