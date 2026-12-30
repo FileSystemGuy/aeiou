@@ -919,6 +919,12 @@ fn a_resume_takes_nothing_the_manifest_fixes() {
     assert_eq!(o.status.code(), Some(2));
     let e = String::from_utf8_lossy(&o.stderr);
     assert!(e.contains("--param, --dedupe given too"), "{e}");
+    // nor a lock's options, --expect-case-sha a check that would not be made (RC2 review, C16)
+    for op in [&["--resume"][..], &["--settle"], &["--grow", "40"], &["--shrink", "10"]] {
+        let o = Command::new(env!("CARGO_BIN_EXE_aeiou")).arg("datagen").args(op).arg(root.join("train")).args(["--case-run", "foo", "--workloads", "/nonexistent", "--expect-case-sha", &"0".repeat(64)]).output().unwrap();
+        let e = String::from_utf8_lossy(&o.stderr);
+        assert!(o.status.code() == Some(2) && e.contains("--case-run, --expect-case-sha, --workloads given too"), "{op:?}: {e}");
+    }
     let o = Command::new(env!("CARGO_BIN_EXE_aeiou")).arg("datagen").arg(crate::common::file_per_sample_as_it_was()).arg("--root").arg(&root).args(["--param", "samples=30"]).output().unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let o = Command::new(env!("CARGO_BIN_EXE_aeiou")).args(["datagen", "--resume"]).arg(root.join("train")).output().unwrap();

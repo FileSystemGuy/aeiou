@@ -1344,3 +1344,12 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** They are checked before it, and the check creates and truncates nothing.
 - **Evidence:** The walk's own failure came first before; the option's error comes first after.
   An unwritable output of `dry-run` is now exit 2, as a usage error.
+
+## 127. Datagen ignored a case's options beside `--resume`, `--grow`, `--shrink`, and `--settle`
+
+- **Where:** `runner/aeiou/src/main.rs`.
+- **Found by:** Review of the options each form takes.
+- **Defect:** `--case-run`, `--workloads`, and `--expect-case-sha` were dropped without a word,
+  the manifest deciding.
+- **Fix:** They are refused there.
+- **Evidence:** Taken before; refused after.

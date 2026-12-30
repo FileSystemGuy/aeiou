@@ -1317,6 +1317,9 @@ fn datagen_on(mut a: DatagenArgs, config: Option<&Path>, server: &mut Option<Ser
         let given: Vec<&str> = [
             (a.shape.abstract_path.is_some(), "an abstract"),
             (a.shape.case.is_some() || a.shape.case_file.is_some(), "a lock (--case, --case-file)"),
+            (a.shape.case_run.is_some(), "--case-run"),
+            (a.shape.expect_case_sha.is_some(), "--expect-case-sha"),
+            (a.shape.workloads.is_some(), "--workloads"),
             (!a.shape.params.is_empty(), "--param"),
             (!a.shape.param_files.is_empty(), "--params-file"),
             (a.replicas != 1, "--replicas"),
