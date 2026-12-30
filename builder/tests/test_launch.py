@@ -303,3 +303,27 @@ def test_lines_stay_whole_in_a_file(tmp_path):
     lines = out.read_text().splitlines()
     bad = [line for line in lines if not re.fullmatch(rf"\[(0 a|1 b)\] \d+ {body}", line)]
     assert bad == [] and len(lines) == 4000, (len(lines), bad[:4])
+
+
+def test_nothing_the_launcher_leaves_behind_holds_its_output(tmp_path):
+    """A rank's holder waits on a `sleep 60`; one started as the holder was told to end outlives it, and
+    held the launcher's stderr: a `2>&1 | tee` or a captured run waited up to a minute more (RC5)."""
+    rsh = shim(tmp_path, f": > {tmp_path}/started\nread -r s\n")
+    p = subprocess.Popen([str(LAUNCH), "a", "--", "x"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         env={**os.environ, "AEIOU_RSH": str(rsh)}, start_new_session=True)
+    try:
+        said = os.fstat(p.stdout.fileno()).st_ino
+        deadline, sleeps = time.time() + 20, []
+        while not sleeps:
+            assert time.time() < deadline
+            time.sleep(0.05)
+            for d in pathlib.Path("/proc").glob("[0-9]*"):
+                try:
+                    if os.getsid(int(d.name)) == p.pid and (d / "cmdline").read_bytes() == b"sleep\x0060\0":
+                        sleeps.append([os.stat(f).st_ino for f in (d / "fd").iterdir()])
+                except OSError:
+                    continue                                   # it ended as it was looked at
+        assert all(said not in fds for fds in sleeps), sleeps
+    finally:
+        os.killpg(p.pid, signal.SIGTERM)
+        p.communicate(timeout=20)

@@ -208,7 +208,7 @@ tmp=$(mktemp -d) || exit 1
 # terminal's among them, reaches the ranks through this script alone (OpenSSH's client leaves a
 # signal it was started ignoring ignored).
 holder="trap '' PIPE TERM HUP; trap 'echo INT 2>/dev/null' USR1; trap 'echo TERM 2>/dev/null' USR2; trap 'kill -s KILL \$p 2>/dev/null; exit 0' ALRM
-p=; while kill -0 $$ 2>/dev/null; do kill -0 \"\$p\" 2>/dev/null || { sleep 60 >/dev/null & p=\$!; }; wait \$p; done; kill -s KILL \$p 2>/dev/null"
+p=; while kill -0 $$ 2>/dev/null; do kill -0 \"\$p\" 2>/dev/null || { sleep 60 >/dev/null 2>&1 & p=\$!; }; wait \$p; done; kill -s KILL \$p 2>/dev/null"
 stopping=
 holders=
 stop() {

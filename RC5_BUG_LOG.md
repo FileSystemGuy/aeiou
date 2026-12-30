@@ -1230,3 +1230,13 @@ A fix that moves a published number is not here until the user has accepted it.
   remote, ran on.
 - **Fix:** HUP and QUIT end the ranks as TERM does, through ssh too.
 - **Evidence:** New tests: 2 failed and 2 passed before, test_launch.py 19 passed after.
+
+## 104. aeiou-launch's output was held open up to a minute after it ended.
+
+- **Where:** runner/aeiou-launch, the process that holds the ranks' input open
+- **Found by:** The test of the fix before, whose read of the launcher's output waited a minute
+- **Defect:** A background `sleep 60` inherited stdout and stderr, so whatever read them waited
+  for it.
+- **Fix:** The holder gives up the launcher's output.
+- **Evidence:** test_nothing_the_launcher_leaves_behind_holds_its_output failed before;
+  test_launch.py 20 passed after, four times in 21 to 25 s.
