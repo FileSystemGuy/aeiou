@@ -312,3 +312,14 @@ number is not here until the user has accepted it.
   posix-aio, and both suites under sync, io_uring, and posix-aio, exit 0 with the fingerprint of
   dry-run --ranks N. The contest's own test on two hosts failed before, passes now. No committed
   as_written case's plan moves at one host.
+
+## 26. b200.sh marked a floor run done when its capture had failed
+
+- **Where:** workloads/kvcache/lmcache-local-disk/kit/b200.sh, ph_floor and new whole(); B200.md
+- **Found by:** A stand-in capture that ran out of disk.
+- **Defect:** Neither the capture's record nor a failed metrics was looked at: a floor run
+  without its trace was DONE and never run again.
+- **Fix:** The phase fails unless capture.json says complete and trace.txt is not empty, or when
+  the metrics fail; the reason is logged.
+- **Evidence:** test_a_floor_whose_capture_is_not_whole_has_failed_and_runs_again: 'floor-1:
+  done' before, FAILED and then run again after.

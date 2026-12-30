@@ -561,12 +561,14 @@ while True:
         break
     if p == pid:
         status = st
+if os.environ.get("FAKE_NO_ROOM") and command[0] != "true":
+    os.unlink(held); refuse("writing trace.txt: No space left on device (os error 28)")
 with open(os.path.join(out, "trace.txt"), "w") as f:
     end = time.time() + float(os.environ.get("FAKE_CONVERT_S", "0"))
     while time.time() < end:
         f.write("a line\n"); f.flush(); time.sleep(0.1)
     f.write("trace\n")
-open(os.path.join(out, "capture.json"), "w").write("{}\n")
+open(os.path.join(out, "capture.json"), "w").write(os.environ.get("FAKE_RECORD") or '{"complete": true}\n')
 os.unlink(held)
 sys.exit(os.waitstatus_to_exitcode(status) % 256)
 '''
@@ -1295,3 +1297,16 @@ def test_the_release_tarball_carries_the_b200_kit_and_every_module_it_imports():
             elif isinstance(node, ast.ImportFrom) and node.module:
                 todo.append(node.module.split(".")[0])
     assert {"heldout", "trees", "agentx", "prompt_trace", "fit", "gaps"} <= seen
+
+
+def test_a_floor_whose_capture_is_not_whole_has_failed_and_runs_again(node):
+    """The trace is what a floor run is for: one never written, or that its own record calls incomplete, left the phase
+    done, and no later `all` made it again."""
+    tmp, env = node
+    out = tmp / "out" / "floor-1"
+    for bad, why in ((dict(FAKE_NO_ROOM="1"), "no whole trace"), (dict(FAKE_RECORD='{"complete": false, "incomplete_because": ["7 events lost"]}'), "7 events lost")):
+        r = _sh(dict(env, **bad), "floor-1")
+        assert "floor-1: FAILED" in r.stderr and why in (out / "phase.log").read_text(), r.stderr + (out / "phase.log").read_text()
+        assert not (out / "DONE").exists() and (out / "run.jsonl").exists()
+    r = _sh(env, "floor-1")
+    assert "floor-1: done" in r.stderr and (out / "metrics.json").exists(), r.stderr

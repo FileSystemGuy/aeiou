@@ -199,6 +199,16 @@ stop_in() {
     return $stuck
 }
 
+# whether DIR, a capture's, holds a whole trace, by its own record; why not, said
+whole() { # DIR
+    [ "$DRY" = 1 ] && return 0
+    why=$("$PY" -c 'import json, os, sys
+r = json.load(open(sys.argv[1] + "/capture.json"))
+if r.get("complete") is not True: sys.exit("; ".join(r.get("incomplete_because") or ["its record says it is not complete"]))
+if not os.path.getsize(sys.argv[1] + "/trace.txt"): sys.exit("trace.txt is empty")' "$1" 2>&1) && return 0
+    say "no whole trace in $1: $(printf '%s\n' "$why" | tail -1)"; return 1
+}
+
 # One b200.sh at a time works on OUT: `driver.pid` names it, `work.pid` the phase it runs in the background, so that a
 # signal is acted on at once. Interrupted, it stops its phase and the engine; one killed outright left them to `stop`,
 # or to the next b200.sh, which stops them before it starts
@@ -421,7 +431,7 @@ ph_compute() { # DIR
     start vllm "$1" 0 || return 1
     load "$1" "$PY" "$KIT/b200_load.py" compute --url "http://127.0.0.1:$PORT" --model "$MODEL" --params $PARAMS $COMPUTE_ARGS -o "$1/compute.json"; rc=$?
     stop_in "$1"
-    x "$PY" "$KIT/b200_load.py" g1 "$1/vllm.log" --params $PARAMS > "$1/g1.json"
+    x "$PY" "$KIT/b200_load.py" g1 "$1/vllm.log" --params $PARAMS > "$1/g1.json" || say "vLLM's log gives no KV cache size: g1.json is without it"
     return $rc
 }
 
@@ -439,10 +449,11 @@ ph_floor() { # SEED SOURCE MODE DIR: a run of the case's sessions on an engine w
     load "$d" "$PY" "$KIT/b200_load.py" run --params $PARAMS --seed "$seed" $trace --url "http://127.0.0.1:$PORT" --model "$MODEL" \
         --metrics-url "http://127.0.0.1:$PROM/metrics" $LOAD_ARGS -o "$d/run.jsonl"; rc=$?
     stop_in "$d" || return 1
-    x "$PY" "$KIT/b200_load.py" g1 "$d/vllm.log" --params $PARAMS > "$d/g1.json"
+    x "$PY" "$KIT/b200_load.py" g1 "$d/vllm.log" --params $PARAMS > "$d/g1.json" || say "vLLM's log gives no KV cache size: g1.json is without it"
+    whole "$d/cap" || return 1                      # the trace is what the phase is for
     roots="--root $G3"; [ "$mode" = g4 ] && roots="$roots --root $G4"
     # shellcheck disable=SC2086
-    x "$BIN/aeiou-trace" metrics $roots -o "$d/metrics.json" "$d/cap/trace.txt" || say "the metrics failed; the trace is kept"
+    x "$BIN/aeiou-trace" metrics $roots -o "$d/metrics.json" "$d/cap/trace.txt" || { say "the metrics failed; the trace is kept"; [ $rc != 0 ] || rc=1; }
     return $rc
 }
 
