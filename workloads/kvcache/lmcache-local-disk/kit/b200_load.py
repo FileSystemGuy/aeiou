@@ -105,6 +105,9 @@ COUNT = re.compile(rb'"completion_tokens":\s*(\d+)')
 NO_CHOICE = re.compile(rb'"choices":\s*\[\s*\]')
 
 
+TIMED_OUT = 'TimeoutError: '                        # how `stream`'s error begins when the engine is silent for `timeout`
+
+
 def stream(url, model, prompt, max_tokens, timeout=3600.0, began=None, points=None):
     """One streamed completion: (seconds to the first token, seconds to the end, usage, error), timed from the send;
     `began` is called with the first as it comes. `points`, a list, is given (`time.monotonic()`, the tokens so far)
@@ -550,6 +553,10 @@ def decode_of(a, b, body):
     return out
 
 
+class Hung(Exception):
+    """A request the engine left unanswered for --timeout seconds."""
+
+
 def compute(a):
     P = heldout.case_params(a.params) if a.params else None
     if a.check:
@@ -562,10 +569,36 @@ def compute(a):
         fs = list(base or [])
         fs += [frag(salt, next(serial), a.vocab) for _ in range(-(-n // BL))]
         return fs, prompt_json(fs, len(base or []) * BL + n)
-    pts, rows = [], []
+
+    def one(body):
+        got = stream(a.url, a.model, body, 1, a.timeout)
+        heard(got[3], 'a prefill')
+        return got
+
+    def heard(err, what):
+        if err and TIMED_OUT in err:                # the next would wait as long: the engine hangs
+            raise Hung('%s had no answer in %g s' % (what, a.timeout))
+    pts, rows, decode, stopped = [], [], {}, None
+    try:
+        sweep(a, prompt, one, heard, pts, rows, decode)
+    except Hung as e:
+        stopped = str(e)
+        print('b200_load.py: compute stopped: %s' % stopped, file=sys.stderr)
+    f = fit_prefill(pts)
+    out = dict(b200_load=1, what='compute', url=a.url, model=a.model, stopped=stopped, points=rows, decode=decode,
+               fit=dict(prefill_a_ns=round(f[0] * 1e9), prefill_b_ns=round(f[1] * 1e9, 3), prefill_c_fs=round(f[2] * 1e15, 3)) if f else None)
+    if P:
+        out['case'] = {k: P[k] for k in ('prefill_a_ns', 'prefill_b_ns', 'prefill_c_fs', 'decode_ns')}
+    json.dump(out, open(a.out, 'w'), indent=1)
+    print(json.dumps(dict(fit=out['fit'], decode=decode, case=out.get('case'))))
+    return 0 if f and not stopped else 1
+
+
+def sweep(a, prompt, one, heard, pts, rows, decode):
+    """`compute`'s requests, one after another, then its batches: into `pts`, `rows`, and `decode`."""
     for n in a.lengths:
         for _ in range(a.repeats):
-            first, _, usage, err = stream(a.url, a.model, prompt(n)[1], 1, a.timeout)
+            first, _, usage, err = one(prompt(n)[1])
             rows.append(dict(what='prefill', new=n, held=0, ttft=first, err=err))
             if first is not None:
                 pts.append((n, 0, first))
@@ -573,25 +606,17 @@ def compute(a):
         for n in a.news:
             for _ in range(a.repeats):
                 base, body = prompt(k)
-                stream(a.url, a.model, body, 1, a.timeout)                   # the context, held in G1 after
+                one(body)                                                    # the context, held in G1 after
                 k_held = len(base) * BL
-                first, _, usage, err = stream(a.url, a.model, prompt(n, base)[1], 1, a.timeout)
+                first, _, usage, err = one(prompt(n, base)[1])
                 rows.append(dict(what='prefill', new=n, held=k_held, ttft=first, err=err,
                                  cached=((usage or {}).get('prompt_tokens_details') or {}).get('cached_tokens')))
                 if first is not None:
                     pts.append((n, k_held, first))
-    decode = {}
     for b in a.batches:
         decode[str(b)] = decode_of(a, b, lambda: prompt(1024)[1])
         rows.append(dict(what='decode', batch=b, ok=decode[str(b)]['ok']))
-    f = fit_prefill(pts)
-    out = dict(b200_load=1, what='compute', url=a.url, model=a.model, points=rows, decode=decode,
-               fit=dict(prefill_a_ns=round(f[0] * 1e9), prefill_b_ns=round(f[1] * 1e9, 3), prefill_c_fs=round(f[2] * 1e15, 3)) if f else None)
-    if P:
-        out['case'] = {k: P[k] for k in ('prefill_a_ns', 'prefill_b_ns', 'prefill_c_fs', 'decode_ns')}
-    json.dump(out, open(a.out, 'w'), indent=1)
-    print(json.dumps(dict(fit=out['fit'], decode=decode, case=out.get('case'))))
-    return 0 if f else 1
+        heard(decode[str(b)].get('why'), 'a decode batch of %d' % b)
 
 
 G1_RE = re.compile(r'GPU KV cache size:\s*([\d,]+)\s*tokens')
@@ -618,7 +643,7 @@ def main(argv=None):
         p.add_argument('--url', default='http://127.0.0.1:8000')
         p.add_argument('--model', default='RedHatAI/Llama-4-Scout-17B-16E-Instruct-FP8-dynamic')
         p.add_argument('--vocab', type=int, default=200000, help='token ids drawn below this')
-        p.add_argument('--timeout', type=float, default=3600.0, help="a request's seconds before it is failed")
+        p.add_argument('--timeout', type=float, default=3600.0 if p is r else 600.0, help="seconds without a byte before a request is failed (`compute` stops there)")
         p.add_argument('--check', action='store_true', help='read the arguments, send nothing, write nothing')
         p.add_argument('-o', '--out', required=True)
     r.add_argument('--params', nargs='+', required=True, help="the case's parameter files")

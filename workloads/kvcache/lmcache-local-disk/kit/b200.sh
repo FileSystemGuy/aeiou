@@ -78,6 +78,8 @@ G4=$G4_DIR/aeiou-b200-g4-$HOST
 S3=$G3_DIR/aeiou-b200-suite                         # the suite's, on G3 and across HOSTS on G4
 S4=$G4_DIR/aeiou-b200-suite-$HOST
 export LMCACHE_TRACK_USAGE=false DO_NOT_TRACK=1 VLLM_NO_USAGE_STATS=1 PYTHONHASHSEED=0
+# aeiou-launch's ssh: no password asked for, and a node that has gone given up after 5 minutes, not whenever TCP does
+export AEIOU_RSH="${AEIOU_RSH:-ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=30 -o ServerAliveCountMax=10}"
 
 # a request holds a socket, and a login shell allows 1,024 files, the compute sweep's largest batch alone
 case "$(ulimit -Sn)" in ?|??|???|????|?????) ulimit -Sn 65536 2>/dev/null || ulimit -Sn "$(ulimit -Hn)" ;; esac
@@ -139,6 +141,9 @@ stack() { # MODE DIR
     wait
 }
 
+# the engine asked what it serves, for PROBE_S seconds at most: one may take the connection and never answer
+ask() { curl -sf --noproxy 127.0.0.1 -m "${PROBE_S:-10}" "http://127.0.0.1:$PORT/v1/models"; }
+
 # start the engine in DIR, under an eBPF capture of its whole process tree when TRACED is 1, and wait until it answers
 start() { # MODE DIR TRACED
     mode=$1; d=$2
@@ -155,22 +160,23 @@ start() { # MODE DIR TRACED
     fi
     say "run: $* (in the background)"
     [ "$DRY" = 1 ] && return 0
-    if curl -s "http://127.0.0.1:$PORT/v1/models" > /dev/null 2>&1; then
+    ask > /dev/null 2>&1; if [ $? != 7 ]; then        # curl's 7: nothing listens there
         say "something already answers on port $PORT, not this phase's engine: end it (sh b200.sh stop, with its OUT) or set PORT"; return 1
     fi
     "$@" > "$d/stack.log" 2>&1 &
     note "$d/stack.pid" $!
-    waited=0
+    t0=$(date +%s)
     while :; do
         for q in vllm server stack; do              # the stack outlives one of its two processes, so each is looked at
             [ ! -f "$d/$q.pid" ] || pid_in "$d/$q.pid" > /dev/null || {
                 say "$q ended before the engine answered: $d/stack.log, $d/server.log, $d/vllm.log"; stop_in "$d"; return 1; }
         done
-        curl -sf "http://127.0.0.1:$PORT/v1/models" > /dev/null 2>&1 && break
+        ask > /dev/null 2>&1 && break
+        waited=$(($(date +%s) - t0))
         [ "$waited" -ge "$READY_S" ] && { say "the engine did not answer in $READY_S s"; stop_in "$d"; return 1; }
-        sleep "${POLL_S:-10}"; waited=$((waited + ${POLL_S:-10}))
+        sleep "${POLL_S:-10}"
     done
-    say "the engine answers after $waited s"
+    say "the engine answers after $(($(date +%s) - t0)) s"
 }
 
 # DIR: vLLM first, then the server, then the capture (or the stack) ends by itself. A capture writes its trace then,
@@ -318,7 +324,7 @@ nodes() { ( set -f; AEIOU_RSH=echo "$BIN/aeiou-launch" $HOSTS -- true ) | sort -
 # each one that does not answer in HOSTS_S seconds, or with this node's version; 1 when there is one
 answer() { # NODE...
     want=$("$BIN/aeiou" --version); n=0; off=0
-    got=$(AEIOU_RSH=${AEIOU_RSH:-ssh -o BatchMode=yes -o ConnectTimeout=10} timeout -k 5 "${HOSTS_S:-40}" \
+    got=$(timeout -k 5 "${HOSTS_S:-40}" \
         "$BIN/aeiou-launch" "$@" -- sh -c '"$0" --version' "$BIN/aeiou" 2>&1 < /dev/null)
     for h in "$@"; do
         is=$(printf '%s\n' "$got" | awk -v p="[$n $h] " 'index($0, p) == 1 {l = substr($0, length(p) + 1)} END {print l}')

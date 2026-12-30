@@ -323,3 +323,18 @@ number is not here until the user has accepted it.
   the metrics fail; the reason is logged.
 - **Evidence:** test_a_floor_whose_capture_is_not_whole_has_failed_and_runs_again: 'floor-1:
   done' before, FAILED and then run again after.
+
+## 27. an engine that took a connection and never answered held b200.sh for ever
+
+- **Where:** workloads/kvcache/lmcache-local-disk/kit/b200.sh, start and AEIOU_RSH; b200_load.py
+  compute; B200.md
+- **Found by:** A stand-in engine that takes a connection and stays silent, READY_S 5.
+- **Defect:** READY_S was counted between calls of a curl with no limit, so it never acted. The
+  compute sweep waited an hour for each of some 45 requests in turn on an engine that hangs.
+  aeiou-launch's ssh had no limits and could ask for a password.
+- **Fix:** Each probe ends after 10 s and the wait goes by the clock; only a refused connection
+  means a free port; the sweep stops at the first request without a byte for 600 s and the phase
+  fails; ssh in batch mode with connect and keep-alive limits.
+- **Evidence:** Four tests. On the old code: the silent engine never ended (stopped by hand
+  after 10 minutes), the silent port never ended (cut at 90 s), the sweep sent 192 requests and
+  more where one is right, the ssh options were empty. All pass now.

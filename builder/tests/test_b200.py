@@ -496,6 +496,8 @@ print("HF_HOME %s hf_token=%s" % (os.environ.get("HF_HOME"), os.environ.get("HF_
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_GET(self):
+        if os.environ.get("FAKE_MUTE"):
+            __import__("time").sleep(1000)
         self.send_response(200); self.end_headers(); self.wfile.write(b'{"data": []}\n')
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -621,7 +623,7 @@ echo "ln: failed to create hard link: Invalid cross-device link" >&2; exit 1
 
 FAKE_LAUNCH = r'''#!/bin/sh
 # aeiou-launch itself when its ssh is replaced, which starts nothing; else the command once, here, its hosts kept
-[ -z "${AEIOU_RSH:-}" ] || exec sh "LAUNCH" "$@"
+case "${AEIOU_RSH:-} $*" in echo\ *|*" --version"*) false ;; esac || exec sh "LAUNCH" "$@"
 hosts=; while [ "$1" != -- ]; do hosts="$hosts $1"; shift; done; shift; echo "$hosts" >> "$(dirname "$0")/launched"; exec "$@"
 '''.replace("LAUNCH", str(ROOT / "runner" / "aeiou-launch"))
 
@@ -1310,3 +1312,46 @@ def test_a_floor_whose_capture_is_not_whole_has_failed_and_runs_again(node):
         assert not (out / "DONE").exists() and (out / "run.jsonl").exists()
     r = _sh(env, "floor-1")
     assert "floor-1: done" in r.stderr and (out / "metrics.json").exists(), r.stderr
+
+
+def test_an_engine_that_accepts_and_never_answers_fails_its_phase_within_ready_s(node):
+    """The wait for the engine was inside a `curl` with no limit of its own, so READY_S never came to be looked at."""
+    tmp, env = node
+    t0 = time.monotonic()
+    r = _sh(dict(env, FAKE_MUTE="1", READY_S="3", PROBE_S="2"), "compute")
+    log = (tmp / "out" / "compute" / "phase.log").read_text()
+    assert time.monotonic() - t0 < 40 and "compute: FAILED" in r.stderr and "did not answer in 3 s" in log, log
+    assert not _left(tmp)
+
+
+def test_a_port_another_server_holds_in_silence_is_not_the_phase_s(node):
+    import socket
+    tmp, env = node
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", int(env["PORT"])))
+        s.listen(5)
+        r = _sh(dict(env, PROBE_S="1"), "compute")
+    assert "compute: FAILED" in r.stderr and "already answers" in (tmp / "out" / "compute" / "phase.log").read_text(), r.stderr
+
+
+def test_compute_stops_at_the_first_request_the_engine_leaves_unanswered(load, engine, tmp_path):
+    """Its some 45 requests are sent one after another: an engine that hangs held the node for each one's limit in turn."""
+    for args, n in ((["--lengths", "64,128", "--contexts", "128"], 1), (["--lengths", "", "--contexts", "128"], 1), (["--lengths", "", "--contexts", "", "--batches", "2,4"], 2)):
+        engine.seen.clear()
+        engine.delay = lambda body: 60
+        out = tmp_path / "compute.json"
+        assert load.main(["compute", "--url", engine.url, "--vocab", "5000", "--timeout", "1", *args, "-o", str(out)]) == 1
+        got = json.loads(out.read_text())
+        assert len(engine.seen) == n and "no answer in 1 s" in got["stopped"] and got["fit"] is None, got
+
+
+def test_the_run_across_nodes_gives_up_on_one_that_has_gone(node):
+    """ssh alone waits for a node that has gone for as long as TCP does, and asks a person for a password."""
+    tmp, env = node
+    shared, launch = tmp / "shared", tmp / "aeiou" / "bin" / "aeiou-launch"
+    shared.mkdir()
+    launch.write_text(launch.read_text().replace("hosts=; while", 'echo "$AEIOU_RSH" >> "$(dirname "$0")/rsh"; hosts=; while'))
+    r = _sh(dict(env, HOSTS="n1 n2", RESULTS_SHARED=str(shared)), "suite")
+    said = (tmp / "aeiou" / "bin" / "rsh").read_text().splitlines()
+    assert "suite: done" in r.stderr and len(said) == 2, r.stderr
+    assert all(x.startswith("ssh ") and all(o in x for o in ("BatchMode=yes", "ConnectTimeout=", "ServerAliveInterval=")) for x in said), said
