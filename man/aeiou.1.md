@@ -1184,9 +1184,10 @@ The names a lock's constraints read (contract 0.11), each defined here and in
   completion, outside one (contract 0.24) the elapsed time of its body: how many, summed,
   nearest-rank median and 99th percentile, largest, and the worst 5-minute window's p99 by
   start (planned in a timeline, the run's clock outside one), in seconds. _SPAN_ must be a span of the
-  abstract.
+  abstract. With no instance judged, **.count**, **.sum_s**, and **.open** are 0 and a constraint
+  over any other does not pass.
 - **result.count.**_NAME_, **result.count.**_NAME_**.judged** (after; contract 0.39): a `count`'s
-  sum from time zero on, and its part where the lane's demand clock was in the judged window;
+  sum from time zero on, and its part where the lane's demand clock was in the judged window, 0 when it never ran;
   _NAME_ must be a `count` of the abstract.
 - **result.lag.p50_s**, **.p99_s**, **.max_s** (after): the final lag L of a timeline's body
   lanes that issued ops, in seconds; refused for an abstract with no timeline or whose every

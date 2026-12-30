@@ -218,9 +218,11 @@ fn timeline(s: &Stats) -> Option<Value> {
             let mut d: Vec<i64> = ds.iter().map(|x| x.1).collect();
             d.sort_unstable();
             let bound = crate::case::bound_of(&d, 99, 95);
+            // with nothing judged there is a count and no percentile
+            let some = |x: i64| (m.count > 0).then_some(x);
             let added = m.added_max.map(|x| json!({"p50_ns": m.added_p50, "p90_ns": m.added_p90, "p99_ns": m.added_p99, "max_ns": x}));
-            (name.clone(), json!({"count": m.count, "sum_ns": m.sum, "p50_ns": m.p50, "p90_ns": m.p90, "p99_ns": m.p99, "p99_c95_ns": bound.is_finite().then_some(bound as i64),
-                "max_ns": m.max, "window_p99_ns": m.window_p99, "windows": windows, "late_sum_ns": m.late_sum, "late_share": m.late_share, "added": added}))
+            (name.clone(), json!({"count": m.count, "sum_ns": m.sum, "p50_ns": some(m.p50), "p90_ns": some(m.p90), "p99_ns": some(m.p99), "p99_c95_ns": bound.is_finite().then_some(bound as i64),
+                "max_ns": some(m.max), "window_p99_ns": some(m.window_p99), "windows": windows, "late_sum_ns": m.late_sum, "late_share": (m.count > 0).then_some(m.late_share), "added": added}))
         })
         .collect();
     let mut l = s.lane_lag.clone();

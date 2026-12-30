@@ -118,3 +118,12 @@ user has accepted it.
 - **Fix:** The upper edge, at most the maximum; both documents say which edge each histogram
   reports.
 - **Evidence:** `pass` before; FAIL, exit 3, after.
+
+## 11. A count that never fired, or a group with nothing judged, was an error
+
+- **Where:** `case.rs` `results`, `judge`; `run.rs`, `dryrun.rs`, `report.rs`.
+- **Found by:** Small runs written for each result name with no sample.
+- **Defect:** A perfect run with `result.count.dropped <= 0` ended `not known here`, exit 1.
+- **Fix:** A declared count is 0; a group's statistics with nothing judged fail with that
+  reason.
+- **Evidence:** Exit 1 before; pass, and exit 3 with the reason, after.

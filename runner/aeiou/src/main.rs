@@ -443,7 +443,7 @@ fn resolve_facts_of(c: &Case, model: &aeiou::eval::Model<'_>) -> Result<std::col
 /// report; at resolve, the ones judged later are listed with their time. A failure at resolve
 /// or the gate is an invalid run, refused before any I/O; after the run, a run that did not
 /// pass (exit 3).
-fn judge_case(c: &Case, when: aeiou::case::When, known: &std::collections::BTreeMap<String, aeiou::case::Num>, out: &mut dyn Write, doc: &mut aeiou::report::Doc) -> Result<()> {
+fn judge_case(c: &Case, when: aeiou::case::When, known: &std::collections::BTreeMap<String, aeiou::case::Num>, absent: &std::collections::BTreeMap<String, &'static str>, out: &mut dyn Write, doc: &mut aeiou::report::Doc) -> Result<()> {
     use aeiou::case::When;
     if c.lock.constraints.is_empty() {
         return Ok(());
@@ -456,7 +456,7 @@ fn judge_case(c: &Case, when: aeiou::case::When, known: &std::collections::BTree
             }
         }
     }
-    let verdicts = aeiou::case::judge(&c.lock, when, &|n| known.get(n).copied())?;
+    let verdicts = aeiou::case::judge(&c.lock, when, &|n| known.get(n).copied(), absent)?;
     if verdicts.is_empty() {
         return Ok(());
     }
@@ -2121,7 +2121,7 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
         aeiou::case::check_count_names(&c.lock, &loaded.ast.count_names())?;
         aeiou::case::check_lag_names(&c.lock, &loaded.ast)?;
         aeiou::case::check_param_names(&c.lock, &loaded.ast)?;
-        judge_case(c, aeiou::case::When::Resolve, &known, &mut out, doc)?;
+        judge_case(c, aeiou::case::When::Resolve, &known, &Default::default(), &mut out, doc)?;
         // the floor on ideal storage the case was checked against, copied for the driver (P7 (h))
         if let Some(f) = aeiou::case::floor(&c.lock, &c.dir, &loaded.sha256, sc.replicas) {
             let ch = &f["alpha_check"];
@@ -2586,7 +2586,7 @@ fn run_connected(
         };
         if let Some(hosts) = hosts {
             known.extend(aeiou::case::gate_facts(&hosts, cfg.replicas));
-            judge_case(c, aeiou::case::When::Gate, &known, out, doc)?;
+            judge_case(c, aeiou::case::When::Gate, &known, &Default::default(), out, doc)?;
         }
     }
     // the run's directory, on every host before the gate: apart from the storage under test,
@@ -2740,8 +2740,9 @@ fn run_connected(
     let after = |out: &mut dyn Write, doc: &mut aeiou::report::Doc, report: &Report| -> Result<()> {
         let Some(c) = &a.case else { return Ok(()) };
         let mut all = known.clone();
-        all.extend(aeiou::case::results(report, &aeiou::case::constraint_names(&c.lock)));
-        judge_case(c, aeiou::case::When::After, &all, out, doc)
+        let wanted = aeiou::case::constraint_names(&c.lock);
+        all.extend(aeiou::case::results(report, &wanted));
+        judge_case(c, aeiou::case::When::After, &all, &aeiou::case::absent(report, &wanted, &all), out, doc)
     };
     match (tcp, server) {
         (None, _) => {
@@ -3242,7 +3243,7 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
         }
         let mut known = aeiou::case::resolve_facts(&loaded.ast, &projections, aeiou::eval::scale_of(&loaded.ast, &cfg));
         known.extend(aeiou::case::param_facts(&params));
-        judge_case(c, aeiou::case::When::Resolve, &known, &mut out, &mut verdicts)?;
+        judge_case(c, aeiou::case::When::Resolve, &known, &Default::default(), &mut out, &mut verdicts)?;
     }
     for line in report.total.take_lines() {
         writeln!(out, "{line}")?;

@@ -3596,7 +3596,7 @@ pub fn run_with(model: &'static Model<'static>, opts: RunOpts, coord: Arc<dyn Co
             Ok((n, uring, aio, sqpoll)) => {
                 counters.sqpoll_threads = sqpoll;
                 sh.stats.lock().unwrap().threads += n;
-                assemble(sh, counts, rank_record, elapsed, counters, uring, aio)
+                assemble(model.ast, sh, counts, rank_record, elapsed, counters, uring, aio)
             }
             Err(e) => {
                 sh.coord.stop(&format!("{e:#}"));
@@ -3652,11 +3652,12 @@ pub fn run_with(model: &'static Model<'static>, opts: RunOpts, coord: Arc<dyn Co
         sh.coord.stop(&format!("{e:#}"));
         return Err(e);
     }
-    assemble(sh, counts, rank_record, elapsed, counters, None, None)
+    assemble(model.ast, sh, counts, rank_record, elapsed, counters, None, None)
 }
 
 /// The host's report once every actor has ended.
-fn assemble(sh: Arc<Shared>, counts: Vec<(&'static str, i64)>, rank_record: RankRecord, elapsed: Duration, counters: HostCounters, uring: Option<UringReport>, aio: Option<AioReport>) -> Result<Report> {
+#[allow(clippy::too_many_arguments)]
+fn assemble(ast: &Ast, sh: Arc<Shared>, counts: Vec<(&'static str, i64)>, rank_record: RankRecord, elapsed: Duration, counters: HostCounters, uring: Option<UringReport>, aio: Option<AioReport>) -> Result<Report> {
     if sh.aborted.load(Ordering::Relaxed) {
         bail!("run aborted: {}", sh.coord.abort_reason().unwrap_or_else(|| "an actor failed".into()));
     }
@@ -3664,6 +3665,14 @@ fn assemble(sh: Arc<Shared>, counts: Vec<(&'static str, i64)>, rank_record: Rank
         w.lock().unwrap().flush().context("--series")?;
     }
     let mut stats = std::mem::take(&mut *sh.stats.lock().unwrap());
+    // a `count` that never fired is 0 and a measured group with nothing judged has no instance,
+    // each said rather than left out (RC3)
+    for n in ast.count_names() {
+        stats.tally.counts.entry(n).or_default();
+    }
+    for n in ast.span_names() {
+        stats.spans.entry(n).or_default();
+    }
     // contract 0.41: this host's instants and phase marks kept under its rank, for rank 0 to put
     // on its own clock once the hosts' reports are merged
     for e in stats.emits.values_mut() {
@@ -3788,6 +3797,10 @@ fn write_timeline(out: &mut impl Write, s: &Stats) -> std::io::Result<()> {
     if !s.spans.is_empty() {
         writeln!(out, "measured groups (D: sum/p50/p90/p99/max; the worst {}-minute window's p99 by start, planned in a timeline, the run's clock outside one; in a timeline, what each took past its D on the demand clock, and the host's lateness's share of D):", crate::exec::WINDOW_NS / 60_000_000_000)?;
         for (name, ds) in &s.spans {
+            if ds.is_empty() {
+                writeln!(out, "  {name:<10} no instance judged   n=0")?;
+                continue;
+            }
             let m = crate::exec::summarize(ds);
             let added = match m.added_max {
                 Some(x) => format!("   added p50 {} p99 {} max {}   late {:.2}%", t(m.added_p50), t(m.added_p99), t(x), 100.0 * m.late_share),

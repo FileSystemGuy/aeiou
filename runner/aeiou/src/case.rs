@@ -731,16 +731,18 @@ impl Verdict {
     }
 }
 
-/// The verdicts of the constraints checked at `when`, every name read through `get`.
-pub fn judge(lock: &Lock, when: When, get: &dyn Fn(&str) -> Option<Num>) -> Result<Vec<Verdict>> {
+/// The verdicts of the constraints checked at `when`, every name read through `get`. One that
+/// reads a name `absent` (known to have no value, and why) does not pass, whatever its form.
+pub fn judge(lock: &Lock, when: When, get: &dyn Fn(&str) -> Option<Num>, absent: &BTreeMap<String, &'static str>) -> Result<Vec<Verdict>> {
     let mut out = Vec::new();
     for c in &lock.constraints {
         if c.when()? != when {
             continue;
         }
-        let v = eval(&c.expr, get).with_context(|| format!("constraint `{}`", c.text))?;
-        let numbers = names_in(&c.expr).into_iter().collect::<BTreeSet<_>>().into_iter().map(|n| { let v = get(&n).map(Num::show).unwrap_or_default(); (n, v) }).collect();
-        out.push(Verdict { text: c.text.clone(), doc: c.doc.clone(), invalid: c.invalid, when, passed: v.truth(), numbers });
+        let names: BTreeSet<String> = names_in(&c.expr).into_iter().collect();
+        let passed = !names.iter().any(|n| absent.contains_key(n)) && eval(&c.expr, get).with_context(|| format!("constraint `{}`", c.text))?.truth();
+        let numbers = names.into_iter().map(|n| { let v = absent.get(&n).map(|why| format!("no value: {why}")).or_else(|| get(&n).map(Num::show)).unwrap_or_default(); (n, v) }).collect();
+        out.push(Verdict { text: c.text.clone(), doc: c.doc.clone(), invalid: c.invalid, when, passed, numbers });
     }
     Ok(out)
 }
@@ -829,6 +831,11 @@ pub fn results(report: &crate::run::Report, wanted: &[String]) -> BTreeMap<Strin
         let m = crate::exec::summarize(ds);
         out.insert(format!("result.group.{name}.count"), Num::I(m.count as i64));
         out.insert(format!("result.group.{name}.sum_s"), s(m.sum));
+        out.insert(format!("result.group.{name}.open"), Num::I(report.stats.tally.open.get(name.as_str()).copied().unwrap_or(0) as i64));
+        // nothing judged: how many, and no more (`absent`)
+        if ds.is_empty() {
+            continue;
+        }
         out.insert(format!("result.group.{name}.p50_s"), s(m.p50));
         out.insert(format!("result.group.{name}.p90_s"), s(m.p90));
         out.insert(format!("result.group.{name}.p99_s"), s(m.p99));
@@ -841,7 +848,6 @@ pub fn results(report: &crate::run::Report, wanted: &[String]) -> BTreeMap<Strin
             out.insert(format!("result.group.{name}.added_p99_s"), s(m.added_p99));
             out.insert(format!("result.group.{name}.added_max_s"), s(x));
         }
-        out.insert(format!("result.group.{name}.open"), Num::I(report.stats.tally.open.get(name.as_str()).copied().unwrap_or(0) as i64));
     }
     // a keyed group whose every judged instance was left open has no D, its count alone
     for (name, n) in &report.stats.tally.open {
@@ -858,7 +864,7 @@ pub fn results(report: &crate::run::Report, wanted: &[String]) -> BTreeMap<Strin
     }
     for w in wanted {
         let Some((g, stat)) = span_name(w) else { continue };
-        let Some(ds) = report.stats.spans.get(g) else { continue };
+        let Some(ds) = report.stats.spans.get(g).filter(|ds| !ds.is_empty()) else { continue };
         if let Some(p) = late_stat(stat) {
             let mut l: Vec<i64> = ds.iter().map(|x| x.2).collect();
             l.sort_unstable();
@@ -878,6 +884,16 @@ pub fn results(report: &crate::run::Report, wanted: &[String]) -> BTreeMap<Strin
         out.insert("result.lag.max_s".into(), s(*l.last().unwrap()));
     }
     out
+}
+
+/// Why a statistic of a measured group has no value: none of its instances was judged.
+pub const NONE_JUDGED: &str = "no instance of the group was judged";
+
+/// Of the names a lock's constraints read (`wanted`), those with no value in this run, whose
+/// `results` are `known`, each with why: a constraint over one does not pass (`judge`).
+pub fn absent(report: &crate::run::Report, wanted: &[String], known: &BTreeMap<String, Num>) -> BTreeMap<String, &'static str> {
+    let none = |n: &str| span_name(n).is_some_and(|(g, _)| report.stats.spans.get(g).is_none_or(|ds| ds.is_empty())).then_some(NONE_JUDGED);
+    wanted.iter().filter(|n| !known.contains_key(*n)).filter_map(|n| Some((n.clone(), none(n)?))).collect()
 }
 
 /// The case's floor and its α check, for the run's report (stage 6 of brief item 83 (i), P7

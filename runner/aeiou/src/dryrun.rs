@@ -354,6 +354,10 @@ pub fn run_ordered(model: &Model<'_>, threads: usize, filter: Option<Filter>, me
     for t in &templates {
         total.merge(&t.run);
     }
+    // a `count` that never fires is 0, not left out
+    for n in model.ast.count_names() {
+        total.tally.counts.entry(n).or_default();
+    }
     for t in &mut templates {
         t.run.per_instance.sort();
     }

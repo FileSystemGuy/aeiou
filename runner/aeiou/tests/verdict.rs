@@ -38,6 +38,55 @@ fn run(tag: &str, doc: &Value, cons: Value, more: &[&str]) -> (i32, String, Valu
     (o.status.code().unwrap(), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)), res.json())
 }
 
+/// A `count` whose statement never ran is 0, in the verdict, the text, the JSON report, and the
+/// dry run: a run in which nothing was dropped passes `dropped <= 0`.
+#[test]
+fn a_count_that_never_fires_is_zero() {
+    let doc = kv("0.39", json!([{"timeline": {"name": "tl", "body": [{"parallel": {"index": "s", "width": 2, "body": [
+        {"cond": {"if": {"gt": [{"index": "s"}, 5]}, "then": [{"count": {"name": "dropped", "n": 1}}]}},
+        {"count": {"name": "asked", "n": 1}}, stat(json!({"index": "s"}))]}}]}}]));
+    for posix in ["sync", "io_uring"] {
+        let (code, out, rep) = run(&format!("never-{posix}"), &doc, json!([c("count.dropped", "le", json!(0)), c("count.dropped.judged", "eq", json!(0))]), &["--posix", posix]);
+        assert_eq!(code, 0, "{out}");
+        assert!(out.contains("pass count.dropped le 0  (result.count.dropped = 0)"), "{out}");
+        assert!(out.contains("count dropped: 0 from time zero, 0 in the judged window"), "{out}");
+        assert_eq!(rep["result"]["timeline"]["counts"], json!({"asked": {"total": 2, "judged": 2}, "dropped": {"total": 0, "judged": 0}}));
+    }
+    let dir = crate::common::tmpdir("verdict", "never-dry");
+    std::fs::write(dir.join("t.ast.json"), doc.to_string()).unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_aeiou")).args(["dry-run", dir.join("t.ast.json").to_str().unwrap(), "--replicas", "1"]).output().unwrap();
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(out.contains("count dropped: 0 from time zero, 0 in the judged window, as planned"), "{out}");
+}
+
+/// A measured group with no judged instance (every one starts before the window) has a count of
+/// 0 and no percentile: a constraint over one does not pass, whatever its form, and says that
+/// nothing was judged; marked `invalid`, it makes the run invalid.
+#[test]
+fn a_group_with_nothing_judged_passes_no_percentile() {
+    let doc = kv("0.37", json!([{"timeline": {"name": "tl", "window": {"warmup": 20_000_000, "measured": 50_000_000}, "body": [{"parallel": {"index": "s", "width": 2, "body": [
+        {"compute": {"ns": {"mul": [{"add": [{"index": "s"}, 1]}, 5_000_000]}}}, {"group": {"name": "g", "measure": "m", "body": [stat(json!({"index": "s"}))]}}]}}]}}]));
+    let (code, out, rep) = run("none", &doc, json!([c("group.m.count", "ge", json!(1)), c("group.m.sum_s", "le", json!(0)), c("group.m.open", "eq", json!(0)),
+        c("group.m.p99_s", "le", json!(1)), c("group.m.late_p99_s", "le", json!(1)), c("group.m.p99_c95_s", "le", json!(1)), c("group.m.late_share", "le", json!(1)),
+        {"text": "negated", "expr": {"not": {"gt": [{"result": "group.m.max_s"}, 1]}}}]), &[]);
+    assert_eq!(code, 3, "{out}");
+    assert!(out.contains("FAIL group.m.count ge 1  (result.group.m.count = 0)"), "{out}");
+    for ok in ["pass group.m.sum_s le 0", "pass group.m.open eq 0"] {
+        assert!(out.contains(ok), "{ok}: {out}");
+    }
+    for (text, name) in [("group.m.p99_s le 1", "p99_s"), ("group.m.late_p99_s le 1", "late_p99_s"), ("group.m.p99_c95_s le 1", "p99_c95_s"), ("group.m.late_share le 1", "late_share"), ("negated", "max_s")] {
+        assert!(out.contains(&format!("FAIL {text}  (result.group.m.{name} = no value: no instance of the group was judged)")), "{name}: {out}");
+    }
+    assert!(!out.contains("not known here"), "{out}");
+    let g = &rep["result"]["timeline"]["groups"]["m"];
+    assert_eq!((&g["count"], &g["sum_ns"], &g["p50_ns"], &g["p99_ns"], &g["max_ns"], &g["late_share"]), (&json!(0), &json!(0), &Value::Null, &Value::Null, &Value::Null, &Value::Null), "{g}");
+    let mut budget = c("group.m.late_p99_s", "le", json!(1));
+    budget["invalid"] = json!(true);
+    let (code, out, _) = run("none-invalid", &doc, json!([budget]), &[]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("make it invalid"), "{out}");
+}
+
 /// An emit's percentile, of a histogram, is never under the true one: the one value of 110 ms
 /// does not pass a limit of 105 ms.
 #[test]
