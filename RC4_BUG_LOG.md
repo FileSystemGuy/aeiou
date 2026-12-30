@@ -1402,3 +1402,17 @@ number is not here until the user has accepted it.
   shared module and the script's call of it, in every mode.
 - **Evidence:** test_a_failed_script_is_one_line_with_the_author_s_line (five failures, three
   modes): failed before; after, 265 tests of the builder, hermetic, usage, and man files pass.
+
+## 110. aeiou-params lock took a rules file of the wrong shape, or ended in a traceback on it
+
+- **Where:** builder/aeiou/lock.py, load_rules
+- **Found by:** Rules files with a value of another type for each key
+- **Defect:** Only the version and the key names were looked at: freeze as text was an
+  AttributeError, constraints null a TypeError, rules_version true was taken as 1, and a doc or
+  name that is no text was taken.
+- **Fix:** Each key's kind is checked, and a wrong one is refused by the file's name and the
+  key's.
+- **Evidence:** Eight such files in
+  test_the_rules_freeze_by_state_and_copy_their_constraints_in: before, five were taken, two
+  were tracebacks, one was refused in unclear words; after, all are refused and the 25 lock
+  tests pass.

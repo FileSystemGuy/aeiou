@@ -206,18 +206,21 @@ def load_rules(path, phases=()) -> dict:
         raise BuildError(f"{path}: {e.strerror}") from None
     except ValueError as e:
         raise BuildError(f"{path}: not JSON: {e}") from None
-    if not isinstance(doc, dict) or doc.get("rules_version") != RULES_VERSION:
+    if not isinstance(doc, dict) or doc.get("rules_version") != RULES_VERSION or doc["rules_version"] is True:
         raise BuildError(f"{path.name}: not a rules file (rules_version {RULES_VERSION})")
     for k in doc:
         if k not in ("rules_version", "name", "doc", "freeze", "constraints"):
             raise BuildError(f"{path.name}: unknown key `{k}` (a rules file names no parameter: freeze by state, constraints over fact. and result. names)")
-    freeze = doc.get("freeze") or {}
+    for k, kind, what in (("name", str, "a text"), ("doc", str, "a text"), ("freeze", dict, "a table"), ("constraints", list, "a list")):
+        if k in doc and not isinstance(doc[k], kind):
+            raise BuildError(f"{path.name}: `{k}` is not {what}: {json.dumps(doc[k])}")
+    freeze = doc.get("freeze", {})
     for k, v in freeze.items():
         if FREEZE.get(k) != v:
             raise BuildError(f"{path.name}: freeze: `{k}: {json.dumps(v)}` is not one of " + ", ".join(f"{a}: {b}" for a, b in FREEZE.items()))
     for c in doc.get("constraints", []):
         if not isinstance(c, dict) or set(c) - {"expr", "doc", "invalid"} or not isinstance(c.get("expr"), str) \
-                or not isinstance(c.get("invalid", False), bool):
+                or not isinstance(c.get("doc", ""), str) or not isinstance(c.get("invalid", False), bool):
             raise BuildError(f"{path.name}: a constraint is {{\"expr\": TEXT, \"doc\": TEXT, \"invalid\": BOOL}}, got {json.dumps(c)}")
         parse_constraint(c["expr"], phases=phases)
     return doc

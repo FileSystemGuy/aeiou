@@ -205,7 +205,16 @@ def test_the_rules_freeze_by_state_and_copy_their_constraints_in(tmp_path):
     for body, needle in [({"rules_version": 1, "params": {}}, "unknown key `params`"),
                          ({"rules_version": 1, "freeze": {"defaults": "required"}}, 'freeze: `defaults: "required"` is not one of'),
                          ({"rules_version": 1, "constraints": [{"expr": "batch > 1"}]}, "`batch` is not a number"),
-                         ({"rules_version": 2}, "not a rules file")]:
+                         ({"rules_version": 2}, "not a rules file"),
+                         # (RC4) of another shape: a traceback, or taken
+                         ({"rules_version": True}, "not a rules file"),
+                         ({"rules_version": 1, "freeze": "x"}, "`freeze` is not a table"),
+                         ({"rules_version": 1, "freeze": None}, "`freeze` is not a table"),
+                         ({"rules_version": 1, "constraints": None}, "`constraints` is not a list"),
+                         ({"rules_version": 1, "constraints": "ab"}, "`constraints` is not a list"),
+                         ({"rules_version": 1, "constraints": [{"expr": "fact.replicas >= 1", "doc": 5}]}, "a constraint is "),
+                         ({"rules_version": 1, "name": 5}, "`name` is not a text"),
+                         ({"rules_version": 1, "doc": ["x"]}, "`doc` is not a text")]:
         rules.write_text(json.dumps(body))
         with pytest.raises(BuildError, match=needle):
             lock.load_rules(rules)
