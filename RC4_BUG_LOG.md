@@ -409,3 +409,16 @@ number is not here until the user has accepted it.
   both are made absolute.
 - **Evidence:** test_a_model_s_directory_is_traced_and_one_with_a_blank_refused_by_the_check:
   the check passed before, refuses now.
+
+## 34. two KV cases' READMEs gave an older demand's latencies as current
+
+- **Where:** cases/agentx-scout-b200/README.md and BENCHMARK_DESIGN.md,
+  cases/agentx-tiered/README.md
+- **Found by:** The READMEs' numbers against shape.json and point.verdict.json.
+- **Defect:** Scout's turn latency (468 judged, 107 s, 963 s, 114 open) and agentx-tiered's wait
+  for a slot (52 s) were an older demand's; Scout's floor p99 1.02 s and D 0.011 were rounded
+  wrong.
+- **Fix:** Struck and restated: 654, 33.3 s, 1,095.7 s, 140; 59.4 s; 1.01 s; 0.010. No measured
+  number moves.
+- **Evidence:** test_the_kv_cases_latencies_in_their_readmes_are_their_shapes, in
+  test_catalog.py: fails before, passes after.

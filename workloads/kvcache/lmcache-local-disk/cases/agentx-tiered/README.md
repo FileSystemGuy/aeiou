@@ -24,7 +24,7 @@ written and renamed into place (~~1.7~~ 1.9 TiB), one `mkdir`, and no `unlink`: 
 watermark, so its eviction path is not exercised. Some ~~2.5~~ 2.8 chunks read for every file written;
 0.77 of the bytes read, 3.9 metadata calls a data call, nearly every read a re-read of a file this
 run wrote, the reads skewed. The engine is saturated: its 16 slots, each held through a reply's
-decode, keep a request waiting a p50 of 52 s for one on ideal storage (the dry run's `group admit`), so its time
+decode, keep a request waiting a p50 of ~~52 s~~ 59.4 s for one on ideal storage (the dry run's `group admit`), so its time
 to first token is the slots'.
 The plan is cut at W + M on the demand clock, so it is a tenth of the 2026-12-02 plan, whose
 sessions ran to their ends over 51.9 hours. [`DESCRIPTION.md`](DESCRIPTION.md) is the

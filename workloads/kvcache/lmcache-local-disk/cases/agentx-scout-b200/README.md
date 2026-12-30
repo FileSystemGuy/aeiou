@@ -83,7 +83,7 @@ by default; 24 seeds, scratch) the second link holds too (stores +5.5 %) and the
 stores alone, +8.3 % against 7 %, as it did before (`BENCHMARK_DESIGN.md` §3). At 175 sessions a copy
 (2026-12-29, the 48-seed calibration; `point.verdict.json` rewritten, seeds 1 to 12, H 0) **both links
 hold on every measure**: the first requests −0.6 %, G3's loads +0.7 % and stores +1.5 %, each
-request's loads W1 1.2 % and D 0.011; the second requests +2.6 %, loads +2.0 % and stores +4.4 %
+request's loads W1 1.2 % and D ~~0.011~~ 0.010; the second requests +2.6 %, loads +2.0 % and stores +4.4 %
 (bootstrap −2.7 % to +10.7 %), each request's loads W1 5.8 % and D 0.024, stores W1 5.4 % and D 0.021.
 
 **Matches.** The mechanism's; a chunk's 8 rank files, named by rank, is LMCache 0.5.5's keying
@@ -134,7 +134,7 @@ two of the corpus's 393 sessions open with a prompt that long (664,000 and 764,0
 whole tree brings it in. ~~So the knob
 stands at α × T's edge, as the rule puts it:~~ On ideal storage a run meets T in ~~92 %~~ ~~83 %~~ ~~75 %~~ ~~83 %~~ 67 % of
 one-engine runs (~~10~~ ~~9~~ ~~10~~ 8 of 12), ~~95 %~~ ~~every run of four~~ ~~91 % of runs of four (450 of the 495 combinations of the twelve seeds)~~ ~~494 of the 495~~ ~~all 495~~ 483 of the 495 runs of four (combinations of the twelve seeds), and ~~every run
-of six~~ ~~920 of 924~~ ~~all 924~~ 923 of the 924 runs of six (WGRulesToDo 52, a minimum run size). At seed 1 alone the floor's p99 is ~~1.87 s~~ ~~1.31 s~~ ~~0.67 s~~ ~~0.61 s~~ ~~0.60 s~~ ~~0.81 s~~ ~~0.82 s~~ 1.02 s
+of six~~ ~~920 of 924~~ ~~all 924~~ 923 of the 924 runs of six (WGRulesToDo 52, a minimum run size). At seed 1 alone the floor's p99 is ~~1.87 s~~ ~~1.31 s~~ ~~0.67 s~~ ~~0.61 s~~ ~~0.60 s~~ ~~0.81 s~~ ~~0.82 s~~ ~~1.02 s~~ 1.01 s
 (2026-12-29 at 175; over `shape.json`'s twelve seeds pooled 1.23 s, its bound 1.30 s). **The twelve-seed ladder and shares from "Before it" on are of 2026-12-21's
 demand**; the demand has moved since (a main agent's waits in two modes, its growth by index, a
 sub-agent's opening), and `sessions_copy` is to be calibrated again on 48 seeds pooled before
@@ -142,8 +142,9 @@ this branch is merged (brief item 74): done 2026-12-29, above.
 Each turn's latency on ideal storage at seed 1: ~~648 judged, p50 0.50 s, p99 897 s, 109 left
 open by the cut~~ ~~448 judged, p50 112 s, p99 931 s, 144 left open by the cut~~ ~~671 judged, p50
 82 s, p99 954 s, 165 left open by the cut (a turn now runs more steps: a human's gap is 10 % of
-the main agent's gaps after a small prompt)~~ 468 judged, p50 107 s, p99 963 s, 114 left open by
-the cut (2026-12-21: a human's wait is the kit's classifier's threshold on a wait drawn from the
+the main agent's gaps after a small prompt)~~ ~~468 judged, p50 107 s, p99 963 s, 114 left open by
+the cut~~ 654 judged, p50 33.3 s, p99 1,095.7 s, 140 left open by the cut (2026-12-29, the demand of
+2026-12-28 at 175 sessions a copy; since 2026-12-21, a human's wait is the kit's classifier's threshold on a wait drawn from the
 tree's shapes, 16.2 % of the main agent's waits against the corpus's 18.6 %). A run of the case reports the time to first token's p50, p90, p99, and the p99's
 95 % bound, what the storage added past the demand, the host's lateness share, the recompute
 time, each cache's fill at W and at the end, this floor (pooled, from `shape.json`) with its α

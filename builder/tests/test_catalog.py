@@ -1329,3 +1329,25 @@ def test_the_demand_published_for_scout_is_the_one_measured():
     for page in (case / "README.md", case.parents[1] / "README.md"):
         held = re.sub(r"~~.*?~~", "", page.read_text(encoding="utf-8"), flags=re.S)
         assert f"`{one}`" in held, page
+
+
+def test_the_kv_cases_latencies_in_their_readmes_are_their_shapes():
+    """The latencies a KV case's README gives as current, the struck ones aside, against its `shape.json` and verdict:
+    both READMEs kept an older demand's when the shapes moved (RC4)."""
+    cases = WORKLOADS / "kvcache" / "lmcache-local-disk" / "cases"
+
+    def text(name):
+        return " ".join(re.sub(r"~~.*?~~", "", (cases / name).read_text(), flags=re.S).split())
+
+    def groups(case):
+        return json.loads((cases / case / "shape.json").read_text())["runs"][0]["groups"]
+    scout, g = text("agentx-scout-b200/README.md"), groups("agentx-scout-b200")
+    at = re.findall(r"([\d,]+) judged, p50 ([\d.,]+) s, p99 ([\d.,]+) s, (\d+) left open", scout)
+    turn = g["turn"]
+    assert at == [("%d" % turn["n"], "%.1f" % (turn["planned_ns"]["p50"] / 1e9), format(turn["planned_ns"]["p99"] / 1e9, ",.1f"), "%d" % turn["open"])]
+    assert re.findall(r"At seed 1 alone the floor's p99 is ([\d.]+) s", scout) == ["%.2f" % (g["ttft"]["planned_ns"]["p99"] / 1e9)]
+    d = json.loads((cases / "agentx-scout-b200" / "point.verdict.json").read_text())["links"][0]["per_request"]["loads"]
+    said = "W1 %.1f %% and D %.3f" % (100 * d["w1_rel"], d["ks_d"])
+    assert said in scout and said in text("agentx-scout-b200/BENCHMARK_DESIGN.md")
+    assert re.findall(r"a p50 of ([\d.]+) s for one on ideal storage", text("agentx-tiered/README.md")) == \
+        ["%.1f" % (groups("agentx-tiered")["admit"]["planned_ns"]["p50"] / 1e9)]

@@ -46,7 +46,7 @@ mechanism file's.
 
 The verdict at 175, seeds 1 to 12, H = 0 (2026-12-29, the two-mode waits, growth by index, and
 openings): both links hold on every measure. Link 1: requests −0.6 %, stores +1.5 %, loads W1
-1.2 % and D 0.011. Link 2: requests +2.6 %, loads +2.0 %, stores +4.4 %, loads W1 5.8 % and D
+1.2 % and D ~~0.011~~ 0.010. Link 2: requests +2.6 %, loads +2.0 %, stores +4.4 %, loads W1 5.8 % and D
 0.024, stores W1 5.4 % and D 0.021.
 
 ~~The verdict at 145, seeds 1 to 12 (2026-12-21, before the two-mode waits; to be rerun on the
