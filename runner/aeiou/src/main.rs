@@ -3245,7 +3245,7 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
     for t in &mut report.templates {
         t.run.take_lines();
     }
-    dryrun::write_report(&mut out, &report, ranks, cfg.replicas)?;
+    dryrun::write_report(&mut out, &report, ranks)?;
     for p in &projections {
         dryrun::write_projection(&mut out, p)?;
     }

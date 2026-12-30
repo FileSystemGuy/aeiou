@@ -512,6 +512,28 @@ fn a_dry_run_and_its_run_have_one_workload_id() {
     }
 }
 
+/// `--ranks` adds the most a host runs and reads: a template's instances are split by its own
+/// count, not by the replicas, and a host's are every template's (RC2 review, C6: 4 replicas of 8
+/// GPUs on 2 hosts were "2 actors").
+#[test]
+fn a_dry_runs_bytes_per_host_are_a_hosts() {
+    let dir = tmpdir("per-host");
+    let mut d: Value = serde_json::from_str(&doc(json!({"b": {"default": 4096}, "tp": {"default": 1, "cli": false}}))).unwrap();
+    let body: Value = serde_json::from_str(&d["actors"]["gpu"]["body"].to_string().replace("\"f\"", "\"h\"")).unwrap();
+    let shape = dir.join("tp.params.json");
+    std::fs::write(&shape, r#"{"params_version": 2, "abstract": "t", "params": {"tp": {"default": 8}}}"#).unwrap();
+    d["actors"]["gpu"]["count"] = json!({"param": "gpus"});
+    // three more beside them: two on the first host
+    d["actors"]["aux"] = json!({"count": 3, "body": body});
+    let p = dir.join("a.ast.json");
+    std::fs::write(&p, d.to_string()).unwrap();
+    for (ranks, want) in [("2", "per host: up to 18 actors, up to 144.00 KiB read"), ("1", "per host: up to 35 actors, up to 280.00 KiB read"), ("40", "per host: up to 2 actors, up to 16.00 KiB read")] {
+        let (code, out, err) = aeiou(&["dry-run", p.to_str().unwrap(), "--replicas", "4", "--params-file", shape.to_str().unwrap(), "--ranks", ranks]);
+        assert_eq!(code, 0, "{err}");
+        assert!(line(&out, "per host: ").starts_with(want), "{ranks}: {}", line(&out, "per host: "));
+    }
+}
+
 /// The expected workload id is judged before the walk, which here would fail (RC2 review, C15).
 #[test]
 fn an_unexpected_workload_id_is_refused_before_the_walk() {

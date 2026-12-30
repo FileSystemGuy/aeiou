@@ -70,7 +70,7 @@ fn the_demand_clock_leaves_out_recompute_and_waits() {
     let r = dry(doc(None, 2, json!([step("ttft", 10, 5)])));
     assert_eq!(groups(&r, "ttft"), [(15, 10), (30, 10)]);
     let mut text = Vec::new();
-    aeiou::dryrun::write_report(&mut text, &r, None, 1).unwrap();
+    aeiou::dryrun::write_report(&mut text, &r, None).unwrap();
     let text = String::from_utf8(text).unwrap();
     assert!(text.contains("group ttft: n=2  floor (planned D) p50 0.000 s"), "{text}");
 }
@@ -127,7 +127,7 @@ fn a_history_is_walked_and_never_issued() {
     let r0 = dry(doc(None, 1, shifted));
     assert_eq!(r.total.fingerprint, r0.total.fingerprint);
     let mut text = Vec::new();
-    aeiou::dryrun::write_report(&mut text, &r, None, 1).unwrap();
+    aeiou::dryrun::write_report(&mut text, &r, None).unwrap();
     assert!(String::from_utf8(text).unwrap().contains("history: ops 1  read 0 B  written 0 B, planned before time zero and never issued"));
 }
 

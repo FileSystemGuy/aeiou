@@ -82,7 +82,7 @@ operations by kind, in the format of the reference checker `schema/check.py`. Pr
 Walks every actor instance without I/O, in parallel over instances, and prints: the
 operation counts by kind and by phase, bytes read and written, emulated compute time,
 barriers, the declared API and cache mode when the abstract declares one, and the workload fingerprint.
-With `--ranks` it adds the bytes per host, against this host's memory. Last, one line per
+With `--ranks` it adds the most actors and bytes of a host, against this host's memory. Last, one line per
 dataset projects what **datagen** writes for it at these parameters: samples, files (chunks
 and objects counted), directories, mean file size, and total bytes, the inventory's
 included, summed exactly from the size expressions and the framing. With `--gpu` it

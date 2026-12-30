@@ -745,7 +745,7 @@ fn a_groups_d_by_the_runs_log_ends_with_its_joined_bodies() {
     log.finish(9).unwrap();
     let text = |r: &aeiou::dryrun::Report| {
         let mut t = Vec::new();
-        aeiou::dryrun::write_report(&mut t, r, None, 1).unwrap();
+        aeiou::dryrun::write_report(&mut t, r, None).unwrap();
         String::from_utf8(t).unwrap()
     };
     let r = aeiou::dryrun::run_ordered(model, 1, None, None, Some(&dir)).unwrap_or_else(|e| panic!("{e:#}"));

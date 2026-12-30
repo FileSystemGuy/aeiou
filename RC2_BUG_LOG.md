@@ -1361,3 +1361,12 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Defect:** The list was written by hand.
 - **Fix:** It is made from the commands.
 - **Evidence:** Four tables named before, five after.
+
+## 129. The dry run's bytes a host were not a host's
+
+- **Where:** `runner/aeiou/src/dryrun.rs`.
+- **Found by:** Review of the `per host` line.
+- **Defect:** It divided every actor by one count, whatever each template's own.
+- **Fix:** Each template is divided by its own and summed.
+- **Evidence:** "2 actors, up to 16.00 KiB" for a host with 18 and 144 KiB before; the host's
+  own after.

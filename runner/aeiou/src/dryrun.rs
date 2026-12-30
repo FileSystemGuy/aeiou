@@ -394,7 +394,22 @@ pub fn human_ns(ns: i128) -> String {
     }
 }
 
-pub fn write_report(out: &mut impl Write, r: &Report, ranks: Option<i64>, gpus: i64) -> std::io::Result<()> {
+/// The most instances, and the most bytes read, of any of `ranks` hosts, each over all its
+/// templates. A template's instances are the hosts' as `aeiou run` splits them, by its own count
+/// (`run::gpu_range`): it was the replicas' until the RC2 review, 2026-12-29, `tp` × `pp` too few.
+fn per_host(templates: &[TemplateReport], ranks: i64) -> (i64, u64) {
+    let (mut actors, mut read) = (BTreeMap::<i64, i64>::new(), BTreeMap::<i64, u64>::new());
+    for t in templates {
+        let per = ((t.count + ranks - 1) / ranks).max(1);
+        for (actor, rd, _) in &t.run.per_instance {
+            *actors.entry(actor / per).or_insert(0) += 1;
+            *read.entry(actor / per).or_insert(0) += rd;
+        }
+    }
+    (actors.into_values().max().unwrap_or(0), read.into_values().max().unwrap_or(0))
+}
+
+pub fn write_report(out: &mut impl Write, r: &Report, ranks: Option<i64>) -> std::io::Result<()> {
     for t in &r.templates {
         writeln!(out, "actor {}: {} instance(s)", t.name, t.count)?;
         write_stats(out, &t.run, "  ")?;
@@ -423,17 +438,8 @@ pub fn write_report(out: &mut impl Write, r: &Report, ranks: Option<i64>, gpus: 
     }
     write_windowed(out, &r.total, r.ordered)?;
     if let Some(ranks) = ranks.map(|r| r.max(1)) {
-        let per_host = (gpus + ranks - 1) / ranks;
-        // instances are assigned to hosts by contiguous id range: host h owns [h·per_host, (h+1)·per_host)
-        let mut worst: u64 = 0;
-        for t in &r.templates {
-            let mut by_host: BTreeMap<i64, u64> = BTreeMap::new();
-            for (actor, rd, _) in &t.run.per_instance {
-                *by_host.entry(actor / per_host.max(1)).or_insert(0) += rd;
-            }
-            worst = worst.max(by_host.values().copied().max().unwrap_or(0));
-        }
-        write!(out, "per host: {} actors, up to {} read", per_host, human_bytes(worst))?;
+        let (actors, worst) = per_host(&r.templates, ranks);
+        write!(out, "per host: up to {actors} actors, up to {} read", human_bytes(worst))?;
         if let Some(dram) = host_dram() {
             writeln!(out, "; this host has {} DRAM ({:.2}×)", human_bytes(dram), worst as f64 / dram as f64)?;
         } else {
