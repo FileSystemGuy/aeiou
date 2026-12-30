@@ -205,3 +205,14 @@ A fix that moves a published number is not here until the user has accepted it.
   were noted as matching no row.
 - **Fix:** The note is held to the rows.
 - **Evidence:** Red: 5 notes for 2. Green; the compare tests pass.
+
+## 18. a `p50_c50` bound was one rank too high at some odd counts
+
+- **Where:** runner/aeiou/src/case.rs, builder/aeiou/catalog.py (bound_rank)
+- **Found by:** Review, this area: the rank against exact integers
+- **Defect:** Where the cumulative equals the confidence, the sum of logarithms fell a last bit
+  short and the next rank was taken.
+- **Fix:** Both take a sum within 1e-9 of the logarithm. Both are held to one table,
+  tests/bound_ranks.json, 889 ranks by exact arithmetic.
+- **Evidence:** Red: n = 5 gives 4, not 3. Green in both. The 108 floor ranks of the committed
+  shapes, Scout's among them: 0 move.

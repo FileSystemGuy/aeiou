@@ -1337,6 +1337,9 @@ def test_the_floor_is_pooled_over_twelve_seeds_and_bounded(tree):
     st = catalog._floor_stats(list(range(1000, 0, -1)))
     assert st["n"] == 1000 and st["p99_ns"] == 990 and st["p99_c95_ns"] == 996 and st["p50_ns"] == 500
     assert catalog._floor_stats(list(range(10)))["p99_c95_ns"] is None          # too few to bound
+    # the runner's too (case.rs): ranks by exact arithmetic, p50 c50's one too high at some odd counts until RC5
+    for n, p, c, rank in json.loads((ROOT / "runner/aeiou/tests/bound_ranks.json").read_text())["rows"]:
+        assert catalog.bound_rank(n, p / 100, c / 100) == rank, (n, p, c)
     assert catalog.bound_rank(10_000, 0.99, 0.95) == 9917 and catalog.bound_rank(298, 0.99, 0.95) is None
     assert catalog.FLOOR_SEEDS == tuple(range(1, 13)) and catalog.FLOOR_SEEDS[:3] == catalog.SEEDS
     edit(tree / CASE / "case.toml", 'kind = "example"', 'kind = "example"\nalpha = 0.5')

@@ -416,7 +416,8 @@ pub fn bound_rank(n: usize, p: f64, conf: f64) -> Option<usize> {
     let (lp, lq) = (p.ln(), (1.0 - p).ln());
     let mut term = n as f64 * lq; // ln P(X = 0)
     let mut cum = term;
-    let target = conf.ln();
+    // a sum that equals the confidence reaches it, whatever its logarithm's last bits (2026-12-30, RC5)
+    let target = conf.ln() - 1e-9;
     for k in 0..n {
         // cum is ln P(X <= k) = ln P(X < k + 1)
         if cum >= target {
@@ -1187,6 +1188,14 @@ mod tests {
         assert!(bound_rank(1_000_000, 0.99, 0.95).is_some_and(|r| (990_160..=990_170).contains(&r)));
         assert_eq!(bound_rank(0, 0.5, 0.5), None);
         assert_eq!(bound_rank(1, 0.5, 0.5), Some(1));
+        // and by exact arithmetic, the table `catalog.py` is held to as well: at p50 c50 the sum in
+        // logarithms fell under a confidence it equals, and the rank was one too high (RC5)
+        let table: serde_json::Value = serde_json::from_str(include_str!("../tests/bound_ranks.json")).unwrap();
+        for r in table["rows"].as_array().unwrap() {
+            let x = |i: usize| r[i].as_u64();
+            let (n, p, c) = (x(0).unwrap() as usize, x(1).unwrap() as f64 / 100.0, x(2).unwrap() as f64 / 100.0);
+            assert_eq!(bound_rank(n, p, c), x(3).map(|r| r as usize), "{r}");
+        }
         let v: Vec<i64> = (1..=1000).collect();
         assert_eq!(bound_of(&v, 99, 95), 996.0);
         assert_eq!(bound_of(&v[..10], 99, 95), f64::INFINITY);

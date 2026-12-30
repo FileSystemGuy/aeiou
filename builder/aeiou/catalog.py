@@ -641,7 +641,7 @@ def bound_rank(n: int, p: float, conf: float) -> int | None:
     >= conf; None when none up to n does. The runner's `case::bound_rank`, the same arithmetic."""
     lp, lq = math.log(p), math.log(1 - p)
     term = n * lq
-    cum, target = term, math.log(conf)
+    cum, target = term, math.log(conf) - 1e-9      # a sum that equals the confidence reaches it (2026-12-30, RC5)
     for k in range(n):
         if cum >= target:
             return k + 1
