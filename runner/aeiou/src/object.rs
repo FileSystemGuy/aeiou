@@ -816,6 +816,8 @@ mod imp {
         bulk: AmazonS3Builder,
         prefix: String,
         place: (String, String),
+        /// The server's URL (`bare_url`; none for the region's own of AWS) and the region.
+        server: (Option<String>, String),
     }
 
     fn io_err(what: &str, e: object_store::Error) -> io::Error {
@@ -1066,12 +1068,13 @@ mod imp {
             if std::env::var_os("AWS_VIRTUAL_HOSTED_STYLE_REQUEST").is_none() {
                 b = b.with_virtual_hosted_style_request(false);
             }
-            if let Some(url) = b.get_config_value(&AmazonS3ConfigKey::S3Endpoint).or_else(|| b.get_config_value(&AmazonS3ConfigKey::Endpoint)) {
+            let url = b.get_config_value(&AmazonS3ConfigKey::S3Endpoint).or_else(|| b.get_config_value(&AmazonS3ConfigKey::Endpoint));
+            if let Some(url) = &url {
                 // the HTTP client refuses it at its first request, as a "builder error"
                 let allowed = client_options().get_config_value(&object_store::ClientConfigKey::AllowHttp).is_some_and(|v| yes(&v));
                 if url.to_ascii_lowercase().starts_with("http://") && !allowed {
                     let var = if b.get_config_value(&AmazonS3ConfigKey::S3Endpoint).is_some() { "AWS_ENDPOINT_URL_S3" } else { "AWS_ENDPOINT_URL" };
-                    anyhow::bail!("{var} is plain HTTP ({}), which the engine uses only with AWS_ALLOW_HTTP=true", bare_url(&url));
+                    anyhow::bail!("{var} is plain HTTP ({}), which the engine uses only with AWS_ALLOW_HTTP=true", bare_url(url));
                 }
             }
             say_no_credentials(&b);
@@ -1079,12 +1082,19 @@ mod imp {
             // `object_store` deletes one object by a bulk `DeleteObjects` (`POST /BUCKET?delete`)
             // unless told not to; an application's delete of an object is a `DELETE` (RC3 review)
             let bulk = b.clone();
+            let region = b.get_config_value(&AmazonS3ConfigKey::Region).unwrap_or_else(|| "us-east-1".to_string());
             let s3 = b.with_disable_bulk_delete(true).build().map_err(|e| anyhow::anyhow!("{uri}: {e}"))?;
-            Ok(Store { uri: uri.trim_end_matches('/').to_string(), s3, bulk, prefix: prefix.trim_matches('/').to_string(), place })
+            Ok(Store { uri: uri.trim_end_matches('/').to_string(), s3, bulk, prefix: prefix.trim_matches('/').to_string(), place, server: (url.as_deref().map(bare_url), region) })
         }
 
         pub fn uri(&self) -> &str {
             &self.uri
+        }
+
+        /// The server the environment names, as a report shows it (AWS's own when it names none),
+        /// and the region.
+        pub fn server(&self) -> (String, &str) {
+            (self.server.0.clone().unwrap_or_else(|| format!("https://s3.{}.amazonaws.com", self.server.1)), &self.server.1)
         }
 
         /// `other` is the same bucket on the same server: its keys and this store's are one
@@ -1601,6 +1611,9 @@ mod imp {
             anyhow::bail!("{uri}: this aeiou was built without the object engine (cargo feature `object`, DESIGN_REVIEW.md §3.65)")
         }
         pub fn uri(&self) -> &str {
+            match *self {}
+        }
+        pub fn server(&self) -> (String, &str) {
             match *self {}
         }
         pub fn show(&self, _: &str) -> String {

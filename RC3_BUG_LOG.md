@@ -377,3 +377,12 @@ user has accepted it.
   169.254.169.254.
 - **Fix:** A note at once says what is asked and which variables are not set.
 - **Evidence:** No note before; within 3 s after.
+
+## 38. A report did not say which object store it measured
+
+- **Where:** `endpoint.rs`, `runner/aeiou/src/object.rs`, `Store::server`.
+- **Found by:** The report's fields held against what a reader needs.
+- **Defect:** Two stores' reports looked the same: the bucket was there, the server and the
+  region were not.
+- **Fix:** Both are in the report and the text, without credentials.
+- **Evidence:** Absent before, there after.

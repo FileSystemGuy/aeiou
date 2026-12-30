@@ -330,7 +330,9 @@ impl Endpoints {
         let mut out = Vec::new();
         for p in &self.placed {
             out.push(format!("endpoint {}  root {}/  at {}", p.names.join(", "), p.root, p.dir.display()));
-            if p.store.is_some() {
+            if let Some(s) = &p.store {
+                let (server, region) = s.server();
+                out.push(format!("  server {server}  region {region}"));
                 out.push(format!("  {} is an object store: the report's mount counters and the residency sample do not cover it", p.dir.display()));
                 continue;
             }
@@ -346,8 +348,11 @@ impl Endpoints {
         serde_json::Value::Array(
             self.placed
                 .iter()
-                .map(|p| match p.store {
-                    Some(_) => serde_json::json!({"names": p.names, "root": p.root, "uri": p.dir.display().to_string()}),
+                .map(|p| match &p.store {
+                    Some(s) => {
+                        let (server, region) = s.server();
+                        serde_json::json!({"names": p.names, "root": p.root, "uri": p.dir.display().to_string(), "server": server, "region": region})
+                    }
                     None => serde_json::json!({"names": p.names, "root": p.root, "dir": p.dir.display().to_string()}),
                 })
                 .collect(),

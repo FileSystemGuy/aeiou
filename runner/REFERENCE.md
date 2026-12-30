@@ -2678,7 +2678,7 @@ why. The check is the gate's, for every workload.
   "abstract": {"name", "sha256"}, "seed", "gpus", "params": {…resolved…}, "posix", "cache", "s3", "posix_declared", "cache_declared", "s3_declared",
   "host", "rank", "ranks", "gpu_ids": [lo, hi],
   "facts": {host, kernel, cpus, cpus_online, memory, cgroup_memory_max},   this host's (2026-10-13)
-  "options": {root, endpoints: [{names, root, dir}], threads, buffer_bytes, write_compress, time_scale, io_uring, aio_depth,
+  "options": {root, endpoints: [{names, root, dir}, or {names, root, uri, server, region} in an object store], threads, buffer_bytes, write_compress, time_scale, io_uring, aio_depth,
               mmap_mode, mmap_consume, clean_namespaces, rank_rotate, max_gap, require_cold,
               drop_caches, ignore_limits, ignore_space},
   "layers": {config: {path, sha256} | null, env: [names that contributed],
@@ -3616,7 +3616,9 @@ go over `epoll` sockets on the runtime's workers. The limits check counts the wo
 the threads (§11). The run prints `s3 engine: object_store 0.14.2 on tokio (epoll sockets)
 runtime threads N` ~~`object engine: object_store 0.14.2  runtime threads N`~~ and, under each object
 endpoint, that the mount counters and the residency sample do not cover it; the JSON report
-records `object_threads`, `object_part_mib`, and each endpoint's `uri`.
+records `object_threads`, `object_part_mib`, and each endpoint's `uri`, with the `server` it is
+on, the environment's URL without its user, password, or query, and the `region`, which the run
+prints too (2026-12-29, RC3: two stores' reports read the same).
 
 **Timeouts and retries (2026-10-15, RC1 review, bug R31).** A request has no deadline:
 `object_store`'s default of 30 s from the first byte sent to the last received cut off any

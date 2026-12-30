@@ -1581,3 +1581,17 @@ fn no_credentials_is_said_at_once() {
     assert_eq!(said.matches(what).count(), 1, "{said}");
     assert!(!run(Some(USER)).contains("credentials"));
 }
+
+/// A report names the server and the region its objects were measured on, without what a URL may
+/// carry of a secret: two stores' reports read the same (RC3 review).
+#[test]
+fn a_report_names_the_server_of_its_objects() {
+    let m = minio("a_report_names_the_server_of_its_objects");
+    let dir = tmpdir("server");
+    let ast = on_objects(&dir, "server", &put_object(4096));
+    let (o, res) = run_at(&m, &m.url, &dir, &ast, "server", &["--replicas", "1"]);
+    let out = ok(&o);
+    assert!(out.contains(&format!("  server {}  region us-east-1", m.url)), "{out}");
+    let e = &res.json()["options"]["endpoints"][0];
+    assert_eq!((e["uri"].as_str(), e["server"].as_str(), e["region"].as_str()), (Some("s3://bench/server"), Some(m.url.as_str()), Some("us-east-1")), "{e}");
+}
