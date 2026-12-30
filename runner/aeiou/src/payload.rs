@@ -116,6 +116,10 @@ pub fn file_block_seed(seed: u64, unit: u64, block: u64) -> u64 {
 /// consecutive ids (`aeiou-positional/4`, `DESIGN_REVIEW.md` §3.77).
 pub const DEDUPE_SETS: u64 = 8;
 
+/// The most `--dedupe` takes: a writer of one-sample files holds and orders a group's size draws,
+/// about 200 bytes a unit of `D` (12 MiB at this).
+pub const MAX_DEDUPE: u64 = 1 << 16;
+
 /// The payload units of the files of a `files` dataset under dedupe ratio `D`: a file of
 /// several samples has `u = id div D`. Files of one sample have sizes that vary by file, and
 /// the files of a unit share its prefix, so its unique bytes are the largest file's: the ids

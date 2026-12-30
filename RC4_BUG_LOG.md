@@ -199,3 +199,13 @@ number is not here until the user has accepted it.
   the latter was refused before a ring was built.
 - **Fix:** A usage error.
 - **Evidence:** usage.rs's test failed before and passes after, uring_knobs.rs's passes after.
+
+## 18. A large --dedupe took all of a host's memory for a few files
+
+- **Where:** payload.rs, MAX_DEDUPE; main.rs; man
+- **Found by:** The same survey: --dedupe 1000000000 for four files of 4 KiB under an 8 GB limit
+  ended in an aborted allocation.
+- **Defect:** A writer of one-sample files orders the size draws of 8 x D ids at once, whatever
+  the count.
+- **Fix:** --dedupe is at most 65536, 12 MiB a writer.
+- **Evidence:** usage::a_meaningless_number_is_a_usage_error: failed before, passes after.

@@ -165,6 +165,8 @@ fn a_meaningless_number_is_a_usage_error() {
     let gen = |extra: &[&str]| frame(&mut aeiou(&[&["datagen", &ast, "--root", "/nonexistent"], extra].concat()), "aeiou datagen").0;
     assert_eq!(gen(&["--writers", "0"]), "--writers 0: the datagen needs a writer (leave it out for one per core)");
     assert_eq!(gen(&["--dedupe", "0"]), "--dedupe 0: the dedupe ratio is at least 1");
+    // RC4: a billion took every byte of memory to order the sizes of eight billion files
+    assert_eq!(gen(&["--dedupe", "65537"]), "--dedupe 65537: the dedupe ratio is at most 65536 (a writer orders the size draws of 8 times as many files at once)");
     assert_eq!(gen(&["--compress", "0"]), "--compress 0: the compression ratio is at least 1");
     // a piece holds one random byte at least: 5000 made 4096 and was recorded as 5000
     assert_eq!(gen(&["--compress", "5000"]), "--compress 5000: the compression ratio is at most 4096 (one random byte in each 4 KiB piece)");

@@ -579,7 +579,7 @@ struct DatagenArgs {
     object_threads: Option<usize>,
     /// Dedupe ratio: files share their content `dedupe` by `dedupe`, at the same offsets (files of
     /// one sample in sets of near sizes), so 4 KiB blocks repeat near `dedupe` times; an array file
-    /// repeats 1 MiB blocks.
+    /// repeats 1 MiB blocks. At most 65536.
     #[arg(long, default_value_t = 1, help_heading = "Writer")]
     dedupe: u64,
     /// Compression ratio: in every 4 KiB, the first ⌈4096/C⌉ bytes are random and the rest 0x5A.
@@ -1428,6 +1428,9 @@ fn datagen_on(mut a: DatagenArgs, config: Option<&Path>, server: &mut Option<Ser
     }
     if a.dedupe == 0 {
         aeiou::usage!("--dedupe 0: the dedupe ratio is at least 1");
+    }
+    if a.dedupe > aeiou::payload::MAX_DEDUPE {
+        aeiou::usage!("--dedupe {}: the dedupe ratio is at most {} (a writer orders the size draws of {} times as many files at once)", a.dedupe, aeiou::payload::MAX_DEDUPE, aeiou::payload::DEDUPE_SETS);
     }
     if a.compress == 0 {
         aeiou::usage!("--compress 0: the compression ratio is at least 1");
