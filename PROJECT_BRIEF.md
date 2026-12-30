@@ -2805,6 +2805,28 @@ numbers; the order is this note's.
     since runs valid today would not be. **When:** the user's view is that this is fine detail
     beside the variability of the rest of the KV workload's generation; to come back to, perhaps,
     once there are numbers from real B200s and from real scale-out hosts.
+103. **Agents that message one another: a KV trace of a session that wakes its sub-agents
+    (raised by the user 2026-12-29, of a Claude Code session that did; queued the same day,
+    nothing started).** The user asked whether the KV blocks that agents share in the AgentX
+    corpus are messages between them. They are not: over its 393 sessions and 5.7 million blocks no
+    block id ever follows two different blocks, so an id stands for its whole prefix, two agents
+    share blocks only as far as their prompts are the same from the first token, and a message, at
+    the end of its receiver's own conversation, is always new blocks. Nor is messaging seen in
+    another form: each of the 1,697 sub-agents is recorded once, as completed, and none opens with
+    an earlier one's whole conversation; of the 499 times one paused over 60 s and went on with its
+    context, 4 followed the end of a request of its parent's by less than 10 s, where chance gives
+    about 10. What the corpus cannot show, having no text: a short message to a busy sub-agent,
+    which looks like its prompt's ordinary growth (the parent sent requests during 426 of the
+    1,697). Not explained: the later requests of some sub-agents that go on with the main agent's
+    prompt (4.7 of `ANALYSIS_LESSONS.md`).
+    Why it may matter: the KV generator's sub-agent is done when its requests are, and its blocks
+    are never asked for again. In a session that wakes a finished sub-agent, its context comes back
+    after minutes to an hour idle, which is when it is read from storage or computed again.
+    To do, if taken up: capture the prompts of such a session as a common prompt trace
+    (`kit/prompt_trace.py`), with block ids and no text; measure how often a finished sub-agent is
+    woken, after how long, and how much of its context it keeps; then decide whether a branch of a
+    session's tree may resume. That would change the generator, and with it both KV abstracts'
+    published numbers.
 
 ## 7. Environment
 
