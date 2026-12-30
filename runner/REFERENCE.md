@@ -1184,7 +1184,10 @@ What runs where, and what is checked. The design reasoning is `DESIGN_REVIEW.md`
   is one with no sign of a run, at it or at a directory above it under `--root`: the manifest
   `.aeiou-namespace.json`, or `.aeiou-namespace.started`, which rank 0 writes at every output
   root after its checks and before the cold start, takes back when the gate does not open, and
-  removes once the manifest is written, so a run that died leaves it. Every root is judged
+  removes once the manifest is written, so a run that died leaves it. `--clean-namespaces` writes it
+  too, at every root it empties before it deletes anything, and removes it from each once that
+  is empty: a clean that was stopped or failed is done by the next (2026-12-30, RC4: the manifest
+  went among the first, and what was left was refused as nobody's). Every root is judged
   before anything is deleted. The mark is no op, and is never counted as an entry of the root.
 - **Ranks.** `--rank r --ranks R` give this host its GPU id range, contiguous blocks of
   `ceil(G / R)`; `--rank-rotate k` makes it run rank `(r + k) mod R`'s range instead. Nothing

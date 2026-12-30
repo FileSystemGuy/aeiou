@@ -3528,6 +3528,19 @@ pub fn prepare_namespaces(ast: &Ast, root: &(impl Place + ?Sized), clean: bool) 
             found.push((name, rel, Stale::Files(stale)));
         }
     }
+    // each root signed before anything of any is deleted, its manifest among the first: a clean
+    // that is stopped, or that fails, leaves what the next one may empty
+    let mut marked = BTreeSet::new();
+    for (_, rel, stale) in &found {
+        let there = match stale {
+            Stale::Keys(store, rest, _) => store.get(&payload::join_key(rest, NAMESPACE_STARTED))?.is_some(),
+            Stale::Files(_) => root.at(rel).join(NAMESPACE_STARTED).exists(),
+        };
+        if !there {
+            mark_namespace(ast, root, rel)?;
+            marked.insert(rel.clone());
+        }
+    }
     let mut cleaned = Vec::new();
     for (name, rel, stale) in found {
         match stale {
@@ -3552,6 +3565,9 @@ pub fn prepare_namespaces(ast: &Ast, root: &(impl Place + ?Sized), clean: bool) 
                 }
             }
         }
+        if marked.contains(&rel) {
+            unmark_namespace(root, &rel)?;
+        }
         cleaned.push(rel);
     }
     Ok(cleaned)
@@ -3562,7 +3578,8 @@ pub fn prepare_namespaces(ast: &Ast, root: &(impl Place + ?Sized), clean: bool) 
 const FOREIGN: [(&str, &str); 3] = [(payload::MANIFEST_NAME, "dataset"), (crate::state::MANIFEST, "state"), (crate::state::DIRTY, "state")];
 
 /// At an output namespace's root from before a run's first op to its manifest
-/// (`mark_namespaces`): the sign that what is there, should the run die, is a run's.
+/// (`mark_namespaces`), and while `--clean-namespaces` empties it: the sign that what is there,
+/// should the run die, is a run's.
 pub const NAMESPACE_STARTED: &str = ".aeiou-namespace.started";
 
 /// Whether what a namespace's root holds may be deleted: the refusal, or nothing. A dataset or a
@@ -3648,15 +3665,20 @@ pub fn mark_namespaces<'a, P: Place + ?Sized>(ast: &Ast, root: &'a P) -> Result<
     let mut marked = MarkedNamespaces { root, rels: Vec::new() };
     for rel in output_roots(ast)? {
         marked.rels.push(rel.clone());
-        match root.object(&rel) {
-            Some((store, rest)) => store.put(&payload::join_key(&rest, NAMESPACE_STARTED), ast.name.clone().into_bytes())?,
-            None => {
-                let p = root.at(&rel).join(NAMESPACE_STARTED);
-                std::fs::write(&p, &ast.name).with_context(|| format!("writing {}", p.display()))?
-            }
-        }
+        mark_namespace(ast, root, &rel)?;
     }
     Ok(marked)
+}
+
+fn mark_namespace(ast: &Ast, root: &(impl Place + ?Sized), rel: &str) -> Result<()> {
+    match root.object(rel) {
+        Some((store, rest)) => store.put(&payload::join_key(&rest, NAMESPACE_STARTED), ast.name.clone().into_bytes())?,
+        None => {
+            let p = root.at(rel).join(NAMESPACE_STARTED);
+            std::fs::write(&p, &ast.name).with_context(|| format!("writing {}", p.display()))?
+        }
+    }
+    Ok(())
 }
 
 fn unmark_namespace(root: &(impl Place + ?Sized), rel: &str) -> Result<()> {

@@ -1592,3 +1592,17 @@ number is not here until the user has accepted it.
   abstracts on the final code: none that the binary of before round 3 planned right is planned
   wrong. 39 plans of the catalog's cases (all but Scout's, whose abstract has no as_written
   object) are unchanged; ior-hard runs on 1, 2, and 3 hosts under five backends.
+
+## 123. A --clean-namespaces that was stopped or failed left a root that no later one would empty
+
+- **Where:** runner/aeiou/src/run.rs, prepare_namespaces; REFERENCE 3, aeiou-abstract(7)
+- **Found by:** A clean of 60,000 files killed part way, and run again; the same on MinIO.
+- **Defect:** Round 3's own (b389c562): the manifest, which says that a run wrote the files, was
+  deleted among the first, and a root without it is nobody's, so what was left was refused for
+  ever.
+- **Fix:** Every root to be emptied is signed with .aeiou-namespace.started before anything is
+  deleted, on a directory and on an object store, and the sign it wrote is taken back once the
+  root is empty.
+- **Evidence:** a_clean_that_fails_part_way_is_done_by_the_next and
+  a_folder_marker_is_the_directory_it_marks: failed before, pass after. Killed with 27,216 files
+  left, the next clean emptied the root.

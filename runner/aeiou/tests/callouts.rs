@@ -489,6 +489,44 @@ fn clean_namespaces_deletes_only_what_runs_wrote() {
     assert!(ok && away.join(".aeiou-dataset.json").exists() && !root.join("link").exists(), "{text}");
 }
 
+/// A `--clean-namespaces` that does not get to its end leaves what the next one empties: the
+/// manifest, which says the files are a run's, was among the first of them deleted (RC4).
+#[test]
+fn a_clean_that_fails_part_way_is_done_by_the_next() {
+    use std::os::unix::fs::PermissionsExt;
+    // SAFETY: no arguments, no side effects
+    if unsafe { libc::geteuid() } == 0 {
+        eprintln!("a directory's mode does not bind root: nothing to fail");
+        return;
+    }
+    let t = crate::common::tmpdir("callouts", "half_clean");
+    let ast = write(&t, &doc(&[]));
+    let root = t.join("root");
+    std::fs::create_dir_all(&root).unwrap();
+    let run = |more: &[&str]| {
+        let o = aeiou().arg("run").arg(&ast).args(["--replicas", "1", "--no-drop-caches", "--root"]).arg(&root).args(more).output().unwrap();
+        (o.status.success(), out(&o))
+    };
+    let (ok, text) = run(&[]);
+    assert!(ok, "{text}");
+    // directories that cannot be emptied, some of them listed after the manifest
+    let mode = |m: u32| (0..16).for_each(|i| std::fs::set_permissions(root.join(format!("d{i}")), PermissionsExt::from_mode(m)).unwrap());
+    (0..16).for_each(|i| {
+        std::fs::create_dir(root.join(format!("d{i}"))).unwrap();
+        std::fs::write(root.join(format!("d{i}/f")), "x").unwrap();
+    });
+    mode(0o555);
+    // as a clean stopped once it had deleted the manifest leaves it, whichever came first
+    for pass in 0..2 {
+        let (ok, text) = run(&["--clean-namespaces"]);
+        assert!(!ok && text.contains("--clean-namespaces: removing") && !text.contains("nothing there says"), "{pass}: {text}");
+        let _ = std::fs::remove_file(root.join(".aeiou-namespace.json"));
+    }
+    mode(0o755);
+    let (ok, text) = run(&["--clean-namespaces"]);
+    assert!(ok && !root.join("d0").exists() && !root.join(".aeiou-namespace.started").exists(), "{text}");
+}
+
 /// A run that dies leaves the sign that its files are a run's, so `--clean-namespaces` empties
 /// them; one refused before its gate leaves none, and the sign alone is an empty root.
 #[test]

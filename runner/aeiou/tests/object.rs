@@ -1635,6 +1635,12 @@ fn a_folder_marker_is_the_directory_it_marks() {
     mark("deep/.aeiou-namespace.started"); // a run wrote there
     refused(&run_at(&m, &m.url, &dir, &ast, "deep", &["--replicas", "1"]).0, "namespace `o` root s3://bench/deep is not empty (1 objects, e.g. s3://bench/deep/sub)");
     refused(&run_at(&m, &m.url, &dir, &ast, "deep", &["--replicas", "1", "--clean-namespaces"]).0, "s3://bench/deep/sub is still there after its DELETE");
+    // and again: a clean that did not empty the root leaves it a run's, its manifest deleted first
+    mark("half/sub/");
+    mark("half/.aeiou-namespace.json");
+    for _ in 0..2 {
+        refused(&run_at(&m, &m.url, &dir, &ast, "half", &["--replicas", "1", "--clean-namespaces"]).0, "s3://bench/half/sub is still there after its DELETE");
+    }
 
     // a dataset's directories marked: datagen takes the root, and the walk counts what it holds
     let ast = object_variant("file_per_sample", &["train"], &dir);
