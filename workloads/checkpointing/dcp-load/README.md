@@ -92,7 +92,7 @@ is what a `dcp_save` run wrote, checked by its namespace manifest.
   bytes nearer its ends than `rec2` and `tail_back` say (the 88 bytes above).
 - `.metadata` was traced only below one buffer; its reads above one are an extrapolation.
 - Not modelled: the `stat` and `access` of the checkpoint directory's parent per rank (no
-  `access` op, no handle for a namespace's parent).
+  handle for a namespace's parent; `access` is an op since contract 0.42, not added here).
 - Restore into the same topology only (`ABSTRACTS.md` §4a): a rank reads its own shard, never
   parts of others' after a change of topology.
 - Only `small-last-6-items`' checkpoint (items and offsets) is one a committed `dcp_save` case

@@ -48,8 +48,8 @@ lists a query probes, independently, by the fitted Zipf popularity; each list's 
 dataset's, fixed by its dataset seed.
 
 **Reproducibility.** The draws are positional: at one seed the op multiset and the fingerprint
-repeat on any host count and backend. Across seeds 1 to 3 `shape.json` is `stable`, nothing
-`moving` (the re-read share's spread 1.4 points).
+repeat on any host count and backend. Across seeds 1 to 3 `shape.json` is not `stable`: the
+re-read share (`reread`) moves, its spread 2.8 points.
 
 **Comparability.** Operation-level, under `mmap`. Under `sync` the same ops cost 1,486 NFS READs
 and 30 MiB for the 20 queries, no read-around: another workload (§3.48).

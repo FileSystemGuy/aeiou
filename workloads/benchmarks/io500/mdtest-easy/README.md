@@ -56,7 +56,7 @@ A5's `suite`).
 - `aeiou run` of the toy case ran to its end, its hook `sync` called 4 times (A3, by hand; not a
   test).
 
-**Reproducibility.** No draws: the same 16,026 ops at any seed (`shape.json`: `stable`, nothing
+**Reproducibility.** No draws: the same 16,031 ops at any seed (`shape.json`: `stable`, nothing
 `moving`).
 
 **Comparability.** Operation-level, by the fingerprint and the lock's workload id (D1). A run is

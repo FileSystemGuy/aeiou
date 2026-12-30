@@ -34,7 +34,7 @@ a cached search never reads those sectors.
 `builder/tests/test_trace.py`; 115,588 NFS READs against 112,049, load included
 (`DESIGN_REVIEW.md` §3.50).
 
-**Reproducibility.** `stable`, nothing `moving`; the re-read share's spread over the seeds 0.1 %.
+**Reproducibility.** `stable`, nothing `moving`; the re-read share's spread over the seeds 0.2 %.
 
 **Comparability.** Operation-level, under `libaio`.
 

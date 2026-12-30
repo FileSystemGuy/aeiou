@@ -5,10 +5,10 @@ issues the application's calls; not a job anyone runs as a benchmark (`DESIGN_RE
 
 ## Characteristics
 
-At seed 1 and one replica ([`shape.json`](shape.json), measured 2026-12-02): the writer 8,549 ops,
-1,336 `stat`, 976 opens (each with Python's `fstat`, `ioctl`, `lseek`, and a `close`), 1,190 reads
-(1.74 GiB), 762 writes (header and chunk) and 381 `rename`s (1.12 GiB), 3 MiB chunks, 0.66 of the
-bytes read; the reader 7,813 ops, 1,499 `stat`, 902 opens, 1,804 reads (2.64 GiB), nothing
+At seed 1 and one replica ([`shape.json`](shape.json), measured 2026-12-04, the draws moved once by contract 0.40): the writer 9,453 ops,
+1,464 `stat`, 1,086 opens (each with Python's `fstat`, `ioctl`, `lseek`, and a `close`), 1,398 reads
+(2.05 GiB), 774 writes (header and chunk) and 387 `rename`s (1.13 GiB), 3 MiB chunks, 0.66 of the
+bytes read; the reader 8,748 ops, 1,622 `stat`, 1,018 opens, 2,036 reads (2.98 GiB), nothing
 written. Its prefix datasets (generated, read-only): 4 files (2 system prompts) and 338 (50
 sub-agent prefixes). [`DESCRIPTION.md`](DESCRIPTION.md) is the whole abstract at these parameters,
 and the case's row of [`CATALOG.md`](../../../../CATALOG.md) its attributes beside the others'.
@@ -26,7 +26,7 @@ As the mechanism's (`../../README.md`, "Fidelity"), plus:
 **Matches.** The mechanism's; `builder/tests/test_trace.py` repeats both dry runs and judgements.
 
 **Reproducibility.** The fingerprint repeats at one seed; across seeds `stable = false`, the
-writer's `read_share` and `reread` moving, the reader's `metadata` and `reread`.
+writer's `read_share` and `reread` moving, the reader's `reread`.
 
 **Comparability.** Operation-level, by the fingerprint and the lock's workload id.
 

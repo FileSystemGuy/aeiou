@@ -11,9 +11,9 @@ Its CPU (`rerank`) is not fitted per case: 0.5 ms a query, the traces' user time
 At 1 replica (`shape.json`, seeds 1 to 3): one process loads a 30.5 MiB PQ file and opens a
 781 MiB index of 200,001 sectors `O_DIRECT`, then 2 threads run 500 queries each, every query an
 entry round of one 4 KiB read, a round of 4 near it, and 24 to 30 rounds of 4 over the whole
-index: 109,840 ops, 109,831 of them reads, 3 each of `open`, `lseek`, `close`; 459.5 MiB read,
-nothing written. 23.7 % of the bytes read are re-reads;
-the most accessed 1 % of bytes take 5.5 % of the accesses.
+index: 109,980 ops, 109,971 of them reads, 3 each of `open`, `lseek`, `close`; 460.1 MiB read,
+nothing written. 23.8 % of the bytes read are re-reads;
+the most accessed 1 % of bytes take 5.4 % of the accesses.
 
 Generated beside it: the measured shape, [`shape.json`](shape.json); the abstract in prose at
 these parameters, [`DESCRIPTION.md`](DESCRIPTION.md); every case side by side,

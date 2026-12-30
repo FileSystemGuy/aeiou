@@ -80,7 +80,7 @@ Generated: its class's README, [`benchmarks/io500`](../README.md), and every cas
 - The bytes follow F13's formula. The same `content` gave files byte-identical to mdtest's (F16).
 
 **Reproducibility.**
-- The abstract draws nothing: the same 303 ops at any seed (`shape.json`: `stable`, nothing
+- The abstract draws nothing: the same 307 ops at any seed (`shape.json`: `stable`, nothing
   `moving`).
 - `signature` changes the bytes, never the ops. IO500 makes a new signature every run from the
   phase's name and the time; 4711 is its value when that hash is degenerate.

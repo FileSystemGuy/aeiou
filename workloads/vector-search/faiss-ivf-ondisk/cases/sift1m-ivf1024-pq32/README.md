@@ -12,7 +12,7 @@ Its CPU (`distance`) is not fitted: 0.4 ms a query, the value the abstract's def
 At 1 replica (`shape.json`, seeds 1 to 3): one process reads a 664 KiB index file in seven reads
 and opens a lists file of 1,024 lists (38.3 MiB of lists, median 36 KB), then makes 20 search
 calls of one query, each touching 64 lists, ids then codes: 2,572 ops, 2,567 of them reads
-(median request 28 KiB), 2 `open`, 2 `close`, 1 `fstat`; 48.3 MiB read, nothing written; 42 %
+(median request 28 KiB), 2 `open`, 2 `close`, 1 `fstat`; 48.9 MiB read, nothing written; 43 %
 of the bytes read are re-reads of popular lists.
 
 Generated beside it: the measured shape, [`shape.json`](shape.json); the abstract in prose at
@@ -31,7 +31,8 @@ and the index for what the mapping hides.
 **Matches.** Every call the trace sees, and 2,560 unseen touches more
 (`builder/tests/test_trace.py`).
 
-**Reproducibility.** `stable`, nothing `moving`.
+**Reproducibility.** The fingerprint repeats at one seed; across seeds `stable = false`, `reread`
+moving (the re-read share's spread 2.8 points).
 
 **Comparability.** Operation-level, under `mmap`.
 

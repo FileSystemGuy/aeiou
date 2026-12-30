@@ -14,9 +14,9 @@ Captures:
 
 As the mechanism's (`../../README.md`), at 4 ranks on one host.
 
-- Measured (`shape.json`, seeds 1 to 3): 16,044 ops.
+- Measured (`shape.json`, seeds 1 to 3): 16,045 ops.
   - 8,000 `lseek`, 4,000 `write` and 4,000 `read` of 47,008 bytes.
-  - 13 `stat`, 8 `open`, 8 `close`, 5 `unlink`, 4 `fsync`, 4 `rmdir`, 2 `mkdir`.
+  - 13 `stat`, 8 `open`, 8 `close`, 5 `unlink`, 4 `fsync`, 4 `rmdir`, 2 `mkdir`, 1 `access`.
 - 188,032,000 bytes written and read, in one shared file of 4,000 blocks.
 - Requests in the shape's 40 KiB bucket, 0.005 metadata ops per data op.
 
@@ -31,7 +31,7 @@ Generated beside it: the measured shape, [`shape.json`](shape.json); the abstrac
 **Matches.** `compare --judge` gives `accepted`: 29 rows within tolerance, 0 outside, 3 not judged
 (`capture.toml`, held by `builder/tests/test_trace.py`).
 
-**Reproducibility.** As the mechanism's: the same 16,044 ops at any seed.
+**Reproducibility.** As the mechanism's: the same 16,045 ops at any seed.
 
 **Comparability.** Operation-level, by the fingerprint and `case.lock.json`'s workload id. At this
 size a phase lasts well under IO500's stonewall.

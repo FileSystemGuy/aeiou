@@ -288,3 +288,13 @@ user has accepted it.
 - **Fix:** Both scripts refuse such counts, and the README states the limit. The dry run still
   plans them: refusing there would move published ids.
 - **Evidence:** `precreate 3, per_round 5` was written before, is refused after.
+
+## 29. Twelve case READMEs and seven mechanism READMEs gave numbers their `shape.json` does not
+
+- **Where:** `workloads/`, `ABSTRACTS.md`.
+- **Found by:** Every number of the hand-written READMEs held against the shapes and locks.
+- **Defect:** Op counts from before contract 0.40 and 0.42, and statements such as `nothing
+  moves across seeds` that were no longer true.
+- **Fix:** The shapes' numbers, and a test that holds the op totals, counts, and bytes to them.
+- **Evidence:** `test_every_case_readme_s_numbers_are_its_shape_s` names them before, passes
+  after. Ratios and shares are not held.

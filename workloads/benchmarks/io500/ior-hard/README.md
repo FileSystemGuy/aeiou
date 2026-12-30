@@ -53,7 +53,7 @@ A5's `suite`).
   `builder/tests/test_trace.py` (`test_capture_pair_against_the_tolerances`).
 - `aeiou run` of the toy case ran to its end (A3, by hand; not a test).
 
-**Reproducibility.** No draws: the same 16,044 ops at any seed (`shape.json`: `stable`, nothing
+**Reproducibility.** No draws: the same 16,045 ops at any seed (`shape.json`: `stable`, nothing
 `moving`). `signature` changes the bytes, never the ops.
 
 **Comparability.** Operation-level, by the fingerprint and the lock's workload id (D1). A run is

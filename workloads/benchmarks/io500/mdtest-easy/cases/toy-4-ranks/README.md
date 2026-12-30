@@ -13,10 +13,10 @@ parameters hold at 4 ranks (`--replicas 4`), the count it was traced at. Capture
 
 As the mechanism's (`../../README.md`), at 4 ranks on one host.
 
-- Measured (`shape.json`, seeds 1 to 3): 16,026 ops.
+- Measured (`shape.json`, seeds 1 to 3): 16,031 ops.
   - 4,000 `open` and 4,000 `close` (the creates).
   - 4,004 `stat` and 4,005 `unlink`.
-  - 8 `mkdir` and 9 `rmdir`.
+  - 8 `mkdir`, 9 `rmdir`, and 5 `access`.
 - No bytes.
 
 Generated beside it: the measured shape, [`shape.json`](shape.json); the abstract in prose at these parameters, [`DESCRIPTION.md`](DESCRIPTION.md); every case side by side, [`CATALOG.md`](../../../../../CATALOG.md).
@@ -30,7 +30,7 @@ Generated beside it: the measured shape, [`shape.json`](shape.json); the abstrac
 **Matches.** `compare --judge` gives `accepted`: 9 rows within tolerance, 0 outside, 6 not judged
 (`capture.toml`, held by `builder/tests/test_trace.py`).
 
-**Reproducibility.** As the mechanism's: the same 16,026 ops at any seed.
+**Reproducibility.** As the mechanism's: the same 16,031 ops at any seed.
 
 **Comparability.** Operation-level, by the fingerprint and `case.lock.json`'s workload id. At this
 size a phase lasts well under IO500's stonewall.

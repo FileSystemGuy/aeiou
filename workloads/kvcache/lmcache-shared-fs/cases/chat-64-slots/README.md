@@ -12,11 +12,11 @@ the store's `st_blksize` (contract 0.12), not a value of the case.
 
 ## Characteristics
 
-At seed 1 and one replica ([`shape.json`](shape.json), measured 2026-12-02; 64 slots, 20,000
-measured requests a slot after 2,000 to warm, 32 MiB chunks): the writer 80,436,696 ops,
-16,995,064 `stat`, 8,809,558 opens (each with Python's `fstat`, `ioctl`, `lseek`, and a `close`),
-14,069,664 reads (214.7 TiB), 3,549,452 writes and 1,774,726 `rename`s (54.2 TiB), 0.80 of the
-bytes read; the reader 78,604,386 ops, 17,744,678 `stat`, 8,694,244 opens, 17,388,488 reads (265.3
+At seed 1 and one replica ([`shape.json`](shape.json), measured 2026-12-04, the draws moved once by contract 0.40; 64 slots, 20,000
+measured requests a slot after 2,000 to warm, 32 MiB chunks): the writer 80,209,758 ops,
+16,994,383 `stat`, 8,777,452 opens (each with Python's `fstat`, `ioctl`, `lseek`, and a `close`),
+14,008,482 reads (213.8 TiB), 3,546,422 writes and 1,773,211 `rename`s (54.1 TiB), 0.80 of the
+bytes read; the reader 78,337,751 ops, 17,742,643 `stat`, 8,656,444 opens, 17,312,888 reads (264.2
 TiB), nothing written. Its prefix datasets (generated, read-only): 342 files (50 system prompts)
 and 338 (50 sub-agent prefixes). [`DESCRIPTION.md`](DESCRIPTION.md) is the whole abstract at these
 parameters, and the case's row of [`CATALOG.md`](../../../../CATALOG.md) its attributes beside the

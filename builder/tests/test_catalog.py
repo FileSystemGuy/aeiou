@@ -1114,6 +1114,55 @@ def test_a_readme_missing_a_label_or_out_of_order_is_found(tmp_path):
     assert _readme_sections_missing(tmp_path / "none.md") == ["the README itself"]
 
 
+# A case README's numbers are its shape.json's (workloads/README.md, "Keeping them true"): a total written `N ops`
+# anywhere, and in Characteristics a count (`N `read``, `N of them reads`, `N opens`) and the bytes read or written.
+# Text struck out is history, and "N ops a data op" a ratio. A part of the run (one phase's) is worded otherwise.
+_UNITS = {"bytes": 1, "KiB": 1 << 10, "MiB": 1 << 20, "GiB": 1 << 30, "TiB": 1 << 40}
+
+
+def _readme_numbers_wrong(text: str, runs: list) -> list[str]:
+    live = re.sub(r"\s+", " ", re.sub(r"~~.*?~~", "", text, flags=re.S))
+    chars = live.split("## Characteristics", 1)[-1].split("## Fidelity", 1)[0]
+    kinds = {k for r in runs for k in r["counts"]}
+    wrong = []
+    number = r"(?<![\d.,])(\d[\d,]*)"
+    for m in re.finditer(number + r" ops\b(?! an? | per )", live):
+        if int(m[1].replace(",", "")) not in {r["ops"] for r in runs}:
+            wrong.append(m[0])
+    for m in re.finditer(number + r" (?:of them )?`?([a-z]+?)s?`?(?=[ ,;.:)])", chars):
+        if m[2] in kinds and int(m[1].replace(",", "")) not in {r["counts"].get(m[2]) for r in runs}:
+            wrong.append(m[0])
+    for m in re.finditer(r"(?<!one )(?<![\d.,])(\d[\d,]*(?:\.\d+)?) (bytes|[KMGT]iB) (read|written)\b", chars):
+        said, places = m[1].replace(",", ""), len(m[1].partition(".")[2])
+        if said not in {f"{r['bytes_' + m[3]] / _UNITS[m[2]]:.{places}f}" for r in runs}:
+            wrong.append(m[0])
+    if "nothing `moving`" in live and any(r["moving"] for r in runs):
+        wrong.append("nothing `moving`")
+    return wrong
+
+
+def test_a_readme_number_its_shape_does_not_have_is_found():
+    runs = [{"ops": 1307, "counts": {"read": 64, "open": 8}, "bytes_read": 134217728, "bytes_written": 0, "moving": []}]
+    ok = "## Characteristics\n1,307 ops: 64 `read`, 8\nopens; ~~1,303 ops,~~ 0.37 ops a data op; 128 MiB read.\n## Fidelity\nthe same 1307 ops, 9 opens traced"
+    assert _readme_numbers_wrong(ok, runs) == []
+    assert _readme_numbers_wrong(ok.replace("1307", "1303"), runs) == ["1303 ops"]
+    assert _readme_numbers_wrong(ok.replace("64 `read`", "65 of them reads").replace("128 MiB", "128.5 MiB"), runs) == ["65 of them reads", "128.5 MiB read"]
+    assert _readme_numbers_wrong(ok + ", nothing `moving`", [{**runs[0], "moving": ["skew"]}]) == ["nothing `moving`"]
+
+
+def test_every_case_readme_s_numbers_are_its_shape_s():
+    """And a mechanism's README, which says of its case or cases that they are the same N ops at any seed."""
+    shapes = {p.parent: json.loads(p.read_text())["runs"] for p in sorted(WORKLOADS.rglob("cases/*/shape.json"))}
+    assert len(shapes) > 30
+    bad = {str(d.relative_to(WORKLOADS)): w for d, runs in shapes.items() if (w := _readme_numbers_wrong((d / "README.md").read_text(), runs))}
+    for mech in sorted({d.parent.parent for d in shapes}):
+        said = re.findall(r"same (\d[\d,]*)\s+ops at any\s+seed", (mech / "README.md").read_text())
+        have = {r["ops"] for d, runs in shapes.items() if d.parent.parent == mech for r in runs}
+        if wrong := [n for n in said if int(n.replace(",", "")) not in have]:
+            bad[str(mech.relative_to(WORKLOADS))] = wrong
+    assert not bad, bad
+
+
 def _fidelity_links(md: pathlib.Path) -> list[pathlib.Path]:
     return [(md.parent / t).resolve() for t in re.findall(r"\]\(([^)#\s]+)#fidelity\)", md.read_text())]
 

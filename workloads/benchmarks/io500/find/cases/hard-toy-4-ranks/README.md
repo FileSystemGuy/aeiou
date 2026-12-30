@@ -14,8 +14,10 @@ at. Captures:
 
 As the mechanism's (`../../README.md`), at 4 ranks on one host.
 
-- Measured (`shape.json`): 20,073 ops.
-- The find phase alone:  4,006 `open`, 4,002 `close`, 4,000 `lseek` and `write`, 4,005 `unlink`, 40 `stat`, 6 `fstat`, 3 `readdir`, 5 `mkdir`, 6 `rmdir`; 14.88 MiB written:53 ops, 36 `stat`.
+- Measured (`shape.json`): 20,081 ops.
+  - 8 `access`, 4,006 `open`, 4,002 `close`, 4,000 `lseek` and `write`, 4,005 `unlink`, 40 `stat`,
+    6 `fstat`, 3 `readdir`, 5 `mkdir`, 6 `rmdir`; 14.88 MiB written.
+- The find phase alone (a run's report, 2026-12-29): 57 of them, 36 of the `stat`s.
 
 Generated beside it: the measured shape, [`shape.json`](shape.json); the abstract in prose at these parameters, [`DESCRIPTION.md`](DESCRIPTION.md); every case side by side, [`CATALOG.md`](../../../../../CATALOG.md).
 

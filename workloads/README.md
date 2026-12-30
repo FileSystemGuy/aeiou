@@ -110,6 +110,9 @@ files point at each other, and the prose is kept true by whoever changes what it
   a claim; `shape.json` (counts, bytes, files, `stable`, `moving`); the script's docstrings; the
   `DESIGN_REVIEW.md` notes and `PROJECT_BRIEF.md` items they cite. A number computed from these
   (a ratio, a bandwidth) says it is derived.
+  `test_every_case_readme_s_numbers_are_its_shape_s` (`builder/tests/test_catalog.py`, 2026-12-29)
+  holds each case README's `N ops`, counts, and bytes read and written to its `shape.json`; it does
+  not see the ratios and shares, which are still a reader's to check.
 - **Say how each claim is known**: traced (the capture's date, the application and its
   version, the tracer), held by a test, read from the application's source (file and version),
   documented by the vendor, fitted (to what), or inferred (said so). *Evidence* lists what

@@ -459,7 +459,7 @@ mount; torch 2.14.1. Reasoning in `DESIGN_REVIEW.md` §3.45.
   counts, equal bytes written (304,138,284), and equal write-size buckets. Largest distance
   0.046, the share of `stat`.
 - **Not modeled, 10 of 164 calls:** per rank and checkpoint a `stat` and an `access` of the
-  step directory's parent (no `access` op; no handle for a namespace's parent); the `stat`
+  step directory's parent (~~no `access` op;~~ an op since contract 0.42, not added; no handle for a namespace's parent); the `stat`
   of the directory by the rank that lost the `mkdir` (who loses is timing); once in the
   job, the `mkdir` of the absent parent.
 - **Each rank is an instance.** With the whole trace as one instance the other rank's
@@ -642,7 +642,7 @@ longer than the buffer. Reasoning in `DESIGN_REVIEW.md` §3.47 and §3.48.
   each byte once: 159 READs for 153 MB, about 1 MiB each, and 1 GETATTR. Warm (the client
   that wrote it): no READ at all, as `runner/REFERENCE.md` §7 found for the draft.
 - **Not modeled, 2 calls per rank:** a `stat` and an `access` of the checkpoint directory's
-  parent (no `access` op; no handle for a namespace's parent), as in §3.
+  parent (~~no `access` op;~~ an op since contract 0.42, not added; no handle for a namespace's parent), as in §3.
 - **Not exact:** a small item at the end of the file has its zip records up to 48 bytes
   nearer its ends than `rec2` and `tail_back` say (88 bytes over two ranks in `small-last`);
   an item within 4 KiB above the buffer size was not traced.

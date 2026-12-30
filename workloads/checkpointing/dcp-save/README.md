@@ -82,7 +82,7 @@ and a `-direct` backend refuses it at its traced parameters, since 704 and 873 a
   listed in the test), the `stat` of the step directory's parent per rank and checkpoint (no
   handle for a namespace's parent), the `stat` by the rank that lost the `mkdir` (timing decides
   which), and the parent's making once in the job; an `access` of the parent per rank and
-  checkpoint (no `access` op), which the metrics do not count; the band between `buf − 704` and `buf`, where CPython flushes the header and buffers the
+  checkpoint (an op since contract 0.42, not added; no handle for the parent), which the metrics do not count; the band between `buf − 704` and `buf`, where CPython flushes the header and buffers the
   item; Linux's cap of 2 GiB − 4 KiB per `write`, which splits a larger item.
 - Not built (variants in `ABSTRACTS.md` §3): `async_save`, whose writer overlaps training;
   `thread_count > 1`, several files per rank; `torch.save` per rank (traced, not built); a
