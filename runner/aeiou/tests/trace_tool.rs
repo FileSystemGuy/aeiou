@@ -764,6 +764,12 @@ fn the_runners_own_lane_is_set_aside_in_a_capture_of_aeiou_run() {
     line(100, "openat(AT_FDCWD</d>, \"/d/out\", O_RDONLY|O_CLOEXEC|O_DIRECTORY) = 3</d/out>");
     line(100, "getdents64(3</d/out>, 0x5 /* 2 entries */, 32768) = 48");
     line(100, "close(3</d/out>) = 0");
+    // the residency sample of a cold start, and the flush of a namespace's root (RC5)
+    line(100, "openat(AT_FDCWD</d>, \"/d/s/001.npz\", O_RDONLY|O_CLOEXEC) = 3</d/s/001.npz>");
+    line(100, "close(3</d/s/001.npz>) = 0");
+    line(100, "openat(AT_FDCWD</d>, \"/d/out\", O_RDONLY|O_CLOEXEC) = 3</d/out>");
+    line(100, "fsync(3</d/out>) = 0");
+    line(100, "close(3</d/out>) = 0");
     // the actors: each reads its files
     for (tid, k) in [(101, 0), (102, 1), (101, 2), (102, 3)] {
         let p = format!("/d/s/{k:03}.npz");
@@ -793,13 +799,77 @@ fn the_runners_own_lane_is_set_aside_in_a_capture_of_aeiou_run() {
     let run = digest_of("run", serde_json::json!(["/opt/aeiou/bin/aeiou", "run", "x.ast.json", "--root", "/d"]));
     assert_eq!(lanes(&run), 2, "{}", run["lanes"]);
     assert!(names(&run).iter().all(|n| n != "." && !n.starts_with(".aeiou")), "{:?}", names(&run));
-    assert_eq!(run["notes"]["runner_lanes"], "1 lane set aside as `aeiou run`'s own (the capture's command): every call on the root or a `.aeiou` name, by path or through an open, or, of a lane on such a name, a stat or a call on a directory; `metrics` counts them");
+    assert_eq!(run["notes"]["runner_lanes"], "1 lane set aside as `aeiou run`'s own (the capture's command): a call on a `.aeiou` name, by path or through an open, which no workload's lane makes, or every call on the root; `metrics` counts them");
     // another program, or `aeiou` doing something else: the lane is the application's
     for (tag, argv) in [("app", serde_json::json!(["/usr/bin/python3", "train.py"])), ("dry", serde_json::json!(["aeiou", "dry-run", "x.ast.json"]))] {
         let doc = digest_of(tag, argv);
         assert_eq!(lanes(&doc), 3, "{tag}");
         assert!(names(&doc).iter().any(|n| n == "."), "{tag}: {:?}", names(&doc));
         assert!(doc["notes"].get("runner_lanes").is_none(), "{tag}");
+    }
+}
+
+/// RC5 (2026-12-30): the same of real captures of the runner itself, so what it calls on the
+/// storage cannot drift from what the digest knows. A run that reads a dataset, by blocks of its
+/// storage's size, and writes a namespace in a directory of its own, and one that empties that
+/// directory first: the digest holds the actor's lane and names alone, and its structure is its
+/// plan's. Until then the namespace root's flush, an open without O_DIRECTORY, kept the main
+/// thread's lane, and no such capture's was. One actor, so that no verdict is the run's timing;
+/// not `--judge`, since `metrics` counts the runner's calls (G28), a third of so short a run's.
+#[test]
+fn a_real_capture_of_aeiou_run_has_its_plans_structure() {
+    let d = tmp("runner-lane-real");
+    let root = d.join("r");
+    std::fs::create_dir(&root).unwrap();
+    let ast = json!({
+        "ast": "0.36", "name": "rw", "doc": "reads a dataset in its storage's blocks and writes a namespace",
+        "params": {"tp": {"default": 1, "unit": "count", "doc": "GPUs a replica", "cli": false},
+                   "pp": {"default": 1, "unit": "count", "doc": "GPUs a replica", "cli": false},
+                   "blk": {"default": {"from": "st_blksize", "of": "t", "fallback": 4096}, "unit": "bytes"}},
+        "datasets": {"t": {"pattern": "t/{id:04}.bin", "layout": "whole", "access": "map", "count": 16, "size": {"const": 9000}, "seed": 1}},
+        "namespaces": {"o": {"pattern": "o/{g}_{a}.bin", "fields": {"g": "int", "a": "int"}, "size": "as_written", "seed": 2}},
+        "actors": {"a": {"body": [{"loop": {"index": "i", "to": 4, "body": [
+            {"let": {"name": "f", "value": {"consume": "t"}}},
+            {"open": {"file": {"ref": "f"}, "flags": ["RDONLY"]}},
+            {"read": {"file": {"ref": "f"}, "len": {"param": "blk"}, "repeat": "until_eof"}},
+            {"close": {"file": {"ref": "f"}}},
+            {"let": {"name": "c", "value": {"object": {"namespace": "o", "fields": {"g": {"actor": "id"}, "a": {"index": "i"}}}}}},
+            {"open": {"file": {"ref": "c"}, "flags": ["WRONLY", "CREAT"], "mode": 420}},
+            {"write": {"file": {"ref": "c"}, "len": 4096}},
+            {"close": {"file": {"ref": "c"}}}]}}]}}});
+    let x = d.join("rw.ast.json");
+    std::fs::write(&x, ast.to_string()).unwrap();
+    let aeiou = env!("CARGO_BIN_EXE_aeiou");
+    let ok = |o: Output| {
+        assert_eq!(o.status.code(), Some(0), "{}{}", text(&o).0, text(&o).1);
+        o
+    };
+    ok(Command::new(aeiou).args(["datagen", s(&x), "--root", s(&root), "--replicas", "1"]).output().unwrap());
+    let blk = std::os::unix::fs::MetadataExt::blksize(&std::fs::metadata(root.join("t/0000.bin")).unwrap()).to_string();
+    let plan = d.join("plan.jsonl");
+    ok(Command::new(aeiou).args(["dry-run", s(&x), "--replicas", "1", "--st-blksize", &blk, "--emit-trace", s(&plan)]).output().unwrap());
+    let digest = |of: &Path, to: &str| -> Value {
+        let to = d.join(to);
+        let mut args = vec!["digest", s(of), "--no-questions", "-o", s(&to)];
+        if of.is_dir() {
+            args.extend(["--root", s(&root)]);
+        }
+        ok(tool(&args));
+        serde_json::from_str(&std::fs::read_to_string(&to).unwrap()).unwrap()
+    };
+    digest(&plan, "plan.json");
+    for (tag, more) in [("fresh", None), ("again", Some("--clean-namespaces"))] {
+        let cap = d.join(tag);
+        let mut args = vec!["capture", "--source", "strace", "--root", s(&root), "-o", s(&cap)];
+        args.extend(["--accept", "alone", "--accept", "clock"]);
+        args.extend(["--", aeiou, "run", s(&x), "--root", s(&root), "--replicas", "1", "--no-drop-caches"]);
+        args.extend(more);
+        ok(tool(&args));
+        let doc = digest(&cap, &format!("{tag}.json"));
+        let mut names: Vec<&str> = doc["templates"].as_array().unwrap().iter().map(|t| t["template"].as_str().unwrap()).collect();
+        names.sort();
+        assert_eq!((names, doc["lanes"].as_array().unwrap().len()), (vec!["o/{a}_{b}.bin", "t/{a:04}.bin"], 1), "{tag}");
+        ok(tool(&["compare", s(&d.join(format!("{tag}.json"))), s(&d.join("plan.json"))]));
     }
 }
 

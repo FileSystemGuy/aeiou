@@ -2812,8 +2812,8 @@ pub struct MetricsOpts {
     pub instance_roots: Vec<i64>,
     pub chain_gap_us: Option<f64>,
     pub block: Option<u64>,
-    /// The trace is a capture of `aeiou run` (its record's command): the runner's own lanes, every
-    /// call on the root or a `.aeiou` name, are set aside before the analysis (G28).
+    /// The trace is a capture of `aeiou run` (its record's command): the runner's own lanes, with a
+    /// call on a `.aeiou` name or every call on the root, are set aside before the analysis (G28).
     pub runner: bool,
 }
 
@@ -2970,9 +2970,10 @@ impl Survey {
     /// One exported line.
     fn line(&mut self, lane: i64, line: &str) {
         self.lanes.insert(lane);
-        // the lines of a lane known to work say nothing more, but for its opens
+        // the lines of a lane known to work say nothing more, but for its opens and a name of the
+        // runner's own
         let known = self.working.contains(&lane);
-        if known && !line.contains("\"op\":\"open\"") {
+        if known && !line.contains("\"op\":\"open\"") && !line.contains(".aeiou") {
             return;
         }
         let Ok(v) = serde_json::from_str::<Value>(line) else { return };
@@ -2982,9 +2983,6 @@ impl Survey {
         // ids are given in order
         if let (Some(w), true) = (calls.first(), op == "open" && id(&v) == Some(self.opens.len())) {
             self.opens.push(*w);
-        }
-        if known {
-            return;
         }
         let members = v.get("ops").and_then(Value::as_array).into_iter().flatten();
         calls.extend(std::iter::once(&v).chain(members).filter_map(|m| self.opens.get(id(m)?).copied()));
@@ -2998,11 +2996,16 @@ impl Survey {
         }
     }
 
-    /// The lanes of the runner's own: every call on the root or a `.aeiou` name, or, of a lane
-    /// with one on such a name, one the runner makes on the workload's names too; none when no
-    /// lane did the workload (a trace of nothing else is not the runner's to set aside).
+    /// The lanes of the runner's own: one with a call on a `.aeiou` name, whatever else it calls,
+    /// for a run issues every op on threads that do nothing else (`run.rs`'s, a loop's, a
+    /// submit's, a trace's, a timeline's), and no workload's name is a `.aeiou` one (V13), so the
+    /// rest of that lane is the runner's too: a root made, listed, flushed, or emptied, a file
+    /// looked at for its block size or its pages in the cache (RC5: until then a call the runner
+    /// was not known to make on a workload's name, an open of a root without O_DIRECTORY, kept
+    /// the lane); or one whose every call is on the root. None when no lane did the workload (a
+    /// trace of nothing else is not the runner's to set aside).
     fn runners(&self) -> Vec<i64> {
-        let own = |l: &i64| !self.working.contains(l) && (!self.either.contains(l) || self.runners.contains(l));
+        let own = |l: &i64| self.runners.contains(l) || (!self.working.contains(l) && !self.either.contains(l));
         let set: Vec<i64> = self.lanes.iter().copied().filter(own).collect();
         if set.len() == self.lanes.len() { vec![] } else { set }
     }
@@ -3200,7 +3203,7 @@ impl Analysis {
             let n = self.runner_lanes.len();
             notes.insert(
                 "runner_lanes".into(),
-                json!(format!("{n} lane{} set aside as `aeiou run`'s own (the capture's command): every call on the root or a `.aeiou` name, by path or through an open, or, of a lane on such a name, a stat or a call on a directory; `metrics` counts them", if n == 1 { "" } else { "s" })),
+                json!(format!("{n} lane{} set aside as `aeiou run`'s own (the capture's command): a call on a `.aeiou` name, by path or through an open, which no workload's lane makes, or every call on the root; `metrics` counts them", if n == 1 { "" } else { "s" })),
             );
         }
         if let Some(m) = self.header.get("notes").and_then(Value::as_object) {
@@ -3925,11 +3928,11 @@ mod tests {
 
         // two lanes, each reading every path in its own shuffle: each permuted, the set the same
         let shuffle = |m: u64| -> Vec<usize> {
-            let mut idx: Vec<usize> = (0..40).collect();
-            idx.sort_by_key(|i| (*i as u64).wrapping_mul(m) & 0xffff_ffff);
+            let (mut idx, mut below): (Vec<usize>, _) = ((0..40).collect(), numbers(m));
+            (1..40).rev().for_each(|i| idx.swap(i, below(i + 1)));
             idx
         };
-        let (a, b) = (shuffle(2654435761), shuffle(2246822519));
+        let (a, b) = (shuffle(1), shuffle(2));
         let reads: Vec<(u32, String)> = (0..40).flat_map(|k| [(100, format!("s/f.{}", a[k])), (101, format!("s/f.{}", b[k]))]).collect();
         let s = first_set(&reads);
         assert_eq!(s["order"]["verdict"], "permuted", "{}", s["order"]);

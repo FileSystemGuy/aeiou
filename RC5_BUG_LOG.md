@@ -1038,3 +1038,21 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Evidence:** Fourteen parameters refused by new tests, all of which built before; a script
   may still list and measure its own directory; test_hermetic.py and test_man.py pass (77); all
   26 committed abstracts build hermetically, twice, to the same hashes.
+
+## 89. A real capture of aeiou run was judged as another workload than its own plan
+
+- **Where:** runner/aeiou/src/digest.rs, Survey (the runner's own lanes)
+- **Found by:** A review of the round trip abstract to run to trace to digest to abstract: runs
+  of the released binary captured under strace and compared with their dry run.
+- **Defect:** The digest sets aside the lane of the runner's own thread, which it knew by a list
+  of the calls that thread makes. A namespace's root is now opened without O_DIRECTORY to be
+  flushed, --clean-namespaces empties directories, and the cold check opens dataset files, so
+  the lane was kept as the workload's: 9 to 12 differences and `not accepted` for a run of its
+  own plan.
+- **Fix:** A lane with any call on a .aeiou name is the runner's whole: no workload's name is
+  one (V13), and a run issues every op on threads that do nothing else.
+- **Evidence:** A test captures the real binary under strace, plain and with --clean-namespaces,
+  and compares its structure with its plan's; it and the older synthetic test failed before and
+  pass after. Four captures made by hand, 9 to 12 differences before, are now `structure: same`
+  with only the actors' lanes. `metrics` still counts the runner's calls, a decision of G28 that
+  stands, so --judge still refuses a run of a few files.

@@ -634,7 +634,8 @@ Two gaps found:
   **Fixed 2026-12-17** (the user's choice of where: the digest, from the capture record, with a
   thread's name as a later addition if a lane is ever set aside wrongly): in a capture whose
   record says the command was `aeiou run`, a lane whose every call is on the root or a
-  `.aeiou` name is set aside before the analysis, said in the note `runner_lanes`
+  `.aeiou` name (since 2026-12-30, RC5, one with any call on a `.aeiou` name, whatever else it
+  calls) is set aside before the analysis, said in the note `runner_lanes`
   (`trace_tool::the_runners_own_lane_is_set_aside_in_a_capture_of_aeiou_run`, red first).
 - **G29, runner: a handle the abstract never closes, closed at the actor's end** (addition 4).
   pfind opens its start directory and never closes it, which the suite's find states; every

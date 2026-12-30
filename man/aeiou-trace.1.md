@@ -728,10 +728,11 @@ both kinds at once are a usage error, and a directory without `capture.json` is 
 command's working directory in the record (`command.cwd`) is the default `--cwd`.
 
 When the record's command is `aeiou run` (`command.argv`), `digest` sets aside the runner's own
-lanes before the analysis: a lane whose every call is on the root or a `.aeiou` name, by path or
-through an open, whichever lane made it (the runner's empty check, its manifests, the root's
-fsync), or, of a lane on a `.aeiou` name, a stat or a call on a directory (a dataset's first
-file for its `st_blksize`, a namespace's root made and listed); the note `runner_lanes` says how
+lanes before the analysis: a lane with a call on a `.aeiou` name, by path or through an open,
+whichever lane made it, and whatever else it calls (no workload's name is one, and a run issues
+every op on threads that do nothing else, so the rest of that lane is the runner's: a namespace's
+root made, listed, and flushed, a dataset's file looked at for its `st_blksize` or its pages in
+the cache), or a lane whose every call is on the root; the note `runner_lanes` says how
 many, and `metrics` counts their calls. A capture of anything else, `aeiou` doing something else among
 them, keeps every lane; a capture of `--argv none`, which keeps the program's name alone, is not known to be one.
 
