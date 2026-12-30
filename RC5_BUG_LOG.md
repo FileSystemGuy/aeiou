@@ -92,3 +92,14 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** The host of instance 0 calls it: rank 0 in every run not rotated.
 - **Evidence:** Before: the new test's log is empty. After: one call, on rank 2, under sync and
   io_uring.
+
+## 8. a shape.json that was no shape ended aeiou-catalog in a traceback
+
+- **Where:** builder/aeiou/catalog.py (_recorded)
+- **Found by:** Review, this area: a merge conflict put into a shape.json
+- **Defect:** _recorded read every shape.json before anything forgave it, so `write`, which
+  would remake the file, and `check` ended in a traceback that named no file.
+- **Fix:** A file that is no shape is reported stale as `not a shape`: check names it, write
+  measures it again.
+- **Evidence:** Red: json.decoder.JSONDecodeError and KeyError 'ast_sha256'. Green after;
+  test_catalog.py 135 passed.

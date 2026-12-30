@@ -1445,7 +1445,9 @@ file with their SHA-256, the GPU count, ~~the block,~~ the seeds, the length (`p
 `check`), `stable` and `moving`, one seed's op count, its counts by kind and bytes read and
 written, each dataset's projection as `dry-run --metrics-json` gives it (`datasets`), and per
 attribute `value`, `spread`, `class`. `shape_version` 2 since 2026-10-14 (the counts, bytes, and
-projections); `check` reports a shape of another version as stale. Since 2026-12-04 (brief item
+projections); `check` reports a shape of another version as stale. So is a file that is no
+shape, a merge's conflict left in it or a key missing (2026-12-30, RC5: a Python traceback, from
+`write` too). Since 2026-12-04 (brief item
 83 (i)'s stage 4) a run whose timeline declares a `window` also records `groups`, the first
 seed's measured groups as `dry-run --metrics-json` gives them (each one's judged count and its D
 as planned, the floor on ideal storage, and on the demand clock), counted exactly as the op

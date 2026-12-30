@@ -513,6 +513,24 @@ def test_a_shape_of_another_version_is_stale(tree, capsys):
     assert f"shape_version 1, this aeiou-catalog writes {catalog.SHAPE_VERSION}" in capsys.readouterr().out
 
 
+def test_a_file_that_is_no_shape_is_named_and_measured_again(tree, monkeypatch, capsys):
+    """A shape.json two branches left unmerged, or one short of a key, is a stale shape `check` names and `write`
+    measures again; both ended in a Python traceback that named no file (2026-12-30, RC5)."""
+    shape, args = tree / CASE / "shape.json", ["--workloads", str(tree)]
+    good = shape.read_text()
+    short = json.loads(good)
+    del short["runs"][0]["ast_sha256"]
+    calls = {}
+    _fake_shape(monkeypatch, calls, tree=tree)
+    for bad in ("<<<<<<< HEAD\n" + good, json.dumps(short), "[]", '{"shape_version": 4}'):
+        shape.write_text(bad)
+        capsys.readouterr()
+        assert catalog.main(["check", *args, "--no-shapes"]) == 1
+        assert f"{CASE}/shape.json: not a shape aeiou-catalog writes (aeiou-catalog write)" in capsys.readouterr().out
+        assert catalog.main(["write", *args, "--runner", "true"]) == 0
+        assert "1 of 2 shapes measured" in capsys.readouterr().out and shape.read_text() == good
+
+
 def test_describe_prints_any_abstract(capsys):
     case = WORKLOADS / CASE
     assert catalog.main(["describe", str(case.parent.parent / "dcp_save.ast.json"), "--params-file", str(case / "params.json"),

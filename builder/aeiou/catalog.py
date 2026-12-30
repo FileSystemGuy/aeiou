@@ -486,7 +486,7 @@ def _check_load_point(case: dict, rec: dict, path, root, problems: Problems) -> 
     measure, pp, cc, threshold = slas[0].group(1), slas[0].group(2), slas[0].group(3), float(slas[0].group(4))
     shape_path = case["dir"] / "shape.json"
     try:
-        runs = json.loads(shape_path.read_text(encoding="utf-8"))["runs"]
+        runs = (_shape_doc(shape_path) or {}).get("runs", [])      # one that is no shape is `_recorded`'s to report
     except (OSError, ValueError, KeyError):
         return              # no shape yet: `aeiou-catalog write` measures it, and the check after holds it
     current = {x["ast"]: x["abstract"]["sha256"] for x in case["runs"]}
@@ -977,6 +977,25 @@ def jobs_default() -> int:
     return len(os.sched_getaffinity(0))
 
 
+RECORDED = ("ast", "ast_sha256", "params", "params_sha256", "replicas", "seeds", "length", "stable", "moving", "ops", "counts",
+            "bytes_read", "bytes_written", "datasets", "attributes")   # what every entry of a shape file has
+
+
+def _shape_doc(path: pathlib.Path) -> dict | None:
+    """A shape file's document; None when it is not one `render_shape` writes: not JSON (two branches'
+    versions left unmerged), or an entry without a key every one has. One of another `shape_version`
+    is given as it is."""
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        if doc.get("shape_version") == SHAPE_VERSION:
+            for s in doc["runs"]:
+                if not all(k in s for k in RECORDED) or not all({"value", "spread", "class"} <= set(s["attributes"][n]) for n in MEASURES):
+                    return None
+        return doc
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
 def _recorded(m: dict, case: dict | None, runs: list) -> tuple[list[str], list[tuple]]:
     """A shape file against the records committed now, without the runner: why it is stale
     (missing, of another `shape_version`, other runs, or a run measured on another AST,
@@ -985,7 +1004,9 @@ def _recorded(m: dict, case: dict | None, runs: list) -> tuple[list[str], list[t
     path = _shape_path(m, case)
     if not path.exists():
         return ["missing"], []
-    doc = json.loads(path.read_text(encoding="utf-8"))
+    doc = _shape_doc(path)
+    if doc is None:
+        return ["not a shape aeiou-catalog writes"], []
     if doc.get("shape_version") != SHAPE_VERSION:
         return [f"shape_version {doc.get('shape_version')}, this aeiou-catalog writes {SHAPE_VERSION}"], []
     have = {s["ast"]: s for s in doc["runs"]}
@@ -1508,7 +1529,8 @@ def _main(a) -> int:
                 return 1
     else:
         stale = stale_shapes(mechanisms, root, attrs, None if a.no_shapes else a.runner, a.jobs)
-        shapes = {_shape_path(m, c): _shape_path(m, c).read_text(encoding="utf-8") for m, c, _ in _targets(mechanisms) if _shape_path(m, c).exists()}
+        shapes = {_shape_path(m, c): _shape_path(m, c).read_text(encoding="utf-8") for m, c, _ in _targets(mechanisms)
+                  if _shape_path(m, c).exists() and _shape_doc(_shape_path(m, c)) is not None}
     shapes = {p: reclassed(text, attrs) for p, text in shapes.items()}
     files = dict(shapes)
     descriptions, briefs = render_descriptions(mechanisms, attrs, shapes)
