@@ -45,6 +45,12 @@ config = w.dataset("config", pattern="config/config-{id}.json", layout="whole", 
 
 with w.actor("gpu", count=P.gpus) as gpu:   # every GPU loads its slice; tp the reserved one (contract 0.32, brief item 85)
     rank = gpu.let("rank", gpu_id % P.tp)
+
+    def share(n):
+        """The rank's part of n bytes, from n * rank // tp: n // tp where tp divides n, as `aeiou-params safetensors` holds
+        a table to; at another tp the ranks still read all n between them (2026-12-29; until then n mod tp were lost)."""
+        return n * (rank + 1) // P.tp - n * rank // P.tp
+
     with gpu.phase("load"):
         with gpu.loop("i", P.configs) as i:                                   # json.load(open(...)): Python reads size + 1, then EOF
             j = gpu.let("j", config.file(i))
@@ -71,12 +77,12 @@ with w.actor("gpu", count=P.gpus) as gpu:   # every GPU loads its slice; tp the 
             with gpu.loop("t", P.shard.len) as t:
                 with gpu.when(P.shard[t] == sh):
                     with gpu.when(P.split[t] == "column"):
-                        gpu.read(f, P.bytes[t] // P.tp, offset=P.off[t] + rank * (P.bytes[t] // P.tp))
+                        gpu.read(f, share(P.bytes[t]), offset=P.off[t] + P.bytes[t] * rank // P.tp)
                     with gpu.otherwise():
                         with gpu.when(P.split[t] == "row"):
                             with gpu.loop("r", P.rows[t]) as r:              # strided: one piece per row
-                                gpu.read(f, P.row_bytes[t] // P.tp,
-                                         offset=P.off[t] + r * P.row_bytes[t] + rank * (P.row_bytes[t] // P.tp))
+                                gpu.read(f, share(P.row_bytes[t]),
+                                         offset=P.off[t] + r * P.row_bytes[t] + P.row_bytes[t] * rank // P.tp)
                         with gpu.otherwise():                                 # replicated: every rank reads it whole
                             gpu.read(f, P.bytes[t], offset=P.off[t])
             gpu.close(f)

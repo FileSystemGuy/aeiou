@@ -7,7 +7,7 @@ application's I/O is the README's [Fidelity](README.md#fidelity) section, writte
 
 ## In brief
 
-Every process reads every safetensors shard, touching its tensor-parallel slice of each tensor (fan-in G). In the catalog it is `model-loading/safetensors-load`: application `transformers-safetensors`, format `safetensors`, phase inference, domain ai. An example case (`gpt2-random`: model-state data, a llm model), its parameters holding at 1 replica. Traced: captured, but the trace cannot see the data path (a mapped file). `model` holds 5 samples, one a file (625.0 MiB in 5 files), looked up by id; sizes always 125.0 MiB. `config` holds 3 samples, one a file (12 KiB in 3 files), looked up by id; sizes always 4 KiB. The one `gpu` actor (one per GPU): in phase `load`, 3 times: on a file of `config`, stat, open, fstat, ioctl TCGETS, lseek twice, fstat, read in `size(j) + 1` requests to end of file, close; 5 times: on a file of `model`, stat, open, fstat, read 8 bytes, read `hdr_len[sh]`, close, open, fstat, fadvise SEQUENTIAL; 76 times: when `shard[t] = sh`, when `split[t] = 'column'`, read `bytes[t] div tp` at an offset, otherwise when `split[t] = 'row'`, for each `r` below `rows[t]`: read `row_bytes[t] div tp` at an offset, otherwise read `bytes[t]` at an offset; on a file of `model`, close; a barrier with every GPU. Measured by dry run at 1 replica (156 ops: 92 read, 16 fstat, 13 close, 13 open, 8 stat, 6 lseek, 5 fadvise, 3 ioctl; 417.3 MiB read, nothing written): read runs: large (80 MiB); read requests: medium (16 MiB); share of bytes read: read-only (100%); metadata ops per data op: medium (0.543); reads its own writes: no; share of bytes read that are re-reads: none (0%); share of accessed bytes on the most accessed 1% of bytes: uniform (1%).
+Every process reads every safetensors shard, touching its tensor-parallel slice of each tensor (fan-in G). In the catalog it is `model-loading/safetensors-load`: application `transformers-safetensors`, format `safetensors`, phase inference, domain ai. An example case (`gpt2-random`: model-state data, a llm model), its parameters holding at 1 replica. Traced: captured, but the trace cannot see the data path (a mapped file). `model` holds 5 samples, one a file (625.0 MiB in 5 files), looked up by id; sizes always 125.0 MiB. `config` holds 3 samples, one a file (12 KiB in 3 files), looked up by id; sizes always 4 KiB. The one `gpu` actor (one per GPU): in phase `load`, 3 times: on a file of `config`, stat, open, fstat, ioctl TCGETS, lseek twice, fstat, read in `size(j) + 1` requests to end of file, close; 5 times: on a file of `model`, stat, open, fstat, read 8 bytes, read `hdr_len[sh]`, close, open, fstat, fadvise SEQUENTIAL; 76 times: when `shard[t] = sh`, when `split[t] = 'column'`, read `(bytes[t] × (rank + 1) div tp) − (bytes[t] × rank div tp)` at an offset, otherwise when `split[t] = 'row'`, for each `r` below `rows[t]`: read `(row_bytes[t] × (rank + 1) div tp) − (row_bytes[t] × rank div tp)` at an offset, otherwise read `bytes[t]` at an offset; on a file of `model`, close; a barrier with every GPU. Measured by dry run at 1 replica (156 ops: 92 read, 16 fstat, 13 close, 13 open, 8 stat, 6 lseek, 5 fadvise, 3 ioctl; 417.3 MiB read, nothing written): read runs: large (80 MiB); read requests: medium (16 MiB); share of bytes read: read-only (100%); metadata ops per data op: medium (0.543); reads its own writes: no; share of bytes read that are re-reads: none (0%); share of accessed bytes on the most accessed 1% of bytes: uniform (1%).
 
 ## The account
 
@@ -66,11 +66,11 @@ The API the traced application used: `posix` mmap; a run under another backend i
     - 76 times (`len(shard)`), `t` = 0 to 75:
       - If `shard[t] = sh`:
         - If `split[t] = 'column'`:
-          - `read` `f`: `bytes[t] div tp` at offset `off[t] + rank × (bytes[t] div tp)`.
+          - `read` `f`: `(bytes[t] × (rank + 1) div tp) − (bytes[t] × rank div tp)` at offset `off[t] + (bytes[t] × rank div tp)`.
         - Otherwise:
           - If `split[t] = 'row'`:
             - For `r` from 0 while below `rows[t]`:
-              - `read` `f`: `row_bytes[t] div tp` at offset `off[t] + r × row_bytes[t] + rank × (row_bytes[t] div tp)`.
+              - `read` `f`: `(row_bytes[t] × (rank + 1) div tp) − (row_bytes[t] × rank div tp)` at offset `off[t] + r × row_bytes[t] + (row_bytes[t] × rank div tp)`.
           - Otherwise:
             - `read` `f`: `bytes[t]` at offset `off[t]`.
     - `close` `f`.

@@ -21,6 +21,11 @@ so every rank of a replica reads the replicated bytes and every replica reads th
 (fan-in: `replicas` readers of every byte). Nothing repeats within a process. What scales it:
 the shards, their tensor table, `tp`, and the replicas.
 
+A table is made for one `tp`: `aeiou-params safetensors` refuses a tensor its `tp` does not divide.
+Run at another `tp`, the ranks still read every byte between them, their shares a byte apart at most
+(2026-12-29; until then `bytes mod tp` were lost in silence). What an engine does with such a
+tensor is not traced: a share may start inside an element or a row.
+
 Generated: its category's README, [`model-loading`](../README.md), and every case side by side,
 [`CATALOG.md`](../../CATALOG.md); each case's `shape.json` and `DESCRIPTION.md` beside it.
 

@@ -2652,6 +2652,27 @@ def _free_port():
         return s.getsockname()[1]
 
 
+@pytest.mark.skipif(not RUNNER_BIN.exists(), reason="runner binary not built")
+def test_safetensors_load_reads_every_byte_whether_or_not_tp_divides_it(tmp_path):
+    """The ranks of a degree that does not divide a split tensor read all of it between them, shares a byte
+    apart at most: a table made at one degree and run at another lost it in silence. An even split is as it was."""
+    ast = WL / "model-loading" / "safetensors-load" / "safetensors_load.ast.json"
+    # a column tensor of 100 bytes, a row one of 4 rows of 30, a replicated one of 7
+    table = {"shards": 1, "shard_bytes": 4096, "hdr_len": [64], "configs": 1, "config_bytes": 1, "shard": [0, 0, 0], "off": [72, 172, 292],
+             "bytes": [100, 120, 7], "split": ["column", "row", "full"], "rows": [1, 4, 1], "row_bytes": [100, 30, 7]}
+    for tp in (1, 2, 8, 12):
+        p = tmp_path / f"{tp}.params.json"
+        p.write_text(json.dumps({"params_version": 2, "abstract": "safetensors_load", "params": {k: {"default": v} for k, v in {**table, "tp": tp}.items()}}))
+        seen = collections.Counter()
+        for g in range(tp):
+            r = subprocess.run([str(RUNNER_BIN), "dry-run", str(ast), "--params-file", str(p), "--replicas", "1", "--gpu", str(g)],
+                               capture_output=True, text=True)
+            assert r.returncode == 0, r.stderr
+            for off, n in re.findall(r"\bread\b.*?model-00000.*?off=(\d+) len=(\d+)", r.stdout):
+                seen.update(range(int(off), int(off) + int(n)))
+        assert {b: seen[b] for b in range(72, 299)} == {b: 1 if b < 292 else tp for b in range(72, 299)}, tp
+
+
 def _contest():
     spec = importlib.util.spec_from_file_location("contest", CONTEST)
     m = importlib.util.module_from_spec(spec)

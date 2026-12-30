@@ -395,17 +395,55 @@
                                             "ref": "f"
                                           },
                                           "len": {
-                                            "div": [
+                                            "sub": [
                                               {
-                                                "elem": {
-                                                  "array": "bytes",
-                                                  "index": {
-                                                    "index": "t"
+                                                "div": [
+                                                  {
+                                                    "mul": [
+                                                      {
+                                                        "elem": {
+                                                          "array": "bytes",
+                                                          "index": {
+                                                            "index": "t"
+                                                          }
+                                                        }
+                                                      },
+                                                      {
+                                                        "add": [
+                                                          {
+                                                            "ref": "rank"
+                                                          },
+                                                          1
+                                                        ]
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "param": "tp"
                                                   }
-                                                }
+                                                ]
                                               },
                                               {
-                                                "param": "tp"
+                                                "div": [
+                                                  {
+                                                    "mul": [
+                                                      {
+                                                        "elem": {
+                                                          "array": "bytes",
+                                                          "index": {
+                                                            "index": "t"
+                                                          }
+                                                        }
+                                                      },
+                                                      {
+                                                        "ref": "rank"
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "param": "tp"
+                                                  }
+                                                ]
                                               }
                                             ]
                                           },
@@ -420,12 +458,9 @@
                                                 }
                                               },
                                               {
-                                                "mul": [
+                                                "div": [
                                                   {
-                                                    "ref": "rank"
-                                                  },
-                                                  {
-                                                    "div": [
+                                                    "mul": [
                                                       {
                                                         "elem": {
                                                           "array": "bytes",
@@ -435,9 +470,12 @@
                                                         }
                                                       },
                                                       {
-                                                        "param": "tp"
+                                                        "ref": "rank"
                                                       }
                                                     ]
+                                                  },
+                                                  {
+                                                    "param": "tp"
                                                   }
                                                 ]
                                               }
@@ -481,17 +519,55 @@
                                                         "ref": "f"
                                                       },
                                                       "len": {
-                                                        "div": [
+                                                        "sub": [
                                                           {
-                                                            "elem": {
-                                                              "array": "row_bytes",
-                                                              "index": {
-                                                                "index": "t"
+                                                            "div": [
+                                                              {
+                                                                "mul": [
+                                                                  {
+                                                                    "elem": {
+                                                                      "array": "row_bytes",
+                                                                      "index": {
+                                                                        "index": "t"
+                                                                      }
+                                                                    }
+                                                                  },
+                                                                  {
+                                                                    "add": [
+                                                                      {
+                                                                        "ref": "rank"
+                                                                      },
+                                                                      1
+                                                                    ]
+                                                                  }
+                                                                ]
+                                                              },
+                                                              {
+                                                                "param": "tp"
                                                               }
-                                                            }
+                                                            ]
                                                           },
                                                           {
-                                                            "param": "tp"
+                                                            "div": [
+                                                              {
+                                                                "mul": [
+                                                                  {
+                                                                    "elem": {
+                                                                      "array": "row_bytes",
+                                                                      "index": {
+                                                                        "index": "t"
+                                                                      }
+                                                                    }
+                                                                  },
+                                                                  {
+                                                                    "ref": "rank"
+                                                                  }
+                                                                ]
+                                                              },
+                                                              {
+                                                                "param": "tp"
+                                                              }
+                                                            ]
                                                           }
                                                         ]
                                                       },
@@ -525,12 +601,9 @@
                                                             ]
                                                           },
                                                           {
-                                                            "mul": [
+                                                            "div": [
                                                               {
-                                                                "ref": "rank"
-                                                              },
-                                                              {
-                                                                "div": [
+                                                                "mul": [
                                                                   {
                                                                     "elem": {
                                                                       "array": "row_bytes",
@@ -540,9 +613,12 @@
                                                                     }
                                                                   },
                                                                   {
-                                                                    "param": "tp"
+                                                                    "ref": "rank"
                                                                   }
                                                                 ]
+                                                              },
+                                                              {
+                                                                "param": "tp"
                                                               }
                                                             ]
                                                           }
@@ -614,11 +690,11 @@
   "provenance": {
     "generator": {
       "script": "safetensors_load.py",
-      "sha256": "292a5d38ede1eb6eda29ea53ddf224bca41c92ba58dbc8225fd597101d744486",
-      "builder_version": "0.6.0",
-      "git": "1c893cd61b9d"
+      "sha256": "483c9a3540e9749c278976f3f5bc45d01033724e56a7b9ffcdeff5556c875fbc",
+      "builder_version": "0.10.0",
+      "git": "9ff6ba03719b-dirty"
     },
     "python": "3.12.13",
-    "ast_sha256": "83a080bffb9094f5197b702cc98050d387998ad22b42cbf6859b2f5aa85ece3d"
+    "ast_sha256": "ecd23ecc9f67cbc02cc5d5eb543a4dcd9caa9669eebe569c1583051627e6c13d"
   }
 }

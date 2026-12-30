@@ -75,8 +75,9 @@ fn hashes_match_check_py() {
         // lmcache_local_disk, here from 2026-09-30, retired 2026-11-14 with its four cases (DESIGN_REVIEW §3.99, the
         // addendum "The slot model retired"): its last hash 9b6a8fd06dc4d739044a3588c84b0f534e4afa4dd4f62fdf402ac53bc95add00
         // 2026-10-23: the model's shards and tensor table and the deployment's tp required (its unsettled case
-        // five-tensors), DESIGN_REVIEW §3.78
-        ("safetensors_load", "83a080bffb9094f5197b702cc98050d387998ad22b42cbf6859b2f5aa85ece3d"),
+        // five-tensors), DESIGN_REVIEW §3.78; 2026-12-29: the ranks read all of a tensor tp does not divide, no
+        // fingerprint changed
+        ("safetensors_load", "ecd23ecc9f67cbc02cc5d5eb543a4dcd9caa9669eebe569c1583051627e6c13d"),
         // 2026-10-02: the `enumerate` phase, on by default (`walk` since 2026-10-13); 2026-10-22: the job's and the
         // GPU's values required (the use case unet3d-h100), the read sizes st_blksize, DESIGN_REVIEW §3.78; 2026-10-30:
         // the read loop under a buffer smaller than NumPy's chunk, from its trace (it divided by zero), the
