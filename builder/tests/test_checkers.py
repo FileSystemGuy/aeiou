@@ -120,6 +120,11 @@ CASES = {
     "consumed directories by mod": (ds(pattern="d/{id mod 4}/{id}"),
                                     "datasets/d/pattern: a consumed dataset's directories are `{id div D}` or none, never `mod`, so a subset of it is whole directories (V21)"),
     "weights short of one": (framing(0.5), "datasets/d/format/framing/columns: weights sum to 0.5, not 1: the sample's bytes must land somewhere once"),
+    # V9: 4 columns' names of 179 bytes, in the footer's schema and in its one row group (RC4)
+    "Parquet column names past the footer": (ds(layout="compound", access="stream", samples_per_file=16, format={"class": "parquet", "framing": {
+        "unit": 16, "file_header": 4, "file_footer": 264, "file_footer_per_unit": 288, "columns": [{"weight": 1}],
+        "writer": {"rows_per_group": 16, "columns": [["image" + "x" * 40, "binary"], ["label0" + "x" * 40, "int8"], ["c1" + "x" * 40, "int16"], ["label2" + "x" * 40, "int8"]]}}}),
+        "datasets/d/format/framing/writer/columns: the Parquet footer takes 642 bytes or more, the column names in it 2 times, and the framing holds 544: shorter names (V9)"),
     "gpus declared": (extra("params", "gpus", {"default": 2}), "params/gpus: `gpus` is reserved and set by the runner (V2)"),
     "nested roots": (extra("datasets", "e", dict(BASE["datasets"]["d"], pattern="d/e/{id}", seed=3)),
                      "datasets/e: root `d/e/` and root `d/` of dataset `d` are nested (V13)"),

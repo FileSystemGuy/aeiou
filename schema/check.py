@@ -1308,6 +1308,7 @@ class Check:
                     elif k != "writer":
                         self.expr(v, lp + [k], Scope(self))
                         self.typed(v, lp + [k], Scope(self))
+                self.parquet_footer(body, framing, lp)
             self.reserved(body["pattern"], ["datasets", dname])
             root = dataset_root(d)
             if root in roots:
@@ -1540,6 +1541,31 @@ class Check:
                 self.err(["s3" if "s3" in self.ast else "posix"],
                          f"posix `{api}` and s3 `{s}`: one is event-driven and the other a thread per actor; "
                          "an abstract with both protocols declares APIs of one kind (V19)")
+
+    def parquet_footer(self, body, framing, path):
+        """V9: a Parquet file names its columns in its footer, once and once a row group, so names
+        too long for the footer the framing holds make a dataset no writer can. Judged by the least
+        the footer takes (a file of empty samples), where the framing's numbers are literals;
+        `aeiou datagen` judges the files' own (2026-12-30, RC4; as validate.rs)."""
+        writer = framing.get("writer")
+        columns = writer.get("columns") if isinstance(writer, dict) else None
+        if body["format"].get("class") != "parquet" or not isinstance(columns, list) or not columns:
+            return
+        if not all(isinstance(c, list) and len(c) == 2 and all(isinstance(x, str) for x in c) for c in columns):
+            return
+        spf = body.get("samples_per_file")
+        numbers = [spf, framing.get("unit", spf)] + [framing.get(k, 0) for k in ("file_footer", "file_footer_per_sample", "file_footer_per_unit")]
+        if not all(type(x) is int and 0 <= x < 1 << 31 for x in numbers) or not spf or not numbers[1]:
+            return
+        spf, unit, footer, per_sample, per_unit = numbers
+        units = -(-spf // unit)
+        names = sum(len(n.encode()) for n, _ in columns)
+        narrow, binary = (sum(1 for _, t in columns if t in ts) for ts in (("int8", "int16", "uint8"), ("binary",)))
+        least = 70 + 9 * len(columns) + names + 9 * narrow + units * (11 + 33 * len(columns) + names + 8 * binary)
+        held = max(footer + per_sample * spf + per_unit * units - 8, 0)
+        if least > held:
+            self.err(path + ["writer", "columns"], f"the Parquet footer takes {least} bytes or more, the column names in it {1 + units} times, "
+                                                   f"and the framing holds {held}: shorter names (V9)")
 
     def reserved(self, pattern, path):
         for comp in pattern.split("/"):

@@ -1334,9 +1334,11 @@ mod tests {
         let refusal = |text: String| -> String {
             with_meta(&abstract_of(&text), |meta, fmt| format!("{:#}", Writer::from_format("d", fmt).unwrap().check(meta, 2).unwrap_err()))
         };
-        // a footer smaller than the writer's
-        let e = refusal(PQ.replace("\"file_footer\": 4000", "\"file_footer\": 200"));
-        assert!(e.contains("file p/0000.parquet: the Parquet footer (") && e.contains("bytes) exceeds the layout's 192: the format class's footer margins are too small"), "{e}");
+        // a footer smaller than the writer's, by less than the document's own check can tell (V9)
+        let e = refusal(PQ.replace("\"file_footer\": 4000", "\"file_footer\": 770"));
+        assert!(e.contains("file p/0000.parquet: the Parquet footer (") && e.contains("bytes) exceeds the layout's 762: the format class's footer margins are too small"), "{e}");
+        let e = format!("{:#}", crate::load_str(&abstract_of(&PQ.replace("\"file_footer\": 4000", "\"file_footer\": 200"))).err().unwrap());
+        assert!(e.contains("and the framing holds 192: shorter names (V9)"), "{e}");
         // an 8-byte file header, where the writer's `PAR1` is 4: the file's size drifts
         let e = refusal(PQ.replace("\"file_header\": 4,", "\"file_header\": 8,"));
         assert!(e.contains("file p/0000.parquet: the writer made 5432 bytes, the layout predicts 5436: the format class's layout does not match its writer"), "{e}");

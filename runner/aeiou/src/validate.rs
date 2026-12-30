@@ -1334,6 +1334,7 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
+            self.parquet_footer(f, &path);
             if f.pattern.is_empty() {
                 self.err(&p(&path, &["pattern"]), "empty pattern");
             }
@@ -1628,6 +1629,39 @@ impl<'a> Checker<'a> {
                     format!("posix `{}` and s3 `{}`: one is event-driven and the other a thread per actor; an abstract with both protocols declares APIs of one kind (V19)", b.api.name(), s.name()),
                 );
             }
+        }
+    }
+
+    /// V9: a Parquet file names its columns in its footer, once and once a row group, so names too
+    /// long for the footer the framing holds make a dataset no writer can. Judged by the least the
+    /// footer takes (a file of empty samples), where the framing's numbers are literals; `aeiou
+    /// datagen` judges the files' own (2026-12-30, RC4; as `schema/check.py`).
+    fn parquet_footer(&mut self, f: &Dataset, path: &P) {
+        let Some(l) = f.format.as_ref().filter(|fm| fm.class == "parquet").and_then(|fm| fm.framing.as_ref()) else { return };
+        let Some(columns) = l.writer.as_ref().and_then(|w| w.get("columns")).and_then(|c| c.as_array()).filter(|c| !c.is_empty()) else { return };
+        let Some(columns) = columns.iter().map(|c| match c.as_array().map(Vec::as_slice) {
+            Some([n, t]) => Some((n.as_str()?, t.as_str()?)),
+            _ => None,
+        }).collect::<Option<Vec<_>>>() else { return };
+        let int = |e: &Option<Expr>, absent: Option<i64>| match e {
+            None => absent,
+            Some(Expr::Lit(Literal::Int(v))) if (0..1 << 31).contains(v) => Some(*v),
+            Some(_) => None,
+        };
+        let spf = int(&f.samples_per_file, None);
+        let (Some(spf), Some(unit)) = (spf.filter(|n| *n > 0), int(&l.unit, spf).filter(|n| *n > 0)) else { return };
+        let (Some(footer), Some(per_sample), Some(per_unit)) = (int(&l.file_footer, Some(0)), int(&l.file_footer_per_sample, Some(0)), int(&l.file_footer_per_unit, Some(0))) else { return };
+        let units = (spf + unit - 1) / unit;
+        let n = columns.len() as i64;
+        let names: i64 = columns.iter().map(|(n, _)| n.len() as i64).sum();
+        let of = |ts: &[&str]| columns.iter().filter(|(_, t)| ts.contains(t)).count() as i64;
+        let least = 70 + 9 * n + names + 9 * of(&["int8", "int16", "uint8"]) + units * (11 + 33 * n + names + 8 * of(&["binary"]));
+        let held = (footer + per_sample * spf + per_unit * units - 8).max(0);
+        if least > held {
+            self.err(
+                &p(path, &["format", "framing", "writer", "columns"]),
+                format!("the Parquet footer takes {least} bytes or more, the column names in it {} times, and the framing holds {held}: shorter names (V9)", 1 + units),
+            );
         }
     }
 

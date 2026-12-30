@@ -119,6 +119,29 @@ def test_specs_probes_and_v9():
     assert formats.expected_sample_bytes({"normal": {"mean": {"param": "m"}, "sd": 1}}, {"m": 42}) == 42.0
 
 
+def test_the_least_parquet_footer_is_a_file_of_empty_samples():
+    """V9's bound on the column names (`Check.parquet_footer`, as the runner's): never above the
+    footer the library writes for a file of empty samples, and near it, over column types and row
+    groups. pyarrow's names itself in it at another length than the runner's writer does."""
+    import re
+
+    from aeiou.validate import _load
+    _, check = _load()
+    for columns in ([("image", "binary"), ("label", "int64")],
+                    [("a" * 100, "int8"), ("s", "binary"), ("b", "uint8"), ("c", "int16"), ("d", "float32"), ("e", "float64"), ("f", "int32")]):
+        cls = formats.parquet(rows_per_group=4, columns=columns)
+        for units in (1, 3, 20):
+            sink = formats.Sink()
+            cls._write(sink, 0, [0] * (4 * units), lambda g, group: memoryview(b""), formats.parquet_pad(0))
+            natural = int.from_bytes(sink.tail[:4], "little") - len(f"parquet-cpp-arrow version {cls.version().split()[1]}") + len("aeiou datagen parquet writer")
+            c = check.Check.__new__(check.Check)
+            said = []
+            c.err = lambda path, msg: said.append(msg)
+            c.parquet_footer({"samples_per_file": 4 * units, "format": {"class": "parquet"}}, {"unit": 4, "writer": {"columns": [list(x) for x in columns]}}, [])
+            least = int(re.search(r"takes (\d+) bytes", said[0])[1])
+            assert least <= natural <= least + 12 + units * (4 + 9 * len(columns)), (columns, units)
+
+
 # ---- datagen round trips ----
 
 CASES = {

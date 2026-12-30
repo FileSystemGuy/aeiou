@@ -264,3 +264,16 @@ number is not here until the user has accepted it.
 - **Evidence:** Before: 1 of 12 pairs both succeeded, and with both held at `aeiou-header` the
   test failed with `[(true, ""), (true, "")]`. After: 0 of 12, and the test passes
   (`of_two_datagens_begun_together_one_is_refused`).
+
+## 23. A Parquet dataset whose column names no footer could hold passed every check
+
+- **Where:** `schema/check.py` and `runner/aeiou/src/validate.rs`, `parquet_footer`
+- **Found by:** Column names lengthened in a random Parquet dataset.
+- **Defect:** The framing's footer margins count the columns and not their names, so `aeiou
+  check` passed a dataset that `aeiou datagen` refused.
+- **Fix:** Both checkers refuse names whose least footer, a file of empty samples', is past what
+  the framing holds (rule V9), where the framing's numbers are literals. datagen still judges
+  each file's own footer.
+- **Evidence:** Before: `aeiou check` exit 0. After: `the Parquet footer takes 642 bytes or more
+  ... the framing holds 544: shorter names (V9)` from both, in the same words, and the least
+  footer is held to pyarrow's by a test.

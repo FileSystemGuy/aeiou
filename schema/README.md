@@ -320,7 +320,7 @@ carries (`floor(size × weight)`, the last positive weight taking the remainder;
 to 1); `fixed` is bytes per row that are not sample bytes (an int64 label, an offset entry).
 Every field is an expression over parameters, so the framing is part of the resolved dataset
 definition the manifest compares; `writer` is opaque class-specific writer settings, likewise
-compared. `offset(s)` of a sample is the start of its payload in the one column; a sample
+compared (but for a Parquet writer's column names, which V9 judges). `offset(s)` of a sample is the start of its payload in the one column; a sample
 split over several columns has no single offset (address its unit or a column). The
 geometry a format class declares is the geometry its writer produces, checked at datagen.
 
@@ -478,7 +478,12 @@ checkers enforce.
 - **V7 Object fields match** the namespace's declared fields exactly.
 - **V8 `empirical`** has as many weights as values.
 - **V9 Access mode.** `map` over a container the format class cannot address randomly is
-  refused by the builder; the runner checks the dataset against the manifest at startup.
+  refused by the builder; the runner checks the dataset against the manifest at startup. Since
+  2026-12-30 (RC4) also a `parquet` framing no writer can fill, refused by the checkers: a footer
+  names each column once and once a row group, and the least it takes, a file of empty samples',
+  is judged against `file_footer` and its `per_sample` and `per_unit` growth when these,
+  `samples_per_file`, and `unit` are literals; a dataset past it had been refused by `aeiou datagen`
+  alone, which still judges each file's own footer.
 - **V10 Continuous draws round** to the nearest integer wherever an integer is consumed
   (sizes, counts, indices, nanoseconds).
 - **V16 a `trace` that creates paths runs in one instance** (added 2026-10-02, with the
