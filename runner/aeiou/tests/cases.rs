@@ -551,6 +551,29 @@ fn an_integer_given_for_a_float_is_that_float() {
     assert_ne!(values(&[("x", "1.5"), ("r", "2")]), floats);
 }
 
+/// An array's default that holds a fraction is an array of floats, wherever the fraction stands
+/// (RC4: its elements' kind was its first one's, so `run` and `datagen` refused `[1, 2.5]`, the
+/// abstract's own, which `check` and `dry-run` had taken).
+#[test]
+fn an_array_default_with_a_fraction_is_of_floats() {
+    let text = doc(json!({"b": {"default": 4}, "w": {"default": [1, 2.5]}}));
+    let loaded = aeiou::load_str(&text).unwrap();
+    let values = |w: Option<&str>| {
+        let cfg = Config { replicas: 1, overrides: w.iter().map(|v| ("w".to_string(), v.to_string())).collect(), ..Default::default() };
+        let p = Params::new(&loaded.ast, &cfg).map_err(|e| format!("{e:#}"))?;
+        let aeiou::ast::PValue::Array(a) = &p.values["w"] else { panic!() };
+        assert!(a.iter().all(|x| matches!(x, aeiou::ast::PValue::Scalar(aeiou::ast::Literal::Float(_)))), "{a:?}");
+        Ok::<_, String>(aeiou::payload::param_values(&loaded.doc, &cfg).map_err(|e| format!("{e:#}"))?["w"].to_string())
+    };
+    assert_eq!(values(None).unwrap(), "[1.0,2.5]");
+    assert_eq!(values(Some("[1, 2.5]")).unwrap(), "[1.0,2.5]");
+    assert_eq!(values(Some("[1.5, 2]")).unwrap(), "[1.5,2.0]");
+    // one of integers alone is of integers
+    let ints = aeiou::load_str(&doc(json!({"b": {"default": 4}, "w": {"default": [1, 2]}}))).unwrap();
+    let cfg = Config { replicas: 1, overrides: vec![("w".into(), "[1, 2.5]".into())], ..Default::default() };
+    assert!(Params::new(&ints.ast, &cfg).err().unwrap().to_string().contains("w[1]: the default is an integer, the value 2.5 is not"));
+}
+
 /// A dry run's workload id is the run's, whatever kind of number the lock spells an identity
 /// option in, and what the run refuses of a lock's option the dry run refuses (RC2 review, C2).
 #[test]

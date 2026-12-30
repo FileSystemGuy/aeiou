@@ -1949,7 +1949,7 @@ def test_a_comparison_or_array_read_the_runner_refuses_is_refused_at_check(tmp_p
     a, f = tmp_path / "v27.ast.json", tmp_path / "v27.params.json"
     a.write_text(json.dumps(doc(compute({"sum": "arr"}))), encoding="utf-8")
     f.write_text(json.dumps({"params_version": 2, "abstract": "v27", "params": {"arr": {"default": [4, "a"]}}}), encoding="utf-8")
-    want = 'arr[1]: the default is an integer, the value "a" is not'
+    want = 'arr[1]: the default is a number, the value "a" is not'
     r = subprocess.run([sys.executable, "-m", "aeiou.params", "check", str(a), str(f)], capture_output=True, text=True,
                        cwd=str(BUILDER), env={**os.environ, "PYTHONPATH": str(BUILDER)})
     assert r.returncode == 1 and want in r.stdout, r.stdout + r.stderr

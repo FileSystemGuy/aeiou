@@ -1638,5 +1638,5 @@ fn a_comparison_or_array_read_the_runner_refuses_is_refused_at_check() {
     let loaded = aeiou::load_str(&text).unwrap();
     assert!(Params::new(&loaded.ast, &config(1, 1, &[("arr", "[4, 5]")])).is_ok());
     let e = Params::new(&loaded.ast, &config(1, 1, &[("arr", r#"[4, "a"]"#)])).err().map(|e| format!("{e:#}")).expect("accepted a sum of a string");
-    assert!(e.contains("--param arr[1]: the default is an integer, the value \"a\" is not"), "{e}");
+    assert!(e.contains("--param arr[1]: the default is a number, the value \"a\" is not"), "{e}");
 }

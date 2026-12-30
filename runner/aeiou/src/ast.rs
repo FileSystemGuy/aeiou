@@ -518,6 +518,7 @@ impl TryFrom<RawParam> for Param {
                 match d {
                     RawDefault::From(s) => (Some(PValue::Scalar(Literal::Int(s.fallback))), Some(s), Kind::Int, None),
                     RawDefault::Value(v) => {
+                        let v = one_kind(v);
                         let (k, i) = Kind::of(&v);
                         (Some(v), None, k, i)
                     }
@@ -525,6 +526,25 @@ impl TryFrom<RawParam> for Param {
             }
         };
         Ok(Param { default, source, kind, items, scale: r.scale.unwrap_or(false), doc: r.doc, cli: r.cli, unit: r.unit })
+    }
+}
+
+/// A parameter's default as given, but an array that holds a float is an array of floats, its integers
+/// the floats they equal: `[1, 2.5]` is `[1.0, 2.5]` (RC4). `payload::param_values` and `check.py`'s
+/// `one_kind` do the same to the JSON.
+fn one_kind(v: PValue) -> PValue {
+    match v {
+        PValue::Array(mut a) if a.iter().any(|x| matches!(x, PValue::Scalar(Literal::Float(_)))) => {
+            for x in &mut a {
+                if let PValue::Scalar(l) = x {
+                    if let Literal::Int(n) = *l {
+                        *l = Literal::Float(n as f64);
+                    }
+                }
+            }
+            PValue::Array(a)
+        }
+        v => v,
     }
 }
 

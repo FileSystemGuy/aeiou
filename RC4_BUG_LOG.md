@@ -1501,3 +1501,18 @@ number is not here until the user has accepted it.
   every_path_is_of_its_template (generated mixes of temporary, numbered, hexadecimal, and plain
   names) failed before and pass after; the second also ran for 249 s, about half a million
   mixes, with no failure. The digest's goldens are unchanged.
+
+## 116. run and datagen refused an array's own default of an integer and then a fraction
+
+- **Where:** ast.rs and payload.rs, one_kind; eval.rs, keep_number; schema/check.py;
+  builder/aeiou/params.py; schema/README 8
+- **Found by:** The new binary against the old over parameter defaults of every kind.
+- **Defect:** An array's elements were of its first one's kind, and since round 3's 93e8b442 the
+  default itself was held to that, so [1, 2.5], which check and dry-run took, was refused: the
+  default is an integer, the value 2.5 is not.
+- **Fix:** An array's default that holds a float is of floats, wherever it stands, in the
+  runner, check.py, and aeiou-params. Text given for one of its elements is refused by the
+  parameter's name, as an integer array's is.
+- **Evidence:** an_array_default_with_a_fraction_is_of_floats (Rust and Python) failed before
+  and pass after; datagen of such an abstract exits 0. One golden's expected message changed
+  (its array default is [1, 2.5]).

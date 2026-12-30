@@ -1040,6 +1040,14 @@ def splice_groups(ast: dict):
     return doc, named, remap, (unmeasured_staging, unmeasured_key)
 
 
+def one_kind(v):
+    """A parameter's default as the runner takes it: an array that holds a float is an array of
+    floats, its integers the floats they equal (RC4). As `ast.rs`'s `one_kind`."""
+    if isinstance(v, list) and any(isinstance(x, float) for x in v):
+        return [float(x) if isinstance(x, int) and not isinstance(x, bool) else x for x in v]
+    return v
+
+
 class Check:
     def __init__(self, ast: dict, name: str):
         # the rules judge the document with its `group`s spliced away (contract 0.35), and name
@@ -1108,7 +1116,7 @@ class Check:
         d = self.ast.get("params", {}).get(name, {}).get("default")
         if isinstance(d, dict) and "from" in d:
             return d.get("fallback")
-        return d
+        return one_kind(d)
 
     def required(self, name):
         """Parameter `name` is declared with no default (contract 0.11): a later layer gives it."""

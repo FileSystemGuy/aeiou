@@ -71,18 +71,20 @@ def _is_int(v) -> bool:
     return isinstance(v, int) and not isinstance(v, bool)
 
 
-def declared_kind(decl: dict) -> tuple[str, bool, bool]:
-    """A declaration's (coarse kind, whether an integer, whether an array of integers), as the
-    runner's `Param` has it: the default's, or, required, its `kind` and `items` (contract
-    0.11); a storage-reported default is an integer."""
+def declared_kind(decl: dict) -> tuple[str, bool, str | None]:
+    """A declaration's (coarse kind, whether an integer, whether an array of integers, `int`, or of
+    floats, `float`), as the runner's `Param` has it: the default's, or, required, its `kind` and
+    `items` (contract 0.11); a storage-reported default is an integer, and an array's default that
+    holds a float is of floats, wherever it stands (`ast::one_kind`; RC4)."""
     if "default" not in decl:
         k = decl.get("kind")
         coarse = {"dist": "a distribution", "array": "an array"}.get(k, "a scalar")
-        return coarse, k == "int", k == "array" and decl.get("items") == "int"
+        return coarse, k == "int", decl["items"] if k == "array" and decl.get("items") in ("int", "float") else None
     d = decl["default"]
     if isinstance(d, dict) and "from" in d:
-        return "a scalar", True, False
-    return kind_of(d), _is_int(d), isinstance(d, list) and bool(d) and _is_int(d[0])
+        return "a scalar", True, None
+    items = d if isinstance(d, list) else []
+    return kind_of(d), _is_int(d), "float" if any(isinstance(x, float) for x in items) else "int" if items and _is_int(items[0]) else None
 
 
 def keep_number(pname: str, decl: dict, v):
@@ -91,7 +93,7 @@ def keep_number(pname: str, decl: dict, v):
     float is that integer (`3e3`, `3000.0`), so the dataset id is the integer's, and a
     fractional one is refused, never rounded; where it is a float, an integer is that float
     (`1` is `1.0`; RC4). Returns (value, errors)."""
-    _, is_int, ints = declared_kind(decl)
+    _, is_int, items = declared_kind(decl)
     what = "the default" if "default" in decl else "the kind"
 
     def number(name, x, a):
@@ -106,13 +108,14 @@ def keep_number(pname: str, decl: dict, v):
     d = decl.get("default")
     if isinstance(d, float) or ("default" not in decl and decl.get("kind") == "float"):
         return (float(v) if _is_int(v) else v), []
-    if isinstance(v, list) and (isinstance(d, list) and d and isinstance(d[0], float) or "default" not in decl and decl.get("items") == "float"):
-        return [float(x) if _is_int(x) else x for x in v], []
+    if isinstance(v, list) and items == "float":
+        errors = [e for i, x in enumerate(v) for e in number(f"{pname}[{i}]", x, "a number")]
+        return [float(x) if _is_int(x) else x for x in v], errors[:1]
     if is_int and isinstance(v, float):
         if v.is_integer() and -2**63 <= v < 2**63:
             return int(v), []
         return v, [f"{pname}: {what} is an integer, the value {v!r} is not"]
-    if ints and isinstance(v, list):
+    if items == "int" and isinstance(v, list):
         out, errors = [], []
         for i, x in enumerate(v):
             errors += number(f"{pname}[{i}]", x, "an integer")

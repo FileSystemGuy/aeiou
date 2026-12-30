@@ -1058,7 +1058,9 @@ the committed sets; the reasoning is `DESIGN_REVIEW.md` §3.27.
   set fitted for one exact shape); every name must be declared; `replicas` and `gpus` may not
   appear (the runner's, contract 0.32); a value
   replaces a default of the **same kind**: a scalar for a scalar, a distribution for a
-  distribution, an array for an array (any length, elements of the default's element kind).
+  distribution, an array for an array (any length, elements of the default's element kind: a
+  default that holds a fraction is of floats, wherever it stands, so `[1, 2.5]` is `[1.0, 2.5]`;
+  2026-12-30, RC4: the kind was the first element's, and `run` refused such a default as given).
   The kind rule exists because the builder fixed at build time how each slot is consumed (a
   distribution is drawn, an array is indexed), so a change of kind would not be a change of
   value. `cli: false` restricts `--param`, not parameter files: the file *is* the published

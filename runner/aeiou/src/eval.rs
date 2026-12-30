@@ -315,8 +315,9 @@ fn keep_number(name: &str, param: &Param, v: &mut PValue, source: &str) -> Resul
             float(l);
         }
         (Kind::Array, Some(Kind::Float), PValue::Array(a)) => {
-            for x in a {
+            for (i, x) in a.iter_mut().enumerate() {
                 if let PValue::Scalar(l) = x {
+                    number(&format!("{name}[{i}]"), l, "a number")?;
                     float(l);
                 }
             }

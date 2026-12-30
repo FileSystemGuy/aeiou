@@ -130,6 +130,23 @@ def test_an_integer_given_for_a_float_is_that_float():
     assert params.keep_number("x", {"default": 0.5}, True)[1] == ["x: the default is a number, the value true is not"]
 
 
+def test_an_array_default_with_a_fraction_is_of_floats():
+    """As the runner has it (`ast::one_kind`): wherever the fraction stands, not by the first element (RC4)."""
+    for default in ([1, 2.5], [0.5, 1]):
+        got, errors = params.keep_number("w", {"default": default}, [1.5, 2])
+        assert (json.dumps(got), errors) == ("[1.5, 2.0]", []), default
+    assert params.keep_number("w", {"default": [1, 2]}, [1, 2.5])[1] == ["w[1]: the default is an integer, the value 2.5 is not"]
+    assert params.keep_number("w", {"default": [1, 2.5]}, [4, "a"])[1] == ['w[1]: the default is a number, the value "a" is not: give digits alone, with no unit or suffix']
+    # both checkers have its elements of one kind
+    ast = {"ast": "0.36", "name": "t", "params": {"w": {"default": [1, 2.5]}},
+           "actors": {"gpu": {"body": [{"cond": {"if": {"elem": {"array": "w", "index": 0}}, "then": []}}]}}}
+    from test_checkers import RUNNER, check
+    want = "expected a condition, got a float (V27)"
+    assert any(want in e for e in check.Check(ast, "t").run())
+    r = subprocess.run([str(RUNNER), "check", "/dev/stdin"], input=json.dumps(ast), capture_output=True, text=True)
+    assert want in r.stdout + r.stderr, r.stdout + r.stderr
+
+
 def test_given_values_are_judged_as_the_runner_judges_them(tmp_path):
     """Past their kinds, the runner judges given values again (V3, `validate::check_given`; V23,
     `eval::bind_pattern`): `check` refuses what `aeiou dry-run --params-file` refuses."""

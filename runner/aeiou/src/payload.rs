@@ -679,6 +679,15 @@ pub fn namespace_root(ast: &Ast, name: &str) -> Result<String> {
     Ok(Pattern::parse(&n.pattern)?.root().to_string())
 }
 
+/// A parameter's default in JSON, as `ast.rs`'s `one_kind` has it: an array that holds a float is an
+/// array of floats.
+fn one_kind(v: Value) -> Value {
+    match v {
+        Value::Array(a) if a.iter().any(Value::is_f64) => Value::Array(a.into_iter().map(|x| if x.is_number() { json!(x.as_f64()) } else { x }).collect()),
+        v => v,
+    }
+}
+
 /// The parameter values in effect as JSON, for substitution and provenance.
 pub fn param_values(doc: &Value, cfg: &Config) -> Result<BTreeMap<String, Value>> {
     let mut out = BTreeMap::new();
@@ -694,7 +703,10 @@ pub fn param_values(doc: &Value, cfg: &Config) -> Result<BTreeMap<String, Value>
                     let v = cfg.st_blksize.get(of).map_or_else(|| fallback.clone(), |n| json!(n));
                     (fallback, Some(v))
                 }
-                Some(d) => (d.clone(), Some(d.clone())),
+                Some(d) => {
+                    let d = one_kind(d.clone());
+                    (d.clone(), Some(d))
+                }
                 // a required parameter (contract 0.11): its declared kind
                 None => (
                     match (p.get("kind").and_then(|v| v.as_str()), p.get("items").and_then(|v| v.as_str())) {
@@ -706,11 +718,6 @@ pub fn param_values(doc: &Value, cfg: &Config) -> Result<BTreeMap<String, Value>
                     },
                     None,
                 ),
-            };
-            // an array's default holds its own kind too: `[0.5, 1]` is `[0.5, 1.0]`
-            let value = match value {
-                Some(v) if exemplar.is_array() => Some(crate::eval::keep_number_json(k, &exemplar, v)?),
-                v => v,
             };
             defaults.insert(k.as_str(), exemplar);
             if let Some(v) = value {
