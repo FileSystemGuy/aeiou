@@ -1424,19 +1424,25 @@ impl Server {
     /// (briefly) for the other hosts to close, so that rank 0 exiting with their heartbeats
     /// unread cannot reset a connection before its `Result` was read.
     pub fn finish(&self, ok: bool, fingerprint: u64, error: Option<String>) {
-        self.end(End { ok, fingerprint, error, stopped: false })
+        let _ = self.end(End { ok, fingerprint, error, stopped: false });
     }
 
-    /// `finish`, of a run that may have stopped at a certain failure.
-    pub fn end(&self, e: End) {
+    /// `finish`, of a run that may have stopped at a certain failure. An error when a `Stop` came
+    /// first, a signal here or another host's end: the hosts have been told that the run failed,
+    /// so it failed here too (RC4: rank 0 passed it).
+    pub fn end(&self, e: End) -> Result<()> {
         let End { ok, fingerprint, error, stopped } = e;
         let mut s = self.st.m.lock().unwrap();
         s.finished = true;
-        self.st.broadcast(&mut s, &Msg::Result { ok, fingerprint, error, stopped });
+        let failed = s.failed.clone();
+        if failed.is_none() {
+            self.st.broadcast(&mut s, &Msg::Result { ok, fingerprint, error, stopped });
+        }
         let deadline = Instant::now() + Duration::from_secs(5);
         while (s.closed as i64) < self.st.ranks - 1 && Instant::now() < deadline {
             s = self.st.cv.wait_timeout(s, Duration::from_millis(20)).unwrap().0;
         }
+        failed.map_or(Ok(()), |f| Err(anyhow!("{f}")))
     }
 
     /// Abort every host (the server's own run failed before the reduction).
@@ -1794,6 +1800,30 @@ fn serve_loop(st: &ServerState, hello: Msg, stream: &mut TcpStream, writer: &Arc
 mod tests {
     use super::*;
     use std::io::Write;
+
+    /// A signal to rank 0 after the run and before its verdict had told the other hosts why their
+    /// run failed, and rank 0 then passed it: one verdict, whichever came first (RC4).
+    #[test]
+    fn a_run_stopped_before_its_verdict_fails_on_every_host() {
+        for stop_first in [true, false] {
+            let s = Server::start("127.0.0.1:0", 2).unwrap();
+            let addr = s.addr.to_string();
+            let t = Tcp::connect(&addr, 1, 2, "h", &Value::Null, &Value::Null, &[], Arc::new(AtomicBool::new(false))).unwrap();
+            if stop_first {
+                s.stop("interrupted (SIGINT)");
+            }
+            // it hears the verdict and goes, as a host does
+            let other = std::thread::spawn(move || t.result().map(|e| e.0).map_err(|e| format!("{e:#}")));
+            let mine = s.end(End { ok: true, fingerprint: 1, error: None, stopped: false }).map(|()| true).map_err(|e| format!("{e:#}"));
+            if !stop_first {
+                s.stop("interrupted (SIGINT)");
+            }
+            let other = other.join().unwrap();
+            assert_eq!(mine.is_ok(), other.is_ok(), "rank 0 {mine:?}, rank 1 {other:?}");
+            assert_eq!(mine.is_ok(), !stop_first, "{mine:?}");
+            assert!(mine.map_or_else(|e| e.contains("interrupted (SIGINT)"), |_| true));
+        }
+    }
 
     /// A host whose clock is a quarter second ahead of rank 0's, by the offset `Start` brings it,
     /// has the instants and phase marks of its own report on rank 0's clock.

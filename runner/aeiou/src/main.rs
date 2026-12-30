@@ -3059,12 +3059,11 @@ fn run_connected(
             // judged too: one marked `invalid` makes the run invalid on every host (RC2)
             match judged.and_then(|()| judge(out, doc, &merged, finished)) {
                 Ok(()) => {
-                    end(true, None);
-                    Ok(())
+                    end(true, None)
                 }
                 // a run that did not pass is a valid run: the other hosts pass, and are told
                 Err(e) => {
-                    end(e.downcast_ref::<run::DidNotPass>().is_some(), Some(format!("{e:#}")));
+                    let _ = end(e.downcast_ref::<run::DidNotPass>().is_some(), Some(format!("{e:#}")));
                     Err(e)
                 }
             }

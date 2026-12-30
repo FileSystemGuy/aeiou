@@ -1103,3 +1103,17 @@ number is not here until the user has accepted it.
 - **Evidence:** Limits the_estimate_holds_a_trace_s_submit_members: 2 for 63 before, 63 after,
   and 70 threads started in the report. Whole aeiou test package: 1102 run, 1099 passed; the 3
   that failed need the user's sudo password (capture_ebpf ... as_root).
+
+## 88. Rank 0 passed a run it had told the other hosts was interrupted
+
+- **Where:** coord.rs, Server::end; main.rs
+- **Found by:** Signals to two-host runs near their end: in 314 interrupted runs, 3 ended with
+  rank 0 at exit 0 and rank 1 failed with 'rank 0: interrupted'.
+- **Defect:** A signal, or another host's end, between the run and rank 0's verdict sent Stop to
+  every host, which failed; rank 0 then wrote a passing report and exited 0.
+- **Fix:** Server::end looks, under its lock, at whether a failure came first, and gives it to
+  rank 0 as the run's error: one verdict on every host.
+- **Evidence:** coord::tests::a_run_stopped_before_its_verdict_fails_on_every_host: rank 0 Ok,
+  rank 1 Err before; the same on both after. 214 more interrupted two-host runs after the fix:
+  none with two verdicts. Whole aeiou test package: 1102 run, 1099 passed; the 3 that failed
+  need the user's sudo password (capture_ebpf ... as_root).

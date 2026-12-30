@@ -2993,7 +2993,9 @@ instances [{template, actor, elapsed_ns, takes, stall_ns, compute_ns, take_recor
   `interrupted (SIGINT)` (or `SIGTERM`), which is `verdict.error` and the one line on
   stderr, and `aeiou` exits 130 (143). A signal before the coordinator exists (the checks,
   the connect), when nothing polls, writes the report with only `interrupted (SIGINT) before
-  the run started` and exits the same way. A second signal exits at once, the report
+  the run started` and exits the same way. One that comes after the run and before rank 0's
+  verdict fails the run on every host (2026-12-30, RC4: rank 0 passed what it had told the
+  others was interrupted); one after the verdict changes nothing. A second signal exits at once, the report
   unwritten. A signal ignored at start (`nohup`, a script's background job) stays ignored.
 - **Units and number forms.** Times are integer nanoseconds (`_ns`), sizes bytes, rates
   per second of `elapsed`; `started`, `finished`, and `gap_s` are seconds (`finished` is
