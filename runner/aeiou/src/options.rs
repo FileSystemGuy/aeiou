@@ -460,6 +460,12 @@ impl Layers {
         }
     }
 
+    /// Whether an option resolved already was given on the command line: one that would change
+    /// nothing is refused there, where a lower layer's is passed over (`pass_over`).
+    pub fn typed(&self, name: &str) -> bool {
+        self.entries.iter().any(|e| e.name == name && e.source == Source::Cli)
+    }
+
     /// An option resolved already that no layer gave, whose value is the use case's lock's.
     pub fn from_case(&mut self, name: &str, value: &dyn Show, lock: &str) {
         if let Some(e) = self.entries.iter_mut().find(|e| e.name == name && e.source == Source::Default) {

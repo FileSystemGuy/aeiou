@@ -907,6 +907,21 @@ fn fix_shape(l: &mut Layers, shape: &ShapeArgs) -> Result<()> {
     l.fixed("params-file", &shape.param_files, !shape.param_files.is_empty())
 }
 
+/// What `results` (the options in effect that write into the run's directory) and
+/// `--sqpoll-shared` make required. Asked with the command line's other wants, of the options
+/// typed there; of one from the environment or the config file, which may serve other runs, once
+/// those this run cannot use are passed over (`run_checked`; RC3 review: `series = true` refused
+/// a run with no timeline for having no `--results`).
+fn needs(miss: &mut Missing, l: &Layers, o: &RunOptions, results: &[&str], sqpoll_shared: bool) {
+    let because = |what: String, names: &[&str]| -> String {
+        let from = l.from_plain(names);
+        if from.is_empty() { what } else { format!("{what}, {from}") }
+    };
+    let by: Vec<String> = results.iter().map(|n| format!("--{n}")).collect();
+    miss.need(results.is_empty() || o.results.is_some(), "--results <PREFIX>", "the run's directory, PREFIX-<UTC time>/", Some(&because(format!("needed by {}", by.join(" and ")), results)));
+    miss.need(!(sqpoll_shared && o.sqpoll.is_none()), "--sqpoll <IDLE_MS>", "a kernel submission thread per loop", Some(&because("needed by --sqpoll-shared".into(), &["sqpoll-shared"])));
+}
+
 fn resolve_run(mut a: RunCmd, config: Option<&Path>) -> Result<(RunOptions, Layers)> {
     let mut l = Layers::new("run", config)?;
     let mut miss = Missing::new();
@@ -1031,10 +1046,8 @@ fn resolve_run(mut a: RunCmd, config: Option<&Path>) -> Result<(RunOptions, Laye
         "the coordinator's address: rank 0 listens on it, every rank connects to it",
         Some(&because(&format!("needed with --ranks {}", o.ranks), &["ranks"])),
     );
-    let wants: Vec<&str> = [("report-takes", o.report_takes), ("series", o.series)].into_iter().filter_map(|(n, on)| on.then_some(n)).collect();
-    let by: Vec<String> = wants.iter().map(|n| format!("--{n}")).collect();
-    miss.need(wants.is_empty() || o.results.is_some(), "--results <PREFIX>", "the run's directory, PREFIX-<UTC time>/", Some(&because(&format!("needed by {}", by.join(" and ")), &wants)));
-    miss.need(!(o.sqpoll_shared && o.sqpoll.is_none()), "--sqpoll <IDLE_MS>", "a kernel submission thread per loop", Some(&because("needed by --sqpoll-shared", &["sqpoll-shared"])));
+    let on: Vec<&str> = [("report-takes", o.report_takes), ("series", o.series && l.typed("series"))].into_iter().filter_map(|(n, on)| on.then_some(n)).collect();
+    needs(&mut miss, &l, &o, &on, o.sqpoll_shared && l.typed("sqpoll-shared"));
     miss.check()?;
     l.finish()?;
     // (--defer-taskrun against --sqpoll is checked once the backend has passed over the knobs
@@ -1980,6 +1993,9 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
         }
     }
     let a: &RunOptions = a;
+    let mut miss = Missing::new();
+    needs(&mut miss, layers, a, if a.series { &["series"] } else { &[] }, a.sqpoll_shared);
+    miss.check()?;
     if a.defer_taskrun && a.sqpoll.is_some() {
         aeiou::usage!("--defer-taskrun and --sqpoll exclude each other{}", layers.from(&["defer-taskrun", "sqpoll"]));
     }

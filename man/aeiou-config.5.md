@@ -166,7 +166,9 @@ pair as one row, `--[no-]x`, and says so once at its foot. In the environment an
 a boolean is a value under its own name. The cross-checks between booleans and the options
 they need (`--sqpoll-shared` needs `--sqpoll`, `--defer-taskrun` excludes it,
 `--report-takes` and `--series` need `--results`) are made on the resolved values, since the two
-sides may come from different layers.
+sides may come from different layers. An option from the environment or the file that this
+abstract or backend cannot use is passed over with a warning, and needs nothing; the same option
+on the command line is refused.
 
 ## OPTIONS BY KIND
 

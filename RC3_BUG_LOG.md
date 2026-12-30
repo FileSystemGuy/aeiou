@@ -1045,3 +1045,11 @@ user has accepted it.
 - **Defect:** Nobody could tell it from a hang, or see a wrong option.
 - **Fix:** The options first, then a line on standard error every 10 s.
 - **Evidence:** Empty before; standard output else the same bytes on three cases after.
+
+## 110. `series` or `sqpoll-shared` in a shared configuration file refused a run that cannot use them
+
+- **Where:** `main.rs`, `options.rs`.
+- **Found by:** One file for several workloads, as `aeiou-config(5)` suggests.
+- **Defect:** `--results ... (needed by --series ...)` for a run with no timeline.
+- **Fix:** Passed over with a warning; typed, it is refused.
+- **Evidence:** Refused before; a warning after.

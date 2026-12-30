@@ -510,6 +510,40 @@ fn a_run_under_paths_that_are_not_utf8_is_reported() {
     assert!(o.status.code() == Some(2) && err.contains("not UTF-8, and rank 0 gives the run's directory to the other hosts as text"), "{err}");
 }
 
+/// A run of a small corpus under `d` with `toml` as its configuration file: its exit code and
+/// all it printed.
+fn run_of_a_corpus(d: &Path, toml: &str, extra: &[&str]) -> (i32, String) {
+    let (root, cfg) = (d.join("root"), d.join("aeiou.toml"));
+    if !root.exists() {
+        let (ok, _, err) = out(aeiou("datagen", "file_per_sample.ast.json", &SMALL).arg("--root").arg(&root));
+        assert!(ok, "{err}");
+    }
+    std::fs::write(&cfg, toml).unwrap();
+    let mut c = aeiou("run", "file_per_sample.ast.json", &SMALL);
+    c.args(["--replicas", "1", "--time-scale", "0", "--no-drop-caches"]).arg("--root").arg(&root).arg("--config").arg(&cfg).args(extra);
+    let o = c.output().unwrap();
+    (o.status.code().unwrap(), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
+}
+
+/// RC3 review: a configuration file serves many runs, so an option in it that this abstract or
+/// backend cannot use is passed over, saying so, whatever that option would have needed beside
+/// it; typed, it still asks for what it needs.
+#[test]
+fn an_option_a_run_cannot_use_asks_for_nothing_from_a_lower_layer() {
+    let d = tmpdir("passed-over");
+    let run = |toml: &str, extra: &[&str]| run_of_a_corpus(&d, toml, extra);
+    let (code, text) = run("[run]\nseries = true\nsqpoll-shared = true\n", &[]);
+    assert_eq!(code, 0, "{text}");
+    for name in ["series", "sqpoll-shared"] {
+        assert!(text.contains(&format!("--{name} from ")) && !text.contains(&format!("needed by --{name}")), "{name}: {text}");
+    }
+    // one the run can use asks still, and says where it is from
+    let (code, text) = run("[run]\nsqpoll-shared = true\n", &["--posix", "io_uring"]);
+    assert!(code == 2 && text.contains("--sqpoll <IDLE_MS>") && text.contains("needed by --sqpoll-shared, --sqpoll-shared from config"), "{text}");
+    let (code, text) = run("", &["--series"]);
+    assert!(code == 2 && text.contains("needed by --series"), "{text}");
+}
+
 /// RC3 review: a long walk printed nothing, its options among it, until it was over. The options
 /// come first, so a walk that fails has them; a short walk says nothing on standard error.
 #[test]

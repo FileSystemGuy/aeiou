@@ -69,11 +69,11 @@ fn every_missing_argument_is_listed_at_once_and_the_list_shrinks() {
             "{MISSING}\n  <ABSTRACT_PATH>        the abstract (`.ast.json`, written by aeiou-build from a builder script)\n  --replicas <REPLICAS>  number of replicas (data-parallel replicas or engines), the instances of every actor template whose count is not its own\n  --root <DIR>           directory the abstract's paths are relative to\n                         (also $AEIOU_ROOT, or `root` in the [run] table of the config file)"
         )
     );
-    let (message, _) = frame(aeiou(&["run", &ast, "--replicas", "1", "--ranks", "2", "--report-takes"]).env("AEIOU_ROOT", "/nonexistent").env("AEIOU_SQPOLL_SHARED", "true"), "aeiou run");
+    let (message, _) = frame(aeiou(&["run", &ast, "--replicas", "1", "--ranks", "2", "--report-takes", "--sqpoll-shared"]).env("AEIOU_ROOT", "/nonexistent"), "aeiou run");
     assert_eq!(
         message,
         format!(
-            "{MISSING}\n  --coordinator <HOST:PORT>  the coordinator's address: rank 0 listens on it, every rank connects to it\n                             (needed with --ranks 2)\n  --results <PREFIX>         the run's directory, PREFIX-<UTC time>/\n                             (needed by --report-takes)\n  --sqpoll <IDLE_MS>         a kernel submission thread per loop\n                             (needed by --sqpoll-shared, --sqpoll-shared from env AEIOU_SQPOLL_SHARED)"
+            "{MISSING}\n  --coordinator <HOST:PORT>  the coordinator's address: rank 0 listens on it, every rank connects to it\n                             (needed with --ranks 2)\n  --results <PREFIX>         the run's directory, PREFIX-<UTC time>/\n                             (needed by --report-takes)\n  --sqpoll <IDLE_MS>         a kernel submission thread per loop\n                             (needed by --sqpoll-shared)"
         )
     );
     let (message, usage) = frame(&mut aeiou(&["dry-run"]), "aeiou dry-run");
