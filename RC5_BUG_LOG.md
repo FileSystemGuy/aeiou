@@ -103,3 +103,17 @@ A fix that moves a published number is not here until the user has accepted it.
   measures it again.
 - **Evidence:** Red: json.decoder.JSONDecodeError and KeyError 'ast_sha256'. Green after;
   test_catalog.py 135 passed.
+
+## 9. a changed tolerance left a shape's "seeds differ" as it was
+
+- **Where:** builder/aeiou/catalog.py (_moving_now, _recorded, finish_recheck)
+- **Found by:** Review, this area: a tolerance of attributes.toml changed in a copy of
+  workloads/
+- **Defect:** A shape's `moving`, `stable` and `spread` were held to nothing, so CATALOG.md's
+  `seeds differ` stayed as it was after a tolerance changed, and check said ok.
+- **Fix:** The recorded spreads are judged by the dictionary's tolerances now, with no new key
+  in shape.json; a shape they change is stale and write measures it again; check with the runner
+  compares spread and moving where its length is the case's own. The params file's name is held
+  too.
+- **Evidence:** Red: 2 tests failed (check exit 0, no word of the tolerance). Green: 2 passed;
+  test_catalog.py 137 passed; the 30 committed runs under 3e5 ops re-measured, 0 differ.

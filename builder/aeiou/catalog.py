@@ -803,6 +803,33 @@ def begin_shape(runner: str, run: dict, gpus: int, length_param: str | None, poo
     return state
 
 
+def _seeds_moving(attrs: dict, seeds: list[dict]) -> list[str]:
+    """The numbers the seeds disagree on: the case's own statistical error is larger than the tolerance."""
+    return [n for n in MEASURES if not all(agree(attrs[n], v[n], w[n]) for v in seeds for w in seeds)]
+
+
+def _spread(med: dict, seeds: list[dict]) -> dict:
+    return {n: None if med[n] is None else _round(max(v[n] for v in seeds) - min(v[n] for v in seeds)) for n in MEASURES}
+
+
+def _moving_now(s: dict, attrs: dict) -> list[str]:
+    """The measures a shape's seeds disagree on by the dictionary's tolerances now, from what it records:
+    the median and the spread, which decide it but where the spread is the relative tolerance of a number
+    between the median and the median plus the spread; there, as recorded."""
+    out = []
+    for n in MEASURES:
+        value, spread, tol = s["attributes"][n]["value"], s["attributes"][n]["spread"], attrs[n].get("tolerance") or {}
+        moved = n in s["moving"]
+        if value is not None and spread is not None:
+            within = [max(tol.get("relative", 0) * most, tol.get("absolute", 0)) for most in (abs(value), abs(value) + spread)]
+            if spread <= within[0]:
+                moved = False
+            elif spread > within[1]:
+                moved = True
+        out += [n] if moved else []
+    return out
+
+
 def finish_shape(state: dict, attrs: dict) -> dict:
     """One run's shape (`shape.json`'s entry) from what `begin_shape` queued: the measures at
     the case's own parameters, the median over the seeds and its spread; and, for a case with
@@ -842,9 +869,7 @@ def finish_shape(state: dict, attrs: dict) -> dict:
         concurrent.futures.wait(waiting)
         state["tmp"].cleanup()
     full, length_param = state["full"], state["param"]
-    # the numbers the seeds disagree on: the case's own statistical error is larger than the tolerance
-    moving = [n for n in MEASURES if not all(agree(attrs[n], v[n], w[n]) for v in seeds for w in seeds)]
-    spread = {n: None if med[n] is None else max(v[n] for v in seeds) - min(v[n] for v in seeds) for n in MEASURES}
+    moving, spread = _seeds_moving(attrs, seeds), _spread(med, seeds)
     out = {"ast": run["abstract"]["doc"]["name"], "ast_sha256": run["abstract"]["sha256"],
            "params": run["params"].name if run["params"] else None, "params_sha256": _sha256(run["params"]) if run["params"] else None,
            "replicas": state["replicas"], "seeds": list(SEEDS),
@@ -860,7 +885,7 @@ def finish_shape(state: dict, attrs: dict) -> dict:
         out["floor"] = floor
     for name in MEASURES:
         value = _round(med[name])        # the class is of the number recorded, which `reclassed` reads back
-        out["attributes"][name] = {"value": value, "spread": _round(spread[name]), "class": classify(attrs[name], value)}
+        out["attributes"][name] = {"value": value, "spread": spread[name], "class": classify(attrs[name], value)}
     return out
 
 
@@ -912,7 +937,7 @@ def finish_recheck(state: dict, attrs: dict) -> list[str]:
     floor_runs = state.get("floor") or []
     recorded, waiting = state["recorded"], state["seeds"] + ([state["full"]] if state["full"] else []) + [f for f in floor_runs if f not in state["seeds"]]
     try:
-        med, _, first = _gathered(state["seeds"])
+        med, seeds, first = _gathered(state["seeds"])
         if state["full"] is not None:
             first = state["full"].result()
         floor = _floor_of(floor_runs) if floor_runs else None
@@ -922,8 +947,12 @@ def finish_recheck(state: dict, attrs: dict) -> list[str]:
         concurrent.futures.wait(waiting)
         state["tmp"].cleanup()
     counted = _counted(first)
+    # what the seeds differ by, where the runs are those it was recorded of: the case's own length's (2026-12-30)
+    over = [] if _short(recorded) else (
+        [f"spread of {n}" for n, v in _spread(med, seeds).items() if v != recorded["attributes"][n]["spread"]]
+        + (["moving"] if _seeds_moving(attrs, seeds) != recorded["moving"] else []))
     return (_agrees(attrs, med, {n: a["value"] for n, a in recorded["attributes"].items()})
-            + [n for n in COUNTED if counted[n] != recorded.get(n)] + (["floor"] if floor is not None and floor != recorded["floor"] else []))
+            + [n for n in COUNTED if counted[n] != recorded.get(n)] + (["floor"] if floor is not None and floor != recorded["floor"] else []) + over)
 
 
 def recheck(runner: str, run: dict, gpus: int, recorded: dict, attrs: dict, pool) -> list[str]:
@@ -996,10 +1025,11 @@ def _shape_doc(path: pathlib.Path) -> dict | None:
         return None
 
 
-def _recorded(m: dict, case: dict | None, runs: list) -> tuple[list[str], list[tuple]]:
+def _recorded(m: dict, case: dict | None, runs: list, attrs: dict) -> tuple[list[str], list[tuple]]:
     """A shape file against the records committed now, without the runner: why it is stale
-    (missing, of another `shape_version`, other runs, or a run measured on another AST,
-    parameter file, GPU count, or length parameter), and the runs it holds that are current,
+    (missing, of another `shape_version`, other runs, a run measured on another AST,
+    parameter file, GPU count, or length parameter, or seeds judged by other tolerances than
+    the dictionary's now), and the runs it holds that are current,
     `(run, gpus, recorded)` each."""
     path = _shape_path(m, case)
     if not path.exists():
@@ -1015,9 +1045,13 @@ def _recorded(m: dict, case: dict | None, runs: list) -> tuple[list[str], list[t
     stale, current = [], []
     for run, gpus, length in runs:
         s = have[run["ast"]]
-        if (s["ast_sha256"] != run["abstract"]["sha256"] or (run["params"] and s["params_sha256"] != _sha256(run["params"]))
+        if (s["ast_sha256"] != run["abstract"]["sha256"] or s["params"] != (run["params"].name if run["params"] else None)
+                or (run["params"] and s["params_sha256"] != _sha256(run["params"]))
                 or s["replicas"] != gpus or (s["length"] or {}).get("param") != length):
             stale.append(f"measured on another {run['ast']}, parameter file, or case.toml than the one committed")
+        elif (moving := _moving_now(s, attrs)) != s["moving"] or s["stable"] != (not moving):
+            stale.append(f"{run['ast']}: by the tolerances of attributes.toml now its seeds differ on {', '.join(moving) or 'nothing'}, "
+                         f"not on {', '.join(s['moving']) or 'nothing'}")
         else:
             current.append((run, gpus, s))
     return stale, current
@@ -1051,7 +1085,7 @@ def measure_all(mechanisms: list[dict], attrs: dict, runner: str, jobs: int = 1,
     texts, units = {}, []
     for m, case, runs in _targets(mechanisms):
         path = _shape_path(m, case)
-        if not every and not _recorded(m, case, runs)[0]:
+        if not every and not _recorded(m, case, runs, attrs)[0]:
             texts[path] = path.read_text(encoding="utf-8")
             continue
         texts[path] = None
@@ -1075,7 +1109,7 @@ def stale_shapes(mechanisms: list[dict], root: pathlib.Path, attrs: dict, runner
     problems, current = [], []
     for m, case, runs in _targets(mechanisms):
         path = _shape_path(m, case)
-        stale, ok = _recorded(m, case, runs)
+        stale, ok = _recorded(m, case, runs, attrs)
         problems += [f"{_rel(path, root)}: {why} (aeiou-catalog write)" for why in stale]
         current += [(path, run, gpus, s) for run, gpus, s in ok]
     if not runner:
@@ -1518,7 +1552,7 @@ def _main(a) -> int:
     measured = None
     if a.cmd == "write" and not a.no_shapes:
         targets = list(_targets(mechanisms))
-        measured = sum(1 for m, c, runs in targets if a.all_shapes or _recorded(m, c, runs)[0]), len(targets)
+        measured = sum(1 for m, c, runs in targets if a.all_shapes or _recorded(m, c, runs, attrs)[0]), len(targets)
         before = {_shape_path(m, c): _previous(_shape_path(m, c)) for m, c, _ in targets}
         shapes, stale = measure_all(mechanisms, attrs, a.runner, a.jobs, every=a.all_shapes), []
         if a.same_plan:

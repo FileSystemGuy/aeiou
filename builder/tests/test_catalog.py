@@ -513,6 +513,56 @@ def test_a_shape_of_another_version_is_stale(tree, capsys):
     assert f"shape_version 1, this aeiou-catalog writes {catalog.SHAPE_VERSION}" in capsys.readouterr().out
 
 
+def test_the_seeds_differ_by_the_dictionary_s_tolerances_now(tree, monkeypatch, capsys):
+    """A changed tolerance makes stale a shape whose seeds differ by it on other numbers than it recorded:
+    `check` passed, `write` measured nothing, and CATALOG.md kept the old "seeds differ" (2026-12-30, RC5).
+    The median and the spread decide it; every committed shape's are what its tolerances give."""
+    shape, args = tree / CASE / "shape.json", ["--workloads", str(tree)]
+    doc = json.loads(shape.read_text())
+    a = doc["runs"][0]["attributes"]["metadata"]
+    a["spread"] = float(f"{a['value'] * 0.04:.6g}")            # within the committed 5 %
+    shape.write_text(json.dumps(doc, indent=2) + "\n")
+    assert catalog.main(["write", *args, "--no-shapes"]) == 0
+    text = (tree / "attributes.toml").read_text()
+    at = text.index("[attribute.metadata]")
+    (tree / "attributes.toml").write_text(text[:at] + text[at:].replace("{ relative = 0.05, absolute = 0.005 }", "{ relative = 0.01 }", 1))
+    capsys.readouterr()
+    assert catalog.main(["check", *args, "--no-shapes"]) == 1
+    out = capsys.readouterr().out
+    assert f"{CASE}/shape.json: dcp_save: by the tolerances of attributes.toml now its seeds differ on metadata, not on nothing (aeiou-catalog write)" in out, out
+    _fake_shape(monkeypatch, {}, tree=tree)
+    catalog.main(["write", *args, "--runner", "true"])
+    assert "1 of 2 shapes measured" in capsys.readouterr().out
+    mechanisms, _ = catalog.load(WORKLOADS, ATTRS)
+    for m, c, _ in catalog._targets(mechanisms):
+        for s in json.loads(catalog._shape_path(m, c).read_text())["runs"]:
+            assert catalog._moving_now(s, ATTRS) == s["moving"], (c["name"], s["ast"])
+    # the band the two do not decide is left as recorded
+    s = {"moving": ["metadata"], "attributes": {n: {"value": None, "spread": None} for n in catalog.MEASURES} | {"metadata": {"value": 1.0, "spread": 0.0505}}}
+    assert catalog._moving_now(s, ATTRS) == ["metadata"] and catalog._moving_now(s | {"moving": []}, ATTRS) == []
+
+
+@pytest.mark.skipif(not RUNNER.exists(), reason="needs the runner binary")
+def test_a_shape_s_spread_is_checked_with_the_runner(tree, capsys):
+    """`spread`, `moving`, and the parameter file's name are held to what the seeds give, as the numbers are (RC5)."""
+    shape = tree / CASE / "shape.json"
+    good = shape.read_text()
+    args = ["check", "--workloads", str(tree), "--runner", str(RUNNER)]
+    assert catalog.main(["write", *args[1:3], "--no-shapes"]) == 0
+    assert catalog.main(args) == 0, capsys.readouterr().out
+    doc = json.loads(good)
+    doc["runs"][0]["attributes"]["request_size_write"]["spread"] = 7
+    shape.write_text(json.dumps(doc, indent=2) + "\n")
+    capsys.readouterr()
+    assert catalog.main(args) == 1
+    assert "the dry run no longer gives the recorded spread of request_size_write" in capsys.readouterr().out
+    doc = json.loads(good)
+    doc["runs"][0]["params"] = "other.json"
+    shape.write_text(json.dumps(doc, indent=2) + "\n")
+    assert catalog.main([*args, "--no-shapes"]) == 1
+    assert "measured on another dcp_save, parameter file" in capsys.readouterr().out
+
+
 def test_a_file_that_is_no_shape_is_named_and_measured_again(tree, monkeypatch, capsys):
     """A shape.json two branches left unmerged, or one short of a key, is a stale shape `check` names and `write`
     measures again; both ended in a Python traceback that named no file (2026-12-30, RC5)."""

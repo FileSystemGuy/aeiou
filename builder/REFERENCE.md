@@ -1447,7 +1447,11 @@ written, each dataset's projection as `dry-run --metrics-json` gives it (`datase
 attribute `value`, `spread`, `class`. `shape_version` 2 since 2026-10-14 (the counts, bytes, and
 projections); `check` reports a shape of another version as stale. So is a file that is no
 shape, a merge's conflict left in it or a key missing (2026-12-30, RC5: a Python traceback, from
-`write` too). Since 2026-12-04 (brief item
+`write` too). And one whose seeds differ, by the tolerances `attributes.toml` has now, on other
+measures than its `moving` says, which its recorded medians and spreads tell without a dry run
+(2026-12-30, RC5: a changed tolerance left "seeds differ" as it was, `check` passing and `write`
+measuring nothing); with the runner, `check` also holds `spread` and `moving` where the check
+length is the case's own, whose seeds it runs. Since 2026-12-04 (brief item
 83 (i)'s stage 4) a run whose timeline declares a `window` also records `groups`, the first
 seed's measured groups as `dry-run --metrics-json` gives them (each one's judged count and its D
 as planned, the floor on ideal storage, and on the demand clock), counted exactly as the op
