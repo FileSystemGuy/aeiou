@@ -403,13 +403,14 @@ def sample_metrics(urls, every, path, stop, t0, got=None):
     given each URL's samples and the last reason for none."""
     got = {} if got is None else got
     got.update({u: [0, None] for u in urls})
+    direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))     # the node's own servers, whatever http_proxy says
     with open(path, 'w') as f:
         over = False
         while not over:
             over = stop.wait(every)
             for u in urls:
                 try:
-                    with urllib.request.urlopen(u, timeout=10) as r:
+                    with direct.open(u, timeout=10) as r:
                         lines = [x for x in r.read().decode(errors='replace').splitlines() if x and not x.startswith('#')]
                     err = None if lines else 'no metric in its answer'
                 except (OSError, http.client.HTTPException) as e:

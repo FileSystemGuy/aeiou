@@ -275,3 +275,12 @@ A fix that moves a published number is not here until the user has accepted it.
   event is no token of a decode.
 - **Evidence:** The event's bytes come from the installed vLLM 0.30.0's own function. Before: 3
   tests fail (no error at all, or `no token streamed`). After: 3 pass.
+
+## 24. Behind an HTTP proxy the B200 load sampled no metrics of the node's own servers
+
+- **Where:** kit/b200_load.py (sample_metrics)
+- **Found by:** Review: http_proxy set
+- **Defect:** Urllib follows http_proxy even for 127.0.0.1; the requests themselves and
+  b200.sh's probe go direct.
+- **Fix:** The sampling goes direct too.
+- **Evidence:** Before: the test finds 0 samples with http_proxy at a dead port. After: 1 of 1.

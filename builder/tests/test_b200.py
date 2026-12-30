@@ -1365,7 +1365,7 @@ def test_a_floor_whose_capture_is_not_whole_has_failed_and_runs_again(node):
     assert "floor-1: done" in r.stderr and (out / "metrics.json").exists(), r.stderr
 
 
-def test_the_metrics_of_both_servers_are_sampled_and_one_with_none_fails_the_run(node, load, engine, tmp_path):
+def test_the_metrics_of_both_servers_are_sampled_and_one_with_none_fails_the_run(node, load, engine, monkeypatch, tmp_path):
     """LMCache serves its metrics on its HTTP server alone: the kit asked --prometheus-port, where nothing listened, and
     left the refusal out of the file, so a day's runs would have come back without them and without a word."""
     tmp, env = node
@@ -1376,11 +1376,13 @@ def test_the_metrics_of_both_servers_are_sampled_and_one_with_none_fails_the_run
     assert "lmcache_mp_active_prefetch_jobs 0.0" in seen and "# error" not in seen, seen
     counts = json.loads((d / "run.jsonl").read_text().splitlines()[-1])["metrics"]
     assert len(counts) == 2 and all(n > 0 for n in counts.values()), counts
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:9")  # a node that reaches Hugging Face through a proxy
+    monkeypatch.delenv("no_proxy", raising=False)
     stop, got = threading.Event(), {}
     stop.set()                                              # over before its first sample: the last one is still taken
     out = tmp_path / "m"
     load.sample_metrics([engine.url + "/metrics", "http://127.0.0.1:9/metrics"], 60, str(out), stop, time.monotonic(), got)
-    assert [n for n, _ in got.values()] == [1, 0] and "Connection refused" in got["http://127.0.0.1:9/metrics"][1]
+    assert [n for n, _ in got.values()] == [1, 0] and "Connection refused" in got["http://127.0.0.1:9/metrics"][1], got
     assert re.search(r"# t=\S+ http://127.0.0.1:9/metrics\n# error URLError: .*refused", out.read_text())
     bad = env["LOAD_ARGS"].replace("--metrics-every 0", "--metrics-every 1 --metrics-url http://127.0.0.1:9/metrics")
     r = _sh(dict(env, LOAD_ARGS=bad), "floor-2")
