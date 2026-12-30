@@ -1326,6 +1326,20 @@ def test_a_day_whose_results_were_never_packed_does_not_end_well(node):
     assert _sh(env, "floor-2").returncode == 0              # the last packing holds the earlier phases' too
 
 
+def test_the_corpus_of_an_earlier_try_is_not_packed_and_no_run_is_left_out_for_out_s_name(node):
+    """Gigabytes in the small tarball after each phase; and an OUT whose own name ends in `corpus` lost every run.jsonl."""
+    tmp, env = node
+    env["OUT"] = str(tmp / "my-corpus")
+    for d, f in (("corpus", "traces.jsonl"), ("try-1-corpus", "traces.jsonl"), ("try-1-corpus", "trace.jsonl"), ("floor-1", "run.jsonl"), ("floor-corpus-1", "run.jsonl")):
+        (tmp / "my-corpus" / d).mkdir(parents=True, exist_ok=True)
+        (tmp / "my-corpus" / d / f).write_text("x")
+    (tmp / "my-corpus" / "run.jsonl").write_text("x")
+    _sh(env, "pack")
+    (tar,) = (tmp / "my-corpus" / "pack").glob("b200-results-*.tar.gz")
+    held = subprocess.run(["tar", "tzf", str(tar)], capture_output=True, text=True).stdout
+    assert "trace" not in held and held.count("run.jsonl") == 3, held
+
+
 def test_results_on_the_storage_under_test_are_said_before_anything_runs(node):
     """`aeiou run` refuses to write its report on the file system it measures: the suite, skipped with the reason, and
     not failed at its gate hours later; the check says so at once."""

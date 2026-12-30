@@ -357,3 +357,13 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Defect:** The status of pack_results was unused.
 - **Fix:** The last packing's status counts in the exit status: 1.
 - **Evidence:** Before: exit 0. After: exit 1, and 0 again once a later packing works.
+
+## 32. b200.sh packed an earlier try's corpus into the small results after each phase
+
+- **Where:** kit/b200.sh (pack_results)
+- **Found by:** Review: the tarball's list after a failed corpus phase
+- **Defect:** The pattern corpus/*.jsonl missed try-1-corpus/, some gigabytes compressed after
+  every phase, and took every run.jsonl out of an OUT whose own name ends in `corpus`.
+- **Fix:** traces.jsonl and trace.jsonl are left out by their names.
+- **Evidence:** Before: the tarball holds try-1-corpus/traces.jsonl. After: the three run.jsonl
+  and neither of the two.

@@ -616,7 +616,7 @@ pack_results() {
     redact
     stamp=$(date -u +%Y%m%dT%H%M%SZ)
     ( cd "$OUT/.." && packed tar czf "$part" --exclude=pack --exclude='*/cap/trace.txt' \
-        --exclude='*/cap/syscalls.bin' --exclude='*/cap/requests.bin' --exclude='corpus/*.jsonl' "$(basename "$OUT")" ) &&
+        --exclude='*/cap/syscalls.bin' --exclude='*/cap/requests.bin' --exclude='traces.jsonl' --exclude='trace.jsonl' "$(basename "$OUT")" ) &&
         mv "$part" "$OUT/pack/b200-results-$HOST.tar.gz" && sum "b200-results-$HOST.tar.gz" &&
         { say "results packed: $OUT/pack/b200-results-$HOST.tar.gz ($stamp)"; return 0; }
     rm -f "$part"; say "packing the results failed: is OUT full? They are whole under $OUT"; return 1
