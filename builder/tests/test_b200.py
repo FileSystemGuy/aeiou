@@ -1376,8 +1376,25 @@ def test_the_short_try_of_b200_md_is_short_and_its_hours_are_the_script_s(node):
     assert given == {round(total)}, (given, total)
 
 
+def test_every_command_b200_md_gives_runs_as_it_is_typed(node):
+    """The short try had no sudo and no path, and the check's own advice lost the environment's PATH: each was refused,
+    or looked for vllm in root's PATH."""
+    tmp, env = node
+    text = (KV / "B200.md").read_text()
+    lines = [x.replace("\\\n", " ") for b in re.findall(r"```\n(.*?)```", text, re.S) for x in re.findall(r"(?:[^\n]*\\\n)*[^\n]+", b) if "b200.sh" in x]
+    assert len(lines) >= 3 and all(re.match(r'sudo -E env PATH="\$PATH" .*sh /opt/aeiou/workloads/\S+/b200.sh \w+', x) for x in lines), lines
+    (tmp / "path" / "id").write_text("#!/bin/sh\necho 1000\n")
+    advice = re.search(r"as they are: (.*)", _sh(env, "check").stderr).group(1)
+    (tmp / "path" / "id").write_text("#!/bin/sh\necho 0\n")
+    sudo = tmp / "path" / "sudo"                            # -E, and root's own PATH in place of the caller's
+    sudo.write_text('#!/bin/sh\n[ "$1" = -E ] && shift; PATH=/usr/bin:/bin exec "$@"\n')
+    sudo.chmod(0o755)
+    r = subprocess.run(["sh", "-c", advice], env=env, capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0 and "check: passed" in r.stderr, (advice, r.stderr)
+
+
 def test_a_model_the_node_may_not_read_is_found_by_the_check(node):
-    """The model is gated: without access every engine fails as it starts, on a node already rented."""
+    """A model may ask for a token: without access every engine fails as it starts, on a node already rented."""
     tmp, env = node
     env["HF_HOME"] = str(tmp / "hf")
     r = _sh(dict(env, FAKE_HF="401"), "check")

@@ -389,3 +389,16 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** It asks for root, and says which OUT it looked at when nothing is at work there.
 - **Evidence:** Before: exit 0 and no word. After: the message; exit 1 for a user who is not
   root (a stand-in `id`).
+
+## 35. B200.md and the check gave commands that do not work as they are typed
+
+- **Where:** kit/B200.md, kit/b200.sh (checks)
+- **Found by:** Review: B200.md typed literally
+- **Defect:** The short try had neither sudo nor the script's path; the check's advice lost the
+  environment's PATH; `huggingface-cli` says that it no longer works; and the model was called
+  gated, which is its owner's to change.
+- **Fix:** Whole commands in each place, `hf download`, and the page says what the check asks
+  Hugging Face and what to do when it is refused.
+- **Evidence:** A test runs the check's advice through a sudo that replaces PATH, and reads
+  every command of the page. Before: it fails. After: passes. huggingface_hub 1.33.0's own
+  message seen. No request was made.

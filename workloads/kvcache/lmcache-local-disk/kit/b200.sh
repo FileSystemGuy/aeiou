@@ -16,7 +16,7 @@
 #   OUT       the results, on a local disk outside G3_DIR and G4_DIR (default $HOME/aeiou-b200); traces need ~50 GB an hour
 #   AEIOU     the unpacked aeiou release (default: four directories above this script)
 #   PY        a Python with vllm, lmcache, and the release's aeiou wheel installed (default python3)
-#   MODEL     (default RedHatAI/Llama-4-Scout-17B-16E-Instruct-FP8-dynamic; gated: HF_TOKEN, or the model already cached)
+#   MODEL     (default RedHatAI/Llama-4-Scout-17B-16E-Instruct-FP8-dynamic; read from HF_HOME when it is there, else from Hugging Face, with HF_TOKEN if it asks for one)
 #   HF_HOME, HF_TOKEN     Hugging Face's cache and token, for vLLM (default root's own ~/.cache/huggingface, and none)
 #   G2_GB, G3_GB, G4_GB   LMCache's L1 (G2) and its two adapters' capacities, in 2^30 bytes as LMCache takes them (defaults 490, 7152, 7152:
 #             the case's 526 GB and 7.68 TB)
@@ -673,7 +673,7 @@ checks() {
             case "$v" in HF_*|VLLM_*|LMCACHE_*|CUDA_*|NVIDIA_*|PYTHON*|*_proxy|*_PROXY) ;; *) say "check: warning: $ENVF sets $v, no setting of this script (they are listed at its top)" ;; esac
         done
     fi
-    [ "$(id -u)" = 0 ] || fail "run as root (eBPF captures and aeiou run's dropping of caches need it): sudo -E sh b200.sh ..."
+    [ "$(id -u)" = 0 ] || fail "run as root (eBPF captures and aeiou run's dropping of caches need it), with this PATH and b200.env's directory as they are: sudo -E env PATH=\"\$PATH\" sh $KIT/b200.sh $cmd"
     [ -n "$G3_DIR" ] && [ -d "$G3_DIR" ] || fail "G3_DIR is not a directory: give one on the node's local NVMe"
     [ -n "$G4_DIR" ] && [ -d "$G4_DIR" ] || fail "G4_DIR is not a directory: give one on the shared file system"
     for g in "$G3_DIR" "$G4_DIR"; do
