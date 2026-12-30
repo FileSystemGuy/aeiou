@@ -517,6 +517,9 @@ pub struct Limits {
     /// The memory there is to take, bytes (`run::memory_available`).
     #[serde(default)]
     pub memory: Option<u64>,
+    /// The run's own threads are event loops, `--threads` of them.
+    #[serde(skip)]
+    pub event_loop: bool,
 }
 
 impl Limits {
@@ -567,16 +570,18 @@ impl Limits {
         }
         // SAFETY: no arguments, no side effects
         let root = unsafe { libc::geteuid() } == 0;
+        // what asks for fewer threads: not the event loop the run has already (RC5)
+        let fewer = if self.event_loop { "lower `--threads`" } else { "use an event-loop backend (`io_uring`, `libaio`)" };
         if !root && self.threads_needed > self.nproc_soft {
             out.push(format!(
-                "about {} threads needed, RLIMIT_NPROC is {} (hard; it counts every task of this user): raise it (`ulimit -Hu`, `nproc` in limits.conf), or use an event-loop backend (`io_uring`, `libaio`)",
+                "about {} threads needed, RLIMIT_NPROC is {} (hard; it counts every task of this user): raise it (`ulimit -Hu`, `nproc` in limits.conf), or {fewer}",
                 self.threads_needed,
                 show(self.nproc_hard)
             ));
         }
         if let Some(max) = self.threads_max {
             if self.threads_needed > max {
-                out.push(format!("about {} threads needed, kernel.threads-max is {max}: raise the sysctl, or use an event-loop backend", self.threads_needed));
+                out.push(format!("about {} threads needed, kernel.threads-max is {max}: raise the sysctl, or {fewer}", self.threads_needed));
             }
         }
         if let Some(max) = self.max_map_count {
@@ -640,6 +645,7 @@ pub fn measure(model: &Model<'_>, opts: &RunOpts, loops: u64) -> Result<Limits> 
         maps_needed,
         max_map_count: sysctl("/proc/sys/vm/max_map_count"),
         memory: memory_available(),
+        event_loop: opts.event_loop(),
     })
 }
 

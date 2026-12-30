@@ -185,6 +185,10 @@ fn what_does_not_fit_names_its_limit() {
     assert!(p.iter().any(|s| s.contains("RLIMIT_NOFILE is 1024")), "{p:?}");
     assert!(p.iter().any(|s| s.contains("kernel.threads-max is 1000")), "{p:?}");
     assert!(p.iter().any(|s| s.contains("vm.max_map_count is 65530")), "{p:?}");
+    // an event loop's run is told of `--threads`, not of the backend it has (RC5)
+    let of = |event_loop: bool| Limits { threads_needed: 16_010, event_loop, ..fits.clone() }.problems().join("\n");
+    assert!(of(false).contains("use an event-loop backend") && !of(false).contains("--threads"), "{}", of(false));
+    assert!(of(true).contains("lower `--threads`") && !of(true).contains("event-loop"), "{}", of(true));
     // timeline lanes' buffers against memory, and a line of their own
     let l = Limits { need: Need { lane_buffers: 16 << 30, ..Default::default() }, memory: Some(8 << 30), ..fits.clone() };
     assert!(l.problems().iter().any(|s| s.contains("16.00 GiB of buffers") && s.contains("8.00 GiB of memory available")), "{:?}", l.problems());

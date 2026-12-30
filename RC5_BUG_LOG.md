@@ -1785,3 +1785,13 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** The calling thread sums too, beside as many as are started.
 - **Evidence:** limits::a_dry_run_that_can_start_no_thread_projects_all_the_same: `starting a
   thread for a projection` without the fix; passes, and the two projection tests of bounds.rs.
+
+## 153. A run under io_uring short of threads was told to use io_uring
+
+- **Where:** runner/aeiou/src/limits.rs
+- **Found by:** The same sweep
+- **Defect:** What does not fit named an event-loop backend as the way out to a run that had
+  one.
+- **Fix:** Such a run is told of --threads.
+- **Evidence:** limits::what_does_not_fit_names_its_limit: `use an event-loop backend` for an
+  event loop without the fix; passes.
