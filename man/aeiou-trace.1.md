@@ -73,7 +73,8 @@ uses either (paths, `-yy`'s, and arrays are printed whole). A trace that prints 
 noted (`execve_arguments_printed`, `buffer_contents_printed`, counted by call, with
 `trace_may_hold_secrets` saying not to send it), and `metrics` and `digest` warn on standard
 error once their output is written; the trace's digest holds none of it. `-ttt -T` are needed
-only for `--chain-gap-us` and for `export`'s timings.
+only for `--chain-gap-us` and for `export`'s timings. A trace with clock times (`-t`, `-tt`) may
+run past midnight: a time more than twelve hours before the latest is the next day's.
 
 **What counts.** Calls on paths under `--root`, less `--exclude`. Library loading, `/proc`,
 pipes, and sockets are not the workload. `open`, `openat`, `creat` are `open`; `read`,

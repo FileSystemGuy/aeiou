@@ -349,3 +349,19 @@ fn a_character_past_ascii_where_a_log_has_none_does_not_panic() {
     let (h, _) = exported("access", "b", &(good.clone() + &good.replace("00:00:38 +0000", "00:00:3é +000")));
     assert_eq!(h["notes"]["requests_without_time"], 1, "{h}");
 }
+
+#[test]
+fn clock_times_run_on_past_midnight() {
+    let times = |tag: &str, at: &[&str]| -> Vec<i64> {
+        let t: String = at.iter().map(|t| format!("1 {t} access(\"/d/a\", F_OK) = 0 <0.000010>\n")).collect();
+        exported(tag, "/d", &t).1.iter().map(|e| e["t"].as_i64().unwrap() / 1_000_000).collect()
+    };
+    assert_eq!(times("midnight", &["23:59:59.900000", "00:00:00.100000", "12:00:00.000000", "23:59:59.900000", "00:00:00.900000"]), [0, 200, 43_200_100, 86_400_000, 86_401_000]);
+    // lines a little out of order, on either side of it, and at the trace's very start
+    assert_eq!(times("disorder", &["23:59:59.900000", "23:59:59.800000", "00:00:00.100000", "23:59:59.950000", "00:00:00.050000", "00:00:00.200000"]), [100, 0, 300, 150, 250, 400]);
+    assert_eq!(times("start", &["00:00:00.100000", "23:59:59.900000", "00:00:00.300000"]), [200, 0, 400]);
+    // a clock set back an hour, and a quiet half day, are what they say
+    assert_eq!(times("back", &["03:00:00", "02:00:00", "16:00:00"]), [3_600_000, 0, 50_400_000]);
+    // times since the epoch, as the capture has, are never moved
+    assert_eq!(times("epoch", &["1700092799.900000", "1700006400.000000"]), [86_399_900, 0]);
+}

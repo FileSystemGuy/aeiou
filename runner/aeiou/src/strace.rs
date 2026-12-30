@@ -1043,6 +1043,10 @@ pub struct Tracer {
     serving: HashMap<i64, String>,
     paio_uncollected: std::collections::HashSet<String>,
     clock: f64,
+    /// Of a trace with clock times (`strace -t`, `-tt`): the midnights passed, in seconds, and the
+    /// latest time so far (`on_its_day`).
+    midnights: f64,
+    latest: Option<f64>,
     pub notes: BTreeMap<String, u64>,
     pub tids: std::collections::HashSet<i64>,
     under_cache: HashMap<String, Option<String>>,
@@ -1094,6 +1098,8 @@ impl Tracer {
             serving: HashMap::new(),
             paio_uncollected: Default::default(),
             clock: 0.0,
+            midnights: 0.0,
+            latest: None,
             notes: BTreeMap::new(),
             tids: Default::default(),
             under_cache: HashMap::new(),
@@ -1591,13 +1597,38 @@ impl Tracer {
         self.metrics.as_mut()
     }
 
+    /// A clock time, seconds since its midnight, on the trace's own days: one more than twelve
+    /// hours before the latest is the next day's, and one that a line a little out of order (up
+    /// to an hour) puts back before the last midnight is the day before's. A step back in
+    /// between is the clock's, left as it is; a quiet time near a day or longer cannot be told.
+    fn on_its_day(&mut self, clock: f64) -> f64 {
+        const DAY: f64 = 86_400.0;
+        let v = clock + self.midnights;
+        let Some(latest) = self.latest else {
+            self.latest = Some(v);
+            return v;
+        };
+        if v < latest - DAY / 2.0 {
+            self.midnights += DAY;
+            self.latest = Some(v + DAY);
+            v + DAY
+        } else if v - DAY > latest - 3600.0 {
+            v - DAY
+        } else {
+            self.latest = Some(latest.max(v));
+            v
+        }
+    }
+
     pub fn line(&mut self, line: &str) {
         let line = line.strip_suffix('\n').unwrap_or(line);
         let (tid, ts_text, body) = prefix(line);
         let mut ts = None;
         if let Some(t) = ts_text {
             let mut v = seconds(t);
-            if v < 1e6 && !t.contains(':') {
+            if t.contains(':') {
+                v = self.on_its_day(v);
+            } else if v < 1e6 {
                 // `-r`: relative to the previous line
                 self.clock += v;
                 v = self.clock;

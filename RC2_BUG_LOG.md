@@ -532,3 +532,13 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Fix:** A time that is not ASCII is not a time, its record counted under
   `requests_without_time`; a `%` with no two hex digits after it is itself.
 - **Evidence:** A MinIO time, an S3 time, and a path each panicked before; read after.
+
+## 46. A trace with clock times that crosses midnight went back a day
+
+- **Where:** `runner/aeiou/src/strace.rs`, the clock.
+- **Found by:** Review of `strace -tt`, whose times have no date.
+- **Defect:** The first call after midnight was 24 h before the last, so its gaps and depth were
+  wrong.
+- **Fix:** A step back of more than 12 hours is midnight.
+- **Evidence:** The test fails before and passes after. A real step back of over 12 hours reads
+  as midnight too, and a quiet day cannot be seen.
