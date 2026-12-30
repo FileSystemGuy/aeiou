@@ -209,3 +209,15 @@ number is not here until the user has accepted it.
   the count.
 - **Fix:** --dedupe is at most 65536, 12 MiB a writer.
 - **Evidence:** usage::a_meaningless_number_is_a_usage_error: failed before, passes after.
+
+## 19. A run whose first read or write was of 0 bytes ended in a segmentation fault
+
+- **Where:** `runner/aeiou/src/run.rs`, `Ring::slice`
+- **Found by:** Random datasets written and run under every backend.
+- **Defect:** An actor thread's buffer has no pointer before its first allocation, and a slice
+  of 0 bytes was made of the null one, which `io::Result<&mut [u8]>` reads as an error. sync,
+  posix-aio, and mmap crashed with no message and no report.
+- **Fix:** A slice of 0 bytes is an empty one. The event loops' pools were looked at: they
+  always allocate.
+- **Evidence:** Before: `r.ast.json under sync: signal: 11 (SIGSEGV)`. After: 0-byte first reads
+  and first writes pass under all five backends (`a_first_op_of_no_bytes_goes_on`).

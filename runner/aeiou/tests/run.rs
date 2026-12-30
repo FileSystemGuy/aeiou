@@ -2069,3 +2069,36 @@ fn a_directory_is_listed_once_an_open_until_it_is_rewound() {
         assert!(e.contains("lseek of the listed directory `x/1`"), "{e}");
     }
 }
+
+/// An actor thread's first read, and its first write, may be of no bytes, before its buffer is
+/// allocated (RC4 review: a segmentation fault under the blocking backends, with no message).
+#[test]
+fn a_first_op_of_no_bytes_goes_on() {
+    use serde_json::json;
+    let dir = tmpdir("empty_first");
+    let read = json!({"ast": "0.36", "name": "r", "datasets": {"d": {"pattern": "d/{id}", "layout": "whole", "access": "map", "count": 3, "size": {"const": 0}, "seed": 1}},
+        "actors": {"gpu": {"body": [{"loop": {"index": "i", "to": 3, "body": [
+            {"let": {"name": "f", "value": {"file": {"dataset": "d", "id": {"index": "i"}}}}},
+            {"open": {"file": {"ref": "f"}, "flags": ["RDONLY"]}}, {"read": {"file": {"ref": "f"}, "len": {"size": {"ref": "f"}}, "offset": 0}}, {"close": {"file": {"ref": "f"}}}]}}]}}});
+    let write = json!({"ast": "0.36", "name": "w", "namespaces": {"o": {"pattern": "out/{i}", "fields": {"i": "int"}, "size": "as_written", "seed": 1}},
+        "actors": {"gpu": {"body": [{"loop": {"index": "i", "to": 3, "body": [
+            {"let": {"name": "f", "value": {"object": {"namespace": "o", "fields": {"i": {"index": "i"}}}}}},
+            {"open": {"file": {"ref": "f"}, "flags": ["WRONLY", "CREAT"]}}, {"write": {"file": {"ref": "f"}, "len": {"index": "i"}, "offset": 0}}, {"close": {"file": {"ref": "f"}}}]}}]}}});
+    let aeiou = |args: &[&str]| std::process::Command::new(env!("CARGO_BIN_EXE_aeiou")).args(args).env_remove("AEIOU_CONFIG").output().unwrap();
+    let root = dir.join("root");
+    let root = root.to_str().unwrap();
+    let file = |name: &str, doc: &serde_json::Value| {
+        let p = dir.join(name);
+        std::fs::write(&p, doc.to_string()).unwrap();
+        p.to_str().unwrap().to_string()
+    };
+    let (read, write) = (file("r.ast.json", &read), file("w.ast.json", &write));
+    let o = aeiou(&["datagen", &read, "--root", root]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    for posix in ["sync", "posix-aio", "libaio", "io_uring", "mmap"] {
+        for a in [&read, &write] {
+            let o = aeiou(&["run", a, "--root", root, "--replicas", "1", "--no-drop-caches", "--clean-namespaces", "--posix", posix]);
+            assert!(o.status.success(), "{a} under {posix}: {} {}", o.status, String::from_utf8_lossy(&o.stderr));
+        }
+    }
+}

@@ -1630,6 +1630,10 @@ impl Ring {
     }
 
     pub(crate) fn slice(&mut self, len: usize) -> std::io::Result<&mut [u8]> {
+        // before the first allocation there is no pointer to make even an empty slice of (RC4)
+        if len == 0 {
+            return Ok(&mut []);
+        }
         self.ensure(len)?;
         let aligned = ((len + ALIGN - 1) / ALIGN) * ALIGN;
         if self.pos + aligned > self.cap {
