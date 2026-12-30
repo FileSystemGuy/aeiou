@@ -1199,6 +1199,8 @@ fn spawn_held(command: &[String], env_extra: &[(String, String)]) -> Result<(i32
     if pid == 0 {
         start.restore();
         unsafe {
+            // its own copy of the write end would keep the pipe open once the tool closes its
+            libc::close(fds[1]);
             let mut b = 0u8;
             let r = loop {
                 let r = libc::read(fds[0], &mut b as *mut u8 as *mut libc::c_void, 1);
@@ -2194,6 +2196,29 @@ fn finish(j: &Joined, o: &Opts, summary: Value, dir: Option<&Path>) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A signal between the fork and the release leaves the command unrun: the tool closes the
+    /// pipe and waits for the child (RC4: the child held the pipe's write end too, so its read
+    /// never ended, nor the tool's wait).
+    #[test]
+    fn a_held_command_let_go_unrun_ends() {
+        let (pid, release) = spawn_held(&["/bin/true".to_string()], &[]).unwrap();
+        // SAFETY: the descriptor is this test's, and the child its own to wait for
+        unsafe { libc::close(release) };
+        for _ in 0..100 {
+            let mut st = 0;
+            if unsafe { libc::waitpid(pid, &mut st, libc::WNOHANG) } == pid {
+                assert!(libc::WIFEXITED(st) && libc::WEXITSTATUS(st) == 1, "status {st}: the command was run");
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        unsafe {
+            libc::kill(pid, libc::SIGKILL);
+            libc::waitpid(pid, std::ptr::null_mut(), 0);
+        }
+        panic!("the command held is still there 10 s after its pipe was closed");
+    }
 
     /// A step is the wall clock jumping against the monotonic clock between two samples by more
     /// than slewing can move it; a slew, however long, is none. The rate is the system clock's

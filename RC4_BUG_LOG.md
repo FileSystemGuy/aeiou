@@ -1062,3 +1062,15 @@ number is not here until the user has accepted it.
 - **Evidence:** uring::tests::a_ring_is_there_to_attach_to_after_loop_0_has_ended failed with
   'No such device or address' before, passes after. Whole aeiou test package: 1102 run, 1099
   passed; the 3 that failed need the user's sudo password (capture_ebpf ... as_root).
+
+## 85. A capture stopped before its command started waited for ever
+
+- **Where:** runner/aeiou/src/capture.rs, spawn_held
+- **Found by:** Following each pipe end across the fork (review area races, finding 3).
+- **Defect:** The held child kept its own copy of the write end of the pipe it reads, so when
+  the tool closed its end to let the child go unrun, the read never ended and the tool waited
+  for the child for ever.
+- **Fix:** The child closes its copy of the write end first.
+- **Evidence:** capture::tests::a_held_command_let_go_unrun_ends failed before ('still there 10
+  s after its pipe was closed'), passes after. Whole aeiou test package: 1102 run, 1099 passed;
+  the 3 that failed need the user's sudo password (capture_ebpf ... as_root).
