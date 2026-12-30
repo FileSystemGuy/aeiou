@@ -1043,6 +1043,9 @@ fn resolve_run(mut a: RunCmd, config: Option<&Path>) -> Result<(RunOptions, Laye
         aeiou::usage!("--rank {} of --ranks {}: rank must be in [0, ranks){}", o.rank, o.ranks, l.from(&["rank", "ranks"]));
     }
     check_coordinator(o.coordinator.as_deref(), &l)?;
+    if let Some(p) = o.results.as_ref().filter(|p| o.ranks > 1 && p.to_str().is_none()) {
+        aeiou::usage!("--results {p:?}: not UTF-8, and rank 0 gives the run's directory to the other hosts as text{}", l.from(&["results"]));
+    }
     // values that can only be meaningless, refused rather than clamped to something else
     if o.threads == Some(0) {
         aeiou::usage!("--threads 0: an event loop needs a thread (leave it out for one per core){}", l.from(&["threads"]));
@@ -2258,7 +2261,7 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
     doc.set(
         "options",
         serde_json::json!({
-            "root": a.root,
+            "root": a.root.to_string_lossy(),
             "endpoints": endpoints.json(),
             "threads": a.threads,
             "buffer_bytes": opts.buffer_bytes,
@@ -2490,7 +2493,7 @@ fn results_gate(a: &RunOptions, ast: &aeiou::ast::Ast, opts: &RunOpts, out: &mut
     if a.ranks > 1 {
         aeiou::results::write_ready(dir, a.rank, &v)?;
     }
-    doc.set("results", serde_json::json!({"dir": dir, "hosts": [v]}));
+    doc.set("results", serde_json::json!({"dir": dir.to_string_lossy(), "hosts": [v]}));
     Ok(())
 }
 
@@ -2647,7 +2650,7 @@ fn run_connected(
         since = std::time::Instant::now();
         writeln!(out, "start gate: {} host(s) ready: {}", hosts.len(), hosts.join(", "))?;
         if let (Some(s), Some(dir)) = (server, RUN_DIR.get()) {
-            doc.set("results", serde_json::json!({"dir": dir, "hosts": s.results_ready()}));
+            doc.set("results", serde_json::json!({"dir": dir.to_string_lossy(), "hosts": s.results_ready()}));
         }
         if let Some(s) = server {
             // every host's options block came with its Hello: the report records them all,

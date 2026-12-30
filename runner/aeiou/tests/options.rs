@@ -474,3 +474,38 @@ fn datagen_takes_a_bare_relative_root_that_does_not_exist_yet() {
     assert!(ok, "{text}\n{err}");
     assert!(d.join("dg1/train/.aeiou-dataset.json").exists(), "{text}\n{err}");
 }
+
+/// RC3 review: `--root` or `--results` that is not UTF-8 ran the whole run and then panicked as
+/// its report was made (`json!` of a path). A run writes under both and its report names them;
+/// over several hosts, where rank 0 names the run's directory to the others in text, refused
+/// before anything is started.
+#[test]
+fn a_run_under_paths_that_are_not_utf8_is_reported() {
+    use std::os::unix::ffi::OsStrExt;
+    let raw = |d: &Path, b: &[u8]| {
+        let mut p = d.as_os_str().to_os_string();
+        p.push(std::ffi::OsStr::from_bytes(b));
+        PathBuf::from(p)
+    };
+    let d = tmpdir("not-utf8");
+    let res = crate::common::results("options", "not-utf8");
+    let root = raw(&d, b"/r\xff");
+    let (ok, _, err) = out(aeiou("datagen", "file_per_sample.ast.json", &SMALL).arg("--root").arg(&root));
+    assert!(ok, "{err}");
+    let base = res.prefix().parent().unwrap().to_path_buf();
+    for (n, prefix) in [res.prefix().to_path_buf(), raw(&base, b"/p\xff")].into_iter().enumerate() {
+        let mut c = aeiou("run", "file_per_sample.ast.json", &SMALL);
+        c.args(["--replicas", "1", "--time-scale", "0", "--no-drop-caches"]).arg("--root").arg(&root).arg("--results").arg(&prefix);
+        let o = c.output().unwrap();
+        assert_eq!(o.status.code(), Some(0), "{n}: {}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        let made = std::fs::read_dir(&base).unwrap().map(|e| e.unwrap().path()).find(|p| p.as_os_str().as_bytes().starts_with(prefix.as_os_str().as_bytes()) && p.join("report.json").exists()).unwrap();
+        let doc = read(&made.join("report.json"));
+        assert_eq!(doc["options"]["root"], root.to_string_lossy().as_ref(), "{n}");
+        assert_eq!(doc["results"]["dir"], made.to_string_lossy().as_ref(), "{n}");
+    }
+    let mut c = aeiou("run", "file_per_sample.ast.json", &SMALL);
+    c.args(["--replicas", "2", "--ranks", "2", "--coordinator", "127.0.0.1:1"]).arg("--root").arg(&root).arg("--results").arg(raw(&base, b"/q\xff"));
+    let o = c.output().unwrap();
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(o.status.code() == Some(2) && err.contains("not UTF-8, and rank 0 gives the run's directory to the other hosts as text"), "{err}");
+}

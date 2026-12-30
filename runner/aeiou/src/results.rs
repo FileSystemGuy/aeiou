@@ -238,7 +238,7 @@ pub fn probe_apart(results: &Path, roots: &[(String, Option<PathBuf>)], host: &s
         if same_source && verdict == Apart::Apart {
             warnings.push(format!("{what} ({}) and the results' directory are mounts of one source, {} ({}): if they are one file system mounted twice, the results are on the storage under test", real.display(), mt.unwrap().source, mt.unwrap().fstype));
         }
-        let mut row = json!({"root": what, "path": real, "probed_at_ancestor": at != dir, "device": dev_root, "mount": mt.map(|m| json!({"point": m.point, "type": m.fstype, "source": m.source}))});
+        let mut row = json!({"root": what, "path": real.to_string_lossy(), "probed_at_ancestor": at != dir, "device": dev_root, "mount": mt.map(|m| json!({"point": m.point, "type": m.fstype, "source": m.source}))});
         match &verdict {
             Apart::Apart => row["verdict"] = json!("apart"),
             Apart::Same(why) => {
@@ -258,7 +258,7 @@ pub fn probe_apart(results: &Path, roots: &[(String, Option<PathBuf>)], host: &s
         "rank": rank,
         "host": host,
         "method": "link_exdev+st_dev",
-        "results": real_results,
+        "results": real_results.to_string_lossy(),
         "results_device": dev_results,
         "results_mount": mount_of(&ms, &real_results).map(|m| json!({"point": m.point, "type": m.fstype, "source": m.source})),
         "roots": checked,

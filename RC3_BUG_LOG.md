@@ -876,3 +876,12 @@ user has accepted it.
 - **Defect:** Its `find` gave `lib/io500.py` to `aeiou-build`.
 - **Fix:** `lib/` is left out, and a test holds the command.
 - **Evidence:** The new test names the file before, passes after.
+
+## 92. A run whose `--root` or `--results` was not UTF-8 panicked as its report was made
+
+- **Where:** `runner/aeiou/src/main.rs`, `results.rs`.
+- **Found by:** Paths with odd bytes; a sibling of the first review's bug 119.
+- **Defect:** Exit 101 after the whole run, though datagen takes the same root.
+- **Fix:** Named with the odd bytes replaced; over several hosts such a `--results` is refused
+  before the start.
+- **Evidence:** `path contains invalid UTF-8 characters` before; a report after.
