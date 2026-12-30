@@ -136,6 +136,14 @@ fn split_head(text: &str) -> (String, Map<String, Value>) {
     (first, h)
 }
 
+/// A request line's method, target, and version (empty when it was cut before it): the target
+/// is all between, a space some client sent raw in it included.
+fn request_line(line: &str) -> (&str, &str, &str) {
+    let (method, rest) = line.split_once(' ').unwrap_or((line, ""));
+    let (target, version) = rest.rfind(" HTTP/").map_or((rest, ""), |i| (&rest[..i], &rest[i + 1..]));
+    (method, target, version)
+}
+
 fn peer_of(family: u16, port: u16, addr: &[u8; 16]) -> Option<String> {
     match family as i32 {
         libc::AF_INET => Some(format!("{}:{port}", std::net::Ipv4Addr::from(<[u8; 4]>::try_from(&addr[..4]).unwrap()))),
@@ -211,8 +219,7 @@ pub fn convert(log: &Path, out: &Path, execs: &[(u32, String)]) -> Result<Value>
                 let key = (at.pid, via, conn);
                 let (first, headers) = split_head(&text);
                 if dir == rec::SENT {
-                    let mut parts = first.splitn(3, ' ');
-                    let (method, target, version) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+                    let (method, target, version) = request_line(&first);
                     // a socket inherited over a fork was connected by the parent
                     let ppid = procs.get(&at.pid).map(|p| p.ppid);
                     let peer = peers.get(&(at.pid, fd)).or_else(|| ppid.and_then(|pp| peers.get(&(pp, fd))));
@@ -468,6 +475,8 @@ mod tests {
         let (first, h) = split_head("GET /b HTTP/1.1\nHost: h\nX-A: 1\nx-a: 2\nnot a header\n");
         assert_eq!(first, "GET /b HTTP/1.1");
         assert_eq!(Value::Object(h), json!({"host": "h", "x-a": "1, 2"}));
+        assert_eq!(request_line("GET /b/my file?a=b HTTP/1.1"), ("GET", "/b/my file?a=b", "HTTP/1.1"));
+        assert_eq!(request_line("PUT /b/k"), ("PUT", "/b/k", ""));
         assert_eq!(peer_of(libc::AF_INET6 as u16, 80, &[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]).unwrap(), "[::1]:80");
         assert_eq!(peer_of(99, 80, &[0; 16]), None);
     }

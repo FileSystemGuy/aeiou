@@ -121,8 +121,8 @@ fn line_with(before: &[u8], u: &[u8], after: &[u8], out: &mut Out) {
 /// The request line, its target redacted.
 fn request_line(line: &[u8], out: &mut Out) {
     let start = line.iter().position(|&c| c == b' ').map_or(0, |i| i + 1);
-    // the target ends at the space before the version
-    let end = line[start..].iter().position(|&c| c == b' ').map_or(line.len(), |i| start + i);
+    // the target ends at the space before the version, the last: one sent raw is the target's
+    let end = line[start..].windows(6).rposition(|w| w == b" HTTP/").map_or(line.len(), |i| start + i);
     line_with(&line[..start], &line[start..end], &line[end..], out);
 }
 
@@ -760,6 +760,9 @@ Range: bytes=0-99\r\n\
         assert!(cut && text.is_empty(), "nothing kept of a line that does not fit");
         // a query without a version, and an empty parameter
         assert_eq!(kept(SENT, b"GET /b?&sig=1\r\n\r\n").0, "GET /b?&sig=REDACTED\n");
+        // a target with a space sent raw, whole and cut before its version
+        assert_eq!(kept(SENT, b"GET /b/my file?X-Amz-Signature=SECRET&a=b c HTTP/1.1\r\n\r\n").0, "GET /b/my file?X-Amz-Signature=REDACTED&a=b c HTTP/1.1\n");
+        assert_eq!(kept(SENT, b"GET /b/my file?a=b c&sig=SECRET").0, "GET /b/my file?a=b c&sig=REDACTED\n");
         assert!(!starts_head(SENT, b"GETX /") && !starts_head(RECEIVED, b"HTTP/2 200"));
         assert!(!named(&[0xff], &KEEP) && named(b" Content-Length ", &KEEP) && !named(b"x-amz-meta-a", &KEEP));
     }

@@ -174,3 +174,12 @@ user has accepted it.
   real call never does.
 - **Fix:** Errno is read after the call and put back.
 - **Evidence:** A new preload test: 0 before, the application's own 5 after.
+
+## 17. A request whose target held a raw space kept its signature in the capture
+
+- **Where:** `capture-shim` `request_line`, `runner/aeiou/src/requests.rs`.
+- **Found by:** Reading round 1's bug 12's fix.
+- **Defect:** Round 1 ended the target at the first space, so what came after one, a presigned
+  URL's `X-Amz-Signature` among it, was kept whole.
+- **Fix:** The target ends at the last ` HTTP/`, in both readers.
+- **Evidence:** `X-Amz-Signature=SECRET` in the log before, none after.
