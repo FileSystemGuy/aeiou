@@ -89,8 +89,8 @@ born() { sed 's/.*) //' "/proc/$1/stat" 2>/dev/null | awk '$1 != "Z" {print $20}
 note() { echo "$2 $(born "$2")" > "$1.new" && mv "$1.new" "$1"; }   # FILE PID; whole or not there
 pid_in() { # FILE
     [ -f "$1" ] || return 1
-    p=; b=; read -r p b < "$1"
-    [ -n "$b" ] && [ "$(born "$p")" = "$b" ] && echo "$p"
+    ( p=; b=; read -r p b < "$1"
+    [ -n "$b" ] && [ "$(born "$p")" = "$b" ] && echo "$p" )
 }
 
 # PID's processes, itself and every one under it, each PID:BEGAN; and a signal to those of a list that still run
@@ -150,7 +150,7 @@ start() { # MODE DIR TRACED
     note "$d/stack.pid" $!
     waited=0
     while :; do
-        for q in stack server vllm; do              # the stack outlives one of its two processes, so each is looked at
+        for q in vllm server stack; do              # the stack outlives one of its two processes, so each is looked at
             [ ! -f "$d/$q.pid" ] || pid_in "$d/$q.pid" > /dev/null || {
                 say "$q ended before the engine answered: $d/stack.log, $d/server.log, $d/vllm.log"; stop_in "$d"; return 1; }
         done
@@ -226,6 +226,25 @@ stop() {
         kill "$q"; while pid_in "$OUT/driver.pid" > /dev/null; do sleep 1; done
     }
     halt
+}
+
+# COMMAND, the load on DIR's engine, ended with the engine when one of its processes ends under it
+load() { # DIR COMMAND...
+    d=$1; shift
+    say "run: $*"
+    [ "$DRY" = 1 ] && return 0
+    "$@" &
+    l=$!; began=$(born "$l")
+    while [ -n "$began" ] && [ "$(born "$l")" = "$began" ]; do
+        for q in vllm server stack; do
+            [ ! -f "$d/$q.pid" ] || pid_in "$d/$q.pid" > /dev/null || {
+                say "$q ended under the load: $d/stack.log, $d/server.log, $d/vllm.log"
+                # shellcheck disable=SC2046
+                signal KILL $(tree "$l"); wait "$l"; return 1; }
+        done
+        sleep 2
+    done
+    wait "$l"
 }
 
 hours_used() { [ -f "$OUT/started" ] && awk -v s="$(cat "$OUT/started")" -v n="$(date +%s)" 'BEGIN{printf "%.2f", (n-s)/3600}' || echo 0; }
@@ -315,7 +334,7 @@ ph_corpus() { # DIR
 
 ph_compute() { # DIR
     start vllm "$1" 0 || return 1
-    x "$PY" "$KIT/b200_load.py" compute --url "http://127.0.0.1:$PORT" --model "$MODEL" --params $PARAMS $COMPUTE_ARGS -o "$1/compute.json"; rc=$?
+    load "$1" "$PY" "$KIT/b200_load.py" compute --url "http://127.0.0.1:$PORT" --model "$MODEL" --params $PARAMS $COMPUTE_ARGS -o "$1/compute.json"; rc=$?
     stop_in "$1"
     x "$PY" "$KIT/b200_load.py" g1 "$1/vllm.log" --params $PARAMS > "$1/g1.json"
     return $rc
@@ -332,7 +351,7 @@ ph_floor() { # SEED SOURCE MODE DIR: a run of the case's sessions on an engine w
     fi
     start "$mode" "$d" 1 || return 1
     # shellcheck disable=SC2086
-    x "$PY" "$KIT/b200_load.py" run --params $PARAMS --seed "$seed" $trace --url "http://127.0.0.1:$PORT" --model "$MODEL" \
+    load "$d" "$PY" "$KIT/b200_load.py" run --params $PARAMS --seed "$seed" $trace --url "http://127.0.0.1:$PORT" --model "$MODEL" \
         --metrics-url "http://127.0.0.1:$PROM/metrics" $LOAD_ARGS -o "$d/run.jsonl"; rc=$?
     stop_in "$d" || return 1
     x "$PY" "$KIT/b200_load.py" g1 "$d/vllm.log" --params $PARAMS > "$d/g1.json"

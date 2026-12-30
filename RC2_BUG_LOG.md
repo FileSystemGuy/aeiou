@@ -1212,3 +1212,11 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Defect:** Nothing ended them, and two scripts could share one OUT.
 - **Fix:** An interrupt ends what the script started, and an OUT in use is refused.
 - **Evidence:** The test hung on what was left before; passes after.
+
+## 112. An engine that died under a load kept its phase going for the rest of its hour
+
+- **Where:** `kit/b200.sh`; `b200_load.py`.
+- **Found by:** Walking the kit with an engine that dies.
+- **Defect:** Only the engine's start was watched.
+- **Fix:** The phase ends, failed, when the engine does.
+- **Evidence:** 29 and 65 s in a shortened phase before; at once after.

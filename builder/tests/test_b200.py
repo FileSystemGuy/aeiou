@@ -301,6 +301,8 @@ class H(http.server.BaseHTTPRequestHandler):
         self.send_response(200); self.end_headers(); self.wfile.write(b'{"data": []}\n')
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if os.environ.get("FAKE_DIES"):
+            print("CUDA error", flush=True); os._exit(1)
         self.send_response(200); self.end_headers()
         n = min(2, body["max_tokens"])
         for _ in range(n):
@@ -701,6 +703,17 @@ def test_a_phase_that_ends_well_leaves_no_worker_of_the_engine(node):
     tmp, env = node
     r = _sh(dict(env, FAKE_WORKER="1", STALL_S="20"), "floor-1")
     assert "floor-1: done" in r.stderr and not _left(tmp), r.stderr
+
+
+@pytest.mark.parametrize("phase", ["compute", "floor-1"])
+def test_an_engine_that_dies_under_its_load_ends_the_phase(node, phase):
+    """Not the rest of the hour spent on refused connections: the load is ended with the engine, and the phase failed."""
+    tmp, env = node
+    t0 = time.monotonic()
+    r = _sh(dict(env, FAKE_DIES="1", LOAD_ARGS=LONG, COMPUTE_ARGS=env["COMPUTE_ARGS"] + " --contexts " + ",".join(["64"] * 20000)), phase)
+    log = (tmp / "out" / phase / "phase.log").read_text()
+    assert time.monotonic() - t0 < 40 and phase + ": FAILED" in r.stderr and "vllm ended under the load" in log, log[-2000:]
+    assert not _left(tmp)
 
 
 def test_a_second_b200_sh_on_the_same_results_starts_nothing(node):
