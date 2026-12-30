@@ -172,23 +172,27 @@ on the command line is refused.
 
 ## OPTIONS BY KIND
 
-**aeiou run.** Fixed: the abstract, `--replicas`, `--seed`, `--param`, `--params-file`, `--subset`,
-`--posix`, `--cache`, `--s3`, `--expect-fingerprint`, `--expect-dataset-id`, `--clean-namespaces`,
-`--ignore-limits`, `--ignore-space`. Layered: `--root`, `--endpoint`, `--threads`, `--buffer-mib`, `--write-compress`,
+**aeiou run.** Fixed: the abstract, `--case`, `--case-file`, `--case-run`, `--workloads`,
+`--expect-case-sha`, `--expect-workload-id`, `--replicas`, `--seed`, `--param`, `--params-file`, `--subset`,
+`--posix`, `--cache`, `--s3`, `--expect-fingerprint`, `--expect-demand`, `--expect-dataset-id`, `--clean-namespaces`,
+`--ignore-limits`, `--ignore-space`, `--hook`. Layered: `--root`, `--endpoint`, `--threads`, `--buffer-mib`, `--write-compress`,
 `--time-scale`, the io_uring knobs (`--iowq-max-workers`, `--sqpoll`, `--sqpoll-shared`,
 `--defer-taskrun`, `--coop-taskrun`), `--aio-depth`, `--mmap-mode`, `--mmap-consume`,
 `--object-threads`, `--object-part-mib`, `--rank`, `--ranks`, `--coordinator`, `--rank-rotate`, `--max-gap`, `--require-cold`,
-`--drop-caches`, `--results`, `--series`, `--report-takes`.
+`--drop-caches`, `--on-certain-failure`, `--lag-ceiling`, `--stale-window`, `--results`, `--series`, `--report-takes`.
 
 **aeiou datagen** and **aeiou-datagen.** Fixed: the abstract, `--replicas`, `--param`,
 `--params-file`, `--dedupe`, `--compress`, `--dataset` (the payload is part of what the
-run compares), and for **aeiou datagen** `--ignore-space` (a safety check) and `--resume`,
+run compares), and for **aeiou datagen** `--seed`, `--case`, `--case-file`, `--case-run`, `--workloads`,
+`--expect-case-sha`, `--expect-workload-id`, `--ignore-space` (a safety check) and `--resume`,
 `--grow`, `--shrink`, `--settle` (the dataset root changed). Layered: `--root`,
 `--endpoint`, `--writers`, `--rank`, `--ranks`, `--coordinator`, and for **aeiou datagen**
 `--object-threads` and `--progress-secs`.
 
-**aeiou dry-run.** Fixed: the identity (the abstract, `--replicas`, `--seed`, `--param`,
-`--params-file`) and the output and metrics flags. Layered: `--threads`, `--ranks`.
+**aeiou dry-run.** Fixed: the identity (the abstract, `--case`, `--case-file`, `--case-run`, `--workloads`,
+`--expect-case-sha`, `--expect-workload-id`, `--replicas`, `--seed`, `--param`, `--params-file`, `--st-blksize`),
+what is walked and written (`--gpu`, `--steps`, `--limit`, `--order`, `--instances`, `--instance-let`,
+`--emit-trace`), and `--metrics`, `--metrics-block`, `--metrics-json`. Layered: `--threads`, `--ranks`.
 
 **aeiou check.** Only `--config` itself; the block shows the files and the config file.
 

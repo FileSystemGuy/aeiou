@@ -30,7 +30,8 @@ the actor id, and the position of each draw, so two runs with the same abstract,
 instance count, and parameters issue the same multiset of operations on every system under
 test.
 
-The four subcommands are the stages of a benchmark:
+The subcommands below are the stages of a benchmark; **cases** lists the use cases that the
+first of them take by name:
 
 - **check** validates abstracts and prints their identities.
 - **dry-run** computes the operation stream without doing any I/O and prints its

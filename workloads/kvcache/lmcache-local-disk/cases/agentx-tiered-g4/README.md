@@ -105,7 +105,8 @@ over the plan's 51.9 hours.
 Since 2026-11-29 the abstract's timeline follows the run (`order: run`, contract 0.30; the
 mechanism's README, "The order follows the run, and the demand is stated"): `aeiou run` needs
 `--results PREFIX`, its operations follow the storage under test, and what a result is compared
-by is the demand, at seed 1 and one GPU `cb36dd3efba6fb76` over 5,434 statements (`aeiou dry-run`'s
+by is the demand (~~`cb36dd3efba6fb76` over 5,434 statements at seed 1~~ since 2026-12-28 the one under
+"Reproducibility" above; `aeiou dry-run`'s
 `demand` line; `aeiou run --expect-demand`). The plan below, what storage that answers at once
 would be asked, is unchanged, its fingerprint `ef9bcaca0667209f`.
 

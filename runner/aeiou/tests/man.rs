@@ -204,6 +204,30 @@ fn the_guides_commands_have_every_value_they_need() {
     assert!(ran >= 10, "{ran} commands found");
 }
 
+/// RC3 review: aeiou-config(5)'s OPTIONS BY KIND lacked eleven options of `run` and seven of
+/// `datagen`. Each subcommand's paragraph names every option its help has, on the side the binary
+/// has it: a fixed one is refused of the environment.
+#[test]
+fn the_configuration_page_names_every_option_by_its_kind() {
+    let page = std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../man/aeiou-config.5.md")).unwrap();
+    let kinds = page.split("\n## OPTIONS BY KIND\n").nth(1).unwrap().split("\n## ").next().unwrap().to_string();
+    for sub in ["run", "datagen", "dry-run"] {
+        let par = kinds.split("\n\n").find(|p| p.trim_start().starts_with(&format!("**aeiou {sub}"))).unwrap();
+        let (fixed, layered) = par.split_once("Layered:").unwrap();
+        for f in help_flags(sub) {
+            let f = f.trim_start_matches("[no-]").to_string();
+            if f == "config" {
+                continue;
+            }
+            let var = format!("AEIOU_{}", f.to_uppercase().replace('-', "_"));
+            let o = Command::new(env!("CARGO_BIN_EXE_aeiou")).arg(sub).env_remove("AEIOU_CONFIG").env(&var, "1").output().unwrap();
+            let is_fixed = String::from_utf8_lossy(&o.stderr).contains("is the command line's alone");
+            let named = |s: &str| s.contains(&format!("`--{f}`"));
+            assert_eq!((named(fixed), named(layered)), (is_fixed, !is_fixed), "aeiou {sub} --{f}: fixed {is_fixed}");
+        }
+    }
+}
+
 /// The page's FACTS AND RESULTS has every name a constraint reads (RC3 review: no `result.emit`
 /// or `result.phase`), those of `schema/constraint-names.json`.
 #[test]

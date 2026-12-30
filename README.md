@@ -40,9 +40,8 @@ benchmark engineer fits an abstract and a parameter file to a digest, and the fi
 against the digest alone, never the trace. That separates interests: an owner who will not
 publish a trace, since it names their files, may publish its digest, and a benchmarking
 organization recreates the I/O of the now anonymous application from it. Built today: the
-digest, its questions, and the application records it answers from. To come: the comparison
-of a fitted abstract's run with a digest, structure and numbers (`DESIGN_REVIEW.md` §3.89 stage
-4); a trace described in prose, in the catalog's own words, before any abstract is fitted
+digest, its questions, the application records it answers from, and the comparison
+of a fitted abstract's run with a digest, structure and numbers (`aeiou-trace compare`). To come: a trace described in prose, in the catalog's own words, before any abstract is fitted
 (`PROJECT_BRIEF.md` §6 item 51); and the redaction that makes a digest safe to publish (item
 53).
 
@@ -189,7 +188,7 @@ An abstract goes through five stages, each a tool of the suite.
 1. **Author.** A Python script declares the workload with the builder package: parameters,
    datasets (sample spaces that exist before the run), namespaces (the objects the run
    creates), and actors whose bodies are loops, bindings, forks into sub-actors, channels,
-   barriers, emulated compute, and the eighteen operations. The calls that look like I/O
+   barriers, emulated compute, and the I/O operations. The calls that look like I/O
    are declarations: Python runs once at build time and generates *structure*. `aeiou-build`
    runs the script (with `--hermetic --twice`, as CI does: in two isolated children whose
    hashes must agree) and writes the **AST**, one JSON document

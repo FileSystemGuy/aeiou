@@ -1079,3 +1079,12 @@ user has accepted it.
 - **Fix:** The commands name a case, and a test resolves each command of the guide and of
   `aeiou(1)`.
 - **Evidence:** Eight parameters missing before; each resolves after.
+
+## 114. False or dated statements in the pages and READMEs
+
+- **Where:** `README.md`, `QUICKSTART.md`, `man/`, two case READMEs.
+- **Found by:** The documents read against the tools.
+- **Defect:** A report file under a wrong name, `compare` still to come, options missing from
+  `aeiou-config(5)`, and an old demand hash.
+- **Fix:** Corrected; `aeiou-config(5)` is held to every `--help`.
+- **Evidence:** The new test fails on the old page, passes after.

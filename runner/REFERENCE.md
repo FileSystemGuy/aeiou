@@ -3341,15 +3341,16 @@ lower one's value (`options.rs`; the reasoning is `DESIGN_REVIEW.md` §3.60):
 **Two kinds of option.** A *fixed* option is the command line's alone, and the environment
 and the file are refused when they name it: nothing the fingerprint, a dataset id, or a safety
 check depends on may come from a layer the command line does not show. For `run` these are
-the abstract, `--replicas`, `--seed`, `--param`, `--params-file`, `--subset`, `--posix`, `--cache`, `--s3`,
-`--expect-fingerprint`, `--expect-dataset-id`, `--clean-namespaces`, `--ignore-limits`, `--ignore-space`; for
-`datagen` the abstract, `--replicas`, `--param`, `--params-file`, `--dedupe`, `--compress`,
+the abstract, the case and its options (`--case`, `--case-file`, `--case-run`, `--workloads`, `--expect-case-sha`,
+`--expect-workload-id`), `--replicas`, `--seed`, `--param`, `--params-file`, `--subset`, `--posix`, `--cache`, `--s3`,
+`--expect-fingerprint`, `--expect-demand`, `--expect-dataset-id`, `--clean-namespaces`, `--ignore-limits`, `--ignore-space`, `--hook`; for
+`datagen` the abstract, the case and its options, `--replicas`, `--seed`, `--param`, `--params-file`, `--dedupe`, `--compress`,
 `--dataset` (the payload is part of what the run compares), `--ignore-space` (a safety check),
 and `--resume`, `--grow`, `--shrink`, `--settle`; for `dry-run` the identity and
 the output and metrics flags. A *layered* option may come from any layer: for `run` `--root`, `--endpoint`,
 `--threads`, `--buffer-mib`, `--write-compress`, `--time-scale`, the io_uring, libaio, and
 mmap knobs, `--object-threads`, `--object-part-mib`, `--rank`, `--ranks`, `--coordinator`, `--rank-rotate`, `--max-gap`,
-`--require-cold`, `--drop-caches`, `--on-certain-failure`, `--lag-ceiling`, `--results`, `--series`, `--report-takes`; for `datagen` `--root`, `--endpoint`,
+`--require-cold`, `--drop-caches`, `--on-certain-failure`, `--lag-ceiling`, `--stale-window`, `--results`, `--series`, `--report-takes`; for `datagen` `--root`, `--endpoint`,
 `--writers`, `--object-threads`, `--progress-secs`, `--rank`, `--ranks`, `--coordinator`; for `dry-run` `--threads` and `--ranks`. `--rank` from the environment is
 the case the layers exist for: a launcher sets `AEIOU_RANK` from its own rank variable and
 the same command line runs on every host. ("Replace" is the only merge rule: `--endpoint`, the one

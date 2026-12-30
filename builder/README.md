@@ -24,7 +24,7 @@ choice made in building it, is [REFERENCE.md](REFERENCE.md).
 An abstract is authored as a Python script and published as a JSON document. The package
 is the vocabulary of that script: `Workload`, its `param`, `dataset`, `namespace`, and
 `actor` declarations, and cursors on which the body is written, loops, bindings, forks,
-channels, barriers, compute, and the eighteen operations. Running the script once
+channels, barriers, compute, and the I/O operations. Running the script once
 constructs an abstract syntax tree; `aeiou-build` validates it against the published
 schema and the semantic rules, and writes it with its provenance. The document's canonical
 hash is the workload's identity, and the Rust runner (`../runner/`) executes the document

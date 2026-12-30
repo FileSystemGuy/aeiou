@@ -29,7 +29,7 @@ The model has three parts:
   `replicas` by default) whose instances have global ids. An actor's body is statements:
   loops, bindings, conditionals, weighted choices, phases, forks into sub-actors
   (`parallel`, and the PyTorch-shaped `loader`), channels, barriers, emulated compute, and
-  the eighteen operations.
+  the I/O operations.
 
 **Determinism.** Randomness is *positional*: a draw at a site (the JSON pointer of its node;
 under a document's `sites: "binding"`, contract 0.40, the name of the `let` or `array` whose
@@ -76,7 +76,7 @@ is the only format on the contract; nobody hand-writes an abstract.
 
 ## STATEMENTS
 
-A body is an array of statements: sixteen control forms and eighteen operations.
+A body is an array of statements: control forms, then I/O operations.
 
 | Kind | Semantics |
 |---|---|
