@@ -448,3 +448,13 @@ A fix that moves a published number is not here until the user has accepted it.
   it does not serve the model at that degree.
 - **Evidence:** test_safetensors_refuses_a_tensor_the_tp_degree_does_not_divide failed on the
   old message and passes; test_params.py and test_man.py 99 passed.
+
+## 40. diskann-build's README did not state how its lseeks a row are counted.
+
+- **Where:** workloads/vector-search/diskann-build/README.md, Limits
+- **Found by:** The lseeks of a pass counted from dry runs against twice the rows of the last
+  block.
+- **Defect:** The position queries are issued by the stream's fill, ceil(stream / row) rows
+  each: 165,024 a pass for 164,992 in the case, 480 for 316 at 1,536 dimensions.
+- **Fix:** Stated as a limit with its numbers; the abstract and its plan are unchanged.
+- **Evidence:** The counts are of dry runs of the committed abstract; documentation only.

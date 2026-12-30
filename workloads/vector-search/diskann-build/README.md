@@ -54,12 +54,17 @@ same at every seed and on every host count and backend (`shape.json`: `stable`, 
 **Comparability.** Operation-level, under `sync`: the abstract declares no API, and the traced
 build's calls are plain `read` and `write`.
 
-**Limits.** The compute is the traced run's under `strace` (PQ training 59 s, partition 91 s,
-20 s a shard as an upper bound; the untraced build took 161 s in all), not fitted. Shards are
+**Limits.** The compute is the traced run's under `strace` (PQ training 59 s, partition 91 s, 20
+s a shard as an upper bound; the untraced build took 161 s in all), not fitted. Shards are
 modeled at one size (traced 52 to 111 MB); streams the builder interleaves are issued in turn;
-the files' small headers and probes are not modeled; the unsharded build is not modeled. The
-traced base was smaller than the client's memory, so its twenty reads were one on the wire; a
-base larger than memory, the case this abstract exists for, is not measured.
+the files' small headers and probes are not modeled; the unsharded build is not modeled. The two
+`lseek`s a row of the last partial block are counted by the stream's fill, `ceil(8,191 ÷ row)`
+rows each, not by the rows themselves: 165,024 a pass for 164,992 in the case (512-byte rows),
+but more where a row is a large part of a fill, 480 for 316 at 1,536 dimensions (500 points, a 1
+MiB block) and 152 for 100 at 3,072 (50 points). They move no byte, and at most one block's rows
+a pass have them (2026-12-30). The traced base was smaller than the client's memory, so its
+twenty reads were one on the wire; a base larger than memory, the case this abstract exists for,
+is not measured.
 
 Versions: Python 3.11, diskannpy 0.7.0 (no wheel for 3.12), numpy 1.25.0, Linux 6.18. The
 corpus is `ftp://ftp.irisa.fr/local/texmex/corpus/sift.tar.gz`.
