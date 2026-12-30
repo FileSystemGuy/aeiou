@@ -651,3 +651,14 @@ number is not here until the user has accepted it.
 - **Evidence:** Passes after (a_mapped_read_past_the_files_end_replays,
   a_mapping_s_read_ends_at_the_files_end); before: ret 12288, 8192, 4096 for 12288, 50, 0,
   unmarked.
+
+## 50. One object key with `..` or a leading `/` aborted a whole request log
+
+- **Where:** objectlog.rs, pass
+- **Found by:** Synthetic MinIO audit records with odd keys.
+- **Defect:** Such a key reached the exporter's path check, an internal error with no line
+  number, and nothing was exported.
+- **Fix:** The request is left out and counted (`requests_key_not_a_path`), a listing's prefix
+  too.
+- **Evidence:** Passes after (a_key_that_is_no_path_is_left_out_and_counted); before: internal
+  error: "b/../x" is not a normalized path under the root.

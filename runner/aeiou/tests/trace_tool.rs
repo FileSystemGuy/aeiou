@@ -1880,3 +1880,25 @@ fn a_mapping_s_read_ends_at_the_files_end() {
     let maps: Vec<_> = x.iter().filter(|l| l["op"] == "read").map(|l| (l["len"].clone(), l["ret"].clone(), l["mapped"].clone())).collect();
     assert_eq!(maps, [(json!(12288), json!(12288), json!(true)), (json!(8192), json!(50), json!(true)), (json!(4096), Value::Null, json!(true))]);
 }
+
+/// A key an application may use and no path under the root can be (`../x`, `/x`): its requests
+/// are left out and counted, where one stopped the whole log as an internal error.
+#[test]
+fn a_key_that_is_no_path_is_left_out_and_counted() {
+    let rec = |name: &str, key: &str, q: Value| json!({"version": "1", "time": "2024-01-01T00:00:01Z", "api": {"name": name, "bucket": "b", "object": key, "statusCode": 200, "tx": 5, "rx": 5, "timeToResponseInNS": "5000000"}, "remotehost": "h", "requestQuery": q});
+    let log: String = [
+        rec("GetObject", "ok", json!({})),
+        rec("GetObject", "../x", json!({})),
+        rec("PutObject", "a/..", json!({})),
+        rec("HeadObject", "/x", json!({})),
+        rec("DeleteObject", "a/../b", json!({})),
+        rec("ListObjectsV2", "", json!({"prefix": "../p/"})),
+        rec("GetObject", "a..b/..c", json!({})),
+    ]
+    .iter()
+    .map(|r| format!("{r}\n"))
+    .collect();
+    let (x, _) = exported("odd-keys", log.as_bytes(), "b");
+    assert_eq!(x[0]["notes"]["requests_key_not_a_path"], json!(5), "{}", x[0]);
+    assert_eq!(x.iter().filter(|l| l["op"] == "open").map(|l| l["path"].clone()).collect::<Vec<_>>(), [json!("ok"), json!("a..b/..c")]);
+}

@@ -502,6 +502,12 @@ fn under(path: &str, root: &str) -> bool {
     path == root || path.starts_with(&format!("{root}/"))
 }
 
+/// Whether `rest`, what follows the root (nothing, or `/` and the key below it), names no path
+/// there: one with a `..`, or that begins with a second `/`.
+fn no_path(rest: &str) -> bool {
+    rest.starts_with("//") || rest.split('/').any(|c| c == "..")
+}
+
 /// A multipart upload begun: its order among them, its open, its client's lane, and the
 /// numbers of the parts that succeeded, in the order they came.
 struct Upload {
@@ -620,6 +626,12 @@ fn pass(open: &Opener, root: &str, exclude: &[String], format: &str, ex: &mut Ex
             (a, b) => a.or(b),
         };
         let full = if r.key.is_empty() { r.bucket.clone() } else { format!("{}/{}", r.bucket, r.key) };
+        // a key may be what no path below the root is (`../x`, `/x`): a store keeps it as it is, a
+        // file system and the runner cannot
+        if under(&full, root) && no_path(&full[root.len()..]) {
+            note("requests_key_not_a_path");
+            return drain(ex);
+        }
         // `--exclude`, on the object or the directory listed, as an strace's paths
         let out = |full: &str| under(full, root) && crate::exclude::matches(full.get(root.len() + 1..).unwrap_or(""), exclude);
         if !r.key.is_empty() && out(&full) {
@@ -658,6 +670,10 @@ fn pass(open: &Opener, root: &str, exclude: &[String], format: &str, ex: &mut Ex
             };
             if !under(&path, root) {
                 note("requests_outside_root");
+                return drain(ex);
+            }
+            if no_path(&path[root.len()..]) {
+                note("requests_key_not_a_path");
                 return drain(ex);
             }
             if out(&path) {

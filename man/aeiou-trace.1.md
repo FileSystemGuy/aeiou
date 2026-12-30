@@ -689,6 +689,9 @@ log is an ordinary trace file: the `trace` node runs it against the declared end
   (`pid/tid`); a request's end is when its response's head arrived, the body's end not seen
   (`end_is_response_head`).
 
+A request for a key that is no path below the root (a `..` component, a leading `/`) is left out
+and counted under `requests_key_not_a_path`.
+
 A log is read in the order of its lines, which the trace file keeps: a record whose own
 time (MinIO's `time`, S3's `[time]`) is earlier than one before it is counted under
 `records_out_of_order`, the largest step back under `records_out_of_order_max_back_us`,
