@@ -146,3 +146,13 @@ user has accepted it.
   peak was 7.
 - **Fix:** The live threads are counted; the text gives both where they differ.
 - **Evidence:** 21 before, 3 to 7 after.
+
+## 14. A host's own report gave its instants on its own clock and did not say so
+
+- **Where:** `main.rs`, `coord.rs` `Tcp::clock_offset`.
+- **Found by:** Reading, against REFERENCE §17.
+- **Defect:** Instants are said to be on rank 0's clock; a rank's own report was off by its
+  skew, with nothing to tell.
+- **Fix:** The offset the start brought is taken off and recorded.
+- **Evidence:** A made-up 0.25 s offset, and two processes on one machine (`no offset` before);
+  not tried with a real skew.

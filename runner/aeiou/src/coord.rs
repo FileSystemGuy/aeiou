@@ -727,6 +727,12 @@ impl Tcp {
         Ok(Tcp { st, rank, ranks, addr: sock, welcome, _reader: reader })
     }
 
+    /// This host's clock less rank 0's, nanoseconds, by its rank (`Report::clock_offsets`), as rank
+    /// 0 measured it before the gate and `Start` brought it: known once `ready` has returned.
+    pub fn clock_offset(&self) -> BTreeMap<i64, i64> {
+        BTreeMap::from([(self.rank, (*self.st.offset.lock().unwrap() * 1e9).round() as i64)])
+    }
+
     /// Startup checks are done here; blocks until every host says so. Returns the common
     /// start time and the hosts by rank.
     pub fn ready(&self) -> Result<(f64, Vec<String>)> {
@@ -1715,5 +1721,45 @@ fn serve_loop(st: &ServerState, hello: Msg, stream: &mut TcpStream, writer: &Arc
         if s.finished {
             return Ok(());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    /// A host whose clock is a quarter second ahead of rank 0's, by the offset `Start` brings it,
+    /// has the instants and phase marks of its own report on rank 0's clock.
+    #[test]
+    fn a_hosts_own_report_takes_off_its_clocks_offset() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let rank0 = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut idle = |_: Tick| Ok(());
+            assert!(matches!(recv(&mut s, &mut idle).unwrap(), Msg::Hello { rank: 1, .. }));
+            s.write_all(&frame(&Msg::Welcome { doc: Value::Null }).unwrap()).unwrap();
+            while !matches!(recv(&mut s, &mut idle).unwrap(), Msg::Ready) {}
+            s.write_all(&frame(&Msg::Start { t0: 0.0, hosts: vec![], share: Value::Null, offsets: BTreeMap::from([(0, 0.0), (1, 0.25)]) }).unwrap()).unwrap();
+            s
+        });
+        let t = Tcp::connect(&addr, 1, 2, "h", &Value::Null, &Value::Null, &[], Arc::new(AtomicBool::new(false))).unwrap();
+        t.ready().unwrap();
+        let mut r = Report::merge_all(vec![]);
+        let mut e = crate::clock::Emitted::new(crate::ast::Reduce::Min, true);
+        e.add(1_000_000_000);
+        e.seal(1);
+        r.stats.emits.insert("first".into(), e);
+        let mut p = crate::run::PhaseStats::default();
+        p.marks.add(500_000_000, 1_500_000_000);
+        p.marks.seal(1);
+        r.stats.phases.insert("p".into(), p);
+        r.clock_offsets = t.clock_offset();
+        assert_eq!(r.clock_offsets, BTreeMap::from([(1, 250_000_000)]));
+        let got = crate::run::emitted(&r);
+        assert_eq!((got["emit.first"], got["emit.first.raw"]), (750_000_000.0, 1_000_000_000.0));
+        assert_eq!((got["phase.p.start_s"], got["phase.p.end_s"], got["phase.p.wall_s"]), (0.25, 1.25, 1.0));
+        drop(rank0.join().unwrap());
     }
 }

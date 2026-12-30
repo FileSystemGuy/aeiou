@@ -2663,6 +2663,11 @@ fn run_connected(
     aeiou::hook::bind(a.hooks.clone(), RUN_DIR.get().cloned());
     let mut report = run::run_with(model, opts.clone(), coord, aborted).map_err(|e| aeiou::space::explain(e, &loaded.ast, &opts))?;
     report.cold = vec![cold];
+    // a host of several has its clock's offset from rank 0's since the gate: its own report's
+    // instants and phase marks are on rank 0's clock, as the merged one's
+    if let Some(t) = tcp {
+        report.clock_offsets = t.clock_offset();
+    }
     if let Some(roots) = STATE_ROOTS.get() {
         aeiou::state::less_gone(roots, &mut report.stats.mutations);
     }

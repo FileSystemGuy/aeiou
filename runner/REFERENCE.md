@@ -1228,7 +1228,9 @@ Brief item 88, stage A1 (`DESIGN_REVIEW.md` §3.100, "Contract 0.41 proposed" an
   start). 0 under `aeiou dry-run` and before the gate. A run of several hosts whose abstract
   has an instant emit or a phase measures every rank's clock against rank 0's before the gate
   (`Server::clocks`, as a run-ordered timeline's gate does), and the merged report carries the
-  offsets, `clock_offsets_ns`.
+  offsets, `clock_offsets_ns`. Each host's own report carries its own, which the start gate
+  brings it, and its instants and phase marks are on rank 0's clock too (2026-12-29, RC3: they
+  were on the host's, and nothing said so).
 - **An `emit`** is a `Control::Emit` with its value; the actor's `Stats.emits` keep, by name,
   the count, least, greatest, sum, and for `hist` a histogram (`run::LatHist`). When a host's
   run ends each instant's least and greatest are kept under its rank (`Emitted::seal`); rank

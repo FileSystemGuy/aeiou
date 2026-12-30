@@ -3414,7 +3414,8 @@ pub struct Report {
     #[serde(default)]
     pub object: Option<ObjectReport>,
     /// Each rank's clock less rank 0's, nanoseconds, as measured before the run (contract 0.41):
-    /// what puts every host's instants and phase marks on rank 0's clock. Filled on rank 0.
+    /// what puts every host's instants and phase marks on rank 0's clock: every rank's in the merged
+    /// report, a host's own in its own.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub clock_offsets: BTreeMap<i64, i64>,
     /// Every release of a barrier across hosts, from rank 0's sending to a host's receipt on

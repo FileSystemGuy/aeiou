@@ -156,6 +156,34 @@ fn the_threads_peak_is_the_threads_at_once() {
     assert!(out.contains(&format!("  threads 21 (at most {peak} at once)")), "{out}");
 }
 
+/// Each host's own report has its instants on rank 0's clock, as the merged one, and the offset
+/// it took them by.
+#[test]
+fn a_hosts_own_report_is_on_rank_0s_clock() {
+    let dir = crate::common::tmpdir("verdict", "offset");
+    let doc = json!({"ast": "0.41", "name": "t", "namespaces": {"kv": {"pattern": "kv/{key}", "fields": {"key": "int"}, "size": 1, "seed": 1}},
+        "actors": {"gpu": {"body": [{"barrier": {"scope": "global"}}, {"let": {"name": "t0", "value": {"clock": {}}}}, stat(json!(1)), {"emit": {"name": "first", "value": {"ref": "t0"}, "reduce": "min"}}]}}});
+    let ast = dir.join("t.ast.json");
+    std::fs::write(&ast, doc.to_string()).unwrap();
+    std::fs::create_dir_all(dir.join("root")).unwrap();
+    let res = crate::common::results("verdict", "offset");
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let hosts: Vec<_> = (0..2).map(|r| {
+        Command::new(env!("CARGO_BIN_EXE_aeiou")).arg("run").arg(&ast).args(["--replicas", "2", "--root"]).arg(dir.join("root")).arg("--results").arg(res.prefix())
+            .args(["--ranks", "2", "--rank", &r.to_string(), "--coordinator", &format!("127.0.0.1:{port}")]).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap()
+    }).collect();
+    for h in hosts {
+        let o = h.wait_with_output().unwrap();
+        assert!(o.status.success(), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    }
+    let read = |f: &str| -> Value { serde_json::from_slice(&std::fs::read(res.run().join(f)).unwrap()).unwrap() };
+    let (all, one) = (read("report.json"), read("rank-1.report.json"));
+    let own = &one["result"];
+    let offset = own["clock_offsets_ns"]["1"].as_i64().unwrap_or_else(|| panic!("no offset: {own}"));
+    assert_eq!(offset, all["result"]["clock_offsets_ns"]["1"].as_i64().unwrap(), "the one rank 0 measured");
+    assert_eq!(own["results"]["emit.first"].as_f64().unwrap(), own["results"]["emit.first.raw"].as_f64().unwrap() - offset as f64);
+}
+
 /// A quantile's rank is ceil(p x n / 100), exact for every whole percentile: as floats 0.28 x 25
 /// is above 7, whose rank was 8.
 #[test]
