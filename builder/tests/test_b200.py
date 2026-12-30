@@ -9,6 +9,7 @@ import json
 import os
 import pathlib
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -306,6 +307,9 @@ class H(http.server.BaseHTTPRequestHandler):
             self.wfile.write(b'data: {"choices": [{"text": "a"}]}\n\n')
         u = {"prompt_tokens": len(body["prompt"]), "completion_tokens": n}
         self.wfile.write(b"data: " + json.dumps({"choices": [], "usage": u}).encode() + b"\n\ndata: [DONE]\n\n")
+if os.environ.get("FAKE_WORKER"):                       # a GPU worker that outlives the server, as after a kill -9
+    import subprocess
+    subprocess.Popen(["sh", "-c", "trap '' TERM; while :; do sleep 1; done", sys.argv[0]])
 signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
 http.server.ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
 '''
@@ -637,6 +641,81 @@ def _left(tmp):
         if str(tmp) in line:
             got.append(line)
     return got
+
+
+LONG = "--set warmup_s=1 --set measured_s=60 --set sessions_copy=600 --drain-s 5 --metrics-every 0 --vocab 5000"
+
+
+def _started(tmp, env, phase, sign):
+    """`all` in the background, once `sign` says that its `phase` is at work."""
+    p = subprocess.Popen(["sh", str(SH), "all"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    log = tmp / "out" / phase / "phase.log"
+    for _ in range(600):
+        if log.exists() and sign in log.read_text():
+            return p
+        assert p.poll() is None
+        time.sleep(0.1)
+    p.kill()
+    raise AssertionError("%s never said %r" % (phase, sign))
+
+
+@pytest.mark.parametrize("phase, sign, how", [("corpus", "run: curl", "TERM"), ("compute", "engine answers", "TERM"),
+                                              ("floor-1", "b200_load.py run", "TERM"), ("floor-1", "b200_load.py run", "KILL"),
+                                              ("floor-1", "in the background", "TERM"), ("suite", "aeiou run", "TERM")])
+def test_all_interrupted_in_any_phase_leaves_nothing_running_and_goes_on_when_run_again(node, phase, sign, how):
+    """B200.md: kill `all`, then `stop`; the next `all` starts the phase cut short again and runs the rest. Killed
+    outright (-9), the load, the engine, and its workers are ended by `stop`, or by the next `all`."""
+    tmp, env = node
+    (tmp / "corpus.jsonl").write_text("")
+    env.update(SEEDS="1", CORPUS="0", FAKE_WORKER="1")
+    slow = dict(env, LOAD_ARGS=LONG, COMPUTE_ARGS=env["COMPUTE_ARGS"] + " --contexts " + ",".join(["64"] * 20000))
+    if phase == "corpus":
+        slow["CORPUS"] = "1"
+        curl = tmp / "path" / "curl"
+        curl.write_text('#!/bin/sh\ncase "$*" in *traces.jsonl*) sleep 100 ;; esac\nexec /usr/bin/curl "$@"\n')
+        curl.chmod(0o755)
+    if phase != "compute":
+        slow["COMPUTE_ARGS"] = env["COMPUTE_ARGS"]
+    if phase == "suite":
+        slow["LOAD_ARGS"] = env["LOAD_ARGS"]
+        aeiou = tmp / "aeiou" / "bin" / "aeiou"
+        aeiou.write_text(FAKE_AEIOU.replace("what=$1;", 'what=$1; [ "$1" = run ] && [ -n "$FAKE_SLOW" ] && sleep 100;'))
+        slow["FAKE_SLOW"] = "1"
+    p = _started(tmp, slow, phase, sign)
+    p.send_signal(getattr(signal, "SIG" + how))
+    p.wait(timeout=60)
+    again = how == "KILL"
+    if not again:
+        r = _sh(slow, "stop")
+        assert r.returncode == 0 and not _left(tmp), (r.stderr, _left(tmp))
+        assert not list((tmp / "g3").glob("*/*"))
+        s = _sh(env, "status").stderr
+        assert re.search(r"%s +not finished" % phase, s), s
+    r = _sh(env, "all")
+    assert r.returncode == 0 and (phase == "corpus" or (tmp / "out" / phase / "DONE").exists()), r.stderr
+    assert (tmp / "out" / "suite" / "DONE").exists() and not _left(tmp), (r.stderr, _left(tmp))
+
+
+def test_a_phase_that_ends_well_leaves_no_worker_of_the_engine(node):
+    """A GPU worker left behind would hold its memory against the next phase's engine, and the capture open."""
+    tmp, env = node
+    r = _sh(dict(env, FAKE_WORKER="1", STALL_S="20"), "floor-1")
+    assert "floor-1: done" in r.stderr and not _left(tmp), r.stderr
+
+
+def test_a_second_b200_sh_on_the_same_results_starts_nothing(node):
+    tmp, env = node
+    p = _started(tmp, dict(env, SEEDS="1", CORPUS="0", LOAD_ARGS=LONG), "floor-1", "b200_load.py run")
+    try:
+        for cmd in ("all", "floor-1", "check"):
+            r = _sh(env, cmd)
+            assert r.returncode == 1 and "is running" in r.stderr and "%d" % p.pid in r.stderr, r.stderr
+        r = _sh(dict(env, OUT=str(tmp / "out2")), "compute")            # another OUT, the same port: not that engine's to answer
+        assert "compute: FAILED" in r.stderr and "already answers" in (tmp / "out2" / "compute" / "phase.log").read_text()
+        assert p.poll() is None and "nonsense" not in _sh(env, "status").stderr
+    finally:
+        _sh(env, "stop")
+    assert p.wait(timeout=30) and not _left(tmp)
 
 
 def test_stop_ends_no_process_but_its_own(node):

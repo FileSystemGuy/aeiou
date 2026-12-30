@@ -1204,3 +1204,11 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Defect:** It waited a fixed 600 s and then went on.
 - **Fix:** It waits for as long as the trace grows.
 - **Evidence:** The stand-in's slow conversion was cut before; whole after.
+
+## 111. `b200.sh` interrupted left its load, its engine, and the engine's workers running
+
+- **Where:** `kit/b200.sh`.
+- **Found by:** Walking the kit with Ctrl-C.
+- **Defect:** Nothing ended them, and two scripts could share one OUT.
+- **Fix:** An interrupt ends what the script started, and an OUT in use is refused.
+- **Evidence:** The test hung on what was left before; passes after.

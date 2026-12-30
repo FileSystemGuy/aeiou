@@ -7,7 +7,7 @@
 #   sh b200.sh PHASE        one phase: corpus, compute, floor-SEED, floor-corpus-1, floor-g4-1, suite
 #   sh b200.sh status       what is done, failed, and skipped, and the time used
 #   sh b200.sh pack         the results (small) and the traces (large) as two tarballs under OUT/pack/
-#   sh b200.sh stop         end the engine this script started (by its recorded process ids)
+#   sh b200.sh stop         end a running b200.sh, its phase, and the engine (by their recorded process ids)
 #   sh b200.sh plan         what `all` would run, nothing run (DRY=1)
 #
 # Settings, from the environment, else from the file B200_ENV (default ./b200.env), shell assignments, else the default:
@@ -93,6 +93,18 @@ pid_in() { # FILE
     [ -n "$b" ] && [ "$(born "$p")" = "$b" ] && echo "$p"
 }
 
+# PID's processes, itself and every one under it, each PID:BEGAN; and a signal to those of a list that still run
+tree() {
+    cat /proc/[0-9]*/stat 2>/dev/null | sed 's/^\([0-9]*\) (.*) . \([0-9]*\) .*/\1 \2/' | awk -v r="$1" '
+        {kids[$2] = kids[$2] " " $1}
+        END {n = 1; q[1] = r; for (i = 1; i <= n; i++) {print q[i]; m = split(kids[q[i]], k, " "); for (j = 1; j <= m; j++) q[++n] = k[j]}}' |
+        while read -r p; do b=$(born "$p"); [ -z "$b" ] || echo "$p:$b"; done
+}
+signal() { # NAME PID:BEGAN...
+    s=$1; shift
+    for e in "$@"; do [ "$(born "${e%:*}")" != "${e#*:}" ] || kill "-$s" "${e%:*}" 2>/dev/null; done
+}
+
 # the engine: LMCache's server (unless MODE is vllm) and vLLM on its connector, run in the foreground until ended
 stack() { # MODE DIR
     mode=$1; d=$2
@@ -131,6 +143,9 @@ start() { # MODE DIR TRACED
     fi
     say "run: $* (in the background)"
     [ "$DRY" = 1 ] && return 0
+    if curl -s "http://127.0.0.1:$PORT/v1/models" > /dev/null 2>&1; then
+        say "something already answers on port $PORT, not this phase's engine: end it (sh b200.sh stop, with its OUT) or set PORT"; return 1
+    fi
     "$@" > "$d/stack.log" 2>&1 &
     note "$d/stack.pid" $!
     waited=0
@@ -152,10 +167,11 @@ stop_in() {
     d=$1
     [ "$DRY" = 1 ] && { say "run: stop the engine in $d"; return 0; }
     for q in vllm server; do
-        pid=$(pid_in "$d/$q.pid") && kill "$pid" 2>/dev/null
+        pid=$(pid_in "$d/$q.pid") && { under=$(tree "$pid"); kill "$pid" 2>/dev/null; }
         n=0; while pid_in "$d/$q.pid" > /dev/null && [ $n -lt 180 ]; do sleep 1; n=$((n + 1)); done
-        pid=$(pid_in "$d/$q.pid") && kill -9 "$pid" 2>/dev/null
-        rm -f "$d/$q.pid"
+        # shellcheck disable=SC2086
+        [ -z "${under:-}" ] || signal KILL $under       # itself if it still runs, and any worker it left: they hold the GPUs
+        under=; rm -f "$d/$q.pid"
     done
     n=0; was=; stuck=0
     while pid_in "$d/stack.pid" > /dev/null; do
@@ -169,6 +185,47 @@ stop_in() {
     done
     rm -f "$d/stack.pid"
     return $stuck
+}
+
+# One b200.sh at a time works on OUT: `driver.pid` names it, `work.pid` the phase it runs in the background, so that a
+# signal is acted on at once. Interrupted, it stops its phase and the engine; one killed outright left them to `stop`,
+# or to the next b200.sh, which stops them before it starts
+halt() {
+    w=$(pid_in "$OUT/work.pid") && {
+        # the phase and its load, not the engine, which is ended in its own order below
+        keep=" "; for f in "$OUT"/*/stack.pid; do s=$(pid_in "$f") && keep="$keep$(tree "$s" | tr '\n' ' ')"; done
+        mine=; for e in $(tree "$w"); do case "$keep" in *" $e "*) ;; *) mine="$mine $e" ;; esac; done
+        # shellcheck disable=SC2086
+        signal KILL $mine
+    }
+    rm -f "$OUT/work.pid"
+    for d in "$OUT"/*/; do for q in vllm server stack; do [ ! -f "$d$q.pid" ] || { stop_in "${d%/}"; break; }; done; done
+    clear_tiers
+}
+begin() {
+    mkdir -p "$OUT"
+    [ "$DRY" = 1 ] && return 0
+    q=$(pid_in "$OUT/driver.pid") && die "another b200.sh is running on $OUT (process $q): nothing started; end it with: sh b200.sh stop"
+    note "$OUT/driver.pid" $$
+    trap 'rm -f "$OUT/driver.pid"' EXIT
+    trap 'trap "" TERM INT HUP; say "interrupted: stopping the phase and the engine"; halt; pack_results; exit 143' TERM INT HUP
+    if [ -f "$OUT/work.pid" ] || ls "$OUT"/*/stack.pid > /dev/null 2>&1; then
+        say "an earlier b200.sh was killed: what it left running is stopped first"; halt
+    fi
+}
+work() { # COMMAND...: in the background, waited for
+    "$@" &
+    [ "$DRY" = 1 ] || note "$OUT/work.pid" $!
+    wait $!; back=$?
+    rm -f "$OUT/work.pid"
+    return $back
+}
+stop() {
+    q=$(pid_in "$OUT/driver.pid") && {
+        echo "b200.sh stop: ending process $q, its phase, and the engine" >&2
+        kill "$q"; while pid_in "$OUT/driver.pid" > /dev/null; do sleep 1; done
+    }
+    halt
 }
 
 hours_used() { [ -f "$OUT/started" ] && awk -v s="$(cat "$OUT/started")" -v n="$(date +%s)" 'BEGIN{printf "%.2f", (n-s)/3600}' || echo 0; }
@@ -246,7 +303,7 @@ phase() { # NAME HOURS FUNC ARGS...
     mkdir -p "$d"; rm -f "$d/FAILED" "$d/SKIPPED"
     say "$name: start (about $h h)"
     if [ "$DRY" = 1 ]; then log=/dev/stderr; else log=$d/phase.log; fi
-    if ( "$@" "$d" ) >> "$log" 2>&1; then date -u +%Y-%m-%dT%H:%M:%SZ > "$d/DONE"; say "$name: done"
+    if work "$@" "$d" >> "$log" 2>&1; then date -u +%Y-%m-%dT%H:%M:%SZ > "$d/DONE"; say "$name: done"
     else rc=$?; echo "$rc" > "$d/FAILED"; say "$name: FAILED ($rc), see $d/phase.log"; fi
     clear_tiers
     pack_results
@@ -405,12 +462,12 @@ all() {
     phase "floor-g4-$first" 1.7 ph_floor "$first" fit g4
     phase suite 2.0 ph_suite
     for s in $SEEDS; do [ "$s" = "$first" ] || phase "floor-$s" 1.7 ph_floor "$s" fit g3; done
-    [ "$DRY" = 1 ] || pack_traces
+    [ "$DRY" = 1 ] || work pack_traces
     status
 }
 
 # a phase alone, by its name
-one() { mkdir -p "$OUT"; checks || die "the checks failed: nothing started"; phase "$@"; }
+one() { begin; checks || die "the checks failed: nothing started"; phase "$@"; }
 
 status() {
     say "status after $(hours_used) h:"
@@ -427,13 +484,13 @@ cmd=${1:-}
 [ $# -gt 0 ] && shift
 case "$cmd" in
     _stack) stack "$@" ;;
-    check) mkdir -p "$OUT"; check ;;
-    all) mkdir -p "$OUT"; all ;;
+    check) begin; check ;;
+    all) begin; all ;;
     plan) [ -n "$G3_DIR" ] && [ -n "$G4_DIR" ] || { echo "b200.sh plan: G3_DIR and G4_DIR are not both set (b200.env)" >&2; exit 1; }
         DRY=1; OUT=$(mktemp -d); all; rm -rf "$OUT" ;;
     status) status ;;
     pack) pack_results; pack_traces ;;
-    stop) for d in "$OUT"/*/; do stop_in "$d"; done ;;
+    stop) stop ;;
     corpus) one corpus 0.2 ph_corpus ;;
     compute) one compute 1.0 ph_compute ;;
     floor-corpus-*) one "$cmd" 1.7 ph_floor "${cmd#floor-corpus-}" corpus g3 ;;
