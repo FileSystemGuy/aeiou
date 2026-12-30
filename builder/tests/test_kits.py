@@ -3235,6 +3235,27 @@ def test_contest_refuses_what_an_aeiou_arm_left_beside_the_data_before_any_arm(t
     assert (rc, len(ran)) == (0, 1), capsys.readouterr().err
 
 
+def test_contest_refuses_a_data_directory_whose_results_would_be_on_another_file_system(tmp_path, monkeypatch, capsys):
+    """DATADIR.results is on the parent's file system, not the storage under test, when DATADIR is a mount point or a link
+    to one: the timestamp file went to the client's disk, or aeiou refused its arm after IO500's (RC5)."""
+    there = _apart_from(tmp_path)
+    there.mkdir()
+    (tmp_path / "data").symlink_to(there)
+    try:
+        config = f"[global]\ndatadir = {tmp_path / 'data'}\n"
+        rc, ran = _contest_main(tmp_path, monkeypatch, config, results=RESULTS)
+        err = capsys.readouterr().err
+        assert (rc, ran) == (1, []) and f"{tmp_path / 'data.results'}: on another file system than {tmp_path / 'data'}" in err, err
+        rc, ran = _contest_main(tmp_path, monkeypatch, config, "--arms", "io500", results=RESULTS)
+        assert (rc, len(ran)) == (0, 1), capsys.readouterr().err
+        shutil.rmtree(tmp_path / "out")
+        # a directory below it has its results beside it
+        rc, ran = _contest_main(tmp_path, monkeypatch, f"[global]\ndatadir = {tmp_path / 'data' / 'io500'}\n", results=RESULTS)
+        assert (rc, len(ran)) == (0, 3), capsys.readouterr().err
+    finally:
+        shutil.rmtree(there)
+
+
 def test_contest_tries_what_aeious_arm_needs_before_any_arm(tmp_path, monkeypatch, capsys):
     """Its hook's command, its suite, and its coordinator's port: each stopped the aeiou arm after IO500's had run."""
     data = f"[global]\ndatadir = {tmp_path / 'data'}\n"

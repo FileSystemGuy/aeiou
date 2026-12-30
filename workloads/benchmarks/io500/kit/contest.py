@@ -361,13 +361,17 @@ def unfollowed(cfg, extended, ranks):
 
 def aeiou_needs(args, hosts, datadir, cfg, extended):
     """What aeiou's arm would stop at, found before IO500's arms have run their hours: its results directory
-    must start empty, its suite and one version of it be on every host, the caches' drop work on every host, and
+    must start empty and be on the data directory's file system, its suite and one version of it be on every host, the caches' drop work on every host, and
     the coordinator's port be free. A host ssh does not reach is `preflight`'s to say."""
     problems, versions = [], {}
     results = pathlib.Path(results_of(datadir))
     if results.exists() and (left := sorted(p.name for p in results.iterdir())):
         problems.append(f"{results}: not empty ({', '.join(left[:10])}): the aeiou arm writes IO500's timestamp file there, and an aeiou arm "
                         "that failed leaves its files; move them away")
+    device = lambda p: os.stat(next(q for q in (p, *p.parents) if q.exists())).st_dev
+    if device(datadir) != device(results):
+        problems.append(f"{results}: on another file system than {datadir} (a mount point, or a link to one): the aeiou arm writes IO500's "
+                        "timestamp file there, on the storage under test; give a datadir below the mount point")
     ast = args.suite / f"{'suite_extended' if extended else 'suite'}.ast.json"
     drop = [h.split("=", 1)[1] for h in drop_hook(cfg)[1:]]
     for h in hosts:

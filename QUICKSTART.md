@@ -273,7 +273,8 @@ Before anything runs, the script checks:
   An `API` with options (`POSIX --posix.odirect`), `filePerProc = FALSE`, or a phase switched off
   (`run = FALSE`) would have the arms do different work, so each such setting is named and refused. Without the aeiou arm nothing is;
 - when the aeiou arm runs, what it needs: `DATADIR.results` empty or not there (an aeiou arm that
-  failed leaves its files in it, yours to move away), the suite and one version of aeiou on every
+  failed leaves its files in it, yours to move away) and on the data directory's file system
+  (so give a `datadir` below a mount point, not the mount point itself), the suite and one version of aeiou on every
   host, the coordinator's port free, and the configuration's drop of the caches, run once on every host.
 
 It reports every problem at once and asks nothing. An `mpirun` of another MPI than IO500's

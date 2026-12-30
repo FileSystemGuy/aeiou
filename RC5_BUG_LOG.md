@@ -845,3 +845,15 @@ A fix that moves a published number is not here until the user has accepted it.
   coordinator port in use. Nothing the contest did not make is deleted
 - **Evidence:** 3 tests failed before (the IO500 arm had started), pass after; 25 contest tests
   passed
+
+## 71. contest.py put aeiou's timestamp file off the storage under test when the data directory is a mount point
+
+- **Where:** workloads/benchmarks/io500/kit/contest.py (`aeiou_needs`)
+- **Found by:** A tmpfs mounted on the data directory in a private mount namespace: both IO500
+  arms ran, then aeiou refused at its gate
+- **Defect:** DATADIR.results is DATADIR's neighbour, so beside a mount point it is on the
+  parent's file system
+- **Fix:** Refused before the first arm when the two are on unlike devices, saying to name a
+  directory below the mount
+- **Evidence:** The test failed before, passes after; 26 contest tests passed; the real mount is
+  refused at once
