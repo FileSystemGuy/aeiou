@@ -428,7 +428,7 @@ fn named(path: &str, keep: usize, paths: bool) -> String {
 }
 
 fn write_out(path: &PathBuf, text: &str) -> Result<()> {
-    std::fs::write(path, text).map_err(|e| anyhow!("{}: {}", path.display(), cause(&e)))
+    aeiou::saved::write(path, text).map_err(|e| anyhow!("{}: {}", path.display(), cause(&e)))
 }
 
 /// Standard output, written whole; a reader that went away ends the tool quietly, as the runner.
@@ -624,7 +624,7 @@ fn export_cmd(a: ExportArgs) -> Result<()> {
             }
             s
         };
-        w.flush().map_err(|e| anyhow!("{}: {}", out.display(), cause(&e)))?;
+        aeiou::saved::finish(w).map_err(|e| anyhow!("{}: {}", out.display(), cause(&e)))?;
         std::fs::rename(&tmp, &out).map_err(|e| anyhow!("{}: {}", out.display(), cause(&e)))?;
         Ok(summary)
     })();

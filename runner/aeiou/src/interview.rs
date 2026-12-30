@@ -316,7 +316,7 @@ pub fn interview(an: &Analysis, io: &mut dyn Console, o: &Opts, by: &str, at: &s
 /// application stated or identified, and the answers.
 pub fn write_answers(path: &str, answers: &[Value], trace: &str, trace_sha256: &str, by: &str, at: &str, application: &Value) -> Result<()> {
     let doc = json!({"aeiou_answers": ANSWERS_FORMAT, "trace": trace, "trace_sha256": trace_sha256, "by": by, "at": at, "application": application, "answers": answers});
-    std::fs::write(path, serde_json::to_string_pretty(&doc)? + "\n").map_err(|e| anyhow!("{path}: {e}"))
+    crate::saved::write(std::path::Path::new(path), serde_json::to_string_pretty(&doc)? + "\n").map_err(|e| anyhow!("{path}: {e}"))
 }
 
 /// The answers file: its header and its answers.

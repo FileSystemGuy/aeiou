@@ -255,7 +255,7 @@ pub fn convert(log: &Path, out: &Path, execs: &[(u32, String)]) -> Result<Value>
     // a new file in its place, never this one cut: a process the capture left running may have
     // it mapped, and a store past a file's end is a SIGBUS. With no room for it, the log stays whole
     let cut = log.with_extension("bin.tmp");
-    if std::fs::write(&cut, &buf).and_then(|()| std::fs::rename(&cut, log)).is_err() {
+    if crate::saved::write(&cut, &buf).and_then(|()| std::fs::rename(&cut, log)).is_err() {
         let _ = std::fs::remove_file(&cut);
     }
 
@@ -383,7 +383,7 @@ pub fn convert(log: &Path, out: &Path, execs: &[(u32, String)]) -> Result<Value>
         for q in &reqs {
             writeln!(w, "{q}")?;
         }
-        w.flush()?;
+        crate::saved::finish(w).with_context(|| tmp.display().to_string())?;
     }
     std::fs::rename(&tmp, out).with_context(|| out.display().to_string())?;
 

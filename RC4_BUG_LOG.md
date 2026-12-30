@@ -458,3 +458,23 @@ number is not here until the user has accepted it.
 - **Evidence:** faults::a_close_that_fails_fails_the_datagen: whole files, an array, a state,
   and a TFRecord container. Before: exit 0. After: exit 1 naming the file, and the resume (for a
   state, the same command again) makes the right bytes.
+
+## 37. A run whose report, order log, or other results were lost ended with exit 0
+
+- **Where:** runner/aeiou/src/order.rs, gate.rs, report.rs, results.rs, main.rs (run_cmd,
+  tee_to), run.rs (series), emit.rs, interview.rs, capture.rs, requests.rs, ebpf_text.rs,
+  bin/aeiou_trace.rs
+- **Found by:** Round 4 review of what aeiou does when the storage fails: a FUSE passthrough
+  that fails chosen calls, strace's inject, and LD_PRELOAD, against the real binary. report.json
+  of 0 bytes and an order log of NULs, both exit 0.
+- **Defect:** These files were written and dropped, with the close's error unread and nothing
+  flushed.
+- **Fix:** Each file's close is checked and its error names the file. Before the report is
+  written the run's directory is flushed with syncfs, on a descriptor opened when the directory
+  was made, and the report itself is fsynced. A loss makes the run fail with exit 1 and is in
+  the report.
+- **Evidence:** faults::a_close_that_fails_fails_what_wrote_the_file and
+  faults::a_run_whose_results_are_lost_fails. Before: with the unfixed binary, no failing close
+  of 25 tried gave an error about a results file and a failing syncfs gave exit 0. After: pass.
+  The answers file and the capture's converters use the same function but have no failure test
+  of their own.

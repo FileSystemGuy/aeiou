@@ -124,6 +124,9 @@ static TEE: std::sync::Mutex<Tee> = std::sync::Mutex::new(Tee { on: false, held:
 /// The run's directory, once it is known.
 static RUN_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
+/// Its file system's flush, opened before the run writes there.
+static RUN_FLUSH: std::sync::OnceLock<datagen::Flush> = std::sync::OnceLock::new();
+
 /// The state roots this host's check found before it connected (`state::check`), for marking.
 static STATE_ROOTS: std::sync::OnceLock<Vec<aeiou::state::Root>> = std::sync::OnceLock::new();
 
@@ -136,6 +139,7 @@ fn tee_hold() {
 /// every later line.
 fn tee_to(dir: &Path, file: &str) -> Result<()> {
     let _ = RUN_DIR.set(dir.to_path_buf());
+    let _ = RUN_FLUSH.set(datagen::Flush::open(dir).context("--results")?);
     let mut t = TEE.lock().unwrap_or_else(|p| p.into_inner());
     let mut f = std::fs::File::create(dir.join(file)).with_context(|| format!("--results: {}", dir.join(file).display()))?;
     f.write_all(&t.held)?;
@@ -1727,6 +1731,14 @@ fn run_cmd(a: RunCmd, config: Option<&Path>) -> Result<()> {
     let r = match (r, run::stop_signal()) {
         (Err(_), Some(sig)) => Err(run::Interrupted(sig).into()),
         (r, _) => r,
+    };
+    // what this host left there is evidence: a file the storage lost after it was taken makes a
+    // failed run
+    let kept = RUN_FLUSH.get().map_or(Ok(()), |f| f.sync()).context("--results: the storage lost what this run wrote in its directory");
+    let r = match (r, kept) {
+        (Err(e), _) if e.downcast_ref::<run::DidNotPass>().is_none() => Err(e),
+        (r, Ok(())) => r,
+        (_, Err(e)) => Err(e),
     };
     if let Some(path) = report_path(a.rank) {
         // a run that did not pass is a valid run: its report has the verdicts, and no error
@@ -3355,7 +3367,7 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
             text.push_str(&i.to_string());
             text.push('\n');
         }
-        std::fs::write(path, text).with_context(|| format!("{}", path.display()))?;
+        aeiou::saved::write(path, text).with_context(|| format!("{}", path.display()))?;
     }
     let projections = aeiou::project::project_all(&model, threads)?;
     let elapsed = started.elapsed();
@@ -3379,7 +3391,7 @@ fn dry_run(mut a: DryRunArgs, config: Option<&Path>) -> Result<()> {
             "history": dryrun::history_json(&report.total),
             "datasets": projections.iter().map(|p| p.json()).collect::<Vec<_>>(),
         });
-        std::fs::write(path, serde_json::to_string_pretty(&doc)? + "\n").with_context(|| format!("{}", path.display()))?;
+        aeiou::saved::write(path, serde_json::to_string_pretty(&doc)? + "\n").with_context(|| format!("{}", path.display()))?;
     }
     let emitted = match &a.emit_trace {
         Some(path) => {

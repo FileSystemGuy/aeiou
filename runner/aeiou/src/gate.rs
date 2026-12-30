@@ -523,8 +523,8 @@ impl Recorder {
     /// The instance's timeline ended: the file flushed, and returned when there is one.
     pub fn finish(&mut self) -> Result<Option<PathBuf>> {
         match self.out.take() {
-            Some(mut o) => {
-                o.flush().with_context(|| format!("answers: {}", self.file.display()))?;
+            Some(o) => {
+                crate::saved::finish(o).with_context(|| format!("answers: {}", self.file.display()))?;
                 Ok(Some(self.file.clone()))
             }
             None => Ok(None),

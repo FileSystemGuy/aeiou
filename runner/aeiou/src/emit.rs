@@ -255,12 +255,11 @@ pub fn write(model: &Model<'_>, path: &std::path::Path, identity: &Map<String, V
     let result = (|| -> Result<Summary> {
         let mut w = std::io::BufWriter::new(std::fs::File::create(&body).map_err(|e| anyhow!("{}: {e}", path.display()))?);
         let s = lines(model, &mut w)?;
-        w.flush()?;
-        drop(w);
+        crate::saved::finish(w).map_err(|e| anyhow!("{}: {e}", path.display()))?;
         let mut out = std::io::BufWriter::new(std::fs::File::create(&whole).map_err(|e| anyhow!("{}: {e}", path.display()))?);
         out.write_all(header_line(&header(&s, identity)).as_bytes())?;
         std::io::copy(&mut std::fs::File::open(&body)?, &mut out)?;
-        out.flush()?;
+        crate::saved::finish(out).map_err(|e| anyhow!("{}: {e}", path.display()))?;
         std::fs::rename(&whole, path).map_err(|e| anyhow!("{}: {e}", path.display()))?;
         Ok(s)
     })();

@@ -995,7 +995,7 @@ fn sha256_file(p: &Path) -> Result<(u64, String)> {
 
 fn write_json(path: &Path, v: &Value) -> Result<()> {
     let tmp = path.with_extension("json.tmp");
-    let r = std::fs::write(&tmp, serde_json::to_string_pretty(v)? + "\n").with_context(|| tmp.display().to_string());
+    let r = crate::saved::write(&tmp, serde_json::to_string_pretty(v)? + "\n").with_context(|| tmp.display().to_string());
     let r = r.and_then(|_| std::fs::rename(&tmp, path).with_context(|| path.display().to_string()));
     if r.is_err() {
         let _ = std::fs::remove_file(&tmp);

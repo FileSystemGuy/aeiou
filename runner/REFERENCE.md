@@ -2770,7 +2770,11 @@ report there. In it: `report.json`, rank 0's report (the merged report of severa
 its first line until the directory is known: another host learns it with the coordinator's
 `Welcome`); `order/`, a timeline of `order: run`'s log (§2), required for such an abstract;
 with `--series`, `rank-R.series.jsonl`; and, with several hosts, `gate.token` and
-`rank-R.ready`. The gate's check, on every host before any op: with several hosts, rank 0 writes
+`rank-R.ready`. These are the run's evidence, so each is written once its `close` has said so
+(NFS and FUSE tell a full or failed storage there), and before the report the directory's file
+system is flushed (`syncfs`, on a descriptor opened as the directory was made; the report itself
+by `fsync`): an error of either is the run's, exit 1 and in the report (2026-12-30, RC4 review: a
+run whose report or order log was lost ended 0). The gate's check, on every host before any op: with several hosts, rank 0 writes
 a random token in `gate.token` and gives its value and the directory with `Welcome`; each host
 reads the token back (another or none: the directory is not shared, the run refused), checks
 the directory apart from the storage under test, and writes its verdict in `rank-R.ready`;

@@ -759,17 +759,17 @@ fn write_container(c: &Container, meta: &DsMeta<'_>, file: i64, seed_of: &dyn Fn
 /// metadata), through a descriptor opened before what it flushes is written: a write the storage
 /// loses after it was taken is told once to each descriptor open by then, and to one opened later
 /// only if no other was told before (RC4 review).
-pub(crate) struct Flush {
+pub struct Flush {
     d: File,
     dir: PathBuf,
 }
 
 impl Flush {
-    pub(crate) fn open(dir: &Path) -> Result<Flush> {
+    pub fn open(dir: &Path) -> Result<Flush> {
         Ok(Flush { d: File::open(dir).with_context(|| format!("opening {}", dir.display()))?, dir: dir.to_path_buf() })
     }
 
-    pub(crate) fn sync(&self) -> Result<()> {
+    pub fn sync(&self) -> Result<()> {
         if unsafe { libc::syncfs(self.d.as_raw_fd()) } != 0 {
             let e = std::io::Error::last_os_error();
             // not every filesystem has it; `sync` is the fallback

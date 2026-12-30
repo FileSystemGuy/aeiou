@@ -95,7 +95,7 @@ impl Doc {
 
     pub fn write(&self, path: &Path, error: Option<&str>) -> anyhow::Result<()> {
         let text = serde_json::to_string_pretty(&self.value(error))? + "\n";
-        std::fs::write(path, text).map_err(|e| anyhow::anyhow!("--results: {}: {e}", path.display()))
+        crate::saved::keep(path, text).map_err(|e| anyhow::anyhow!("--results: {}: {e}", path.display()))
     }
 }
 

@@ -99,15 +99,15 @@ impl Writer {
             text.push_str(&serde_json::to_string(&**p)?);
             text.push('\n');
         }
-        self.out.write_all(text.as_bytes()).and_then(|_| self.out.flush()).with_context(|| format!("the order log: {}", self.file.display()))
+        self.out.write_all(text.as_bytes()).and_then(|_| crate::saved::finish(self.out)).with_context(|| format!("the order log: {}", self.file.display()))
     }
 
     /// The log is whole: every op planned was fed. `planned`: how many were.
-    pub fn finish(mut self, planned: u64) -> Result<()> {
+    pub fn finish(self, planned: u64) -> Result<()> {
         if !self.held.is_empty() || self.next != planned {
             bail!("the order log: {}: {} of {planned} fed ops are in the log, and {} wait behind one never fed", self.file.display(), self.next, self.held.len());
         }
-        self.out.flush().with_context(|| format!("the order log: {}", self.file.display()))
+        crate::saved::finish(self.out).with_context(|| format!("the order log: {}", self.file.display()))
     }
 }
 

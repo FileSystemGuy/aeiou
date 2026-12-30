@@ -532,8 +532,7 @@ pub fn convert(bin: &Path, out: &Path, first_touch_why: Option<&str>) -> Result<
     }
     t.end()?;
     t.stats.bytes_not_read = records.saturating_sub(read);
-    let mut w = t.w;
-    w.flush()?;
+    crate::saved::finish(t.w).with_context(|| out.display().to_string())?;
     Ok(t.stats)
 }
 

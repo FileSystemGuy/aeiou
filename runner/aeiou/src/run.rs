@@ -3847,7 +3847,8 @@ fn assemble(ast: &Ast, sh: Arc<Shared>, counts: Vec<(&'static str, i64)>, rank_r
         bail!("run aborted: {}", sh.coord.abort_reason().unwrap_or_else(|| "an actor failed".into()));
     }
     if let Some(w) = &sh.series {
-        w.lock().unwrap().flush().context("--series")?;
+        let mut w = w.lock().unwrap();
+        w.flush().and_then(|_| crate::saved::close(w.get_ref().try_clone()?)).context("--series")?;
     }
     let mut stats = std::mem::take(&mut *sh.stats.lock().unwrap());
     // a `count` that never fired is 0 and a measured group with nothing judged has no instance,

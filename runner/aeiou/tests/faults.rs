@@ -190,3 +190,70 @@ fn a_close_that_fails_fails_the_datagen() {
         assert!(std::fs::read(root.join(&file)).unwrap() == std::fs::read(whole.join(&file)).unwrap(), "{tag}");
     }
 }
+
+/// A file a tool says it wrote is one whose close said so: of the closes of each command that
+/// writes one, failed in turn, one is its file's, and ends it in failure with the file named.
+#[test]
+fn a_close_that_fails_fails_what_wrote_the_file() {
+    let dir = tmpdir("faults", "outputs");
+    let ast = dir.join("toy.ast.json");
+    let file = json!({"object": {"namespace": "out", "fields": {"k": 1}}});
+    std::fs::write(&ast, json!({"ast": "0.36", "name": "toy", "namespaces": {"out": {"pattern": "out/{k}", "fields": {"k": "int"}, "size": "as_written", "seed": 1}},
+        "actors": {"a": {"count": 1, "body": [{"open": {"file": file, "flags": ["WRONLY", "CREAT"]}}, {"write": {"file": file, "len": 100}}, {"close": {"file": file}}]}}}).to_string()).unwrap();
+    let strace = dir.join("s.txt");
+    std::fs::write(&strace, "100 1700000000.000000 openat(AT_FDCWD, \"/d/f\", O_RDONLY) = 3</d/f> <0.000010>\n\
+        100 1700000000.000100 read(3</d/f>, \"\"..., 4096) = 4096 <0.000010>\n100 1700000000.000200 close(3</d/f>) = 0 <0.000010>\n").unwrap();
+    let (a, s) = (ast.to_str().unwrap(), strace.to_str().unwrap());
+    let out = |n: &str| dir.join(n).to_str().unwrap().to_string();
+    let (runner, trace) = (env!("CARGO_BIN_EXE_aeiou"), env!("CARGO_BIN_EXE_aeiou-trace"));
+    for (bin, args, made) in [
+        (runner, vec!["dry-run", a, "--replicas", "1", "--metrics", "--metrics-json", &out("m.json")], "m.json"),
+        (runner, vec!["dry-run", a, "--replicas", "1", "--emit-trace", &out("t.jsonl")], "t.jsonl"),
+        (trace, vec!["export", s, "--root", "/d", "-o", &out("e.jsonl")], "e.jsonl"),
+        (trace, vec!["metrics", s, "--root", "/d", "-o", &out("d.json")], "d.json"),
+    ] {
+        let failed = (1..150).any(|k| {
+            let o = Command::new("strace").args(["-f", "-qq", "-o", "/dev/null", "-e", "trace=close", "-e", &format!("inject=close:error=EIO:when={k}")]).arg(bin).args(&args).env_remove("AEIOU_CONFIG").output().unwrap();
+            o.status.code() == Some(1) && err(&o).contains(made) && err(&o).contains("Input/output error")
+        });
+        assert!(failed, "{args:?}: no close that fails ends it");
+        let o = Command::new(bin).args(&args).env_remove("AEIOU_CONFIG").output().unwrap();
+        assert!(o.status.success() && dir.join(made).exists(), "{args:?}: {}", err(&o));
+    }
+}
+
+/// What a run leaves in its directory is evidence: a run whose files there were lost after they
+/// were taken, or whose order log's or report's close failed, is a failed one that says so.
+#[test]
+fn a_run_whose_results_are_lost_fails() {
+    let dir = tmpdir("faults", "results");
+    let ast = dir.join("toy.ast.json");
+    let body = json!([{"stat": {"file": {"object": {"namespace": "in", "fields": {"k": {"index": "i"}}}}, "expect": ["ENOENT"]}},
+        {"store": {"cache": "t", "keys": {"index": "j", "count": 1, "key": {"index": "i"}}}}]);
+    std::fs::write(&ast, json!({"ast": "0.36", "name": "toy", "namespaces": {"in": {"pattern": "in/{k}", "fields": {"k": "int"}, "size": "as_written", "seed": 1}},
+        "actors": {"a": {"count": 1, "body": [{"timeline": {"name": "tl", "order": "run", "caches": [{"name": "t", "order": [{"cached": "stored"}], "capacity": 8}],
+            "body": [{"parallel": {"index": "l", "width": 1, "body": [{"loop": {"index": "i", "to": 20, "body": body}}]}}]}}]}}}).to_string()).unwrap();
+    std::fs::create_dir_all(dir.join("root")).unwrap();
+    let once = |inject: Option<&str>| {
+        let res = crate::common::results("faults", "lost");
+        let mut c = inject.map_or_else(plain, |i| faulty(&[i], None));
+        let o = c.arg("run").arg(&ast).arg("--root").arg(dir.join("root")).args(["--replicas", "1", "--posix", "sync", "--no-drop-caches", "--clean-namespaces", "--results"]).arg(res.prefix()).output().unwrap();
+        let read = |f: &str| res.runs().first().and_then(|r| std::fs::read_to_string(r.join(f)).ok()).unwrap_or_default();
+        (o, read("report.json"), read("order/a.0.order"))
+    };
+    // a busy machine may make the timeline late, which is not what is asked
+    let run = |inject: Option<&str>| (0..20).map(|_| once(inject)).find(|(o, ..)| !err(o).contains("lateness p99")).expect("never on time");
+    let (o, _, order) = run(None);
+    assert!(o.status.success() && order.lines().count() > 20, "{order}{}", err(&o));
+    let (o, report, _) = run(Some("syncfs:error=EIO"));
+    assert_eq!(o.status.code(), Some(1), "{}{}", String::from_utf8_lossy(&o.stdout), err(&o));
+    assert!(err(&o).contains("the storage lost") && err(&o).contains("Input/output error"), "{}", err(&o));
+    assert!(serde_json::from_str::<Value>(&report).unwrap()["verdict"]["error"].as_str().unwrap().contains("Input/output error"), "{report}");
+    for (call, what) in [("close", "the order log"), ("close", "report.json"), ("fsync", "report.json")] {
+        let failed = (1..150).any(|k| {
+            let (o, ..) = run(Some(&format!("{call}:error=EIO:when={k}")));
+            o.status.code() == Some(1) && err(&o).contains(what) && err(&o).contains("Input/output error")
+        });
+        assert!(failed, "no {call} that fails is said to be of {what}");
+    }
+}

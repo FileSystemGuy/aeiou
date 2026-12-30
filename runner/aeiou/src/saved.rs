@@ -20,6 +20,18 @@ pub fn finish(w: std::io::BufWriter<File>) -> Result<()> {
     close(w.into_inner().map_err(|e| e.into_error())?)
 }
 
+/// `write`, flushed to stable storage first: a run's report, the last file it leaves.
+pub fn keep(path: &Path, bytes: impl AsRef<[u8]>) -> Result<()> {
+    let mut f = File::create(path)?;
+    f.write_all(bytes.as_ref())?;
+    match f.sync_all() {
+        // not a file its system can flush
+        Err(e) if e.raw_os_error() != Some(libc::EINVAL) => return Err(e),
+        _ => {}
+    }
+    close(f)
+}
+
 /// `std::fs::write`, the close's error its own.
 pub fn write(path: &Path, bytes: impl AsRef<[u8]>) -> Result<()> {
     let mut f = File::create(path)?;

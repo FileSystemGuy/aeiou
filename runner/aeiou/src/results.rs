@@ -88,7 +88,7 @@ pub fn random_hex(n: usize) -> Result<String> {
 /// `Welcome`.
 pub fn write_token(dir: &Path) -> Result<String> {
     let t = random_hex(16)?;
-    std::fs::write(dir.join(TOKEN), format!("{t}\n")).with_context(|| format!("--results: {}", dir.join(TOKEN).display()))?;
+    crate::saved::write(&dir.join(TOKEN), format!("{t}\n")).with_context(|| format!("--results: {}", dir.join(TOKEN).display()))?;
     Ok(t)
 }
 
@@ -111,7 +111,7 @@ pub fn ready_file(dir: &Path, rank: i64) -> PathBuf {
 /// Write this host's ready file: its verdict, for rank 0 to read before the gate opens.
 pub fn write_ready(dir: &Path, rank: i64, verdict: &Value) -> Result<()> {
     let f = ready_file(dir, rank);
-    std::fs::write(&f, serde_json::to_string(verdict)? + "\n").with_context(|| format!("--results: {}", f.display()))
+    crate::saved::write(&f, serde_json::to_string(verdict)? + "\n").with_context(|| format!("--results: {}", f.display()))
 }
 
 /// Rank 0, once every host is ready: each host's ready file, read where every host wrote it.
