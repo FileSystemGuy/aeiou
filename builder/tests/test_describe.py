@@ -295,3 +295,11 @@ def test_a_namespace_s_content_is_described():
         "Every write carries words from its first byte, whatever its offset: the 8-byte little-endian word at "
         "index `word` is `the object's k × 256 + word`, and each byte of a tail under 8 bytes is the low byte of its index in the write; "
         "the content seed `0x10500e` is not used. IOR's.")
+
+
+def test_a_dataset_s_directories_are_counted_from_its_pattern():
+    def dirs(pattern, **a):
+        return D(datasets={"d": {"pattern": pattern, "layout": "whole", "count": 95, **a}}).dirs("d")
+    assert [dirs(p) for p in ("{id}", "d/{id}", "d/{id div 10}/{id}", "d/{id mod 7}/{id}", "d/{id mod 100}/{id}", "d/{id}/x")] == [0, 1, 10, 7, 95, 95]
+    assert dirs("d/{id div 10}/{id}", layout="compound", samples_per_file=3) == 4        # of its 32 files
+    assert dirs("d/{id div 50}/{id div 10}/{id}") is None                               # two levels: not one formula (it said 2)

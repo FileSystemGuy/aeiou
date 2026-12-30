@@ -608,7 +608,8 @@ class Describer:
 
     def dirs(self, name: str) -> int | None:
         """The dataset's directories: the projection's when the shape has it, else from the pattern
-        (a field of `id` in the directory part, `{id div D}` making ceil(files / D) of them)."""
+        (a field of `id` in the directory part, `{id div D}` making ceil(files / D) of them; None when
+        it has several)."""
         if name in self.projection:
             return self.projection[name]["directories"]
         d = self.datasets.get(name)
@@ -627,6 +628,8 @@ class Describer:
         ids = [seg for seg in Pattern(head).segments if seg[0] == "field" and seg[1] == "id"]
         if not ids:
             return 1
+        if len(ids) > 1:                               # a tree of them, which no one field counts
+            return None
         op, n = ids[0][2], ids[0][3]
         return files if op is None else -(-files // n) if op == "div" else min(files, n)
 

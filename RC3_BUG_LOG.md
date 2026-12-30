@@ -593,3 +593,11 @@ user has accepted it.
 - **Fix:** The value for one replica in the guide, the kit, and two READMEs is held to the
   shape. The one for four is held only to itself.
 - **Evidence:** Fails with one digit changed.
+
+## 62. A description counted the directories of a two-level pattern from its first level
+
+- **Where:** `builder/aeiou/describe.py`, `dirs`.
+- **Found by:** The describer's prose held against what the abstract does.
+- **Defect:** 2 for `d/{id div 50}/{id div 10}/{id}`.
+- **Fix:** Left as the formula.
+- **Evidence:** A new test.
