@@ -429,6 +429,12 @@ fn create(full: &Path, mode: &Mode) -> Result<(File, bool)> {
     open_for_write(full, mode, true)
 }
 
+/// Close a file written whole: a client that sends what it holds at the close says there that the
+/// storage was full or failed.
+fn close(f: File, full: &Path) -> Result<()> {
+    crate::saved::close(f).with_context(|| format!("closing {}", full.display()))
+}
+
 /// `create`, or with `truncate` false, open `full` keeping what it holds. Its directory is
 /// made only when the open says it is missing (ENOENT), so a file in a directory that is
 /// there costs one `openat`, not a `mkdir` and a `statx` beside it (RC1 review, R67: each a
@@ -486,7 +492,7 @@ fn write_inventory(p: &Plan<'_, '_>, count: i64, opts: &DatagenOpts, spec: &Payl
     write_range(&f, direct, mode, &seed_of, keep, keep, size - keep, &mut filler, &mut buf, &full)
         .with_context(|| format!("dataset `{}`: writing its inventory", p.name))?;
     f.sync_all().with_context(|| format!("flushing {}", full.display()))?;
-    Ok(())
+    close(f, &full)
 }
 
 /// Write `len` bytes of content at file offset `at`, the content being logical offset
@@ -521,7 +527,8 @@ impl WholeWriter {
     /// the content `seed_of` describes from offset 0, as `datagen` writes a dataset's file.
     pub fn write(&mut self, full: &Path, mode: &Mode, size: u64, seed_of: &dyn Fn(u64) -> u64) -> Result<()> {
         let (f, direct) = create(full, mode)?;
-        write_range(&f, direct, mode, seed_of, 0, 0, size, &mut self.filler, &mut self.buf, full)
+        write_range(&f, direct, mode, seed_of, 0, 0, size, &mut self.filler, &mut self.buf, full)?;
+        close(f, full)
     }
 }
 
@@ -741,6 +748,7 @@ fn write_container(c: &Container, meta: &DsMeta<'_>, file: i64, seed_of: &dyn Fn
         if stream.pos() != size {
             return Err(drift(stream.pos(), &full.display().to_string()));
         }
+        close(f, &full)?;
         Ok(size)
     }
     #[cfg(not(feature = "formats"))]
@@ -1259,6 +1267,7 @@ fn write_share(plan: &Plan<'_, '_>, opts: &DatagenOpts, spec: &PayloadSpec, mode
                                             let full = opts.endpoints.path(&opts.root, &path);
                                             let (f, direct) = create(&full, mode)?;
                                             write_range(&f, direct, mode, &seed_of, logical, 0, len, &mut filler, &mut buf, &full)?;
+                                            close(f, &full)?;
                                             got = (got.0 + 1, got.1 + len);
                                         }
                                         Ok(())
@@ -1360,6 +1369,9 @@ fn write_share(plan: &Plan<'_, '_>, opts: &DatagenOpts, spec: &PayloadSpec, mode
                     });
                 }
             });
+            if let Err(e) = close(f, &full) {
+                fail(e);
+            }
             if !failed.load(Ordering::Relaxed) && !left.load(Ordering::Relaxed) {
                 track.files.fetch_add(1, Ordering::Relaxed);
                 track.whole.store(true, Ordering::Release);

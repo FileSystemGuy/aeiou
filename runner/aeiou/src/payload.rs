@@ -505,7 +505,7 @@ pub(crate) fn replace_durably(tmp: &Path, path: &Path, bytes: &[u8]) -> Result<(
     use std::io::Write;
     let mut f = std::fs::File::create(tmp).with_context(|| format!("writing {}", tmp.display()))?;
     f.write_all(bytes).and_then(|_| f.sync_all()).with_context(|| format!("writing {}", tmp.display()))?;
-    drop(f);
+    crate::saved::close(f).with_context(|| format!("closing {}", tmp.display()))?;
     std::fs::rename(tmp, path).with_context(|| format!("renaming {} to {}", tmp.display(), path.display()))?;
     let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
     match std::fs::File::open(dir).and_then(|d| d.sync_all()) {

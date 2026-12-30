@@ -136,3 +136,57 @@ fn a_lost_write_on_one_host_ends_every_host() {
         }
     }
 }
+
+/// The first file under `root`, relative to it.
+fn first_file(root: &Path) -> PathBuf {
+    fn walk(d: &Path, out: &mut Vec<PathBuf>) {
+        for p in std::fs::read_dir(d).unwrap().map(|e| e.unwrap().path()) {
+            if p.is_dir() {
+                walk(&p, out)
+            } else if !p.file_name().unwrap().to_str().unwrap().starts_with(".aeiou") {
+                out.push(p)
+            }
+        }
+    }
+    let mut v = Vec::new();
+    walk(root, &mut v);
+    v.sort();
+    v[0].strip_prefix(root).unwrap().to_path_buf()
+}
+
+/// A client that sends what it holds at the close (NFS, FUSE) says there, and nowhere else, that
+/// the storage was full: every kind of file `aeiou datagen` writes is written only once its close
+/// has answered so, and the file is unfinished (the error was dropped, and the corpus `complete`).
+#[test]
+fn a_close_that_fails_fails_the_datagen() {
+    let dir = tmpdir("faults", "close");
+    let array = dir.join("arr.ast.json");
+    std::fs::write(&array, json!({"ast": "0.36", "name": "arr",
+        "datasets": {"a": {"pattern": "a/a.bin", "layout": "array", "access": "indexed", "count": 10, "slot": 4096, "size": {"const": 4096}, "seed": 7}},
+        "actors": {"a": {"count": 1, "body": []}}}).to_string()).unwrap();
+    let state = dir.join("st.ast.json");
+    std::fs::write(&state, crate::state::doc().to_string()).unwrap();
+    let mut cases: Vec<(&str, PathBuf, Vec<&str>)> = vec![("files", dataset(&dir, 20), vec![]), ("array", array, vec![]), ("state", state, vec!["--param", "unit=1000000"])];
+    if cfg!(feature = "formats") {
+        cases.push(("container", crate::common::workload_ast("tfrecord_stream"), vec!["--param", "samples=64", "--param", "samples_per_file=16", "--param", "batch=1", "--param", "steps=1", "--param", "cycle=1",
+            "--param", "prefetch=1", "--param", "step_time=1", "--param", "decode=0", "--param", "sample_median=20000"]));
+    }
+    for (tag, ast, args) in &cases {
+        let whole = dir.join(format!("{tag}-whole"));
+        let o = plain().arg("datagen").arg(ast).arg("--root").arg(&whole).args(args).output().unwrap();
+        assert!(o.status.success(), "{tag}: {}", err(&o));
+        let (root, file) = (dir.join(tag), first_file(&whole));
+        let o = faulty(&["close:error=ENOSPC"], Some(&root.join(&file))).arg("datagen").arg(ast).arg("--root").arg(&root).args(args).output().unwrap();
+        assert_eq!(o.status.code(), Some(1), "{tag}: {}{}", String::from_utf8_lossy(&o.stdout), err(&o));
+        assert!(err(&o).contains(&format!("closing {}: No space left on device", root.join(&file).display())), "{tag}: {}", err(&o));
+        // the same again (a state), or a resume, writes it
+        let o = if *tag == "state" {
+            plain().arg("datagen").arg(ast).arg("--root").arg(&root).args(args).output().unwrap()
+        } else {
+            std::fs::write(root.join(&file), b"").unwrap();
+            plain().args(["datagen", "--resume"]).arg(root.join(file.iter().next().unwrap())).output().unwrap()
+        };
+        assert!(o.status.success(), "{tag}: {}", err(&o));
+        assert!(std::fs::read(root.join(&file)).unwrap() == std::fs::read(whole.join(&file)).unwrap(), "{tag}");
+    }
+}

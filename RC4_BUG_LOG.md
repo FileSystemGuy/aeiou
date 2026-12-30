@@ -443,3 +443,18 @@ number is not here until the user has accepted it.
   faults::a_lost_write_on_one_host_ends_every_host (either of two hosts, at a window or at the
   last flush). Before: exit 0 where 1 is wanted. After: pass, and a file emptied by hand is byte
   for byte right after --resume. coord:: and state:: pass.
+
+## 36. Datagen ignored the error of a file's close, and counted the file as written
+
+- **Where:** runner/aeiou/src/datagen.rs (write_share, WholeWriter, write_container,
+  write_inventory), payload.rs (replace_durably), new saved.rs
+- **Found by:** Round 4 review of what aeiou does when the storage fails: a FUSE passthrough
+  that fails chosen calls, strace's inject, and LD_PRELOAD, against the real binary. 200 failing
+  closes, exit 0.
+- **Defect:** NFS and FUSE clients can report a full or failed storage only at close. Dropping a
+  Rust File discards that error, so the corpus or state was marked complete.
+- **Fix:** Every file datagen writes is closed through saved::close and its error is the file's:
+  exit 1, file unfinished.
+- **Evidence:** faults::a_close_that_fails_fails_the_datagen: whole files, an array, a state,
+  and a TFRecord container. Before: exit 0. After: exit 1 naming the file, and the resume (for a
+  state, the same command again) makes the right bytes.

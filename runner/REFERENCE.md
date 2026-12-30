@@ -1436,7 +1436,8 @@ Brief item 88, stage A1 (`DESIGN_REVIEW.md` §3.100, "Contract 0.41 proposed" an
   resume writes every file of it again (2026-12-30, RC4 review: a window's failed flush was a
   line of the progress and the corpus `complete`; the last one's left nothing unfinished).
   Each root is flushed through a descriptor opened before the first write, which is told of
-  every loss since; a kernel before 5.8 has `syncfs` report none. `run` refuses any state but `complete`, naming
+  every loss since; a kernel before 5.8 has `syncfs` report none. A file counts once its `close`
+  has answered: NFS and FUSE tell a full or failed storage there, and it was not read. `run` refuses any state but `complete`, naming
   how many files are not written. ~~Resume itself is not built yet.~~ Resume below.
 - **Resume (2026-10-12, `DESIGN_REVIEW.md` §3.70).** `aeiou datagen --resume ROOT` (a dataset
   root, or `s3://BUCKET[/PREFIX]`) finishes a corpus left `writing`, from its manifest alone:
