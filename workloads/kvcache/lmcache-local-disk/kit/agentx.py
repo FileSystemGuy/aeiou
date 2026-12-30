@@ -440,14 +440,12 @@ def simulate(events, blocks, replies, cap):
         held[k] = h
         mine = list(dict.fromkeys(blocks[k])) + [("reply", serial + j) for j in range(-(-replies[k] // BLOCK))]
         serial += len(mine)
-        new = hits = 0
-        for b in mine:
-            if b in queue:                  # held again: out of the free queue, still in the pool
-                del queue[b]
-                hits += 1
-            elif b not in ref:
-                new += 1
-        need = len(ref) + len(queue) + hits + new - cap
+        for b in mine:                      # what it finds is held first (`touch`), so no preemption below frees it
+            if b in queue or b in ref:
+                queue.pop(b, None)
+                ref[b] += 1
+        fresh = [b for b in mine if b not in ref]
+        need = len(ref) + len(queue) + len(fresh) - cap
         while need > 0:
             if queue:
                 queue.popitem(last=False)
@@ -459,7 +457,7 @@ def simulate(events, blocks, replies, cap):
             free(running[victims[-1]])
             running[victims[-1]] = []
             preempted += 1
-        for b in mine:
+        for b in fresh:
             ref[b] += 1
         running[k] = mine
     return held, preempted

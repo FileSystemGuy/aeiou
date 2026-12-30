@@ -763,6 +763,17 @@ def test_agentx_hold_simulation_never_passes_the_pool(monkeypatch):
     assert (held, preempted) == ({"a": 0, "b": 2, "c": 0}, 0)
 
 
+def test_agentx_hold_simulation_keeps_what_the_admitted_request_found(monkeypatch):
+    """A request's hits are held (vLLM's `touch`) before room is made for the rest, so a request preempted for it
+    does not free the block both use. `simulate` counted the room first (RC5): preempting x freed a1, which was then
+    evicted and held at once, and w, whose blocks were needed, stayed."""
+    monkeypatch.syspath_prepend(str(KIT_CAPTURES.parent))
+    agentx = importlib.import_module("agentx")
+    blocks = {"w": ["b1", "b2"], "x": ["a1"], "y": ["a1", "a2"]}
+    held, preempted = agentx.simulate([(0, 1, "w"), (1, 1, "x"), (2, 1, "y")], blocks, dict.fromkeys(blocks, 0), 3)
+    assert (held, preempted) == ({"w": 0, "x": 0, "y": 1}, 2)
+
+
 @pytest.mark.skipif(not RUNNER.exists(), reason="needs the runner binary")
 def test_kv_tiered_issues_storage_ops_on_g3_alone(tmp_path):
     """`lmcache_local_disk_tiered` (2026-11-13, DESIGN_REVIEW.md §3.99 note "The tiered abstract

@@ -2014,3 +2014,19 @@ A fix that moves a published number is not here until the user has accepted it.
   rule.
 - **Evidence:** The new test failed (exit 0) and passes for four wrong tables and a right one;
   both cases' plans are the ones recorded.
+
+## 173. agentx.py simulate let a preemption free blocks the request being admitted had found
+
+- **Where:** workloads/kvcache/lmcache-local-disk/kit/agentx.py (`simulate`); figures in
+  DESIGN_REVIEW.md
+- **Found by:** An independent model of the pool on 4,000 random schedules: 44 of the 969 with a
+  preemption differed, none without one
+- **Defect:** The room a request needs was counted before the blocks it found were held, so the
+  request preempted for that room freed the ones both use, and a block was evicted and held at
+  once
+- **Fix:** What a request finds is held first, as vLLM's `touch` does. MOVES NUMBERS, in prose
+  alone: at 2 GiB on the engine's timeline 189 to 193 preemptions, holds within a chunk 80 to 84
+  %, 36,643 to 36,589 reads; paced 33,414 to 33,648; rounds 37,689 to 37,518
+- **Evidence:** The test failed before (1 preemption for 2), passes after; the model now agrees
+  on all 4,000; nearer the measured engine in all four 2 GiB captures. The 500k replay and the
+  generator grids were not rerun

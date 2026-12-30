@@ -12003,6 +12003,12 @@ it gave, old against new:
   and 70 % over at 6 GiB, not 3 % and 23 %: near the top of a pool, where few chunks are read, one
   block a hit was a large share of what the engine lost. The engine arrangement, closest to the run,
   stays 6 % to 10 % from the trace.
+  *Moved again 2026-12-30 (the fourth review, RC5).* `simulate` now holds what an admitted request finds before it
+  makes room for the rest, as vLLM's `touch` does: a request preempted for that room had freed the blocks both use.
+  At 2 GiB: engine 1.12/80 %, 36,643 reads, 189 preemptions → 1.12/84 %, 36,589, 193; paced 1.29/62 %, 33,414 →
+  1.28/62 %, 33,648; rounds 1.07/61 %, 37,689 → 1.07/61 %, 37,518; serial (nothing preempted) and all of 6 GiB
+  unmoved. The grids below and the 500k replay's `engine` row (199 preemptions), which were not rerun, move where
+  requests are preempted.
 - *The generator grids* (`gen6` and the table, 12 seeds, and the held-out halves, 8 seeds; scratch
   `sess10/grid11.sh`, `summ11.txt`, `summ12.txt`, against `summ9.txt` and `summ10.txt`): reads 0.3 %
   to 1.5 % higher, writes identical, every gen6-against-table difference and every held-out row
