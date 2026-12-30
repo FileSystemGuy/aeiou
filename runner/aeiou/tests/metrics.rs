@@ -448,3 +448,17 @@ fn a_loader_batch_ends_a_chain_of_forks() {
         {"loop": {"index": "s", "to": 6, "body": [{"take": {"channel": "q"}}]}}]}}), None);
     assert_eq!((&m["fan_out"], &m["depth"]), (&json!({"2": 6}), &json!({"1": 6})), "{m}");
 }
+
+/// Under `--metrics-block` the blocks of two files of one name are never one block (2026-12-30,
+/// RC5: a block of a name's second remake had the key of another of its first file's, so a first
+/// touch was a reuse).
+#[test]
+fn blocks_of_files_that_had_one_name_are_never_one() {
+    use serde_json::json;
+    let open = json!({"open": {"file": obj(1), "flags": ["WRONLY", "CREAT"]}});
+    let (close, unlink) = (json!({"close": {"file": obj(1)}}), json!({"unlink": {"file": obj(1)}}));
+    let w = |at: i64| json!({"write": {"file": obj(1), "offset": at, "len": 4096}});
+    let m = of(json!({"a": {"body": [open, w(8192), close, unlink, open, close, unlink, open, w(0), close]}}), Some(4096));
+    assert_eq!(m["reuse_distance_bytes"]["first_touch"], json!({"read": 0, "write": 2}), "{m}");
+    assert_eq!(m["popularity_blocks"]["counts"], json!([[1, 2]]), "{m}");
+}

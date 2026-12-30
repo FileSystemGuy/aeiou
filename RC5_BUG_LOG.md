@@ -186,3 +186,13 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** The chain ends at a batch's end.
 - **Evidence:** Red: depth {6: 1} for {1: 6}. Green. Committed shapes: every one but
   agentx-scout-b200 re-measured with the fixed runner, see the last section.
+
+## 16. `--metrics-block` took blocks of two files that had one name for one block
+
+- **Where:** runner/aeiou/src/metrics.rs (block_key)
+- **Found by:** Review, this area: random traces with block metrics on
+- **Defect:** A name's n-th file and a block's number were mixed with one constant and
+  cancelled, so a first touch was reuse.
+- **Fix:** The file's key is hashed before the block's number is mixed in.
+- **Evidence:** Red: first touch 1 write for 2. Green. Committed shapes: every one but
+  agentx-scout-b200 re-measured with the fixed runner, see the last section.

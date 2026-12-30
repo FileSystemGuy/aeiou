@@ -309,8 +309,10 @@ impl Instance {
     }
 }
 
+/// The key of `block` of the data `path`: `path` mixed first, for the keys of two files of one
+/// name differ by a multiple of the constant blocks are told apart by (`Metrics::file`).
 fn block_key(path: u64, block: u64) -> u64 {
-    mix64(path ^ block.wrapping_mul(0x9e37_79b9_7f4a_7c15))
+    mix64(mix64(path) ^ block.wrapping_mul(0x9e37_79b9_7f4a_7c15))
 }
 
 // ---------------------------------------------------------------- extents
