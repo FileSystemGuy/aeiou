@@ -8,6 +8,20 @@ measures: `--set` gives it (a JSON value each).
 """
 import argparse, json, os, re, struct, sys
 
+def whole(lines):
+    """The lines of an `strace -f`, a call that another thread's cut in two (`<unfinished ...>`, `<... read resumed>`) one
+    line again, joined by its pid where it ended (2026-12-30)."""
+    begun = {}
+    for line in lines:
+        pid = line.split(" ", 1)[0]
+        if line.endswith("<unfinished ...>\n"):
+            begun[pid] = line[:-len("<unfinished ...>\n")]
+        elif " resumed>" in line and pid in begun:
+            yield begun.pop(pid) + line.split(" resumed>", 1)[1]
+        else:
+            yield line
+
+
 ap = argparse.ArgumentParser()
 ap.add_argument("trace"); ap.add_argument("base"); ap.add_argument("index"); ap.add_argument("doc")
 ap.add_argument("--prefix", default="ann")
@@ -18,7 +32,7 @@ with open(a.base, "rb") as f:
 graph = re.compile(r" read\(\d+<[^>]*subshard-(\d+)_mem\.index>.*\) = (\d+)")
 merged = re.compile(r" writev\(\d+<[^>]*" + re.escape(a.prefix) + r"_mem\.index>.*\) = (\d+)")
 shard, index_bytes = {}, 0
-for line in open(a.trace, errors="replace"):
+for line in whole(open(a.trace, errors="replace")):
     m = graph.search(line)
     if m:
         shard[int(m.group(1))] = shard.get(int(m.group(1)), 0) + int(m.group(2))

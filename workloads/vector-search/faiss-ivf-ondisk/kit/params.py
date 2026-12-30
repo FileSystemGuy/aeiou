@@ -14,6 +14,20 @@ from search import fvecs
 READ = re.compile(r" read\(\d+<[^>]*/populated\.index>.*, (\d+)\) = \d+")
 
 
+def whole(lines):
+    """The lines of an `strace -f`, a call that another thread's cut in two (`<unfinished ...>`, `<... read resumed>`) one
+    line again, joined by its pid where it ended (2026-12-30)."""
+    begun = {}
+    for line in lines:
+        pid = line.split(" ", 1)[0]
+        if line.endswith("<unfinished ...>\n"):
+            begun[pid] = line[:-len("<unfinished ...>\n")]
+        elif " resumed>" in line and pid in begun:
+            yield begun.pop(pid) + line.split(" resumed>", 1)[1]
+        else:
+            yield line
+
+
 def params(a, size, probes, code_size, trace, index_bytes):
     """The parameter file from the lists' sizes in bytes (in list order), the lists the coarse
     quantizer probed per query, the index's on-disk lists, and the lines of the trace."""
@@ -23,7 +37,7 @@ def params(a, size, probes, code_size, trace, index_bytes):
     rank = np.arange(1, nlist + 1)
     top = slice(0, nlist // 2)                       # the tail of rarely probed lists falls off faster than any Zipf
     s = -np.polyfit(np.log(rank[top]), np.log(count[top]), 1)[0]
-    reads = [int(m.group(1)) for m in map(READ.search, trace) if m]
+    reads = [int(m.group(1)) for m in map(READ.search, whole(trace)) if m]
     values = {
         "threads": a.threads, "calls": a.calls, "batch": a.batch, "nprobe": a.nprobe,
         "lists": nlist, "code_size": code_size,

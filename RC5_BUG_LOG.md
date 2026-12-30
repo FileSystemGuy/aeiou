@@ -883,3 +883,17 @@ A fix that moves a published number is not here until the user has accepted it.
   after; 39 contest tests passed. With the real aeiou stopped mid-arm both ranks wrote reports
   `interrupted (SIGTERM)`, exit 143, nothing left running. Several real hosts over ssh were not
   at hand
+
+## 74. The DiskANN build's and FAISS's params.py lost every call strace printed in two halves
+
+- **Where:** workloads/vector-search/diskann-build/kit/params.py and
+  workloads/vector-search/faiss-ivf-ondisk/kit/params.py (`whole`)
+- **Found by:** The same 40 calls printed whole and with a third of them split: 81,920 bytes
+  against 45,056, exit 0 both times
+- **Defect:** `strace -f` prints a call another thread interrupts as `<unfinished ...>` and
+  `<... resumed>`, and the patterns matched whole lines only
+- **Fix:** The halves are joined by thread id before matching; two_servers.py joins them already
+  and hops.py needs the first half alone
+- **Evidence:** Tests failed before (`reads no shard graph`, no reads), pass after; 9 tests
+  passed. The traces behind the committed parameters are not on this machine, so those could not
+  be rechecked

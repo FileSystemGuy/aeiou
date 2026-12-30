@@ -153,6 +153,17 @@ def test_hops_without_marks_starts_a_query_at_a_medoid_read(tmp_path, index):
     assert (rep["queries"], rep["rounds_per_query"]) == (2, {"2": 1, "3": 1})
 
 
+def _split(line, k):
+    """`line`, a call of a trace, as `strace -f` prints it when another thread's call comes between its start and its
+    end: a read's buffer and length are known at its end, a write's at its start."""
+    pid, t, call = line.split(" ", 2)
+    name = call.split("(")[0]
+    cut = call.index(">, ") + 3 if name.startswith("read") else call.rindex(") = ")
+    return (f"{pid} {t} {call[:cut]} <unfinished ...>\n"
+            f"{int(pid) + 1 + k} {t} read(9</elsewhere/x>,  <unfinished ...>\n"
+            f"{pid} {t} <... {name} resumed>{call[cut:]}")
+
+
 DISKANN_BUILD = ROOT / "workloads" / "vector-search" / "diskann-build" / "kit"
 
 
@@ -184,6 +195,10 @@ def test_diskann_build_params_from_a_trace_and_the_files_the_build_left(tmp_path
     assert (f["abstract"], f["doc"]) == ("diskann_build", "a doc")
     assert values_of(f) == {"dim": 16, "n": 1000, "shards": 3, "pq_code": 32, "degree": 8, "shard_index_bytes": 2200 // 3,
                            "index_bytes": 4204, "sample_rows": 77}
+    # a call another thread's cut in two is one call, whichever half holds what is read of it (RC5)
+    trace.write_text("".join(_split(x, k) for k, x in enumerate(trace.read_text().splitlines(keepends=True))))
+    r = _run(DISKANN_BUILD / "params.py", trace, base, index, "a doc")
+    assert r.returncode == 0 and json.loads(r.stdout) == f, r.stdout + r.stderr
     (index / "ann_disk.index").write_bytes(disk + bytes(4096 * 30 - len(disk)))
     r = _run(DISKANN_BUILD / "params.py", trace, base, index, "a doc")
     assert r.returncode == 1 and r.stderr.strip() == ("params.py: ann_disk.index is 30 sectors where its header's 1,000 points of "
@@ -1608,6 +1623,8 @@ def test_faiss_params_fit_list_sizes_popularity_and_the_index_reads(monkeypatch,
     assert p["list_bytes"] == {"lognormal": {"median": 2000, "sigma": 0.52, "min": 0, "max": 4000}}
     assert p["list_pop"] == {"zipf": {"s": 0.5}} and p["index_reads"] == [8192, 516096]    # a value --set replaces the fitted one
     assert values_of(fp.params(argparse.Namespace(doc="d", threads=1, calls=20, batch=1, nprobe=16, set=[]), size, probes, 32, [], 1))["list_pop"] == {"zipf": {"s": 2.0}}
+    split = [x for k, line in enumerate(trace) for x in _split(line, k).splitlines(keepends=True)]     # each cut by another thread's call
+    assert values_of(fp.params(a, size, probes, 32, split, 680212))["index_reads"] == [8192, 516096]
     v = np.array([[3, 0, 0, 0], [3, 0, 0, 0]], dtype="int32")
     v[:, 1:] = np.array([[1.5, 2, 3], [4, 5, 6.25]], dtype="float32").view("int32")
     v.tofile(tmp_path / "q.fvecs")
