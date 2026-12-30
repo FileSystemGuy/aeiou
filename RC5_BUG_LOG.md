@@ -935,3 +935,11 @@ A fix that moves a published number is not here until the user has accepted it.
   list_pop=` gives the value
 - **Evidence:** The test failed before, passes after; an existing test used 30 queries and so
   held the NaN: it now uses 400
+
+## 79. agentx.py recorded the sessions asked for, not those it read, when --traces is past the corpus
+
+- **Where:** workloads/kvcache/lmcache-local-disk/kit/agentx.py (`sessions_read`)
+- **Found by:** 3 sessions with `--traces 50`: the fit said 50 sessions, 50 system prompts
+- **Defect:** The option's number was written down unread
+- **Fix:** The smaller of the two is written
+- **Evidence:** The test failed before (100 == 2), passes after; 9 tests passed

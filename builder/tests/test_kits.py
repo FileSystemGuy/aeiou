@@ -1194,6 +1194,19 @@ def test_agentx_reference_is_the_corpus_chunk_accounting(tmp_path, corpus):
     assert "requests 8, chains 5, chunks stored 6 (0.75 per request), hit 7" in r.stdout
 
 
+def test_agentx_records_the_sessions_it_read_when_asked_for_more(tmp_path, corpus):
+    """`--traces 100` of a corpus of two was recorded as 100 sessions, and `sys_prompts` was 100 (RC5)."""
+    out = tmp_path / "o.json"
+    small = ("--traces", 100, "--chunk-tokens", 128, "--context", 4096, "--bins", 2, "-o", out)
+    assert _agentx("reference", corpus, *small).returncode == 0
+    assert json.loads(out.read_text())["traces"] == 2
+    assert _agentx("fit", corpus, *small).returncode == 0
+    f = json.loads(out.read_text())
+    assert values_of(f)["sys_prompts"] == values_of(f)["sub_prompts"] == 2 and "(2 sessions)" in f["doc"]
+    assert _agentx("reference", corpus, "--traces", 1, "--chunk-tokens", 128, "-o", out).returncode == 0
+    assert json.loads(out.read_text())["traces"] == 1
+
+
 def test_agentx_needs_its_outputs():
     for args in (("fit", "x"), ("reference", "x"), ("log", "x"), ("sessions", "x"), ("holds", "x")):
         r = _agentx(*args)

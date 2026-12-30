@@ -696,7 +696,7 @@ def fit(a):
     side_kinds = collections.Counter(r["kind"] for r in rows if r["first"] and r["g"] >= 0)
     kinds = collections.Counter(r["kind"] for r in rows if r["first"] and r["g"] < 0)
     context = -(-a.context // a.chunk_tokens) * a.chunk_tokens
-    sessions = a.traces if a.traces < 10 ** 9 else sum(1 for _ in open(a.corpus))
+    sessions = sessions_read(a)
     params = {"concurrency": 1, "warm": 0, "requests": n, "chunk_tokens": a.chunk_tokens, "context": context,
               "sys_prompts": sessions,
               "sys_tokens": sys_tokens, "sys_tokens_min": sys_tokens, "sys_tokens_max": sys_tokens, "sys_local": True,
@@ -754,11 +754,17 @@ def fit(a):
               sum(out), sum(out) / n, sum(think) / 1e9 / max(1, len(think)), over))
 
 
+def sessions_read(a):
+    """How many of the corpus's sessions `--traces` took: no more than it has."""
+    with open(a.corpus) as f:
+        return min(a.traces, sum(1 for _ in f))
+
+
 def reference(a):
     rows, shared = walk(a.corpus, a.traces, a.chunk_tokens, a.context)
     n = len(rows)
     stored, hit, inp = [r["stored"] for r in rows], [r["hit"] for r in rows], [r["inp"] for r in rows]
-    ref = {"corpus": a.corpus.rsplit("/", 1)[-1], "traces": a.traces if a.traces < 10 ** 9 else sum(1 for _ in open(a.corpus)),
+    ref = {"corpus": a.corpus.rsplit("/", 1)[-1], "traces": sessions_read(a),
            "chunk_tokens": a.chunk_tokens, "context": a.context, "requests": n, "chains": len({r["chain"] for r in rows}),
            "first": sum(1 for r in rows if r["first"]),
            "chunks_stored": {"total": sum(stored), "mean": round(sum(stored) / n, 2), "shares": shares(stored, a.bins)["empirical"]["values"]},
