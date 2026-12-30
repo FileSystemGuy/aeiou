@@ -1764,7 +1764,10 @@ Brief item 88, stage A1 (`DESIGN_REVIEW.md` §3.100, "Contract 0.41 proposed" an
   run` at its gate before the first op (rank 0), names the run's directory, which holds its order
   log: a user keeps that directory until the state is reset (`QUICKSTART.md`). *The run's check*
   (`state::check`): a root with a complete manifest of this plan and no marker; one empty when the
-  plan has no history (`vm::window_history` is 0), so a run at H = 0 needs no datagen; refused, each
+  plan has no history (`vm::window_history` is 0), so a run at H = 0 needs no datagen
+  (it writes there, before the marker, the manifest datagen would have, `state::mark`: a later
+  datagen resets it as any other; of several hosts one that finds rank 0's manifest there shares the
+  root, and one that does not has its own; 2026-12-30, RC4 review); refused, each
   with what to do: an empty root of a plan with a history, entries and no manifest, a marker, an
   unfinished datagen, another plan (what differs listed), two fill ids. The run prints each root's
   fill, how long it took, and how long before the run it ended, and its report's `state` rows give

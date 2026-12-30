@@ -796,3 +796,17 @@ number is not here until the user has accepted it.
 - **Evidence:** clean_namespaces_deletes_only_what_runs_wrote and
   a_run_that_dies_leaves_its_roots_to_be_emptied failed with the binary of main and pass now;
   the bucket cases in tests/object.rs pass against MinIO.
+
+## 63. A state run from an empty root could never be reset
+
+- **Where:** runner/aeiou/src/state.rs, mark, put_empty, empty_state; main.rs, the order of
+  marking and the clocks; coord.rs, others_checked
+- **Found by:** Running a state workload with no history, then the datagen its report names.
+- **Defect:** The run marked an empty root dirty and left no manifest beside the mark, so
+  datagen refused the root as unknown and the next run as dirty.
+- **Fix:** The empty state's manifest is written before the dirty mark: by each host on a root
+  of its own, by rank 0 alone on a shared one, where the others learn by a link that it is
+  shared. The first form left a temporary file, since a rename between two links of one file
+  does nothing; the test found it.
+- **Evidence:** a_run_from_an_empty_root_is_reset, one host, two on a shared root, and two on
+  their own, twice each: failed before, passes after.

@@ -2744,29 +2744,23 @@ fn run_connected(
     doc.set("other_file_systems", serde_json::Value::Array(others.iter().map(|(_, b)| b.json()).collect()));
     results_gate(a, &loaded.ast, &opts, out, doc)?;
     out.flush()?;
-    // the gate after the run judges answers across hosts on rank 0's clock: each host's offset
-    // is measured now, before the gate opens, and again after the run (brief item 84's stage 3)
-    let gated = loaded.ast.has_run_order();
-    // contract 0.41: an emit's instants and the phases' marks are put on rank 0's clock by the
-    // same measure, before the gate; and since A4 every run of several hosts measures it, each
-    // host's receipt of a barrier's release put on rank 0's clock by its offset
-    let clocks_start = match (tcp, server) {
-        (Some(_), Some(s)) => {
-            s.wait_connected()?;
-            Some(s.clocks(aeiou::capture::CLOCK_ROUNDS)?)
-        }
-        _ => None,
-    };
     // the state: checked before connecting; marked dirty now, with the run's directory (rank 0 the
     // roots every host shares, each host its own): after every refusal this host makes alone, so a
     // run refused changes nothing, and before its `ready`, so before any op of any host. Should
     // another host refuse, the gate does not open and the marker is taken back. Rank 0 has waited
     // for every host's Hello by now (`wait_connected`), which follows that host's own check: no host
-    // finds the marker of the very run it is in. The time between
+    // finds the marker of the very run it is in; and it asks the clocks after it. The time between
     // the fill and this run is the submitter's, and reported: what a system did to the state in
     // it (dedupe, tiering by age) is its own (WGRulesToDo 42)
-    let mut marked = aeiou::state::Marked { roots: Vec::new() };
+    let mut marked = aeiou::state::Marked::default();
+    if let Some(s) = server {
+        s.wait_connected()?;
+    }
     if let Some(roots) = STATE_ROOTS.get() {
+        // an empty root is rank 0's to mark first: another host learns there whether it shares it
+        if let (Some(t), true) = (tcp, a.rank != 0 && roots.iter().any(|x| x.empty.is_some())) {
+            t.others_checked()?;
+        }
         let now = aeiou::datagen::now_f64();
         let mut rows = Vec::new();
         marked = aeiou::state::mark(roots, a.rank, RUN_DIR.get().map(|p| p.as_path()))?;
@@ -2781,6 +2775,18 @@ fn run_connected(
         doc.set("state", serde_json::json!(rows));
     }
     out.flush()?;
+    // the gate after the run judges answers across hosts on rank 0's clock: each host's offset
+    // is measured now, before the gate opens, and again after the run (brief item 84's stage 3)
+    let gated = loaded.ast.has_run_order();
+    // contract 0.41: an emit's instants and the phases' marks are put on rank 0's clock by the
+    // same measure, before the gate; and since A4 every run of several hosts measures it, each
+    // host's receipt of a barrier's release put on rank 0's clock by its offset
+    let clocks_start = match (tcp, server) {
+        (Some(_), Some(s)) => {
+            Some(s.clocks(aeiou::capture::CLOCK_ROUNDS)?)
+        }
+        _ => None,
+    };
     let mut started = aeiou::clock::wall_s();
     let mut since = std::time::Instant::now();
     if let Some(t) = tcp {

@@ -1287,6 +1287,11 @@ impl Planned {
     }
 }
 
+fn unknown(dir: &Path, n: usize) -> String {
+    let mark = if dir.join(DIRTY).exists() { format!(" (and {DIRTY}, a run's mark)") } else { String::new() };
+    format!("state root {}: {n} entries{mark} and no {MANIFEST}: what it holds cannot be known; remove the directory or name another root", dir.display())
+}
+
 /// What each state root is, in `roots` order, and the refusal that alone decides.
 fn inspect_roots(loaded: &crate::Loaded, place: &Place<'_>) -> Result<Vec<Found>> {
     let mut found = Vec::new();
@@ -1294,7 +1299,7 @@ fn inspect_roots(loaded: &crate::Loaded, place: &Place<'_>) -> Result<Vec<Found>
         let dir = place.endpoints.path(place.root, &r);
         let f = inspect(&dir)?;
         if let Found::Unknown(n) = f {
-            bail!("state root {}: {n} entries and no {MANIFEST}: what it holds cannot be known; empty it or name another root", dir.display());
+            bail!("{}", unknown(&dir, n));
         }
         found.push(f);
     }
@@ -1375,6 +1380,27 @@ pub struct Root {
     pub manifest_sha256: Option<String>,
     /// The manifest's `gone` (`less_gone`).
     pub gone: Vec<u64>,
+    /// Of an empty root, the manifest `mark` leaves: what datagen would have made of it, so the
+    /// next datagen can reset what the run did.
+    pub empty: Option<Value>,
+}
+
+/// The manifest of the empty state of plan `ident` at root `r`, one host's of several until another
+/// finds it (`mark`). Its fill's id is the plan's, so hosts that cannot see each other's agree on it.
+fn empty_state(ident: &Value, r: &str, ranks: i64, rank: i64, rotate: i64) -> Value {
+    let now = unix_ns();
+    let several = ranks > 1;
+    let fill = json!({"id": &crate::canon::sha256_hex(ident)[..16], "start": now.to_string()});
+    let mut m = manifest(ident, r, &fill, ranks, rotate, several.then_some(rank), several.then_some(false));
+    m["status"] = json!("complete");
+    m["fill"]["end"] = json!(now as f64 / 1e9);
+    m["hosts"] = json!([host_record(rank)]);
+    m["files"] = json!(0);
+    m["bytes"] = json!(0);
+    m["fingerprint"] = json!(format!("{:016x}", 0));
+    m["gone"] = json!(put_sorted(&Default::default()));
+    m["done"] = json!({"written": 0, "bytes_written": 0, "unlinked": 0, "retimed": 0});
+    m
 }
 
 /// At `aeiou run`'s gate, on each host (`rank` of `ranks`, rotated by `rotate`): each state root
@@ -1393,9 +1419,9 @@ pub fn check(loaded: &crate::Loaded, cfg: &Config, model: &Model<'_>, place: &Pl
     for r in &roots {
         let dir = place.endpoints.path(place.root, r);
         match inspect(&dir)? {
-            Found::Empty if !history => out.push(Root { dir, fill: None, shared: Some(true), manifest_sha256: None, gone: vec![] }),
+            Found::Empty if !history => out.push(Root { dir, fill: None, shared: Some(true), manifest_sha256: None, gone: vec![], empty: Some(empty_state(&ident, r, ranks, rank, rotate)) }),
             Found::Empty => bail!("state root {}: empty, and this plan's state at time zero is not: run `aeiou datagen` with this abstract and these options first", dir.display()),
-            Found::Unknown(n) => bail!("state root {}: {n} entries and no {MANIFEST}: what it holds cannot be known; empty it or name another root", dir.display()),
+            Found::Unknown(n) => bail!("{}", unknown(&dir, n)),
             // a shared root's marker is rank 0's to judge, as rank 0 alone writes it: another
             // host may come to its check after rank 0 has marked it for this very run
             Found::Manifest { dirty: Some(d), m } if !(rank != 0 && m["shared"] == true) => bail!(
@@ -1433,7 +1459,7 @@ pub fn check(loaded: &crate::Loaded, cfg: &Config, model: &Model<'_>, place: &Pl
                         );
                     }
                 }
-                out.push(Root { dir, fill: Some(m["fill"].clone()), shared, gone: take_names(&m["gone"])?, manifest_sha256: Some(crate::canon::sha256_hex(&m)) });
+                out.push(Root { dir, fill: Some(m["fill"].clone()), shared, gone: take_names(&m["gone"])?, manifest_sha256: Some(crate::canon::sha256_hex(&m)), empty: None });
             }
         }
     }
@@ -1465,14 +1491,18 @@ pub fn fills(roots: &[Root]) -> Vec<String> {
 /// The roots `mark` marked. Dropped before `started`, it takes the markers back: the gate did not
 /// open, whatever failed first, and no op of the run was issued. A marker that cannot be removed
 /// stays, and the state is reset as after a run.
+#[derive(Default)]
 pub struct Marked<'r> {
     pub roots: Vec<&'r Root>,
+    /// The empty roots given a manifest, which goes too.
+    empties: Vec<&'r Root>,
 }
 
 impl Marked<'_> {
     /// The gate opened: ops may have been issued, and the markers stay.
     pub fn started(&mut self) {
         self.roots.clear();
+        self.empties.clear();
     }
 }
 
@@ -1481,24 +1511,62 @@ impl Drop for Marked<'_> {
         for x in &self.roots {
             let _ = std::fs::remove_file(x.dir.join(DIRTY));
         }
+        for x in &self.empties {
+            let _ = std::fs::remove_file(x.dir.join(MANIFEST));
+        }
     }
 }
 
 /// Mark each state root this host is to mark dirty before the run's first op (rank 0 the shared
 /// ones, every host its own): the run's directory, which holds its order log, so a reset finds
-/// it unasked.
+/// it unasked. An empty root is first given the manifest datagen would have (RC4 review: with the
+/// mark alone, what the run left could be reset by no datagen). Of several hosts rank 0 marks
+/// first and the others after it (`Tcp::others_checked`), so one that finds rank 0's manifest at
+/// an empty root shares it, and writes there that it is shared; one that does not marks its own.
 pub fn mark<'r>(roots: &'r [Root], rank: i64, run_dir: Option<&Path>) -> Result<Marked<'r>> {
-    let mut marked = Marked { roots: Vec::new() };
+    let mut marked = Marked::default();
     for x in roots {
-        if x.shared == Some(true) && rank != 0 {
+        if x.empty.is_none() && x.shared == Some(true) && rank != 0 {
             continue;
         }
         std::fs::create_dir_all(&x.dir).with_context(|| format!("creating {}", x.dir.display()))?;
+        if let Some(m) = &x.empty {
+            marked.empties.push(x);
+            if put_empty(&x.dir, m, rank)? {
+                continue;
+            }
+        }
         // (before it is written: one renamed into place may still fail to be flushed)
         marked.roots.push(x);
         write_json(&x.dir.join(DIRTY), &json!({"aeiou_state_dirty": FORMAT, "run": run_dir.map(|p| p.display().to_string()), "host": crate::run::hostname(), "rank": rank, "at": unix_ns() as f64 / 1e9}))?;
     }
     Ok(marked)
+}
+
+/// An empty root's manifest `m` written, and whether it was rank 0's already: a name made only
+/// where there is none (`link`), which no cached lookup answers. Where the file system has no
+/// links the root is taken for this host's own.
+fn put_empty(dir: &Path, m: &Value, rank: i64) -> Result<bool> {
+    let path = dir.join(MANIFEST);
+    if rank == 0 {
+        write_json(&path, m)?;
+        return Ok(false);
+    }
+    let tmp = dir.join(format!(".aeiou-state.tmp.{rank}"));
+    let put = |m: &Value| crate::payload::replace_durably(&tmp, &path, (serde_json::to_string_pretty(m)? + "\n").as_bytes());
+    std::fs::write(&tmp, b"").with_context(|| format!("writing {}", tmp.display()))?;
+    let there = matches!(std::fs::hard_link(&tmp, &path), Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists);
+    // (a file of its own to rename: a rename between two names of one file leaves both)
+    std::fs::remove_file(&tmp).with_context(|| format!("removing {}", tmp.display()))?;
+    if there {
+        let mut m = m.clone();
+        m["shared"] = json!(true);
+        m["rank"] = Value::Null;
+        put(&m)?;
+    } else {
+        put(m)?;
+    }
+    Ok(there)
 }
 
 #[cfg(test)]

@@ -585,6 +585,8 @@ pub struct End {
 #[derive(Default)]
 struct Events {
     welcome: Option<Value>,
+    /// Rank 0 has asked this host's clock.
+    clocked: bool,
     started: Option<(f64, Vec<String>, Value)>,
     result: Option<End>,
     judge: Option<Value>,
@@ -722,6 +724,12 @@ impl Tcp {
     /// 0 measured it before the gate and `Start` brought it: known once `ready` has returned.
     pub fn clock_offset(&self) -> BTreeMap<i64, i64> {
         BTreeMap::from([(self.rank, (*self.st.offset.lock().unwrap() * 1e9).round() as i64)])
+    }
+
+    /// Waits until rank 0 asks this host's clock, which a run's does once every host is connected
+    /// (each has checked its roots before) and it has marked its state roots.
+    pub fn others_checked(&self) -> Result<()> {
+        self.st.wait_event(|e| e.clocked.then_some(()))
     }
 
     /// Startup checks are done here; blocks until every host says so. Returns the common
@@ -895,7 +903,14 @@ fn client_loop(st: &ClientState, stream: &mut TcpStream, live: &mut Liveness) ->
             }
             Msg::Stop { reason } => return Ok(Some(reason)),
             Msg::Heartbeat => {}
-            Msg::Clock { seq } => send(&st.writer, &Msg::ClockReply { seq, t: unix_now() })?,
+            Msg::Clock { seq } => {
+                send(&st.writer, &Msg::ClockReply { seq, t: unix_now() })?;
+                let mut ev = st.events.lock().unwrap();
+                if !ev.clocked {
+                    ev.clocked = true;
+                    st.ecv.notify_all();
+                }
+            }
             other => bail!("unexpected message from the coordinator: {other:?}"),
         }
     }

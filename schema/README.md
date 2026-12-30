@@ -347,7 +347,7 @@ run writes it), and its mtime and atime (the fill's start plus its planned times
 holds `.aeiou-state.json`, the manifest of the plan it was made for, and, from a run's gate
 until datagen resets it, `.aeiou-state.dirty`, naming the run's directory; a run is refused a
 state of another plan, a dirty one, one whose datagen did not finish, or one whose root holds
-entries and no manifest, and an empty root is a state only when the plan's is empty (no history). `runner/REFERENCE.md` §5.
+entries and no manifest, and an empty root is a state only when the plan's is empty (no history; the run leaves there the manifest datagen would have, so datagen can reset it). `runner/REFERENCE.md` §5.
 
 **Actors:** `{count, body, doc}`; `count` defaults to `--replicas`, the reserved `replicas`
 (~~the reserved `gpus`, which no expression reads: `{param: gpus}` is an unknown parameter~~

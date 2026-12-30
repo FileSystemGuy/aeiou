@@ -653,6 +653,67 @@ fn datagen_run_and_reset_through_the_binaries() {
     ok(&run());
 }
 
+/// RC4 review: a run may start from an empty root when its plan has no history, and says that
+/// `aeiou datagen` resets what it leaves; with no manifest there datagen and the next run refused
+/// the root for ever. On one host, on two that share the root, and on two that each have their own.
+#[test]
+fn a_run_from_an_empty_root_is_reset() {
+    let dir = common_tmp("empty");
+    let ast = dir.join("toy.ast.json");
+    std::fs::write(&ast, doc().to_string()).unwrap();
+    let a = ast.to_str().unwrap().to_string();
+    let res = crate::common::results("state", "empty");
+    let results = vec!["--results".to_string(), res.prefix().to_str().unwrap().to_string()];
+    for (tag, hosts) in [("one", 1), ("shared", 2), ("own", 2)] {
+        let root = dir.join(tag);
+        std::fs::create_dir_all(&root).unwrap();
+        let base: Vec<String> = [&a, "--root", root.to_str().unwrap(), "--replicas", "2", "--param", "unit=1000000", "--param", "hist=0"].iter().map(|s| s.to_string()).collect();
+        let kv = |rank: i64| if tag == "own" { root.join(format!("local{rank}")) } else { root.join("kv") };
+        let go = |cmd: &str, more: &[String]| -> Vec<(bool, String)> {
+            let args = [&base[..], more].concat();
+            if hosts == 1 {
+                let o = aeiou(&[&[cmd][..], &s(&args)].concat());
+                return vec![(o.status.success(), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))];
+            }
+            let ep = |rank: i64| if tag == "own" { vec!["--endpoint".to_string(), format!("kv={}", kv(rank).display())] } else { vec![] };
+            two(cmd, &s(&args), &ep)
+        };
+        for pass in 0..2 {
+            let got = go("run", &results);
+            all_ok(&got);
+            assert!(got[0].1.contains("marked dirty until"), "{tag} {pass}: {}", got[0].1);
+            for rank in 0..hosts {
+                let m: Value = serde_json::from_str(&std::fs::read_to_string(kv(rank).join(state::MANIFEST)).unwrap()).unwrap();
+                let shared = (hosts > 1).then_some(tag == "shared");
+                assert_eq!((m["shared"].as_bool(), m["status"].as_str(), m["files"].as_u64()), (shared, Some("complete"), Some(0)), "{tag}: {m}");
+                assert!(kv(rank).join(state::DIRTY).exists());
+                assert!(std::fs::read_dir(kv(rank)).unwrap().count() > 2, "{tag}: the run wrote");
+            }
+            // (rank 0 alone: a shared root's marker is its to judge, and rank 1 would wait for it)
+            let mut args = [&base[..], &results].concat();
+            if hosts > 1 {
+                args.extend(["--ranks", "2", "--rank", "0", "--coordinator", "127.0.0.1:9"].map(String::from));
+                if tag == "own" {
+                    args.extend(["--endpoint".to_string(), format!("kv={}", kv(0).display())]);
+                }
+            }
+            let o = aeiou(&[&["run"][..], &s(&args)].concat());
+            let err = String::from_utf8_lossy(&o.stderr);
+            assert!(!o.status.success() && err.contains("not reset since"), "{tag} {pass}: {err}");
+            all_ok(&go("datagen", &[]));
+            for rank in 0..hosts {
+                let left: Vec<_> = std::fs::read_dir(kv(rank)).unwrap().map(|e| e.unwrap().file_name()).collect();
+                assert_eq!(left, [state::MANIFEST], "{tag} {pass}");
+            }
+            // the second pass from a truly empty root again
+            std::fs::remove_file(kv(0).join(state::MANIFEST)).unwrap();
+            if tag == "own" {
+                std::fs::remove_file(kv(1).join(state::MANIFEST)).unwrap();
+            }
+        }
+    }
+}
+
 /// The state is the seed's (it is in the plan's identity), so `aeiou datagen` takes `--seed` as
 /// `aeiou run` does: a run at a seed other than the state's is refused, and one at the state's
 /// goes (found 2026-12-29: `QUICKSTART.md`'s datagen and `run --seed 1` could not follow each other).
