@@ -508,6 +508,7 @@ checks() {
     for g in "$G3_DIR" "$G4_DIR"; do
         [ -n "$g" ] && case "$OUT/" in "$g"/*) fail "OUT is under $g: the capture would trace its own writes" ;; esac
     done
+    for s in $SEEDS; do is_seed "$s" || fail "SEEDS has $s: give whole numbers with spaces between, as \"1 2 3\""; done
     [ -z "$HOSTS" ] || [ -z "$RESULTS_SHARED" ] || [ -d "$RESULTS_SHARED" ] || fail "RESULTS_SHARED is not a directory: $RESULTS_SHARED"
     case "$G3_DIR$G4_DIR$OUT$AEIOU$RESULTS_SHARED" in *[[:space:]]*) fail "white space in G3_DIR, G4_DIR, OUT, AEIOU, or RESULTS_SHARED: use paths without" ;; esac
     for t in curl tar awk; do command -v $t > /dev/null || fail "$t is not on PATH"; done
@@ -587,6 +588,13 @@ all() {
     status
 }
 
+# a floor's seed, the end of the phase's name, refused before anything starts when it is none
+is_seed() { case "$1" in ""|*[!0-9]*) return 1 ;; esac; }
+floor() { # SEED SOURCE MODE
+    is_seed "$1" || { echo "b200.sh $cmd: a floor phase ends in its seed, a whole number: floor-2, floor-corpus-1, floor-g4-1" >&2; exit 2; }
+    one "$cmd" 1.7 ph_floor "$@"
+}
+
 # a phase alone, by its name
 one() { begin; checks || die "the checks failed: nothing started"; phase "$@"; }
 
@@ -620,9 +628,9 @@ case "$cmd" in
     stop) stop ;;
     corpus) one corpus 0.2 ph_corpus ;;
     compute) one compute 1.0 ph_compute ;;
-    floor-corpus-*) one "$cmd" 1.7 ph_floor "${cmd#floor-corpus-}" corpus g3 ;;
-    floor-g4-*) one "$cmd" 1.7 ph_floor "${cmd#floor-g4-}" fit g4 ;;
-    floor-*) one "$cmd" 1.7 ph_floor "${cmd#floor-}" fit g3 ;;
+    floor-corpus-*) floor "${cmd#floor-corpus-}" corpus g3 ;;
+    floor-g4-*) floor "${cmd#floor-g4-}" fit g4 ;;
+    floor-*) floor "${cmd#floor-}" fit g3 ;;
     suite) one suite 2.0 ph_suite ;;
     *) sed -n '2,13p' "$0" >&2; exit 2 ;;
 esac

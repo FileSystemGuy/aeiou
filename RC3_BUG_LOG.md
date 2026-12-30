@@ -840,3 +840,12 @@ user has accepted it.
 - **Defect:** 490 GiB, stated nowhere and first missed 1.2 h in.
 - **Fix:** Compared with the free memory and the control group's limit, and stated.
 - **Evidence:** Exit 0 at 400 GB before, refused after.
+
+## 88. `b200.sh` loaded the engine for a floor phase whose seed is no number
+
+- **Where:** `kit/b200.sh`.
+- **Found by:** Mistyped phases.
+- **Defect:** `floor-abc` emptied the tiers and loaded the model before the client refused the
+  seed.
+- **Fix:** Refused by its name; SEEDS is in the checks.
+- **Evidence:** The engine started before; exit 2 with nothing started after.

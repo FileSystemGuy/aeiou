@@ -727,6 +727,17 @@ def test_a_phase_runs_once_and_one_past_the_budget_is_skipped(node):
     assert [p.name for p in (out / "pack").glob("b200-results-*.tar.gz")]
 
 
+@pytest.mark.parametrize("phase", ["floor-abc", "floor-", "floor-corpus-", "floor-corpus-1x", "floor-g4-one", "floor-corpus", "floor-g4"])
+def test_a_phase_with_no_seed_starts_nothing(node, phase):
+    """It loaded the engine, minutes of eight GPUs, before the load client refused the seed."""
+    tmp, env = node
+    r = _sh(env, phase)
+    assert r.returncode == 2 and "whole number" in r.stderr and phase in r.stderr, r.stderr
+    assert not (tmp / "out").exists()
+    r = _sh(dict(env, SEEDS="1 2,3"), "check")
+    assert r.returncode == 1 and "SEEDS" in r.stderr and "2,3" in r.stderr, r.stderr
+
+
 def test_a_failed_phase_is_marked_and_the_next_still_runs(node):
     tmp, env = node
     env.update(CORPUS_URL="file://%s/nowhere.jsonl" % tmp)
