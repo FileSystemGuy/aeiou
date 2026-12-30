@@ -179,16 +179,17 @@ fn entries_in_groups_are_counted_and_indexed_within_their_group() {
     assert!(e.iter().any(|m| m.contains("expected an integer, got a string (V27)")), "{e:#?}");
 }
 
-/// The timeline ends when its last lane does; the actor goes on after it, and a second
-/// timeline starts with nothing published.
+/// The timeline ends when its last lane does, and the actor goes on after it; a second timeline, which
+/// a run could not walk (RC3), is refused, and so is one a loop would walk again.
 #[test]
-fn a_timeline_ends_with_its_last_lane_and_the_next_starts_empty() {
+fn a_timeline_ends_with_its_last_lane_and_is_its_actors_only_one() {
     let pub_one = json!({"publish": {"timeline": "tl", "values": {"v": 3}}});
-    let body = json!([
-        tl(json!([pub_one, {"parallel": {"index": "k", "width": 1, "join": false, "body": [compute(json!(9)), stat(json!(9))]}}])),
-        stat(json!(100)),
-        tl(json!([stat(json!({"published": "tl"}))]))]);
-    assert_eq!(walk(body), ["+9", "d/9", "d/100", "d/0"]);
+    let one = tl(json!([pub_one, {"parallel": {"index": "k", "width": 1, "join": false, "body": [compute(json!(9)), stat(json!(9))]}}]));
+    assert_eq!(walk(json!([one, stat(json!(100))])), ["+9", "d/9", "d/100"]);
+    let e = refused(json!([one, stat(json!(100)), tl(json!([stat(json!(1))]))]));
+    assert!(e.iter().any(|m| m.contains("body/2/timeline: a second timeline in one actor")), "{e:#?}");
+    let e = refused(json!([{"loop": {"index": "l", "to": 2, "body": [one]}}]));
+    assert!(e.iter().any(|m| m.contains("a timeline in a `loop`")), "{e:#?}");
 }
 
 #[test]

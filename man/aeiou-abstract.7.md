@@ -260,7 +260,8 @@ these, and the builder enforces most of them at construction:
 - **V30** A `publish`, `published`, or `entry` names the timeline it is in, an `entry`'s key
   one that timeline publishes; no timeline inside a timeline, and no `channel`, `put`, `take`,
   `loader`, `barrier`, or `trace` inside one; `join: false` only inside one; no `@` naming a
-  binding whose definition reads `published` or `entry`.
+  binding whose definition reads `published` or `entry`. An actor walks one timeline, once: none
+  in a `loop`, a `parallel`, or a `loader`, and no second one but in a `cond`'s other arm.
 - **V31** A `prev` names a `let` bound directly in a loop's body; no `@` naming a binding
   whose definition reads `prev`.
 - **V32** An `array` is never inside a loop and never named as a parameter.

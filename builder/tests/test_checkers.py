@@ -64,8 +64,33 @@ def extra(where, name, value):
     return edit
 
 
+def timeline(*nodes, order="run", name="tl"):
+    return {"timeline": {"name": name, "body": list(nodes), **({"order": order} if order != "plan" else {})}}
+
+
+def cond(test, *nodes):
+    return {"cond": {"if": test, "then": list(nodes)}}
+
+
+def back(node, i="i"):
+    """A binding read one iteration back and, past that, by the index `p` around it (V3)."""
+    return {"let": {"name": "x", "value": {"cond": {"if": {"le": [{"index": i}, 0]}, "then": 1, "else": {"at": {"ref": "x", "index": {"sub": [{"index": i}, {"add": [1, node]}]}}}}}}}
+
+
+NOW = {"lt": [{"now": {}}, 5]}          # what follows the run in a timeline of `order: run`
+DEMAND = {"demand": {"values": {"k": 1}}}
+COMPUTE = {"compute": {"ns": 7}}
+FED = "under a condition, bound, or width that reads `now`, which follows the run: "
 A = "actors/a/body/0"
+T = f"{A}/timeline/body/0"
 CASES = {
+    # V30 (RC3): one timeline an actor, walked once
+    "a timeline in a loop": (body(loop(timeline(COMPUTE))),
+                             f"{A}/loop/body/0/timeline: a timeline in a `loop`, a `parallel`, or a `loader`: an actor walks one timeline, once (V30)"),
+    "a timeline in a parallel": (body({"parallel": {"index": "w", "width": 1, "body": [timeline(COMPUTE, order="plan")]}}),
+                                 f"{A}/parallel/body/0/timeline: a timeline in a `loop`, a `parallel`, or a `loader`: an actor walks one timeline, once (V30)"),
+    "two timelines in an actor": (body(cond({"eq": [1, 1]}, timeline(COMPUTE)), timeline(COMPUTE, name="tm")),
+                                  "actors/a/body/1/timeline: a second timeline in one actor: an actor walks one timeline, once (V30)"),
     # datasets: V20, V21, V13, the framing (the first four the JSON schema refuses first in check.py)
     "compound without samples_per_file": (ds(layout="compound", access="stream"), "datasets/d: layout `compound` needs `samples_per_file` (V20)"),
     "whole with a chunk": (ds(chunk=4), "datasets/d/chunk: layout `whole` takes no `chunk` (V20)"),
@@ -170,7 +195,9 @@ def test_both_checkers_refuse_at_one_path_in_one_wording(name, tmp_path):
     body({"read": {"file": PICK, "len": 4, "repeat": {"param": "n"}}}),
     body(loop({"let": {"name": "x", "value": {"at": {"ref": "x", "index": {"sub": [{"index": "i"}, {"draw": {"empirical": {"values": [1, 2], "weights": [1, 1]}}}]}}}}})),
     ds(size={"mixture": [{"weight": 1, "dist": {"zipf": {"s": 1.1}}}, {"weight": 1, "dist": {"const": 3}}]}),
-], ids=["channels in a cond arm", "a read repeat of an expression", "at of a draw of at least 1", "a mixture with an arm of no known least"])
+    body({"cond": {"if": {"eq": [1, 1]}, "then": [timeline(COMPUTE)], "else": [timeline(COMPUTE, name="tm")]}}),
+], ids=["channels in a cond arm", "a read repeat of an expression", "at of a draw of at least 1", "a mixture with an arm of no known least",
+        "a timeline in each arm of a cond"])
 def test_both_checkers_accept(edit, tmp_path):
     doc = copy.deepcopy(BASE)
     edit(doc)

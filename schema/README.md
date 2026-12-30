@@ -679,7 +679,11 @@ given again, as for any other parameter~~ (until contract 0.13) a required param
   no `channel`, `put`, `take`, `loader`, `barrier`, or `trace` inside one (its lanes never wait
   on one another but by a joined `parallel`); a `parallel` with `join: false` only inside one;
   and no `@` naming a binding whose definition reads `published` or `entry` (judged on the
-  definition named; the runner refuses one reached through another binding when walked).
+  definition named; the runner refuses one reached through another binding when walked). Since
+  2026-12-29 an actor walks one timeline, once: none in a `loop`, a `parallel`, or a `loader`, and
+  no second one but in the other arm of a `cond`. A run numbers an actor's lanes and ends them
+  once, so it issued the first timeline's ops and stopped (`timeline stopped: lane 0 waits on its
+  fork, ...`), while `check` and a dry run passed it.
 - **V31 `prev` reads a `let` of a loop's body** (added 2026-11-12, contract 0.15): its `ref`
   is a `let` in scope bound directly in the body of a `loop` (not in a `cond`, `choose`, or
   `phase` inside it), so each iteration binds it; and no `@` names a binding whose definition

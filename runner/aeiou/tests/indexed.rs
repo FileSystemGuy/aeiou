@@ -224,41 +224,32 @@ fn a_timeline_keyed_by_lanes_draws_the_same_on_every_instance() {
     assert_ne!(actor[1], lanes[1]);
 }
 
-/// RC2 review: on a lane of a timeline keyed by its lanes, `x @ i` of a drawing `let` around the
-/// timeline was drawn with the lanes' key, not the actor's its `let` was drawn with: on every
-/// instance but the first it was not `x`. A definition of the timeline's own keeps the lanes' key.
+/// On the lanes of a timeline keyed by its lanes, a binding around the timeline keeps the value its
+/// `let` drew with the actor's key, and one of the timeline's own is drawn, by its `let` and under `@`,
+/// with the lanes'. (RC2 review's case, `x @ i` of a loop around the timeline, is none since RC3: an
+/// actor walks one timeline, in no loop.)
 #[test]
-fn an_at_of_a_binding_around_a_timeline_keyed_by_lanes_is_the_bindings_value() {
+fn a_binding_around_a_timeline_keyed_by_lanes_keeps_its_value() {
     let draw = json!({"draw": {"uniform": {"lo": 0, "hi": 1000000}}});
     let at = |n: &str, i: &str| json!({"at": {"ref": n, "index": {"index": i}}});
-    let body = |keyed: &str| json!([{"loop": {"index": "i", "to": 2, "body": [
-        let_("x", draw.clone()),
-        let_("w", json!({"mod": [{"add": [r("x"), draw]}, 1000000]})),     // through a sibling
-        stat(r("x")), stat(r("w")),
+    let body = |keyed: &str| json!([
+        let_("x", draw.clone()), stat(r("x")),
         {"timeline": {"name": "tl", "keyed": keyed, "body": [
             {"parallel": {"index": "s", "width": 2, "body": [
-                stat(r("x")), stat(at("x", "i")), stat(at("w", "i")), stat(json!({"at": {"ref": "x", "index": 0}})),
+                stat(r("x")),
                 {"loop": {"index": "k", "to": 1, "body": [
                     let_("z", draw.clone()),
-                    {"parallel": {"index": "q", "width": 1, "body": [stat(r("z")), stat(at("z", "k"))]}}]}}]}}]}}]}}]);
+                    {"parallel": {"index": "q", "width": 1, "body": [stat(r("z")), stat(at("z", "k"))]}}]}}]}}]}}]);
     let actor = walk_n(&doc_n(body("actor"), 2), true).unwrap();
     let lanes = walk_n(&doc_n(body("lanes"), 2), true).unwrap();
-    let mut own = Vec::new();
     for (a, (ops, by_actor)) in lanes.iter().zip(&actor).enumerate() {
-        for (i, it) in ops.chunks(14).enumerate() {
-            let around = |o: &[String]| [&o[..6], &o[8..12]].concat();
-            let (x, w, x0) = (&it[0], &it[1], &ops[0]);
-            assert_eq!(it.len(), 14);
-            for lane in [&it[2..8], &it[8..14]] {
-                assert_eq!(lane[..4], [x.clone(), x.clone(), w.clone(), x0.clone()], "instance {a}, i {i}");
-                assert_eq!(lane[4], lane[5], "instance {a}, i {i}: a binding of the lane's own");
-            }
-            assert_eq!(around(it), around(&by_actor[14 * i..14 * (i + 1)]), "instance {a}, i {i}");
+        assert_eq!((ops.len(), &ops[0]), (7, &by_actor[0]), "instance {a}");
+        for lane in [&ops[1..4], &ops[4..7]] {
+            assert_eq!((&lane[0], &lane[1]), (&ops[0], &lane[2]), "instance {a}");
         }
-        own.push([&ops[6], &ops[12], &ops[20], &ops[26]]);
     }
     assert_ne!(lanes[0][0], lanes[1][0], "the instances draw apart around the timeline");
-    assert_eq!(own[0], own[1], "and the same on its lanes");
+    assert_eq!([&lanes[0][2], &lanes[0][5]], [&lanes[1][2], &lanes[1][5]], "and the same on its lanes");
 }
 
 // ---------------------------------------------------------------- the validator

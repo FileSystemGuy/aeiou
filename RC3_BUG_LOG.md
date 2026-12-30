@@ -471,3 +471,12 @@ user has accepted it.
 - **Defect:** JSON Schema takes 1.0 as an integer.
 - **Fix:** Refused where the contract has an integer.
 - **Evidence:** `ok` before, refused by both after.
+
+## 48. An actor that walks two timelines passed every check and failed in its run
+
+- **Where:** `schema/check.py`, `validate.rs`, `schema/README.md` (V30).
+- **Found by:** Random documents run after their dry run.
+- **Defect:** The clock, lanes, and order log begin once, so the second timeline waited on ops
+  of the first, after the namespaces had been emptied.
+- **Fix:** Refused by both checkers: an actor walks one timeline, once.
+- **Evidence:** `timeline stopped: lane 0 waits on its fork` before; refused after.

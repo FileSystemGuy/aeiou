@@ -331,6 +331,8 @@ struct ActorState<'a> {
     /// V36: the enclosing timeline's workers, and the span being checked.
     workers: HashSet<&'a str>,
     span: Option<&'a str>,
+    /// V30: a walk of the actor so far has passed a timeline.
+    walked: bool,
 }
 
 impl<'a> Scope<'a> {
@@ -1884,10 +1886,13 @@ impl<'a> Checker<'a> {
             Node::Cond { test, then, otherwise } => {
                 self.expr(test, &p(pp, &["if"]), scope, st, None);
                 self.typed(test, &p(pp, &["if"]), scope, "a condition", NOT_CONDITION);
+                let before = st.walked;
                 self.body(then, &p(pp, &["then"]), scope, st);
+                let after = std::mem::replace(&mut st.walked, before);
                 if let Some(b) = otherwise {
                     self.body(b, &p(pp, &["else"]), scope, st);
                 }
+                st.walked |= after;
             }
             Node::Phase { name, body } => {
                 self.expr(name, &p(pp, &["name"]), scope, st, None);
@@ -2009,6 +2014,13 @@ impl<'a> Checker<'a> {
                     self.err(pp, format!("a timeline inside timeline `{outer}`: lanes are planned in one timeline at a time (V30)"));
                     return;
                 }
+                // a run numbers an actor's lanes once, and ends each once
+                if st.loops > 0 || st.fork_opens.is_some() {
+                    self.err(pp, "a timeline in a `loop`, a `parallel`, or a `loader`: an actor walks one timeline, once (V30)");
+                } else if st.walked {
+                    self.err(pp, "a second timeline in one actor: an actor walks one timeline, once (V30)");
+                }
+                st.walked = true;
                 st.caches.clear();
                 let mut on_evict: Vec<(&'a [Node], P)> = Vec::new();
                 // declared to the timeline's body only once every one is checked: a capacity or

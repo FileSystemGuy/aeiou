@@ -1079,6 +1079,8 @@ class Check:
         self.span = None
         # V32: the loops enclosing the node being checked
         self.loops = 0
+        # V30: a walk of the actor so far has passed a timeline
+        self.walked = False
         # V31: the next `body` is a `loop`'s
         self.loop_next = False
 
@@ -1358,6 +1360,7 @@ class Check:
                 self.expr(a["count"], ["actors", aname, "count"], scope)
                 self.typed(a["count"], ["actors", aname, "count"], scope)
             self.sites = {}
+            self.walked = False
             self.channel_sites(a["body"], ["actors", aname, "body"], False)
             self.body(a["body"], ["actors", aname, "body"], scope)
         self.v6_one_consume()
@@ -1975,9 +1978,12 @@ class Check:
     def n_cond(self, a, p, scope):
         self.expr(a["if"], p + ["if"], scope)
         self.typed(a["if"], p + ["if"], scope, "a condition", self.NOT_CONDITION)
+        before = self.walked
         self.body(a["then"], p + ["then"], scope)
+        after, self.walked = self.walked, before
         if "else" in a:
             self.body(a["else"], p + ["else"], scope)
+        self.walked |= after
 
     def n_phase(self, a, p, scope):
         self.expr(a["name"], p + ["name"], scope)
@@ -2137,6 +2143,12 @@ class Check:
         if self.timeline is not None:
             self.err(p, f"a timeline inside timeline `{self.timeline[0]}`: lanes are planned in one timeline at a time (V30)")
             return
+        # a run numbers an actor's lanes once, and ends each once
+        if self.loops or self.fork_opens is not None:
+            self.err(p, "a timeline in a `loop`, a `parallel`, or a `loader`: an actor walks one timeline, once (V30)")
+        elif self.walked:
+            self.err(p, "a second timeline in one actor: an actor walks one timeline, once (V30)")
+        self.walked = True
         for k in ("history", "warmup", "measured"):
             if k not in a.get("window", {}):
                 continue

@@ -239,18 +239,16 @@ fn a_tier_in_bytes_evicts_by_the_sizes_stored() {
     assert_eq!(walk(body), ["d/0"]);
 }
 
-/// The cache is the timeline's: every lane's lookups meet it in planned order, and the next
-/// timeline starts with it empty.
+/// The cache is the timeline's: every lane's lookups meet it in planned order.
 #[test]
 fn the_cache_is_shared_by_the_lanes_in_planned_order() {
     let body = json!([
         tl(unbounded(), json!([
             {"parallel": {"index": "w", "width": 1, "join": false, "body": [
                 compute(2), lookup(shared(1, 8), "a0"), compute(6), lookup(shared(2, 8), "a1")]}},
-            compute(5), lookup(shared(1, 8), "m0"), lookup(shared(2, 8), "m1"), stat(r("m0")), stat(r("m1"))])),
-        tl(unbounded(), json!([lookup(shared(1, 8), "n0"), stat(r("n0"))]))]);
+            compute(5), lookup(shared(1, 8), "m0"), lookup(shared(2, 8), "m1"), stat(r("m0")), stat(r("m1"))]))]);
     // the lane stores shared(1) at 2 and shared(2) at 8; main looks at 5
-    assert_eq!(walk(body), ["d/2", "d/0", "d/0"]);
+    assert_eq!(walk(body), ["d/2", "d/0"]);
 }
 
 /// A lookup's value is the walk's, as a timeline read is: `@` cannot recompute it.
