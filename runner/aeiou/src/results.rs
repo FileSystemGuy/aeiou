@@ -10,9 +10,9 @@
 //!
 //! Apart is judged as the WG's `mlpstorage` judges it (`benchmarks/fs_separation_probe.py`,
 //! its issue #601): a sentinel made with `O_EXCL` in the results' directory is `link()`ed into
-//! the root; `EXDEV` says another file system, a link made says the same one, and any other
-//! error refuses the run, since it cannot verify. Never the FSID, which FUSE does not make
-//! unique. Beside it, the same `st_dev` is refused: one file system's instance even through a
+//! the root; `EXDEV` says another file system (as `EROFS` does, a root mounted read-only, where
+//! the devices differ), a link made says the same one, and any other error refuses the run, since
+//! it cannot verify. Never the FSID, which FUSE does not make unique. Beside it, the same `st_dev` is refused: one file system's instance even through a
 //! bind mount, across which `link()` gives `EXDEV` though nothing is crossed (FUSE gives each
 //! mount its own device, so it is never a false alarm). The same mount source in
 //! `/proc/self/mountinfo` (one export mounted twice) is a warning, recorded, not a refusal:
@@ -229,21 +229,22 @@ fn below_in(ms: &[Mount], base: &Path, used: &[(String, PathBuf)]) -> Vec<Below>
 /// What one root of the storage under test is to the results' directory.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Apart {
-    /// Another file system: `link()` refused with `EXDEV`, the devices differ.
+    /// Another file system: `link()` refused with `EXDEV`, or with `EROFS`, the devices differ.
     Apart,
     /// The same one: a link made, or the same device.
     Same(String),
-    /// Not known: a `link()` failing otherwise than with `EXDEV`.
+    /// Not known: a `link()` failing otherwise.
     Unknown(String),
 }
 
 /// The verdict of a link probe and a comparison of devices: a link made or one device is the
-/// same file system; `EXDEV` with two devices apart; anything else unknown.
+/// same file system; `EXDEV`, or `EROFS` (a root mounted read-only), with two devices apart; anything else unknown.
 pub fn judge(link: &std::io::Result<()>, dev_results: u64, dev_root: u64) -> Apart {
     match link {
         Ok(()) => Apart::Same("a link from the results' directory into it was made".into()),
         Err(_) if dev_results == dev_root => Apart::Same(format!("one device ({dev_root:#x}), as a bind mount shows it")),
-        Err(e) if e.raw_os_error() == Some(libc::EXDEV) => Apart::Apart,
+        // a root mounted read-only answers EROFS before the two mounts are compared
+        Err(e) if matches!(e.raw_os_error(), Some(libc::EXDEV | libc::EROFS)) => Apart::Apart,
         Err(e) => Apart::Unknown(format!("link(): {e}")),
     }
 }
@@ -416,6 +417,10 @@ mod tests {
     fn a_link_made_or_one_device_is_the_same_file_system_and_another_error_unknown() {
         let exdev = || Err(std::io::Error::from_raw_os_error(libc::EXDEV));
         assert_eq!(judge(&exdev(), 1, 2), Apart::Apart);
+        // a dataset mounted read-only (RC4)
+        let erofs = || Err(std::io::Error::from_raw_os_error(libc::EROFS));
+        assert_eq!(judge(&erofs(), 1, 2), Apart::Apart);
+        assert!(matches!(judge(&erofs(), 7, 7), Apart::Same(_)));
         assert!(matches!(judge(&Ok(()), 1, 2), Apart::Same(w) if w.contains("link")));
         // a bind mount: EXDEV across mount points, one device
         assert!(matches!(judge(&exdev(), 7, 7), Apart::Same(w) if w.contains("bind mount")));

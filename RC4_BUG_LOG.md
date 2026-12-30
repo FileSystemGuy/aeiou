@@ -1606,3 +1606,17 @@ number is not here until the user has accepted it.
 - **Evidence:** a_clean_that_fails_part_way_is_done_by_the_next and
   a_folder_marker_is_the_directory_it_marks: failed before, pass after. Killed with 27,216 files
   left, the next clean emptied the root.
+
+## 124. A run with --results was refused when a dataset was a read-only mount
+
+- **Where:** runner/aeiou/src/results.rs, judge; REFERENCE 12, aeiou(1)
+- **Found by:** A dataset on a file system mounted read-only below --root, in a mount namespace,
+  under the binary of before and after.
+- **Defect:** Link() into a read-only mount answers EROFS before the two mounts are compared,
+  which was taken for 'cannot verify'. Since round 3 (a56be5b2) a dataset mounted below --root
+  is probed too, so a set-up that had always run was refused; one at an --endpoint always had
+  been.
+- **Fix:** EROFS with two devices is apart, as EXDEV is; with one device it is the same file
+  system, as before.
+- **Evidence:** The unit test of judge: failed before, passes after. The run passes below --root
+  and at an --endpoint; results on that same file system are still refused.

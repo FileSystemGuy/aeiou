@@ -924,7 +924,8 @@ turns it off, and the last one on the line wins.
   nothing of the run under it) and each `--endpoint` directory: a file made in the
   directory is linked into each root, and `EXDEV` says another file system (the WG's
   `mlpstorage` probe), a link made or one device (`st_dev`, as a bind mount shows) the same
-  one, which refuses the run, as does any other error, since it cannot verify. The same mount
+  one, which refuses the run, as does any other error, since it cannot verify; a root mounted
+  read-only is told by its device alone. The same mount
   source in `/proc/self/mountinfo` (one export mounted twice) is a warning. An object store's
   endpoint is recorded as not probed. Every host gives **--results** or none does. *Layered.*
 - **--[no-]series**

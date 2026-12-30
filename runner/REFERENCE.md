@@ -2877,7 +2877,9 @@ system: dataset \`d\` at PATH (TYPE, SOURCE)`, and `other_file_systems` in the r
 lines and counters stay `--root`'s (a root not made yet by its nearest existing ancestor, on whose file
 system it would be made): a file made with `O_EXCL` in the run's directory is `link()`ed into
 the root and both removed; `EXDEV`, apart; a link made, the same file system; one `st_dev`,
-the same (a bind mount, across which `link()` gives `EXDEV`); any other error refuses, since
+the same (a bind mount, across which `link()` gives `EXDEV`); `EROFS` with two of them, apart
+(a dataset mounted read-only, which answers so before the mounts are compared; 2026-12-30, RC4: such
+a run was refused); any other error refuses, since
 it cannot verify (the WG's `mlpstorage` probe, `benchmarks/fs_separation_probe.py`; never the
 FSID, which FUSE does not make unique). The same mount source and type at two mount points in
 `/proc/self/mountinfo` is a warning, printed and recorded, not a refusal. An object store's
