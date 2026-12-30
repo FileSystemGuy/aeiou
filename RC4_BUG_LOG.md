@@ -962,3 +962,13 @@ number is not here until the user has accepted it.
 - **Fix:** The prefix loses its empty components when the store is opened.
 - **Evidence:** endpoints_in_one_bucket_share_its_keys, three spellings added: the dataset's
   object was gone (404) before, passes after.
+
+## 77. --results judged a relative root not made yet by the file system of /
+
+- **Where:** results.rs, probe_apart
+- **Found by:** Reading every place that compares or walks up a path, after the two above.
+- **Defect:** The nearest existing directory above new/data was searched to the empty path and /
+  taken, so results on the storage under test could pass or good ones be refused.
+- **Fix:** The search starts from the absolute path.
+- **Evidence:** one_file_system_is_refused_another_passes_and_an_object_store_is_not_probed: /
+  before, the working directory after.

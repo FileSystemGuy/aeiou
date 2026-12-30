@@ -268,7 +268,8 @@ pub fn probe_apart(results: &Path, roots: &[(String, Option<PathBuf>)], host: &s
         };
         // a root not made yet is made on its nearest existing ancestor's file system, which is
         // probed in its place
-        let at = dir.ancestors().find(|a| a.try_exists().unwrap_or(true)).unwrap_or(Path::new("/"));
+        let full = std::path::absolute(dir)?;
+        let at = full.ancestors().find(|a| a.try_exists().unwrap_or(true)).unwrap_or(Path::new("/"));
         let real = std::fs::canonicalize(at).with_context(|| format!("--results: the root {what}, {}", dir.display()))?;
         let dev_root = std::fs::metadata(&real)?.dev();
         let src = real_results.join(format!("{SENTINEL}{nonce}"));
@@ -288,7 +289,7 @@ pub fn probe_apart(results: &Path, roots: &[(String, Option<PathBuf>)], host: &s
         if same_source && verdict == Apart::Apart {
             warnings.push(format!("{what} ({}) and the results' directory are mounts of one source, {} ({}): if they are one file system mounted twice, the results are on the storage under test", real.display(), mt.unwrap().source, mt.unwrap().fstype));
         }
-        let mut row = json!({"root": what, "path": real.to_string_lossy(), "probed_at_ancestor": at != dir, "device": dev_root, "mount": mt.map(|m| json!({"point": m.point, "type": m.fstype, "source": m.source}))});
+        let mut row = json!({"root": what, "path": real.to_string_lossy(), "probed_at_ancestor": at != full, "device": dev_root, "mount": mt.map(|m| json!({"point": m.point, "type": m.fstype, "source": m.source}))});
         match &verdict {
             Apart::Apart => row["verdict"] = json!("apart"),
             Apart::Same(why) => {
@@ -447,6 +448,10 @@ mod tests {
         assert!(e.contains("--root") && e.contains("link"), "{e}");
         let v = probe_apart(&shm, &[("--root".into(), Some(d.join("gone/deeper")))], "h", 0).unwrap();
         assert_eq!((&v["roots"][0]["verdict"], &v["roots"][0]["probed_at_ancestor"]), (&json!("apart"), &json!(true)));
+        // one named relative to the working directory, by the working directory's, not by `/`'s
+        // (RC4 review)
+        let v = probe_apart(&shm, &[("--root".into(), Some("aeiou-no-such-root/deeper".into()))], "h", 0).unwrap();
+        assert_eq!(v["roots"][0]["path"], std::env::current_dir().unwrap().canonicalize().unwrap().to_str().unwrap());
         assert!(!d.join("gone").exists());
         // a results' directory that is not there
         assert!(probe_apart(&d.join("gone"), &[], "h", 0).is_err());
