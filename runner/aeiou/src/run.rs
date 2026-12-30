@@ -1827,20 +1827,31 @@ impl ActorState {
         }
     }
 
-    /// A `hook` or an `emit` (contract 0.41), under every backend: a hook called out where this
-    /// instance claims it (`hook::claims`), an emit's value kept under its name.
+    /// Whether this instance, come to a hook of `scope`, calls it out (`hook::claims`).
+    pub(crate) fn claims(&mut self, scope: crate::ast::HookScope, rank: i64) -> bool {
+        if scope != crate::ast::HookScope::Instance {
+            self.st.hook_seq += 1;
+        }
+        crate::hook::claims(scope, self.st.hook_seq, rank)
+    }
+
+    /// Hook `name`, called out for this instance, ended.
+    pub(crate) fn called(&mut self, name: &str, took: Result<Duration>) -> Result<()> {
+        let took = took.with_context(|| format!("{}#{}", self.template, self.actor))?;
+        let e = self.st.hooks.entry(name.to_string()).or_default();
+        e.calls += 1;
+        e.ns += took.as_nanos() as u64;
+        Ok(())
+    }
+
+    /// A `hook` or an `emit` (contract 0.41): a hook called out here where this instance claims it
+    /// (an event loop calls one out on a thread of its own, `uring.rs`), an emit's value kept
+    /// under its name.
     pub(crate) fn callout(&mut self, c: &Control, ctx: &OpCtx, rank: i64) -> Result<()> {
         match *c {
             Control::Hook { name, scope } => {
-                if scope != crate::ast::HookScope::Instance {
-                    self.st.hook_seq += 1;
-                }
-                if crate::hook::claims(scope, self.st.hook_seq, rank) {
-                    let took = crate::hook::call(name, &crate::hook::Place { instance: ctx.actor, rank })
-                        .with_context(|| format!("{}#{}", ctx.template, ctx.actor))?;
-                    let e = self.st.hooks.entry(name.to_string()).or_default();
-                    e.calls += 1;
-                    e.ns += took.as_nanos() as u64;
+                if self.claims(scope, rank) {
+                    self.called(name, crate::hook::call(name, &crate::hook::Place { instance: ctx.actor, rank }))?;
                 }
             }
             Control::Emit { name, value, reduce, instant } => {

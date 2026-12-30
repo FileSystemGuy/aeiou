@@ -423,6 +423,50 @@ enum Wait {
     /// A trace lane parked on a table of its instance (an open not yet published, a close
     /// with uses outstanding, path order).
     Trace,
+    /// A hook it called out, on a thread of its own (`Hooks`).
+    Hook,
+}
+
+/// The hooks called out from a loop and not yet ended: each on a thread of its own, which puts
+/// its outcome here and writes the loop's eventfd, as the object engine's answers come. Called
+/// on the loop's thread, one stopped the loop, and its time was in the latency of every op the
+/// other instances had in flight and in their computes (RC4).
+struct Hooks {
+    done: Arc<Mutex<Vec<(usize, &'static str, Result<Duration>)>>>,
+    efd: Arc<OwnedFd>,
+    out: Vec<std::thread::JoinHandle<()>>,
+}
+
+impl Hooks {
+    fn call(&mut self, id: usize, name: &'static str, place: crate::hook::Place) -> Result<()> {
+        let (done, efd) = (self.done.clone(), self.efd.clone());
+        let h = std::thread::Builder::new().name(format!("hook {name}")).spawn(move || {
+            let r = std::panic::catch_unwind(|| crate::hook::call(name, &place)).unwrap_or_else(|p| Err(crate::run::panicked(p)));
+            done.lock().unwrap().push((id, name, r));
+            let one = 1u64;
+            // SAFETY: an eventfd takes an 8-byte count; `efd` lives while this does
+            unsafe { libc::write(efd.as_raw_fd(), &one as *const u64 as *const libc::c_void, 8) };
+        });
+        self.out.push(h.with_context(|| format!("a thread for hook `{name}`"))?);
+        Ok(())
+    }
+
+    /// Those that have ended.
+    fn take(&mut self) -> Vec<(usize, &'static str, Result<Duration>)> {
+        let got = std::mem::take(&mut *self.done.lock().unwrap());
+        self.out.retain(|h| !h.is_finished());
+        got
+    }
+}
+
+impl Drop for Hooks {
+    /// A loop that fails waits for its hooks, as a thread that calls one does: a command is not
+    /// left running behind the run.
+    fn drop(&mut self) {
+        for h in self.out.drain(..) {
+            let _ = h.join();
+        }
+    }
 }
 
 /// What an op in flight needs kept alive and remembered until its completion.
@@ -1144,6 +1188,9 @@ pub(crate) struct Loop<E: Engine> {
     efd_posted: bool,
     /// The object engine's ops in flight from this loop.
     objects: Objects,
+    hooks: Hooks,
+    /// Its tasks at a hook.
+    hooked: usize,
     live: usize,
     /// The turn's number, and the tasks past their bound in it (`TURN_STEPS`, `TURN_INLINE_NS`).
     turn: u64,
@@ -1200,6 +1247,7 @@ impl<E: Engine> Loop<E> {
         let efd = Arc::new(unsafe { OwnedFd::from_raw_fd(efd) });
         sh.coord.subscribe(efd.as_raw_fd());
         let objects = Objects::new(efd.clone(), sh.opts.buffer_bytes);
+        let hooks = Hooks { done: Default::default(), efd: efd.clone(), out: Vec::new() };
         Ok(Loop {
             io,
             sh,
@@ -1218,6 +1266,8 @@ impl<E: Engine> Loop<E> {
             efd_buf: Box::new(0),
             efd_posted: false,
             objects,
+            hooks,
+            hooked: 0,
             live: 0,
             turn: 0,
             later: Vec::new(),
@@ -1405,7 +1455,7 @@ impl<E: Engine> Loop<E> {
             if self.live == 0 {
                 return Ok(());
             }
-            if (!self.barrier_waiters.is_empty() || self.objects.in_flight > 0) && !self.efd_posted {
+            if (!self.barrier_waiters.is_empty() || self.objects.in_flight > 0 || self.hooked > 0) && !self.efd_posted {
                 self.io.post_wake(self.efd.as_raw_fd(), &mut *self.efd_buf as *mut u64)?;
                 self.efd_posted = true;
             }
@@ -1441,6 +1491,14 @@ impl<E: Engine> Loop<E> {
                 let found = Instant::now();
                 for (id, answer) in answers {
                     self.complete(id, Completion::Object(answer), found).map_err(|e| self.in_actor(id, e))?;
+                }
+            }
+            if self.hooked > 0 {
+                for (id, name, took) in self.hooks.take() {
+                    self.hooked -= 1;
+                    self.tasks[id].wait = Wait::None;
+                    self.tasks[id].io.a.called(name, took).map_err(|e| self.in_actor(id, e))?;
+                    self.ready(id);
                 }
             }
             let now = Instant::now();
@@ -1879,9 +1937,17 @@ impl<E: Engine> Loop<E> {
                                 return Ok(());
                             }
                         }
-                        // contract 0.41: a callout blocks this loop, whose other actors stand
-                        // at its barriers when it is a host's or the run's
-                        Control::Hook { .. } | Control::Emit { .. } => t.io.a.callout(&c, &ctx, sh.opts.rank)?,
+                        // contract 0.41: this instance alone waits for its callout (RC4)
+                        Control::Hook { name, scope } => {
+                            let rank = sh.opts.rank;
+                            if t.io.a.claims(scope, rank) {
+                                self.hooks.call(id, name, crate::hook::Place { instance: ctx.actor, rank })?;
+                                self.hooked += 1;
+                                t.wait = Wait::Hook;
+                                return Ok(());
+                            }
+                        }
+                        Control::Emit { .. } => t.io.a.callout(&c, &ctx, sh.opts.rank)?,
                         Control::Barrier { scope } => {
                             if !t.io.a.main {
                                 bail!("barrier `{scope}` inside a sub-actor is not supported");

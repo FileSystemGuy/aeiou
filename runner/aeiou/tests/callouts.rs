@@ -304,6 +304,52 @@ fn a_phase_s_cpu_is_its_instances_thread_time() {
     }
 }
 
+/// RC4: a hook of one instance is that instance's wait alone. Under an event loop it was called on
+/// the loop's thread: the reads the other instances had in flight ended when it did, and their
+/// computes with them.
+#[test]
+fn a_hook_holds_no_other_instance() {
+    let f = json!({"file": {"dataset": "d", "id": 0}});
+    let d = json!({"ast": "0.41", "name": "held",
+        "datasets": {"d": {"pattern": "d/f{id}", "layout": "whole", "access": "indexed", "count": 1, "size": {"const": 4096}, "seed": 7}},
+        "actors": {
+            "h": {"count": 1, "body": [{"compute": {"ns": 20_000_000}}, {"hook": {"name": "sync", "scope": "instance"}}]},
+            "r": {"count": 2, "body": [{"open": {"file": f, "flags": ["RDONLY"]}},
+                {"loop": {"index": "i", "to": 40, "body": [
+                    {"let": {"name": "t0", "value": {"clock": {}}}},
+                    {"compute": {"ns": 2_000_000}}, {"read": {"file": f, "len": 4096, "offset": 0}},
+                    {"let": {"name": "t1", "value": {"clock": {}}}},
+                    {"emit": {"name": "turn", "value": {"sub": [{"ref": "t1"}, {"ref": "t0"}]}, "reduce": "max"}}]}},
+                {"close": {"file": f}}]}}});
+    let t = crate::common::tmpdir("callouts", "held");
+    let root = t.join("root");
+    std::fs::create_dir_all(&root).unwrap();
+    let ast = write(&t, &d);
+    let o = aeiou().args(["datagen", ast.to_str().unwrap(), "--root"]).arg(&root).output().unwrap();
+    assert!(o.status.success(), "{}", out(&o));
+    for posix in ["sync", "io_uring", "libaio"] {
+        let mut c = aeiou();
+        let res = crate::common::results("callouts", &format!("held-{posix}"));
+        c.args(["run", ast.to_str().unwrap(), "--replicas", "1", "--no-drop-caches", "--hook", "sync=sleep 1", "--posix", posix]);
+        if posix != "sync" {
+            c.args(["--threads", "1"]);
+        }
+        let o = c.arg("--root").arg(&root).arg("--results").arg(res.prefix()).output().unwrap();
+        assert!(o.status.success(), "{posix}: {}", out(&o));
+        let r = &res.json()["result"];
+        let turn = r["results"]["emit.turn"].as_f64().unwrap();
+        assert!(turn < 0.7e9, "{posix}: an iteration of 2 ms took {turn} ns beside another instance's hook");
+        let h = &r["hooks"]["sync"];
+        assert!(h["calls"] == 1 && h["ns"].as_u64().unwrap() >= 1_000_000_000, "{posix}: {h}");
+        assert!(r["elapsed_ns"].as_u64().unwrap() >= 1_000_000_000, "{posix}: the run ended before its hook");
+    }
+    // one that fails is the run's error, naming the instance
+    for posix in ["sync", "io_uring", "libaio"] {
+        let o = aeiou().args(["run", ast.to_str().unwrap(), "--replicas", "1", "--no-drop-caches", "--hook", "sync=exit 3", "--posix", posix]).arg("--root").arg(&root).output().unwrap();
+        assert!(!o.status.success() && out(&o).contains("hook `sync`: `exit 3` ended exit status: 3") && out(&o).contains("h#0"), "{posix}: {}", out(&o));
+    }
+}
+
 /// RC4: the buffers an instance's thread faults in are in neither a phase's wall time nor the
 /// run's: with 256 MiB of them, the first of two like phases took as long as they did.
 #[test]

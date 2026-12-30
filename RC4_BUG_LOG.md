@@ -49,3 +49,14 @@ number is not here until the user has accepted it.
   an_instance_is_ready_with_the_buffers_its_ops_need holds that an instance that never reads
   takes no read buffer. elapsed no longer holds the starting of the threads: 1.95 s to 0.16 with
   1,500 instances. hosts_ready_at_different_times_are_in_one_runs_time.
+
+## 4. A hook under the event loops held up every instance of its loop
+
+- **Where:** uring.rs, Loop::step (libaio's too), Hooks; run.rs, callout; REFERENCE 4
+- **Found by:** A hook of 0.3 s beside instances that read and compute, --threads 1.
+- **Defect:** The callout ran on the loop's thread: another instance's read took 310 to 333 ms,
+  against 7 under sync, and a compute of 5 ms as long.
+- **Fix:** It runs on a thread of its own whose end wakes the loop's eventfd; only its instance
+  waits. A loop that fails waits for its hooks, as a thread does.
+- **Evidence:** a_hook_holds_no_other_instance: an iteration of 2 ms took 1,016 ms before, under
+  700 after; a failing hook still fails the run and names its instance.

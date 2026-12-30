@@ -1256,9 +1256,10 @@ Brief item 88, stage A1 (`DESIGN_REVIEW.md` §3.100, "Contract 0.41 proposed" an
   each instance counts the host and run hooks it has passed, and the first instance of the
   host to come to its k-th claims it (`hook::claims`), on rank 0 alone for `run`. `aeiou run`
   refuses such a hook in a `parallel` or `loader` as it refuses a barrier there
-  (`barrier_scopes`). The callout runs on the instance's thread, and under the `io_uring`
-  and `libaio` loops blocks that loop, whose other instances stand at its barriers when it is
-  a host's or the run's. A hook's generic meaning is `libc::sync()` for `sync` and
+  (`barrier_scopes`). The callout runs on the instance's thread, and under the event
+  loops on a thread of its own, whose end wakes the loop: the instance alone waits for it
+  (2026-12-30, RC4: it blocked the loop, and its time was in the latency of the ops the loop's
+  other instances had in flight and in their computes). A hook's generic meaning is `libc::sync()` for `sync` and
   `cold::drop_caches` for `drop_caches`; `--hook NAME=COMMAND` runs `sh -c COMMAND` in its
   place, with `AEIOU_HOOK`, `AEIOU_HOOK_INSTANCE`, `AEIOU_HOOK_RANK`, and `AEIOU_HOOK_RUN_DIR`
   (with `--results`); a failing command fails the run. Each hook's calls and their time are
