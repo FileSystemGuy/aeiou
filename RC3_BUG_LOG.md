@@ -697,3 +697,11 @@ user has accepted it.
   first file, and so counted as workload: `compare --judge` said not accepted.
 - **Fix:** A lane that touches the runner's own files is the runner's though it also stats.
 - **Evidence:** 3 lanes before, 2 after.
+
+## 73. The digest's `replay without questions` command left out most options, and quoted nothing
+
+- **Where:** `bin/aeiou_trace.rs`.
+- **Found by:** The command run as printed.
+- **Defect:** Without `--exclude`, `--epochs`, and others it made another digest over the first.
+- **Fix:** Every option the document depends on, quoted for the shell.
+- **Evidence:** A new test runs what is printed: another document before, the same after.

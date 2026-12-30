@@ -699,6 +699,43 @@ fn answers_beside(out: &str) -> String {
     }
 }
 
+/// `s` as a shell reads it whole: as it is, or in single quotes.
+fn shell_word(s: &str) -> String {
+    if !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-./:=,@%+".contains(&b)) {
+        return s.to_string();
+    }
+    format!("'{}'", s.replace('\'', r"'\''"))
+}
+
+/// The command that writes the document of `a` again from the answers at `answers`: every option
+/// given that the document or the report depends on. Who answered and the application stated
+/// are in the answers.
+fn replay_of(a: &DigestArgs, answers: &str) -> String {
+    let mut out = format!("aeiou-trace digest {}", shell_word(a.trace.as_deref().unwrap_or("")));
+    let mut opt = |name: &str, v: Option<String>| {
+        if let Some(v) = v {
+            let eq = if v.starts_with('-') { "=" } else { " " };
+            out += &format!(" {name}{eq}{}", shell_word(&v));
+        }
+    };
+    opt("--root", a.root.clone());
+    a.exclude.iter().for_each(|g| opt("--exclude", Some(g.clone())));
+    opt("--cwd", a.cwd.clone());
+    opt("--epochs", a.epochs.map(|n| n.to_string()));
+    opt("--candidates", a.candidates.map(|n| n.to_string()));
+    opt("--metrics-block", a.metrics_block.map(|n| n.to_string()));
+    a.instance_root.iter().for_each(|p| opt("--instance-root", Some(p.to_string())));
+    opt("--chain-gap-us", a.chain_gap_us.map(|us| us.to_string()));
+    opt("--answers", Some(answers.to_string()));
+    opt("-o", a.out.as_ref().map(|p| p.display().to_string()));
+    for (name, on) in [("--paths", a.paths), ("--text", a.text)] {
+        if on {
+            out += &format!(" {name}");
+        }
+    }
+    out
+}
+
 fn digest_cmd(a: DigestArgs) -> Result<()> {
     let mut m = Missing::new();
     let trace = m.want(a.trace.clone(), "<TRACE>", "the strace output file, or an exported trace file", None);
@@ -780,16 +817,8 @@ fn digest_cmd(a: DigestArgs) -> Result<()> {
             match path {
                 Some(path) => {
                     interview::write_answers(&path, &answers, &trace, &sha, &by, &at, &doc["application"])?;
-                    let mut replay = format!("aeiou-trace digest {trace}");
-                    if let Some(root) = &a.root {
-                        replay += &format!(" --root {root}");
-                    }
-                    replay += &format!(" --answers {path}");
-                    if let Some(out) = &a.out {
-                        replay += &format!(" -o {}", out.display());
-                    }
                     said.push(format!("answers: {path}"));
-                    said.push(format!("replay without questions: {replay}"));
+                    said.push(format!("replay without questions: {}", replay_of(&a, &path)));
                 }
                 None => said.push("answers: in the document only (give -o or --answers FILE to keep them as a file)".into()),
             }

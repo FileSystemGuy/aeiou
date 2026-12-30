@@ -1019,6 +1019,24 @@ fn digest_asks_on_a_terminal_and_writes_the_answers_beside_the_document() {
     assert!(err.contains("How many files of this kind") && err.contains("number (Enter for don't know): "), "{err}");
     assert!(stdout.starts_with("digest of ") && stdout.contains(&format!("written: {}", s(&out))), "{stdout}");
     assert!(err.ends_with(&format!("answers: {}\nreplay without questions: aeiou-trace digest {} --root /d --answers {} -o {}\n", s(&af), s(&tr), s(&af), s(&out))), "{err}");
+    // the command it says, run as a shell runs it, writes the same document again, whatever the
+    // options and the names (RC3: it left out all but --root, --answers, and -o, unquoted)
+    let odd = d.join("tt q's");
+    std::fs::create_dir_all(&odd).unwrap();
+    let (tr2, out2) = (odd.join("t $1.txt"), odd.join("e.digest.json"));
+    std::fs::copy(&tr, &tr2).unwrap();
+    let o = on_terminal(
+        &["digest", s(&tr2), "--root", "/d", "--exclude", "*.nothing*", "--exclude=-x*", "--cwd", "/d", "--epochs", "4", "--candidates", "100", "--paths", "--metrics-block", "4096", "--chain-gap-us", "50", "-o", s(&out2), "--answered-by", "tester"],
+        &[&none_of_these(), "", "1", "shuffle=True", "3", "", "2", "because"],
+    );
+    let err2 = text(&o).1;
+    assert_eq!(o.status.code(), Some(0), "{err2}");
+    let first = std::fs::read(&out2).unwrap();
+    std::fs::remove_file(&out2).unwrap();
+    let line = err2.lines().find_map(|l| l.strip_prefix("replay without questions: aeiou-trace ")).unwrap_or_else(|| panic!("{err2}"));
+    let o = std::process::Command::new("sh").arg("-c").arg(format!("\"$T\" {line}")).env("T", env!("CARGO_BIN_EXE_aeiou-trace")).output().unwrap();
+    assert_eq!(o.status.code(), Some(0), "{line}\n{}", text(&o).1);
+    assert_eq!(String::from_utf8(std::fs::read(&out2).unwrap()).unwrap(), String::from_utf8(first).unwrap(), "{line}");
     // the file replays without a terminal, the same assertions
     let again = d.join("again.json");
     let o = tool(&["digest", s(&tr), "--root", "/d", "-o", s(&again), "--answers", s(&af)]);
