@@ -38,3 +38,14 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Evidence:** Before: the new test finds an offset of 50.08 ms and no clock_bounds_ns. After:
   it passes, the late trip before the gate or after it; at drift 1e-3 over 4 s the bound is 4.09
   ms and 35 of 120 releases are counted as under 0.
+
+## 3. A host every other waited for was named by nobody
+
+- **Where:** coord.rs (Late, missing, accept_loop)
+- **Found by:** Review: messages Ready and Report kept back by a relay
+- **Defect:** The connect window's error did not name the ranks missing; a host alive but stuck
+  before the gate or after its last op held every other for ever, unsaid.
+- **Fix:** Rank 0 says on stderr which ranks have not connected, are not ready, or have not
+  ended their share, after 10 s and each time the wait has doubled. No new time limit.
+- **Evidence:** Before: '1 of 2 hosts connected within 120s' and no name. After: the new test
+  passes for all three waits.

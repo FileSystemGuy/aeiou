@@ -1558,11 +1558,70 @@ fn all_here(s: &SState, ranks: i64) -> bool {
     s.said_hello.len() as i64 >= ranks
 }
 
+/// The ranks of `ranks` that are not `here`, with the names of those that have connected, eight at
+/// most and the count of the others.
+fn missing(s: &SState, ranks: i64, here: impl Fn(&i64) -> bool) -> String {
+    let all: Vec<i64> = (0..ranks).filter(|r| !here(r)).collect();
+    let each: Vec<String> = all.iter().take(8).map(|r| match s.said_hello.get(r) {
+        Some(h) => format!("{r} ({h})"),
+        None => r.to_string(),
+    }).collect();
+    let more = if all.len() > each.len() { format!(", and {} more", all.len() - each.len()) } else { String::new() };
+    format!("rank{} {}{more}", if all.len() == 1 { "" } else { "s" }, each.join(", "))
+}
+
+/// What the hosts wait for one another at, said on rank 0 once it has lasted twice a heartbeat
+/// (10 s) and again each time that has doubled, with the ranks not there yet (RC5: a host that was
+/// alive and got nowhere, its storage hung before the gate or after the run, held every other
+/// without a word). It ends nothing: how long is too long is the user's to say.
+#[derive(Default)]
+struct Late {
+    /// The wait, when it began, and when it is next said.
+    at: Option<(&'static str, Instant, Duration)>,
+}
+
+impl Late {
+    fn line(&mut self, s: &SState, ranks: i64) -> Option<String> {
+        let full = |n: usize| n as i64 >= ranks;
+        let wait = if s.failed.is_some() || s.finished || s.halted {
+            None
+        } else if !full(s.said_hello.len()) {
+            Some("to connect")
+        } else if s.started.is_none() {
+            (!s.ready.is_empty()).then_some("to be ready to start")
+        } else if !s.reports.is_empty() || !s.done.is_empty() {
+            (!full(s.reports.len().max(s.done.len()))).then_some("to end its share")
+        } else {
+            None
+        };
+        let Some(what) = wait else {
+            self.at = None;
+            return None;
+        };
+        if self.at.is_none_or(|(w, _, _)| w != what) {
+            self.at = Some((what, Instant::now(), timing().0 * 2));
+        }
+        let (_, since, next) = self.at.as_mut()?;
+        let waited = since.elapsed();
+        if waited < *next {
+            return None;
+        }
+        *next = waited * 2;
+        let who = missing(s, ranks, |r| match what {
+            "to connect" => s.said_hello.contains_key(r),
+            "to be ready to start" => s.ready.contains(r),
+            _ => s.reports.contains_key(r) || s.done.contains_key(r),
+        });
+        Some(format!("coordinator: waiting {:.0} s so far for {who} {what}", waited.as_secs_f64()))
+    }
+}
+
 /// To the server's end: a process that comes once every host has is told so (`serve`; RC3: the
 /// listener was closed, and it tried for `CONNECT_WINDOW`).
 fn accept_loop(st: Arc<ServerState>, listener: TcpListener, ranks: i64) {
     use std::os::fd::AsRawFd;
     let deadline = Instant::now() + CONNECT_WINDOW;
+    let mut late = Late::default();
     loop {
         // a connection that sends no Hello (a port probe, a launcher's readiness check) is no host
         // and does not count (one that comes after a failure still hears why)
@@ -1571,7 +1630,13 @@ fn accept_loop(st: Arc<ServerState>, listener: TcpListener, ranks: i64) {
             if s.gone {
                 return;
             }
-            all_here(&s, ranks)
+            let line = late.line(&s, ranks);
+            let all = all_here(&s, ranks);
+            drop(s);
+            if let Some(l) = line {
+                crate::eprintln_or_drop!("{l}");
+            }
+            all
         };
         if all {
             // the run is on: asleep until somebody comes, but for a look at `gone`
@@ -1598,7 +1663,8 @@ fn accept_loop(st: Arc<ServerState>, listener: TcpListener, ranks: i64) {
                         continue;
                     }
                     let n = s.said_hello.len();
-                    st.fail(&mut s, format!("coordinator: {n} of {ranks} hosts connected within {CONNECT_WINDOW:?}"));
+                    let who = missing(&s, ranks, |r| s.said_hello.contains_key(r));
+                    st.fail(&mut s, format!("coordinator: {n} of {ranks} hosts connected within {CONNECT_WINDOW:?}; not {who}"));
                     return;
                 }
                 std::thread::sleep(Duration::from_millis(50));

@@ -1203,7 +1203,9 @@ field for field, and its options block; after the gate rank 0 prints the layered
 whose values differ between hosts. Barriers are two-level (in-process, then across hosts).
 Rank 0 merges every host's report, writes the namespace manifests, applies
 `--expect-fingerprint` to the merged fingerprint, and sends one verdict to every host. A
-failure on any host stops the run on all of them, naming the originating rank. Only rank 0
+failure on any host stops the run on all of them, naming the originating rank. Rank 0 says
+which hosts the others wait for once a wait to connect, to start, or to end has lasted 10 s, and now and
+then after; it ends no such wait but the first, at 120 s. Only rank 0
 empties namespace roots: `--root` is the storage under test, shared by every host.
 
 ## ENVIRONMENT

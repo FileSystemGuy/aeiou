@@ -1919,7 +1919,7 @@ building it is `DESIGN_REVIEW.md` §3.25.
   loopback address there (2026-12-30, RC5: Debian's installer and cloud-init write
   `127.0.1.1 NAME` for the host's own name, and no other host could connect); its line says which.
   The protocol has no authentication, so that port is then open to whoever reaches the host while
-  the run lasts, who could fail the run, not read or write a file; an address in place of the name
+  the run lasts, who could fail the run or report falsely to it, not name a file to read or write; an address in place of the name
   (`--coordinator 10.0.0.1:7311`) or `localhost` is listened on alone. Hosts may take up
   to 120 s to connect, each trying every address the coordinator's name gives in turn
   (2026-12-29, RC3: only the first, which may be the AAAA record of a rank 0 bound to its A); a peer silent for 30 s is dead and the run aborts on every host. Each
@@ -1934,7 +1934,13 @@ building it is `DESIGN_REVIEW.md` §3.25.
   probe failed the run and closed the port on the real hosts). Once every rank has, it listens
   on to its end, looking once a second whether that has come, only to tell a process too many (a
   rank started twice, another run on the port) that the hosts are all connected, and which; the
-  run goes on (2026-12-29, RC3: the port was closed, and that process tried for 120 s). *Sending never blocks
+  run goes on (2026-12-29, RC3: the port was closed, and that process tried for 120 s). A host
+  that is alive and gets nowhere (its storage hung before the gate, or after its last op) is no
+  failure, and every other waits for it: rank 0 says on its stderr which ranks have not
+  connected, are not ready while another is, or have not ended their share while another has,
+  once that has lasted 10 s and each time it has doubled (`coordinator: waiting 10 s so far for
+  rank 3 (node4) to be ready to start`; 2026-12-30, RC5: not a word before). It ends nothing;
+  stop the run by hand if that host will not come. *Sending never blocks
   (2026-12-29, RC2):* what a socket does not take at once waits, in order, for a thread that
   lives until it is gone, so a host that reads slowly or not at all holds up neither the thread
   that sends to it nor the server's lock. A message still arriving counts as hearing from the

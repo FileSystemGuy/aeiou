@@ -392,3 +392,35 @@ fn an_offset_between_hosts_is_given_with_its_bound_over_the_run() {
         assert!(text.contains("clocks: the hosts' clocks are within "), "{text}");
     }
 }
+
+/// Rank 0 names the hosts every other waits for, whichever wait it is, and goes on waiting: a host
+/// that has not come, one alive that never is ready, one alive whose share never ends (RC5: not a
+/// word, for as long as it lasted).
+#[test]
+fn a_host_the_others_wait_for_is_named() {
+    let ast = r#"{"ast": "0.36", "name": "t", "params": {}, "actors": {"gpu": {"body": [{"barrier": {"scope": "global"}}]}}}"#;
+    for (kept, want) in [("", "for rank 1 to connect"), ("\"Ready\"", "for rank 1 (HOST) to be ready to start"), ("{\"Report\"", "for rank 1 (HOST) to end its share")] {
+        let dir = crate::common::tmpdir("hosts", &format!("late{}", kept.len()));
+        let (file, root, port) = (dir.join("t.ast.json"), dir.join("root"), free_port());
+        std::fs::write(&file, ast).unwrap();
+        std::fs::create_dir(&root).unwrap();
+        let host = |rank, port| Command::new(env!("CARGO_BIN_EXE_aeiou")).arg("run").arg(&file).arg("--root").arg(&root)
+            .args(["--replicas", "2", "--no-drop-caches", "--ranks", "2", "--rank", rank, "--coordinator", &format!("127.0.0.1:{port}")])
+            .env_remove("AEIOU_CONFIG").env("AEIOU_COORD_HEARTBEAT_MS", "1000")
+            .stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
+        let mut zero = host("0", port);
+        let one = (!kept.is_empty()).then(|| host("1", relay(port, move |up, m| (!(up && m.starts_with(kept))).then_some(Duration::ZERO))));
+        // the wait has no end of its own: what is read is the line, or the run's end without it
+        let want = want.replace("HOST", &aeiou::run::hostname());
+        let mut seen = String::new();
+        let found = BufReader::new(zero.stderr.take().unwrap()).lines().map_while(Result::ok).any(|l| {
+            seen += &format!("{l}\n");
+            l.starts_with("coordinator: waiting ") && l.ends_with(&want)
+        });
+        for mut c in [Some(zero), one].into_iter().flatten() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        assert!(found, "no `{want}` in:\n{seen}");
+    }
+}
