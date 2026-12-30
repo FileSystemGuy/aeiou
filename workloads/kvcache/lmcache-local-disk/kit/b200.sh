@@ -93,7 +93,11 @@ drop() {
     [ -n "$G3_DIR" ] && [ -n "$G4_DIR" ] || die "refusing to empty $1: G3_DIR or G4_DIR is not set"
     case "$1" in "$G3_DIR"/aeiou-b200-*|"$G4_DIR"/aeiou-b200-*) ;; *) die "refusing to empty $1" ;; esac
     [ "$DRY" = 1 ] && return 0
-    rm -rf "$1"
+    tries=0
+    until rm -rf "$1"; do                           # NFS keeps a file that was open for a while after
+        tries=$((tries + 1)); [ $tries -lt 3 ] || { say "cannot empty $1"; return 1; }
+        sleep "${POLL_S:-10}"
+    done
 }
 fresh() { drop "$1" || return 1; say "run: empty $1"; [ "$DRY" = 1 ] || mkdir -p "$1"; }   # and made anew
 
@@ -390,7 +394,13 @@ lacks() { # NAME
         [ "$f" -ge "$TRACE_GB" ] || echo "OUT has $f GB free, a floor run's trace needs $TRACE_GB (TRACE_GB)" ;; esac
 }
 # this script's directories on G3 and G4 removed, before a phase and after it: no two phases' files fit side by side
-clear_tiers() { for g in "$G3" "$S3" "$G4" "$S4"; do [ ! -d "$g" ] || drop "$g" || return 1; done; }
+clear_tiers() { for g in "$G3" "$S3" "$G4" "$S4"; do [ ! -d "$g" ] || drop "$g"; done; }
+# of those phase NAME starts from, the ones that could not be emptied
+unclean() { # NAME
+    [ "$DRY" = 1 ] && return 0
+    case "$1" in floor-g4-*) set -- "$G3" "$S3" "$G4" "$S4" ;; floor-*|suite) set -- "$G3" "$S3" ;; *) return 0 ;; esac
+    for g in "$@"; do [ ! -d "$g" ] || printf '%s ' "$g"; done
+}
 
 # the floor runs of `all`, by phase name, and the GB their traces still need on OUT
 floors() {
@@ -414,29 +424,37 @@ aside() { # DIR
     fi
 }
 
+# how this b200.sh ends: 1 when a phase failed, else 3 when one was skipped or left a part out, else 0
+FAILED=0; SKIPPED=0
+outcome() { [ $FAILED = 0 ] || return 1; [ $SKIPPED = 0 ] || return 3; }
+failed() { mkdir -p "$d"; echo "$1" > "$d/FAILED"; say "$name: FAILED: $1"; FAILED=1; }     # before it began, and why
+# a part of the phase in DIR not run, and why: the phase is done, and `status` says what it is without
+left_out() { say "suite: $2"; [ "$DRY" = 1 ] || echo "$2" >> "$1/LEFT_OUT"; } # DIR WHY
+
 # run phase NAME (about HOURS long) as FUNC ARGS, once: DONE, FAILED, or SKIPPED in OUT/NAME/
 phase() { # NAME HOURS FUNC ARGS...
     name=$1; h=$2; shift 2
     d=$OUT/$name
-    [ -f "$d/DONE" ] && { say "$name: done before"; return 0; }
+    [ -f "$d/DONE" ] && { say "$name: done before"; [ ! -f "$d/LEFT_OUT" ] || SKIPPED=1; return 0; }
     if [ "$BUDGET_H" != 0 ] && awk -v u="$(hours_used)" -v h="$h" -v b="$BUDGET_H" 'BEGIN{exit !(u + h > b)}'; then
         mkdir -p "$d"; echo "budget: $(hours_used) h used of $BUDGET_H, this phase about $h h" > "$d/SKIPPED"
-        say "$name: skipped, $(cat "$d/SKIPPED")"; return 0
+        say "$name: skipped, $(cat "$d/SKIPPED")"; SKIPPED=1; return 0
     fi
-    aside "$d" || return 1
-    clear_tiers || return 1
+    aside "$d" || { failed "its earlier try could not be moved aside in $OUT"; return 0; }
+    clear_tiers
+    full=$(unclean "$name"); [ -z "$full" ] || { failed "not emptied, and it starts from nothing: ${full% }"; return 0; }
     n=0; while why=$(lacks "$name"); case "$why" in *"GB free"*) [ $n -lt "${ROOM_S:-600}" ] ;; *) false ;; esac; do
         [ $n -gt 0 ] || say "$name: waiting up to ${ROOM_S:-600} s for room, a file system may free it late: $why"
         sleep "${POLL_S:-10}"; n=$((n + ${POLL_S:-10}))
     done
     if [ -n "$why" ]; then
-        mkdir -p "$d"; echo "room: $why" > "$d/SKIPPED"; say "$name: skipped, $(cat "$d/SKIPPED")"; return 0
+        mkdir -p "$d"; echo "room: $why" > "$d/SKIPPED"; say "$name: skipped, $(cat "$d/SKIPPED")"; SKIPPED=1; return 0
     fi
     mkdir -p "$d"; rm -f "$d/FAILED" "$d/SKIPPED"
     say "$name: start (about $h h)"
     if [ "$DRY" = 1 ]; then log=/dev/stderr; else log=$d/phase.log; fi
-    if work "$@" "$d" >> "$log" 2>&1; then date -u +%Y-%m-%dT%H:%M:%SZ > "$d/DONE"; say "$name: done"
-    else rc=$?; echo "$rc" > "$d/FAILED"; say "$name: FAILED ($rc), see $d/phase.log"; fi
+    if work "$@" "$d" >> "$log" 2>&1; then date -u +%Y-%m-%dT%H:%M:%SZ > "$d/DONE"; say "$name: done"; [ ! -f "$d/LEFT_OUT" ] || SKIPPED=1
+    else rc=$?; echo "$rc" > "$d/FAILED"; say "$name: FAILED ($rc), see $d/phase.log"; FAILED=1; fi
     clear_tiers
     pack_results
 }
@@ -485,18 +503,18 @@ ph_suite() { # DIR: the case run by aeiou on this node's G3 directory, and acros
         --expect-demand 5b3806ddaa4308e9 --results "$d/run"; rc=$?
     [ $rc = 3 ] && rc=0                             # ran, and missed the SLA: a result
     if [ -n "$HOSTS" ] && [ -z "$RESULTS_SHARED" ]; then
-        say "suite: HOSTS without RESULTS_SHARED: the run across nodes is left out"
+        left_out "$d" "HOSTS without RESULTS_SHARED: the run across nodes is left out"
     elif [ -n "$HOSTS" ]; then
         on=$(nodes | tr '\n' ' '); n=$(echo $on | wc -w); s4=$S4; to=$RESULTS_SHARED/aeiou-b200-run$n-$HOST-$(date +%s)
-        [ "$n" -gt 0 ] || { say "suite: aeiou-launch takes no host from HOSTS ($HOSTS): the run across nodes is left out"; return $rc; }
+        [ "$n" -gt 0 ] || { left_out "$d" "aeiou-launch takes no host from HOSTS ($HOSTS): the run across nodes is left out"; return $rc; }
         drop "$s"
         if one_fs "$RESULTS_SHARED" "$G4_DIR"; then
-            say "suite: RESULTS_SHARED is on G4_DIR's file system, where aeiou run refuses to write its report: the run across nodes is left out"; return $rc
+            left_out "$d" "RESULTS_SHARED is on G4_DIR's file system, where aeiou run refuses to write its report: the run across nodes is left out"; return $rc
         fi
         if [ "$DRY" != 1 ] && [ "$(room "$G4_DIR" $((n * SUITE_GB)) "$G4" "$s4")" -lt $((n * SUITE_GB)) ]; then
-            say "suite: G4_DIR has not the $((n * SUITE_GB)) GB free the run across $n nodes needs: it is left out"; return $rc
+            left_out "$d" "G4_DIR has not the $((n * SUITE_GB)) GB free the run across $n nodes needs: it is left out"; return $rc
         fi
-        fresh "$s4" || return 1
+        fresh "$s4" || { left_out "$d" "$s4 could not be emptied: the run across $n nodes is left out"; return $rc; }
         # shellcheck disable=SC2086
         x "$BIN/aeiou-launch" $on -- "$BIN/aeiou" datagen --workloads "$AEIOU/workloads" --case "$C" --replicas "$n" --seed 1 --root "$s4" || return 1
         # shellcheck disable=SC2086
@@ -657,8 +675,9 @@ all() {
     phase "floor-g4-$first" 1.7 ph_floor "$first" fit g4
     [ "$SUITE" = 0 ] || phase suite 2.0 ph_suite
     for s in $SEEDS; do [ "$s" = "$first" ] || phase "floor-$s" 1.7 ph_floor "$s" fit g3; done
-    [ "$DRY" = 1 ] || work pack_traces
+    [ "$DRY" = 1 ] || work pack_traces || FAILED=1
     status
+    outcome
 }
 
 # a floor's seed, the end of the phase's name, refused before anything starts when it is none
@@ -669,14 +688,14 @@ floor() { # SEED SOURCE MODE
 }
 
 # a phase alone, by its name
-one() { begin; checks || die "the checks failed: nothing started"; phase "$@"; }
+one() { begin; checks || die "the checks failed: nothing started"; phase "$@"; outcome; }
 
 status() {
     say "status after $(hours_used) h:"
     for d in "$OUT"/*/; do
         [ -d "$d" ] || continue
         n=$(basename "$d"); [ "$n" = pack ] && continue
-        if [ -f "$d/DONE" ]; then s=done; elif [ -f "$d/FAILED" ]; then s="FAILED ($(cat "$d/FAILED"))"
+        if [ -f "$d/DONE" ]; then s=done; [ ! -f "$d/LEFT_OUT" ] || s="done, but: $(tr '\n' ' ' < "$d/LEFT_OUT")"; elif [ -f "$d/FAILED" ]; then s="FAILED ($(cat "$d/FAILED"))"
         elif [ -f "$d/SKIPPED" ]; then s="skipped: $(cat "$d/SKIPPED")"; else s="not finished"; fi
         case "$n" in try-*) s="an earlier try: $s" ;; esac
         printf '  %-18s %s\n' "$n" "$s" >&2

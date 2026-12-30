@@ -361,3 +361,18 @@ number is not here until the user has accepted it.
   began, and what of it still runs is ended.
 - **Evidence:** test_the_workers_of_an_engine_already_dead_are_ended_too, three cases: a worker
   left running before, none after.
+
+## 30. b200.sh passed over every phase in silence when a tier could not be emptied, and ended with 0
+
+- **Where:** workloads/kvcache/lmcache-local-disk/kit/b200.sh, phase, clear_tiers, drop,
+  ph_suite, all, status; B200.md
+- **Found by:** An rm that fails on G4, as NFS's 'Directory not empty'.
+- **Defect:** Every phase was passed over with no mark and no word, and all ended with 0. all
+  ended with 0 after failed and skipped phases too, and a suite whose run across nodes was left
+  out was only 'done'.
+- **Fix:** A directory that cannot be emptied is tried three times and said; a phase that starts
+  from it is FAILED with the reason and the others run. all, and a phase by its name, end with 1
+  when one failed, 3 when one was skipped or left a part out, else 0; status says what was left
+  out.
+- **Evidence:** Two new tests and one changed (it asserted exit 0 for a failed corpus): all
+  three fail before, pass after.

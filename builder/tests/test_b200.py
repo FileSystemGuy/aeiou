@@ -837,7 +837,7 @@ def test_a_failed_phase_is_marked_and_the_next_still_runs(node):
     tmp, env = node
     env.update(CORPUS_URL="file://%s/nowhere.jsonl" % tmp)
     r = _sh(env, "corpus")
-    assert r.returncode == 0 and "corpus: FAILED" in r.stderr
+    assert r.returncode == 1 and "corpus: FAILED" in r.stderr
     assert (tmp / "out" / "corpus" / "FAILED").read_text().strip() != "0"
     (tmp / "src.jsonl").write_text("")
     env.update(CORPUS_URL="file://%s/src.jsonl" % tmp)
@@ -1398,3 +1398,36 @@ def test_the_workers_of_an_engine_already_dead_are_ended_too(node, phase, dies):
     r = _sh(env, phase)
     assert phase + ": FAILED" in r.stderr and not _left(tmp), (r.stderr, _left(tmp))
     assert not list((tmp / "out" / phase).glob("*.tree"))
+
+
+def test_a_tier_that_cannot_be_emptied_fails_the_phases_that_use_it_and_no_other(node):
+    """NFS's `Directory not empty`: every phase was passed over without a word, and `all` ended with 0."""
+    tmp, env = node
+    env.update(SEEDS="1", CORPUS="0")
+    rm = tmp / "path" / "rm"
+    rm.write_text('#!/bin/sh\ncase "$*" in "-rf "*aeiou-b200-g4*) echo "rm: cannot remove: Directory not empty" >&2; exit 1 ;; esac\nexec /usr/bin/rm "$@"\n')
+    rm.chmod(0o755)
+    host = subprocess.run("hostname -s 2>/dev/null || hostname", shell=True, capture_output=True, text=True).stdout.strip()
+    (tmp / "g4" / ("aeiou-b200-g4-" + host)).mkdir()
+    r = _sh(env, "all")
+    assert r.returncode == 1 and "Directory not empty" in r.stderr, r.stderr
+    s = _sh(env, "status").stderr
+    for name in ("compute", "floor-1", "suite"):
+        assert re.search(r"%s +done" % name, s), s
+    assert re.search(r"floor-g4-1 +FAILED \(.*aeiou-b200-g4-", s), s
+    rm.unlink()
+    r = _sh(env, "all")
+    assert r.returncode == 0 and (tmp / "out" / "floor-g4-1" / "DONE").exists(), r.stderr
+
+
+def test_the_exit_status_and_status_say_what_was_skipped_failed_or_left_out(node):
+    tmp, env = node
+    env.update(SEEDS="1", CORPUS="0", ROOM_S="0")
+    r = _sh(dict(env, FAKE_FREE_G4="1"), "floor-g4-1")
+    assert r.returncode == 3 and "floor-g4-1: skipped" in r.stderr, r.stderr
+    r = _sh(dict(env, SUITE="0", CORPUS="1", CORPUS_URL="file:///nowhere", TRACE_GB="0", FAKE_FREE_G3="1"), "corpus")
+    assert r.returncode == 1
+    r = _sh(dict(env, HOSTS="n1 n2"), "suite")          # no RESULTS_SHARED: its own node's run alone
+    assert r.returncode == 3 and "suite: done" in r.stderr, r.stderr
+    s = _sh(env, "status").stderr
+    assert re.search(r"suite +done, but: .*HOSTS without RESULTS_SHARED", s) and re.search(r"floor-g4-1 +skipped: .*G4_DIR has 1 GB", s), s
