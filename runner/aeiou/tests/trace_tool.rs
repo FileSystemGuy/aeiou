@@ -2267,3 +2267,21 @@ fn a_relative_path_is_in_the_directory_the_trace_has_named() {
     let (x, _) = exported("relative-chdir", t.as_bytes(), "/d");
     assert_eq!(x.iter().find(|l| l["op"] == "unlink").unwrap()["path"], json!("e/x"), "{t}");
 }
+
+/// `strace -yy` prints a connected socket with an arrow, `TCP:[a->b]`, which ends no annotation
+/// (RC5: the arguments after it were one, so a file sent to a socket was not followed, and the
+/// reads after it were at the wrong place). A file's name may end in `-`.
+#[test]
+fn a_socket_s_arrow_does_not_end_its_annotation() {
+    for sock in ["TCP:[127.0.0.1:80->127.0.0.1:5000]", "UNIX-STREAM:[11->12,\"/run/s\"]", "socket:[7]"] {
+        let t = strace_of(&[
+            r#"openat(AT_FDCWD</d>, "f-", O_RDONLY) = 4</d/f->"#,
+            &format!(r#"sendfile(5<{sock}>, 4</d/f->, NULL, 30) = 30"#),
+            r#"read(4</d/f->, ""..., 10) = 10"#,
+        ]);
+        let (x, _) = exported("arrow", t.as_bytes(), "/d");
+        assert_eq!(x[0]["notes"]["not_counted:sendfile"], json!(1), "{sock}: {}", x[0]);
+        let r = x.iter().find(|l| l["op"] == "read").unwrap();
+        assert_eq!((&r["offset"], &r["len"]), (&json!(30), &json!(10)), "{sock}: {r}");
+    }
+}

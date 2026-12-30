@@ -133,6 +133,7 @@ pub fn shares(name: &str, args: &str, flag: &str) -> bool {
 /// annotation of a descriptor do not split.
 pub fn split_args(s: &str) -> Vec<String> {
     let b = s.as_bytes();
+    let mut path = false;
     let (mut out, mut depth, mut angle, mut quote, mut start, mut i) = (Vec::new(), 0i64, 0i64, false, 0usize, 0usize);
     let n = b.len();
     while i < n {
@@ -146,13 +147,15 @@ pub fn split_args(s: &str) -> Vec<String> {
         } else if angle > 0 {
             if c == b'<' {
                 angle += 1;
-            } else if c == b'>' {
+            } else if c == b'>' && (path || b[i - 1] != b'-') {
                 angle -= 1;
             }
         } else if c == b'"' {
             quote = true;
         } else if c == b'<' && i > start && (b[i - 1].is_ascii_digit() || b[i - 1] == b'D') {
-            angle = 1;
+            // a connected socket's has an arrow (`TCP:[a->b]`), which no path has: `<` and `>` of
+            // a name are printed as octal, and a name may end in `-` (RC5)
+            (angle, path) = (1, b.get(i + 1) == Some(&b'/'));
         } else if matches!(c, b'(' | b'[' | b'{') {
             depth += 1;
         } else if matches!(c, b')' | b']' | b'}') {
@@ -571,15 +574,16 @@ fn ret_split(body: &str) -> Option<(usize, usize)> {
     let first = ends.next()?;
     let Some(second) = ends.next() else { return Some(first) };
     let all: Vec<(usize, usize)> = [first, second].into_iter().chain(ends).collect();
-    let (mut depth, mut angle, mut quote, mut i) = (0i64, 0i64, false, from);
+    let (mut depth, mut angle, mut quote, mut i, mut path) = (0i64, 0i64, false, from, false);
     while i < b.len() {
         // as `split_args`
         match b[i] {
             b'\\' if quote => i += 1,
             b'"' if angle == 0 => quote = !quote,
             _ if quote => {}
-            b'<' if angle > 0 || b[i - 1].is_ascii_digit() || b[i - 1] == b'D' => angle += 1,
-            b'>' if angle > 0 => angle -= 1,
+            b'<' if angle > 0 => angle += 1,
+            b'<' if b[i - 1].is_ascii_digit() || b[i - 1] == b'D' => (angle, path) = (1, b.get(i + 1) == Some(&b'/')),
+            b'>' if angle > 0 && (path || b[i - 1] != b'-') => angle -= 1,
             _ if angle > 0 => {}
             b'(' | b'[' | b'{' => depth += 1,
             b')' if depth == 0 => return all.iter().find(|e| e.0 == i).or(all.last()).copied(),

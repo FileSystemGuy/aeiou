@@ -1337,3 +1337,14 @@ A fix that moves a published number is not here until the user has accepted it.
   none known.
 - **Evidence:** a_relative_path_is_in_the_directory_the_trace_has_named failed before for that
   reason, passes after (area run 636 passed, 0 failed; capture_ebpf 24 passed).
+
+## 114. the arrow of a connected socket ended its annotation.
+
+- **Where:** strace.rs, split_args and ret_split
+- **Found by:** Strace and eBPF captures of one program making every call both readers know,
+  compared with each other and with the kernel's answers
+- **Defect:** The arrow in `5<TCP:[a->b]>` ended the annotation and merged the arguments after
+  it, so a sendfile or splice to a socket was not noted and moved no position.
+- **Fix:** An annotation that is no path ends at a `>` that no `-` precedes.
+- **Evidence:** a_socket_s_arrow_does_not_end_its_annotation failed before for that reason,
+  passes after (area run 636 passed, 0 failed; capture_ebpf 24 passed).
