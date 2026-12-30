@@ -1521,3 +1521,13 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** Scheme and host are left out of the target.
 - **Evidence:** Curl -x, before: no request under --root b (1 request(s) read); after: 1 read of
   5000 bytes. Unit test.
+
+## 130. A chunked body counted as 0 bytes with no word
+
+- **Where:** objectlog.rs library_request, pass
+- **Found by:** Review: chunked GET and PUT
+- **Defect:** No Content-Length was 0 bytes, unsaid.
+- **Fix:** Counted under sizes_unknown; a chunked range answer takes its length from
+  Content-Range.
+- **Evidence:** Chunked GET and PUT, before no note, after sizes_unknown 2. Unit test. The bytes
+  themselves are still 0: nothing in the log holds them.

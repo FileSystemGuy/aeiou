@@ -188,6 +188,8 @@ struct Request {
     part: Option<i64>,
     /// The note of a GET the log asked for a range of and did not say where (S-30).
     unplaced: Option<&'static str>,
+    /// Its bytes are not in the log: a body of no stated length, or a head cut before it.
+    unsized_body: bool,
     /// A listing's later page (a continuation token or a marker) and its delimiter (S-33).
     continued: bool,
     delimiter: Option<String>,
@@ -327,12 +329,20 @@ fn library_request(doc: &Value, no: usize) -> Result<Option<Request>> {
     let size = resp("content-range").and_then(range_total).or_else(|| if status == 200 && (op == "GetObject" || op == "HeadObject") { int(resp("content-length")) } else { None });
     let start = doc["start"].as_f64();
     let end = doc["end"].as_f64();
+    let sent = int(req("x-amz-decoded-content-length")).or(int(req("content-length")));
+    // a range answered in chunks has its length where the range says
+    let got = int(resp("content-length")).or(resp("content-range").and(length));
+    let unsized_body = match op.as_str() {
+        "PutObject" | "PutObjectPart" => sent.is_none() && (req("transfer-encoding").is_some() || doc["truncated"] == true),
+        "GetObject" => got.is_none() && status != 204,
+        _ => false,
+    };
     Ok(Some(Request {
         bucket,
         key,
         status,
-        rx: if op == "PutObject" || op == "PutObjectPart" { int(req("x-amz-decoded-content-length")).or(int(req("content-length"))).unwrap_or(0) } else { 0 },
-        tx: if method == "HEAD" { 0 } else { int(resp("content-length")).unwrap_or(0) },
+        rx: if op == "PutObject" || op == "PutObjectPart" { sent.unwrap_or(0) } else { 0 },
+        tx: if method == "HEAD" { 0 } else { got.unwrap_or(0) },
         size,
         start,
         end,
@@ -343,6 +353,7 @@ fn library_request(doc: &Value, no: usize) -> Result<Option<Request>> {
         upload: query_value(query, "uploadId"),
         part,
         unplaced,
+        unsized_body,
         continued: ["continuation-token", "marker"].iter().any(|k| query_value(query, k).is_some()),
         delimiter: query_value(query, "delimiter"),
         logged: start,
@@ -396,6 +407,7 @@ fn minio_request(doc: &Value, no: usize) -> Result<Request> {
         upload: text(q.and_then(|q| q.get("uploadId"))),
         part,
         unplaced,
+        unsized_body: false,
         continued: ["continuation-token", "marker"].iter().any(|k| text(q.and_then(|q| q.get(*k))).is_some()),
         delimiter: text(q.and_then(|q| q.get("delimiter"))),
         logged: end,
@@ -500,6 +512,7 @@ fn s3_request(line: &str, no: usize) -> Result<Request> {
         upload: query_value(query, "uploadId"),
         part: query_value(query, "partNumber").and_then(|v| v.parse().ok()).filter(|n: &i64| *n > 0),
         unplaced: None,
+        unsized_body: false,
         continued: ["continuation-token", "marker"].iter().any(|k| query_value(query, k).is_some()),
         delimiter: query_value(query, "delimiter"),
         logged: start,
@@ -648,6 +661,9 @@ fn pass(open: &Opener, root: &str, exclude: &[String], format: &str, ex: &mut Ex
             return drain(ex);
         }
         let err = if (200..300).contains(&r.status) { None } else { Some(errno(r.status)) };
+        if r.unsized_body && err.is_none() && !r.key.is_empty() && under(&full, root) {
+            note("sizes_unknown");
+        }
         let op = r.op.as_str();
         if r.status == 304 && (GET.contains(&op) || HEAD.contains(&op)) {
             // Not Modified: the client's copy is current; the object was looked at and none of
@@ -995,10 +1011,36 @@ mod tests {
         assert_eq!((doc["total"]["bytes_read"].as_u64(), doc["total"]["bytes_written"].as_u64()), (Some(100), Some(5)), "{}", doc["total"]);
         assert_eq!(doc["notes"]["requests_unanswered"], 1, "{}", doc["notes"]);
         assert_eq!(doc["notes"]["requests_outside_root"], 1, "{}", doc["notes"]);
+        assert_eq!(doc["notes"].get("sizes_unknown"), None);
         assert!(doc["notes"]["end_is_response_head"].is_string());
         let mut out = Vec::new();
         let s = export(&open, "bench", &[], "aeiou-requests", &mut out).unwrap();
         assert_eq!(s.header["lanes"], 2, "{}", s.header);
+    }
+
+    /// A body of no stated length (`chunked`) is not one of no bytes: said, unless the answer's
+    /// range says it.
+    #[test]
+    fn a_request_whose_bytes_the_log_does_not_hold_is_counted() {
+        let chunked = json!({"transfer-encoding": "chunked"});
+        let mut cut = lib("PUT", "/b/cut", Some(200), json!({}), json!({}));
+        cut["truncated"] = json!(true);
+        let lines = [
+            json!({"aeiou_requests": 1}),
+            lib("GET", "/b/a", Some(200), json!({}), chunked.clone()),
+            lib("GET", "/b/r", Some(206), json!({"range": "bytes=0-99"}), json!({"transfer-encoding": "chunked", "content-range": "bytes 0-99/400"})),
+            lib("PUT", "/b/p", Some(200), chunked.clone(), json!({})),
+            lib("PUT", "/b/s", Some(200), json!({"transfer-encoding": "chunked", "x-amz-decoded-content-length": "7"}), json!({})),
+            lib("PUT", "/b/none", Some(200), json!({}), json!({})),
+            cut,
+            lib("GET", "/b/gone", Some(404), json!({}), chunked.clone()),
+            lib("GET", "/other/a", Some(200), json!({}), chunked),
+        ];
+        let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        let open = || -> std::io::Result<Box<dyn std::io::BufRead>> { Ok(Box::new(std::io::Cursor::new(text.clone().into_bytes()))) };
+        let (doc, _) = metrics(&open, "b", &[], "aeiou-requests", None).unwrap();
+        assert_eq!(doc["notes"]["sizes_unknown"], 3, "{}", doc["notes"]);
+        assert_eq!((doc["total"]["bytes_read"].as_u64(), doc["total"]["bytes_written"].as_u64()), (Some(100), Some(7)), "{}", doc["total"]);
     }
 
     #[test]

@@ -719,7 +719,10 @@ log is an ordinary trace file: the `trace` node runs it against the declared end
   or the host's first label under an `s3.` host (virtual-hosted style), the `x-id` some SDKs add
   to the query left aside; a GET is placed by
   the response's `Content-Range`, else the request's `Range`, as MinIO's are; a request never
-  answered is left out and counted under `requests_unanswered`. A lane is a client thread
+  answered is left out and counted under `requests_unanswered`; a target that names the store
+  itself, as one sent to a proxy does (`http://HOST/bucket/key`), is read without its host; a GET
+  or PUT whose body has no stated length in either head (`Transfer-Encoding: chunked`), or whose
+  head was cut before it, has 0 bytes and is counted under `sizes_unknown`. A lane is a client thread
   (`pid/tid`); a request's end is when its response's head arrived, the body's end not seen
   (`end_is_response_head`).
 
