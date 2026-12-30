@@ -82,3 +82,14 @@ number is not here until the user has accepted it.
 - **Fix:** They are judged and reported whatever the ceiling says; one that makes the run
   invalid (exit 1) wins over what did not pass (exit 3).
 - **Evidence:** verdict::the_lag_ceiling_hides_no_constraint: failed before, passes after.
+
+## 7. A lock that froze the identity options and required a seed took no seed but 0
+
+- **Where:** main.rs, case_option; REFERENCE 17
+- **Found by:** A property test of lock.py, the runner, and a model of both: 3 of 2,500 cases
+  disagreed.
+- **Defect:** The freeze was applied over the option's own state, so an option left to the
+  submission was held to its default.
+- **Fix:** The freeze is applied to the options the lock does not name.
+- **Evidence:** cases::a_required_identity_option_is_not_frozen_at_its_default: failed before,
+  passes after. The property test's 500 cases of another seed all agree.

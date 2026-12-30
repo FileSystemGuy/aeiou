@@ -471,6 +471,24 @@ fn an_identity_option_a_lock_requires_is_asked_for() {
     assert_eq!((id_of(&a), id_of(&a)), (id_of(&b), id_of(&ran)));
 }
 
+/// Rules that freeze the identity options lock those the lock gives and those it does not name; one
+/// it leaves `required` is the submission's to give, whatever it gives (RC4: `--seed 7` was refused
+/// as locked at 0, the default).
+#[test]
+fn a_required_identity_option_is_not_frozen_at_its_default() {
+    let t = tree(json!({"k": {"default": 2}}), json!({"freeze": {"identity_options": "locked"},
+        "run": {"seed": {"required": true}, "time_scale": {"required": true}, "write_compress": {"locked": 1}}}));
+    let r = t.root.display().to_string();
+    let (code, _, err) = t.aeiou("datagen", &["--root", &r, "--seed", "7"]);
+    assert_eq!(code, 0, "{err}");
+    let (code, _, err) = t.aeiou("dry-run", &["--replicas", "1", "--seed", "7"]);
+    assert_eq!(code, 0, "{err}");
+    let (code, _, err) = t.aeiou("run", &["--replicas", "1", "--root", &r, "--seed", "7", "--time-scale", "0"]);
+    assert_eq!(code, 0, "{err}");
+    let (code, _, err) = t.aeiou("run", &["--replicas", "1", "--root", &r, "--seed", "7", "--time-scale", "0", "--rank-rotate", "1"]);
+    assert!(code == 2 && err.contains("locks rank_rotate at 0 (its rules freeze every identity option at its default)"), "{err}");
+}
+
 /// A dry run's workload id is the run's, whatever kind of number the lock spells an identity
 /// option in, and what the run refuses of a lock's option the dry run refuses (RC2 review, C2).
 #[test]

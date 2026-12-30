@@ -3814,7 +3814,8 @@ takes. `run`, `dry-run`, and `datagen` take one in place of the abstract:
   locked one refuses another (`--posix io_uring: the lock toy/job locks posix at sync`). A
   lock whose rules froze the identity options (`freeze.identity_options`) locks every one,
   those it does not name at their defaults (the abstract's API and cache mode, seed 0,
-  time-scale 1, rank-rotate 0, write-compress 1, stale-window 60). A dry run resolves them as the
+  time-scale 1, rank-rotate 0, write-compress 1, stale-window 60), but not one it leaves
+  `required`, which is the submission's (2026-12-30, RC4: any seed but 0 was refused). A dry run resolves them as the
   run does, of the same kinds and with the same refusals, so both print one workload id (RC2
   review, 2026-12-29: `"time_scale": 1` was an integer in the dry run's and 1.0 in the run's). One
   the lock leaves `required` must be given, by the flag or a layer of it: a run without it is a

@@ -269,8 +269,8 @@ fn resolve_case(shape: &mut ShapeArgs) -> Result<Option<Case>> {
 
 /// An identity option of a lock's run (§3.78 point 3): the value a run gives (`given`), else
 /// the lock's, else `default` (`None`: the abstract's declaration, for `posix`, `cache`, `s3`);
-/// a given value is refused where the lock's entry is locked, or the rules froze every identity
-/// option, and it differs from the value locked (the lock's, else the default).
+/// a given value is refused where the lock's entry is locked, or it has none and the rules froze
+/// every identity option, and it differs from the value locked (the lock's, else the default).
 fn case_option<T>(case: Option<&Case>, name: &str, given: Option<T>, default: Option<T>) -> Result<Option<T>>
 where
     T: serde::de::DeserializeOwned + PartialEq + std::fmt::Display + Clone,
@@ -280,7 +280,9 @@ where
         Some((state, v)) => (Some(*state), v.clone().map(serde_json::from_value::<T>).transpose().with_context(|| format!("lock {}: run.{name}", c.lock.name))?),
         None => (None, None),
     };
-    let locked = state == Some(aeiou::eval::State::Locked) || c.lock.identity_frozen;
+    // the rules freeze an option the lock does not name; one it names has its own state, and one it
+    // leaves `required` is the submission's (RC4: it was locked at the default)
+    let locked = state.map_or(c.lock.identity_frozen, |s| s == aeiou::eval::State::Locked);
     let want = value.clone().or(default.clone());
     if let (Some(g), true, Some(w)) = (&given, locked, &want) {
         if g != w {
