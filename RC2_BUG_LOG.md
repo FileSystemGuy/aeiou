@@ -1262,3 +1262,12 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Defect:** No setting left the suite out, and the total was written by hand.
 - **Fix:** `SUITE=0` leaves it out, the short try uses it, and the guide says 17 hours.
 - **Evidence:** The short try listed corpus and suite before; neither after.
+
+## 118. `b200.sh check` passed without access to the gated model, and every engine then failed
+
+- **Where:** `kit/b200.sh`, `check`.
+- **Found by:** Walking the kit.
+- **Defect:** It never asked.
+- **Fix:** It asks Hugging Face for the model's configuration with the token given.
+- **Evidence:** Exit 0 with a 401 before; refused after. Only a stand-in was asked, not the real
+  site.

@@ -477,6 +477,17 @@ checks() {
     for t in aeiou aeiou-trace aeiou-launch; do [ -x "$BIN/$t" ] || fail "$BIN/$t not found: set AEIOU to the unpacked release"; done
     "$PY" -c 'import vllm, lmcache, aeiou' 2>/dev/null || fail "$PY cannot import vllm, lmcache, and aeiou (the release's wheel)"
     command -v vllm > /dev/null && command -v lmcache > /dev/null || fail "vllm and lmcache are not on PATH (activate their environment)"
+    hf=${HF_HOME:-$HOME/.cache/huggingface}
+    if [ ! -d "$MODEL" ] && ! ls -d "$hf/hub/models--$(echo "$MODEL" | sed 's,/,--,g')/snapshots"/* > /dev/null 2>&1; then
+        token=${HF_TOKEN:-$(cat "$hf/token" 2>/dev/null)}   # given to curl on its standard input: no command line shows it
+        code=$({ [ -z "$token" ] || printf 'header = "Authorization: Bearer %s"\n' "$token"; } |
+            curl -K - -sL -m 30 -o /dev/null -w '%{http_code}' "${HF_ENDPOINT:-https://huggingface.co}/$MODEL/resolve/main/config.json")
+        case "$code" in
+            200) ;;
+            401|403|404) fail "Hugging Face answers $code for $MODEL: set HF_TOKEN to a token with access to it, or HF_HOME to a cache that holds it" ;;
+            *) say "check: warning: $MODEL is not in $hf, and Hugging Face was not reached ($code)" ;;
+        esac
+    fi
     if command -v nvidia-smi > /dev/null; then
         n=$(nvidia-smi --query-gpu=name --format=csv,noheader | grep -c .)
         [ "$n" -ge 8 ] || fail "$n GPUs, the case needs 8"

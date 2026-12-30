@@ -406,6 +406,11 @@ echo "/dev/fake 99999 1 ${FAKE_FREE_GB:-20000} 1% /"
 '''
 
 
+FAKE_CURL = r'''#!/bin/sh
+# curl, Hugging Face's answer $FAKE_HF (its HTTP status); the token, from standard input, kept for the test to read
+case "$*" in *huggingface.co*/config.json*) cat > "$(dirname "$0")/curl.in"; echo "$*" > "$(dirname "$0")/curl.args"; printf '%s' "${FAKE_HF:-200}"; exit ;; esac
+exec /usr/bin/curl "$@"
+'''
 FAKE_LN = r'''#!/bin/sh
 # ln between two file systems (OUT and the tiers, which a test keeps on one), unless $FAKE_ONE_FS names a part of the target
 last=; for a in "$@"; do last=$a; done
@@ -431,7 +436,7 @@ def node(tmp_path):
     for f, text in ((bin_ / "vllm", FAKE_VLLM), (bin_ / "lmcache", FAKE_LMCACHE),
                     (bin_ / "id", '#!/bin/sh\n[ "$1" = -u ] && { echo 0; exit; }\nexec /usr/bin/id "$@"\n'),
                     (bin_ / "nvidia-smi", '#!/bin/sh\nfor i in 1 2 3 4 5 6 7 8; do echo "NVIDIA B200"; done\n'),
-                    (bin_ / "df", FAKE_DF), (bin_ / "ln", FAKE_LN), (rel / "bin" / "aeiou-trace", FAKE_TRACE), (rel / "bin" / "aeiou", FAKE_AEIOU),
+                    (bin_ / "df", FAKE_DF), (bin_ / "ln", FAKE_LN), (bin_ / "curl", FAKE_CURL), (rel / "bin" / "aeiou-trace", FAKE_TRACE), (rel / "bin" / "aeiou", FAKE_AEIOU),
                     (rel / "bin" / "aeiou-launch", '#!/bin/sh\nwhile [ "$1" != -- ]; do shift; done; shift; exec "$@"\n')):
         f.write_text(text.replace("PYTHON", sys.executable))
         f.chmod(0o755)
@@ -796,6 +801,22 @@ def test_the_short_try_of_b200_md_is_short_and_its_hours_are_the_script_s(node):
     total = sum(h for _, h in phases(_sh(env, "plan")))
     given = {int(x) for x in re.findall(r"[Aa]bout (\d+) hours", text)}
     assert given == {round(total)}, (given, total)
+
+
+def test_a_model_the_node_may_not_read_is_found_by_the_check(node):
+    """The model is gated: without access every engine fails as it starts, on a node already rented."""
+    tmp, env = node
+    env["HF_HOME"] = str(tmp / "hf")
+    r = _sh(dict(env, FAKE_HF="401"), "check")
+    assert r.returncode == 1 and "HF_TOKEN" in r.stderr and "Llama-4-Scout" in r.stderr, r.stderr
+    r = _sh(dict(env, HF_TOKEN="hf_Secret2"), "check")
+    assert r.returncode == 0 and "hf_Secret2" in (tmp / "path" / "curl.in").read_text(), r.stderr
+    assert "hf_Secret2" not in (tmp / "path" / "curl.args").read_text() + r.stderr
+    r = _sh(dict(env, FAKE_HF="000"), "check")
+    assert r.returncode == 0 and "warning" in r.stderr and "not reached" in r.stderr
+    (tmp / "hf" / "hub" / "models--RedHatAI--Llama-4-Scout-17B-16E-Instruct-FP8-dynamic" / "snapshots" / "abc").mkdir(parents=True)
+    r = _sh(dict(env, FAKE_HF="401"), "check")          # already there: not asked for
+    assert r.returncode == 0, r.stderr
 
 
 def test_a_second_b200_sh_on_the_same_results_starts_nothing(node):
