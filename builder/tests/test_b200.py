@@ -579,15 +579,22 @@ def test_a_failed_phase_run_again_keeps_the_first_try_and_ends_done(node):
     r = _sh(bad, "floor-1")
     assert "floor-1: FAILED" in r.stderr and (out / "floor-1" / "cap" / "trace.txt").exists(), r.stderr
     _sh(bad, "floor-1")
-    assert (out / "floor-1.try-1" / "cap" / "trace.txt").exists() and (out / "floor-1.try-1" / "FAILED").exists()
+    assert (out / "try-1-floor-1" / "cap" / "trace.txt").exists() and (out / "try-1-floor-1" / "FAILED").exists()
     r = _sh(dict(env, FAKE_FREE_GB="100", FAKE_FREE_G3="9000"), "floor-1")
     assert "floor-1: done" in r.stderr, r.stderr + (out / "floor-1" / "phase.log").read_text()
     assert not list((tmp / "g3").glob("*/*"))           # emptied when it failed, too
-    assert (out / "floor-1.try-2" / "phase.log").exists() and not (out / "floor-1.try-2" / "cap" / "trace.txt").exists()
-    assert (out / "floor-1.try-2" / "cap" / "capture.json").exists() and "floor-1.try-2: its trace removed" in r.stderr
+    assert (out / "try-2-floor-1" / "phase.log").exists() and not (out / "try-2-floor-1" / "cap" / "trace.txt").exists()
+    assert (out / "try-2-floor-1" / "cap" / "capture.json").exists() and "try-2-floor-1: its trace removed" in r.stderr
     assert "nonsense" not in (out / "floor-1" / "phase.log").read_text()
+    # the files B200.md pools are the floors' own, not a failed try's, nor another load's
+    glob = re.search(r"summary OUT/(\S+)`", (KV / "B200.md").read_text()).group(1)
+    for other in ("floor-corpus-1", "floor-g4-1"):
+        (out / other).mkdir()
+        (out / other / "run.jsonl").write_text("")
+    assert (out / "try-1-floor-1" / "run.jsonl").exists() or (out / "try-1-floor-1" / "vllm.log").exists()
+    assert [p.parent.name for p in out.glob(glob)] == ["floor-1"]
     s = _sh(env, "status").stderr
-    assert "floor-1            done" in s and "floor-1.try-1      an earlier try: FAILED (1)" in s
+    assert "floor-1            done" in s and "try-1-floor-1      an earlier try: FAILED (1)" in s
 
 
 def test_the_check_and_each_phase_hold_the_free_space_to_what_the_phase_needs(node):

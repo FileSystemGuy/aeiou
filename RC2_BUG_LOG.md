@@ -1287,3 +1287,11 @@ from the tag. A fix that moves a published number is not here until the user has
 - **Defect:** The last line, half written, was parsed.
 - **Fix:** It is left out and said to be.
 - **Evidence:** JSONDecodeError before; a summary after.
+
+## 121. The summary `B200.md` gives pooled the corpus's run and G4's, and a failed try's, with the floors
+
+- **Where:** `kit/B200.md`; `kit/b200.sh`, `aside`.
+- **Found by:** Walking the guide's own command.
+- **Defect:** Its pattern `OUT/floor-*` matched them all.
+- **Fix:** The pattern names the floors, and a failed try is kept as `OUT/try-N-PHASE`.
+- **Evidence:** The test was written with the fix and not seen to fail first.

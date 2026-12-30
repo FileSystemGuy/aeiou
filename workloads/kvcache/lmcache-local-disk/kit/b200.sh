@@ -322,15 +322,17 @@ floors() {
 }
 traces_need() { n=0; for f in $(floors); do [ -f "$OUT/$f/DONE" ] || n=$((n + TRACE_GB)); done; echo $n; }
 
-# an earlier try of the phase in DIR, not done: moved whole to DIR.try-N, less its trace when OUT is short of room
+# an earlier try of the phase in DIR, not done: moved whole to OUT/try-N-PHASE (a name `floor-*` does not take in), less
+# its trace when OUT is short of room
 aside() { # DIR
     [ -f "$1/phase.log" ] || return 0
-    k=1; while [ -e "$1.try-$k" ]; do k=$((k + 1)); done
-    mv "$1" "$1.try-$k" || return 1
-    say "$(basename "$1"): an earlier try did not end well: kept as $1.try-$k"
-    if [ -d "$1.try-$k/cap" ] && [ "$(free_gb "$OUT")" -lt "$(traces_need)" ]; then
-        rm -f "$1.try-$k/cap/trace.txt" "$1.try-$k/cap/syscalls.bin"
-        say "$(basename "$1").try-$k: its trace removed: $(free_gb "$OUT") GB free on OUT, about $(traces_need) GB of traces still to come"
+    k=1; while [ -e "$OUT/try-$k-$(basename "$1")" ]; do k=$((k + 1)); done
+    old=$OUT/try-$k-$(basename "$1")
+    mv "$1" "$old" || return 1
+    say "$(basename "$1"): an earlier try did not end well: kept as $old"
+    if [ -d "$old/cap" ] && [ "$(free_gb "$OUT")" -lt "$(traces_need)" ]; then
+        rm -f "$old/cap/trace.txt" "$old/cap/syscalls.bin"
+        say "$old: its trace removed: $(free_gb "$OUT") GB free on OUT, about $(traces_need) GB of traces still to come"
     fi
 }
 
@@ -552,7 +554,7 @@ status() {
         n=$(basename "$d"); [ "$n" = pack ] && continue
         if [ -f "$d/DONE" ]; then s=done; elif [ -f "$d/FAILED" ]; then s="FAILED ($(cat "$d/FAILED"))"
         elif [ -f "$d/SKIPPED" ]; then s="skipped: $(cat "$d/SKIPPED")"; else s="not finished"; fi
-        case "$n" in *.try-*) s="an earlier try: $s" ;; esac
+        case "$n" in try-*) s="an earlier try: $s" ;; esac
         printf '  %-18s %s\n' "$n" "$s" >&2
     done
 }
