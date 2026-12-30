@@ -2200,6 +2200,9 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
         return Err(e);
     }
     let log = log_m.into_inner().unwrap();
+    if stopped_short(&parts) {
+        halt.store(true, Ordering::Relaxed);
+    }
     let halted = halt.load(Ordering::Relaxed);
     if let Some(reason) = hosts.and_then(|h| h.tcp.abort_reason()).filter(|_| halted) {
         // stopped because another host failed (or the coordinator went away): a failure, so
@@ -2416,8 +2419,21 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
     Ok(results)
 }
 
+/// Whether a host's part says it stopped, so may lack files: never a complete manifest, though
+/// rank 0's own watcher has not seen the stop yet.
+fn stopped_short(parts: &BTreeMap<i64, Value>) -> bool {
+    parts.values().any(|p| p["halted"] == true)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_part_that_says_it_stopped_ends_no_manifest() {
+        let parts = |halted: [bool; 2]| (0..).zip(halted).map(|(r, h)| (r, json!({"halted": h}))).collect();
+        assert!(!stopped_short(&parts([false, false])));
+        assert!(stopped_short(&parts([false, true])) && stopped_short(&parts([true, false])));
+    }
+
     use super::*;
 
     /// A stop is not a failure, and the writers leave the file in hand at once when it comes:

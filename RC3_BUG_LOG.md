@@ -455,3 +455,11 @@ user has accepted it.
 - **Fix:** A form for every length, in both writers.
 - **Evidence:** `no pad makes a 520-byte Parquet footer` before; 600 sizes in turn, and pyarrow
   reads the files, after.
+
+## 46. Rank 0 could complete a datagen's manifests over a part that said it had stopped
+
+- **Where:** `datagen.rs` `stopped_short`.
+- **Found by:** Second reading of the planner and the state.
+- **Defect:** The parts were merged without a look at `halted`; not reproduced in 19 tries.
+- **Fix:** Such a part ends the datagen.
+- **Evidence:** A unit test of the judgement.
