@@ -1246,6 +1246,18 @@ def test_all_interrupted_in_any_phase_leaves_nothing_running_and_goes_on_when_ru
     assert (tmp / "out" / "suite" / "DONE").exists() and not _left(tmp), (r.stderr, _left(tmp))
 
 
+@pytest.mark.parametrize("how", ["HUP", "QUIT"])
+def test_a_key_or_a_closed_terminal_ends_what_all_started(node, how):
+    r"""Ctrl-\ ended `b200.sh` alone, and the engine kept the GPUs."""
+    tmp, env = node
+    p = _started(tmp, dict(env, SEEDS="1", CORPUS="0", LOAD_ARGS=LONG, FAKE_WORKER="1"), "floor-1", "b200_load.py run")
+    os.killpg(p.pid, getattr(signal, "SIG" + how))         # as the terminal does it, to all of them
+    try:
+        assert p.wait(timeout=60) == 143 and not _left(tmp), _left(tmp)
+    finally:
+        _sh(env, "stop")
+
+
 def test_a_command_the_phase_starts_as_it_is_interrupted_is_ended_too(node):
     """`halt` lists the phase's processes and then signals them; what the phase started in between was on no list and
     ran on, its parent gone. Here the download ends and the next command begins just after the list is made."""

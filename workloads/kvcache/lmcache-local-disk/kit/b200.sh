@@ -197,7 +197,7 @@ stack() { # MODE DIR
     vllm serve "$MODEL" --port "$PORT" --tensor-parallel-size 8 --max-model-len 1000000 --max-num-seqs 1024 \
         --enable-prompt-tokens-details ${kv:+--kv-transfer-config "$kv"} $VLLM_ARGS > "$d/vllm.log" 2>&1 &
     note "$d/vllm.pid" $! || unnoted $! ${srv:-}
-    trap 'for f in vllm server; do q=$(pid_in "$d/$f.pid") && kill "$q" 2>/dev/null; done' TERM INT
+    trap 'for f in vllm server; do q=$(pid_in "$d/$f.pid") && kill "$q" 2>/dev/null; done' TERM INT QUIT
     wait
 }
 
@@ -331,7 +331,7 @@ begin() {
     q=$(pid_in "$OUT/driver.pid") && die "another b200.sh is running on $OUT (process $q): nothing started; end it with: sh b200.sh stop"
     note "$OUT/driver.pid" $$ || die "OUT ($OUT) cannot be written: is it full? Nothing started"
     trap 'rm -f "$OUT/driver.pid"' EXIT
-    trap 'trap "" TERM INT HUP; say "interrupted: stopping the phase and the engine"; halt; pack_results; exit 143' TERM INT HUP
+    trap 'trap "" TERM INT HUP QUIT; say "interrupted: stopping the phase and the engine"; halt; pack_results; exit 143' TERM INT HUP QUIT
     if [ -f "$OUT/work.pid" ] || ls "$OUT"/*/stack.pid > /dev/null 2>&1; then
         say "an earlier b200.sh was killed: what it left running is stopped first"; halt
     fi

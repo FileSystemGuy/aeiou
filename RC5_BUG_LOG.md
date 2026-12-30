@@ -402,3 +402,12 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Evidence:** A test runs the check's advice through a sudo that replaces PATH, and reads
   every command of the page. Before: it fails. After: passes. huggingface_hub 1.33.0's own
   message seen. No request was made.
+
+## 36. Ctrl-\ ended b200.sh all alone, and its engine kept the GPUs
+
+- **Where:** kit/b200.sh (begin, stack)
+- **Found by:** Reviewer sibtools, by reading
+- **Defect:** QUIT was in no trap.
+- **Fix:** Handled as TERM, INT, and HUP are.
+- **Evidence:** Before: the shell dies of signal 3 and the engine runs on. After: exit 143 and
+  nothing left. HUP to the whole group passes with and without.
