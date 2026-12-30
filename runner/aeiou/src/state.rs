@@ -1531,6 +1531,8 @@ pub struct Marked<'r> {
     pub roots: Vec<&'r Root>,
     /// The empty roots given a manifest, which goes too.
     empties: Vec<&'r Root>,
+    /// The roots' claims (`claim.rs`), each taken before anything is written there.
+    claims: Vec<Claim>,
 }
 
 impl Marked<'_> {
@@ -1538,6 +1540,7 @@ impl Marked<'_> {
     pub fn started(&mut self) {
         self.roots.clear();
         self.empties.clear();
+        self.claims.clear();
     }
 }
 
@@ -1558,6 +1561,9 @@ impl Drop for Marked<'_> {
 /// mark alone, what the run left could be reset by no datagen). Of several hosts rank 0 marks
 /// first and the others after it (`Tcp::others_checked`), so one that finds rank 0's manifest at
 /// an empty root shares it, and writes there that it is shared; one that does not marks its own.
+/// Of two runs begun together that both found a root clean, one has its claim and the other is
+/// refused before it writes there (2026-12-30, RC5: the one that failed took the other's marker
+/// back, and the state that run changed passed as clean).
 pub fn mark<'r>(roots: &'r [Root], rank: i64, run_dir: Option<&Path>) -> Result<Marked<'r>> {
     let mut marked = Marked::default();
     for x in roots {
@@ -1565,6 +1571,21 @@ pub fn mark<'r>(roots: &'r [Root], rank: i64, run_dir: Option<&Path>) -> Result<
             continue;
         }
         std::fs::create_dir_all(&x.dir).with_context(|| format!("creating {}", x.dir.display()))?;
+        if x.empty.is_none() || rank == 0 {
+            // another run's since the check, or a datagen's: refused with nothing touched, and what
+            // is there still as it was checked
+            let me = crate::claim::owner(&format!("{:016x}", crate::claim::random()), "aeiou run");
+            let more = json!({"run": run_dir.map(|p| p.display().to_string())});
+            marked.claims.push(crate::claim::take(At::Dir(x.dir.clone()), CLAIM, me, more, &|_| false).with_context(|| format!("state root {}", x.dir.display()))?);
+            let same = match inspect(&x.dir)? {
+                Found::Empty => x.empty.is_some(),
+                Found::Manifest { m, dirty: None } => x.manifest_sha256.as_deref() == Some(&crate::canon::sha256_hex(&m)),
+                _ => false,
+            };
+            if !same {
+                bail!("state root {}: changed by another command since this run checked it: run this again, which says how it is now", x.dir.display());
+            }
+        }
         if let Some(m) = &x.empty {
             marked.empties.push(x);
             if put_empty(&x.dir, m, rank)? {

@@ -1898,7 +1898,10 @@ Brief item 88, stage A1 (`DESIGN_REVIEW.md` §3.100, "Contract 0.41 proposed" an
   that cannot be seen, from another host or another container, the refusal gives the one command
   that gives the claim up, `truncate -s 0 'ROOT/.aeiou-claim'` (an empty claim is nobody's), and the
   same command then goes on. A claim taken over so while its datagen lives after all makes that
-  datagen fail, its manifest left `writing`. Whatever begins `.aeiou-claim` is no entry of a root.
+  datagen fail, its manifest left `writing`. *A run* takes the claim of each state root it marks
+  before it writes there, and reads the manifest and the marker once more under it (of two runs begun
+  together on one state, the one that failed took back the other's marker, and the state that run
+  changed passed as clean): a refusal names the other. Whatever begins `.aeiou-claim` is no entry of a root.
 - **Containers** are written by the Python side: `aeiou-datagen` (`builder/REFERENCE.md` §6)
   writes every dataset that has a format class, with the same names, sizes, payload, and
   manifest form (its `format` block records the class and writer library); ~~`aeiou datagen`

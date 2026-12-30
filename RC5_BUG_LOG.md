@@ -1615,3 +1615,14 @@ A fix that moves a published number is not here until the user has accepted it.
   nobody it fails, passes with it. claim.rs one_of_many_wins (8 threads, 60 rounds) and
   a_dead_owner_is_told_where_it_can_be. st_race2.py after: the second exits 1, 300 of 300 files
   right.
+
+## 139. of two runs begun together on one state, the refused one took back the other's dirty marker.
+
+- **Where:** runner/aeiou/src/state.rs mark, Marked
+- **Found by:** Reviewer lifecycle, L2: run_race2.py, two runs begun together on one state
+- **Defect:** The run that was refused removed the dirty marker of the run that went on, so a
+  changed state passed as clean (8 of 8 pairs).
+- **Fix:** A run takes the root's claim before it writes there and reads the manifest and marker
+  again under it.
+- **Evidence:** Test of_two_runs_of_one_state_one_marks_it: fails with claims not respected,
+  passes with them. run_race.py after: 8 pairs, one runs and one is refused in each.

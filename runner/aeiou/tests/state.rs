@@ -1650,6 +1650,33 @@ fn a_run_with_an_idle_instance_is_replayed_and_reset() {
     }
 }
 
+/// Of two runs that both found a state clean one is refused, and the marker of the other stays (RC5
+/// review: the one that failed removed it, and the state the other changed passed as clean); one
+/// that comes to mark a state changed since its check is refused too.
+#[test]
+fn of_two_runs_of_one_state_one_marks_it() {
+    let p = plan(1, &[]);
+    let root = common_tmp("tworuns");
+    make(&p, &root);
+    let endpoints = aeiou::endpoint::Endpoints::default();
+    let place = Place { root: &root, endpoints: &endpoints, writers: 1, compress: 1 };
+    let check = || state::check(p.loaded, p.cfg, p.model, &place, 1, 0, 0).unwrap();
+    let (first, second) = (check(), check());
+    let dirty = root.join("kv").join(state::DIRTY);
+    let mut marked = state::mark(&first, 0, Some(Path::new("/results/first"))).unwrap();
+    let was = std::fs::read(&dirty).unwrap();
+    let refused = || state::mark(&second, 0, Some(Path::new("/results/second"))).err().map(|e| format!("{e:#}")).unwrap();
+    let e = refused();
+    assert!(e.contains("kv: in use by `aeiou run` on "), "{e}");
+    assert_eq!(std::fs::read(&dirty).unwrap(), was, "the first run's marker stays");
+    marked.started();
+    drop(marked);
+    let e = refused();
+    assert!(e.contains("changed by another command since this run checked it"), "{e}");
+    assert_eq!(std::fs::read(&dirty).unwrap(), was);
+    assert!(!root.join("kv").join(aeiou::claim::CLAIM).exists());
+}
+
 /// A root that cannot be marked leaves none marked: no op was issued (RC3 review: the first of two
 /// stayed dirty, and the next run was refused until a datagen).
 #[test]
