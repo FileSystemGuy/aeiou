@@ -964,13 +964,21 @@ fn a_run_refused_before_the_gate_leaves_the_state_clean() {
     assert!(!marker.exists());
     let out = ok(&aeiou(&[&["datagen"], &args[..]].concat()));
     assert!(out.contains("0 written (0 B)"), "{out}");
-    // two hosts, the second refusing after it connected: not given --results
+    // two hosts, the second refusing after it connected: not given --results, which a timeline of
+    // planned order may be run without (one of run order is refused before it connects)
+    let mut d = doc();
+    d["actors"]["gpu"]["body"][0]["timeline"]["order"] = json!("plan");
+    std::fs::write(&ast, d.to_string()).unwrap();
+    std::fs::remove_dir_all(&root).unwrap();
     all_ok(&two("datagen", &args, &|_| vec![]));
     let res = crate::common::results("state", "refused");
     let prefix = res.prefix().to_str().unwrap().to_string();
     let got = two("run", &args, &|rank| if rank == 0 { vec!["--results".into(), prefix.clone()] } else { vec![] });
     assert!(got.iter().all(|(ok, out)| !ok && out.contains("this host was not")), "{got:?}");
     assert!(!marker.exists());
+    let again = two("datagen", &args, &|_| vec![]);
+    all_ok(&again);
+    assert!(again[0].1.contains("0 written (0 B)"), "{again:?}");
 }
 
 /// A plan with no history starts from an empty root, and a host that comes to the root well after

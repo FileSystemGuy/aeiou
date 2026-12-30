@@ -166,7 +166,7 @@ impl Feed {
 /// The log of an actor instance as a walk reads it. A file that is no log of this instance
 /// is refused when opened.
 pub struct Reader {
-    lines: std::io::Lines<std::io::BufReader<std::fs::File>>,
+    lines: std::io::BufReader<std::fs::File>,
     file: PathBuf,
     read: u64,
 }
@@ -174,17 +174,31 @@ pub struct Reader {
 impl Reader {
     pub fn open(dir: &Path, template: &str, actor: i64) -> Result<Reader> {
         let file = path(dir, template, actor);
-        let mut lines = std::io::BufReader::new(std::fs::File::open(&file).with_context(|| format!("--order: {}", file.display()))?).lines();
-        let head = lines.next().transpose().with_context(|| format!("--order: {}", file.display()))?.unwrap_or_default();
+        let mut lines = std::io::BufReader::new(std::fs::File::open(&file).with_context(|| format!("--order: {}", file.display()))?);
+        let mut head = String::new();
+        lines.read_line(&mut head).with_context(|| format!("--order: {}", file.display()))?;
+        let head = head.trim_end_matches('\n');
         if head != format!("{MAGIC} {template} {actor}") {
             bail!("--order: {}: not the order log of `{template}` instance {actor}: its first line is `{head}`", file.display());
         }
         Ok(Reader { lines, file, read: 0 })
     }
 
+    /// The next line, whole: one with no newline is what a killed run left of it, though its part
+    /// may read as a number.
+    fn line(&mut self) -> Option<std::io::Result<String>> {
+        let mut l = String::new();
+        match self.lines.read_line(&mut l) {
+            Ok(0) => None,
+            Ok(_) if l.pop() == Some('\n') => Some(Ok(l)),
+            Ok(_) => Some(Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, format!("line {} is cut", self.read + 2)))),
+            Err(e) => Some(Err(e)),
+        }
+    }
+
     /// The next op's entry; an error once the log has ended.
     pub fn next(&mut self) -> Result<Fed> {
-        match self.lines.next() {
+        match self.line() {
             None => Err(anyhow!("--order: {}: the log ends after {} ops, before the walk does: not the log of this workload's run", self.file.display(), self.read)),
             Some(Err(e)) => Err(anyhow!("--order: {}: {e}", self.file.display())),
             Some(Ok(l)) => {
@@ -202,7 +216,7 @@ impl Reader {
 
     /// The walk has ended: so has the log, or it is not this workload's run.
     pub fn finish(&mut self) -> Result<()> {
-        match self.lines.next() {
+        match self.line() {
             None => Ok(()),
             Some(_) => bail!("--order: {}: the log goes on past the walk's {} ops: not the log of this workload's run", self.file.display(), self.read),
         }

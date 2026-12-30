@@ -812,3 +812,13 @@ from the tag. A fix that moves a published number is not here until the user has
   were made under.
 - **Fix:** It is worked out from the ranks and rotation in the manifest.
 - **Evidence:** The root held the other rank's files before; not after.
+
+## 73. The half line a killed run left at its order log's end was read as a whole entry
+
+- **Where:** `runner/aeiou/src/order.rs`, `Reader::line`.
+- **Found by:** The test of the reset after a killed run.
+- **Defect:** A line cut in a number or an error's name can still read as one, so the walk went
+  on with a clock or an answer that never was.
+- **Fix:** A line with no newline is where the log was cut, for a reset and for `dry-run
+  --order`.
+- **Evidence:** "answered E, which it does not expect" before; 30 of 30 after.
