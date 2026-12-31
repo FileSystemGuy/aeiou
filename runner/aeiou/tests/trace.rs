@@ -312,19 +312,31 @@ fn clean_namespaces_keeps_what_the_trace_did_not_make() {
         // something of the person's in a directory the trace made
         std::fs::write(root.join("e/mine"), b"mine").unwrap();
         let (ok, e) = run();
-        assert!(!ok && e.contains("exists, and the trace creates it") && e.contains("e (") && root.join("e/mine").exists(), "{tag}: {e}");
-        std::fs::remove_file(root.join("e/mine")).unwrap();
-        // v0.10.3 did not list what is in a directory of the trace's, renamed
-        assert_eq!(root.join("e/a").exists(), old, "{tag}");
-        std::fs::remove_dir_all(root.join("e")).ok();
-        let (ok, e) = run();
         assert!(!ok && e.contains("out.old") && e.contains("put the tree back"), "{tag}: {e}");
         assert_eq!(std::fs::read(root.join("out.old/model")).unwrap(), b"mine", "{tag}");
         // the tree put back
         std::fs::remove_dir_all(root.join("out")).unwrap();
         std::fs::rename(root.join("out.old"), root.join("out")).unwrap();
         let (ok, e) = run();
+        assert!(!ok && e.contains("exists, and the trace creates it") && e.contains("e (") && root.join("e/mine").exists(), "{tag}: {e}");
+        // v0.10.3 did not list what is in a directory of the trace's, renamed
+        assert_eq!(root.join("e/a").exists(), old, "{tag}");
+        std::fs::remove_dir_all(root.join("e")).unwrap();
+        let (ok, e) = run();
         assert!(ok && root.join("out.old/model").exists(), "{tag}: {e}");
+    }
+}
+
+/// A file missing under the root may be one a call the trace file leaves out made (a `link`, git's):
+/// the refusal says so (RC7), and says nothing of it where there is none.
+#[test]
+fn a_missing_input_is_said_to_be_perhaps_a_links() {
+    let d = tmpdir("links");
+    for (notes, want) in [(r#"{"not_counted:link":9,"calls_not_exported":1}"#, true), (r#"{"not_counted:chmod":2}"#, false)] {
+        let p = abstract_with(&d, &format!("{{\"aeiou_trace\":1,\"lanes\":1,\"creates\":[],\"notes\":{notes}}}\n{{\"lane\":0,\"op\":\"stat\",\"path\":\"x\"}}\n"), Some(1));
+        let (loaded, _) = leaked(&p, 1);
+        let e = aeiou::trace::check_root(loaded.traces.get("t.jsonl").unwrap(), &d, true).unwrap_err().to_string();
+        assert!(e.contains("must be under --root") && e.contains("leaves out made it, of link (9)") == want && e.contains("leaves out") == want, "{e}");
     }
 }
 

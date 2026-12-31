@@ -3333,7 +3333,12 @@ with (a lock file taken and removed by several processes in a loop), whose repla
   (until 2026-11-02, `DESIGN_REVIEW.md` §3.92): it is a `truncate` line with its `path` and
   `len`, and a `fallocate` carries its `mode` by flag name (`"mode":["KEEP_SIZE","PUNCH_HOLE"]`,
   none for mode 0), a mode with a bit no flag names left out and noted
-  (`not_exported:fallocate:mode …`), never written as another. Nothing that frees or moves a
+  (`not_exported:fallocate:mode …`), never written as another. A `renameat2` with `RENAME_NOREPLACE`,
+  today's `mv`, is a `rename` line (2026-12-31, RC7: it was left out, and the names it made were taken for
+  inputs), but where it was refused for what is there (`EEXIST`, which a plain one would replace) or for the flag
+  (`EINVAL`); with another flag it is left out and noted (`not_exported:renameat2:…`). A
+  `link` is left out too (`not_counted:link`): a trace that uses the name it makes, git's, cannot be replayed,
+  and the refusal before the gate names the calls. Nothing that frees or moves a
   file's space is dropped: the filesystem's work of taking a file's extents apart and
   reclaiming them, deferred, is a load of its own. The runner issues both as the trace made
   them under every API (`truncate` inline under `io_uring`, which has no opcode for a path;

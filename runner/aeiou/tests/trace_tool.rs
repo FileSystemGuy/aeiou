@@ -2088,7 +2088,8 @@ fn export_leaves_out_o_path_and_o_tmpfile_opens_and_names_dropped_flags() {
 /// Calls the trace file cannot say yet are noted and left out, never exported as another call
 /// or as a word the runner refuses (`FS_API_SWEEP.md` S-27, S-28, S-25): an `lseek` to
 /// `SEEK_DATA` or `SEEK_HOLE` (the open's later reads and writes then carry their offsets), a
-/// `renameat2` with a flag, and a rename into the root from outside it.
+/// `renameat2` with a flag but `RENAME_NOREPLACE`, and that too where it was refused for what is
+/// there (RC7: done, it is a rename, `mv`'s), and a rename into the root from outside it.
 #[test]
 fn export_notes_and_leaves_out_what_the_trace_file_cannot_say() {
     let d = tmp("cannot-say");
@@ -2105,6 +2106,9 @@ fn export_notes_and_leaves_out_what_the_trace_file_cannot_say() {
             r#"100 1700000000.000600 renameat2(AT_FDCWD</d>, "/d/c", AT_FDCWD</d>, "/d/e", RENAME_NOREPLACE) = 0 <0.000010>"#,
             r#"100 1700000000.000700 renameat2(AT_FDCWD</d>, "/d/g", AT_FDCWD</d>, "/d/h", 0) = 0 <0.000010>"#,
             r#"100 1700000000.000800 rename("/tmp/x", "/d/y") = 0 <0.000010>"#,
+            r#"100 1700000000.000900 renameat2(AT_FDCWD</d>, "/d/i", AT_FDCWD</d>, "/d/j", RENAME_NOREPLACE) = -1 EEXIST (File exists) <0.000010>"#,
+            r#"100 1700000000.001000 renameat2(AT_FDCWD</d>, "/d/k", AT_FDCWD</d>, "/d/l", RENAME_NOREPLACE) = -1 ENOENT (No such file or directory) <0.000010>"#,
+            r#"100 1700000000.001100 openat(AT_FDCWD</d>, "/d/j", O_WRONLY|O_CREAT, 0644) = 3</d/j> <0.000010>"#,
             "",
         ]
         .join("\n"),
@@ -2115,8 +2119,11 @@ fn export_notes_and_leaves_out_what_the_trace_file_cannot_say() {
     assert_eq!(o.status.code(), Some(0), "{}", text(&o).1);
     let lines: Vec<Value> = std::fs::read_to_string(&out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
     let ops: Vec<(&str, &Value)> = lines[1..].iter().map(|l| (l["op"].as_str().unwrap(), &l["offset"])).collect();
-    assert_eq!(ops, [("open", &Value::Null), ("read", &json!(8192)), ("close", &Value::Null), ("rename", &Value::Null)], "{lines:#?}");
-    assert_eq!((&lines[4]["path"], &lines[4]["to"]), (&json!("g"), &json!("h")));
+    assert_eq!(ops, [("open", &Value::Null), ("read", &json!(8192)), ("close", &Value::Null), ("rename", &Value::Null), ("rename", &Value::Null), ("rename", &Value::Null), ("open", &Value::Null)], "{lines:#?}");
+    let renames: Vec<_> = lines[4..7].iter().map(|l| (l["path"].as_str().unwrap(), l["to"].as_str().unwrap(), l["ret"].as_str())).collect();
+    assert_eq!(renames, [("c", "e", None), ("g", "h", None), ("k", "l", Some("ENOENT"))]);
+    // `j` was there, which the refusal showed
+    assert_eq!((&lines[0]["creates"], &lines[0]["moved_to"]), (&json!([]), &json!(["e", "h"])));
     let notes = &lines[0]["notes"];
     for (k, n) in [
         ("not_exported:lseek:SEEK_DATA", 1),

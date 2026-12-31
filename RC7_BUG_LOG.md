@@ -417,3 +417,15 @@ moves a published number is not here until the user has accepted it.
   with --clean-namespaces: the person's model.pt gone before, kept now; 12,000 fuzzed races: no
   input listed where v0.10.3 listed none, and no replay (by a model of the lines) that fails
   where v0.10.3's passed.
+
+## 31. A trace of today's `mv` could not be replayed
+
+- **Level:** S2, common
+- **Where:** runner/aeiou/src/strace.rs (renameat2's flags), trace.rs `check_root`
+- **Found by:** The adversarial review of rc7-trace, P4
+- **Defect:** `renameat2` with RENAME_NOREPLACE was left out of the export, so the names it made
+  were taken for inputs that must exist, and the replay was refused.
+- **Fix:** It is a `rename` line, but where refused with EEXIST or EINVAL. A `link` has no op:
+  the refusal names the calls left out.
+- **Evidence:** export_notes_and_leaves_out_what_the_trace_file_cannot_say,
+  a_missing_input_is_said_to_be_perhaps_a_links; a real mv script replayed, v0.10.3 refuses it.

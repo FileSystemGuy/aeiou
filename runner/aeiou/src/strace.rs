@@ -3367,9 +3367,12 @@ impl Tracer {
                 kind = "rmdir";
             }
             let p = self.under(path.as_deref());
-            // renameat2's flags (exchange, no-replace, whiteout): no rename of the trace file's
-            // yet (FS_API_SWEEP.md S-27, S-40)
+            // renameat2's flags (exchange, whiteout): no rename of the trace file's yet
+            // (FS_API_SWEEP.md S-27, S-40). One with RENAME_NOREPLACE alone, `mv`'s, is what a plain one
+            // is, but where it was refused for what is there, which a plain one would replace, or by
+            // a filesystem without the flag
             let flags = (name == "renameat2").then(|| a.get(4).map(|f| f.trim()).filter(|f| *f != "0")).flatten();
+            let flags = flags.filter(|f| *f != "RENAME_NOREPLACE" || matches!(err, Some("EEXIST" | "EINVAL")));
             if let (0, "truncate", Some(at)) = (ret, kind, &path) {
                 // the size known from here on, as an open that truncates makes it
                 if p.is_some() || self.names.contains_key(name_key(at).as_str()) {
@@ -3418,9 +3421,13 @@ impl Tracer {
             }
             if let (Some(_), Some(p)) = (inst, &p) {
                 self.count(tid, kind);
+                let refused = if flags.is_some() && err == Some("EEXIST") { self.rename_target(tid, a, di, pi) } else { None };
                 if let (Some(f), Some(ex)) = (flags, self.export.as_mut()) {
                     ex.note("calls_not_exported", 1);
                     ex.note(&format!("not_exported:renameat2:{f}"), 1);
+                    if let Some(to) = refused {
+                        (ex.shown_at(p), ex.shown_at(&to));
+                    }
                 } else if self.export.is_some() {
                     let to = if kind == "rename" { self.rename_target(tid, a, di, pi) } else { None };
                     self.export.as_mut().unwrap().path_op(when, kind, name, p, a, pi, to.as_deref(), err)?;

@@ -286,7 +286,10 @@ work item of its own.
   RENAME_EXCHANGE`) and left out, still counted among the metrics' renames; an exchange trades
   the two names' known sizes; test `export_notes_and_leaves_out_what_the_trace_file_cannot_say`;
   two corpus goldens lose a failed `RENAME_NOREPLACE` rename line for the note. Left out because
-  the language has no `renameat2` yet: it is implemented with S-40, brief item 58, contract 0.15.*
+  the language has no `renameat2` yet: it is implemented with S-40, brief item 58, contract 0.15.
+  Revised 2026-12-31 (RC7): one with `RENAME_NOREPLACE` alone, today's `mv`, is exported as the plain
+  rename it is, and refused so too, but for `EEXIST` (a plain one would replace what is there) and
+  `EINVAL` (the filesystem has no such flag), which stay noted and left out.*
 - **S-28** (A) `lseek` `SEEK_DATA`/`SEEK_HOLE` are exported as `DATA`/`HOLE`, which the runner's
   `Whence` refuses, so the whole trace file is unusable. Exported only once B adds them (S-40);
   until then noted and left out. *Status: fixed 2026-11-02: noted

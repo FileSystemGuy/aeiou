@@ -1067,9 +1067,19 @@ fn found(place: &(impl Place + ?Sized), p: &str) -> (String, std::io::Result<Opt
 /// rank 0 prepares it, so only rank 0 checks the creates, after its clean; another host
 /// checking them would race that clean.
 pub fn check_root(tf: &TraceFile, place: &(impl Place + ?Sized), creates: bool) -> Result<RootCheck> {
+    // first, since after a replay what was renamed is missing where it was
+    let old = tf.header.creates.iter().filter(|p| tf.brought.contains(*p) && !tf.inputs.contains(p));
+    for p in tf.header.moved_to.iter().chain(old).filter(|_| creates) {
+        if let (at, Ok(Some(_))) = found(place, p) {
+            bail!("trace `{}`: {} ({at}) exists, and the trace renames there what it did not make: after a replay that is the application's own data, which --clean-namespaces does not remove: put the tree back as it was", tf.name, p);
+        }
+    }
+    // the calls the file leaves out that give a file a name, which the trace may then have used
+    let left: Vec<String> = tf.header.notes.iter().filter(|(k, _)| matches!(k.as_str(), "not_counted:link" | "not_counted:linkat" | "not_counted:symlink" | "not_counted:symlinkat") || k.starts_with("not_exported:rename")).map(|(k, n)| format!("{} ({n})", k.split_once(':').map_or("", |x| x.1))).collect();
+    let left = if left.is_empty() { String::new() } else { format!("; or a call the trace file leaves out made it, of {}, and it cannot be replayed", left.join(", ")) };
     for p in &tf.inputs {
         let (at, r) = found(place, p);
-        let missing = |e: String| anyhow!("trace `{}`: {} ({at}): {e}: the application's data must be under --root (or the endpoint of the name it falls under)", tf.name, p);
+        let missing = |e: String| anyhow!("trace `{}`: {} ({at}): {e}: the application's data must be under --root (or the endpoint of the name it falls under){left}", tf.name, p);
         let (is_file, len) = r.map_err(|e| missing(e.to_string()))?.ok_or_else(|| missing(std::io::Error::from_raw_os_error(libc::ENOENT).to_string()))?;
         if let Some(need) = tf.read_extent.get(p) {
             if is_file && (len as i64) < *need {
@@ -1096,12 +1106,6 @@ pub fn check_root(tf: &TraceFile, place: &(impl Place + ?Sized), creates: bool) 
     for p in tf.made().filter(|_| creates) {
         if let (at, Ok(Some(_))) = found(place, p) {
             bail!("trace `{}`: {} ({at}) exists, and the trace creates it: remove it or pass --clean-namespaces, which leaves a directory that holds what the trace did not make", tf.name, p);
-        }
-    }
-    let old = tf.header.creates.iter().filter(|p| tf.brought.contains(*p) && !tf.inputs.contains(p));
-    for p in tf.header.moved_to.iter().chain(old).filter(|_| creates) {
-        if let (at, Ok(Some(_))) = found(place, p) {
-            bail!("trace `{}`: {} ({at}) exists, and the trace renames there what it did not make: after a replay that is the application's own data, which --clean-namespaces does not remove: put the tree back as it was", tf.name, p);
         }
     }
     Ok(RootCheck { file: tf.name.clone(), inputs: tf.inputs.len(), creates: tf.made().count() })

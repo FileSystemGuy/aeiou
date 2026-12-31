@@ -189,7 +189,8 @@ to the one `--root`. A sequential read or write on an open that more than one la
 written positioned at the offset the trace shows it used, as is every read and write on an
 open whose `O_APPEND` write went to a known end of the file; an `mmap` of a file range is one
 positioned `read` of the range (`"mapped": true`), as much of it as the file holds; a call the schema has no op for is dropped and counted by
-name in the header's `notes`. An `O_PATH` open (a handle on the path that moves no data) and an
+name in the header's `notes` (a `link`, so a trace that uses the name it makes, git's, cannot be
+replayed; a `renameat2` with a flag other than `RENAME_NOREPLACE`, `mv`'s, which is a rename). An `O_PATH` open (a handle on the path that moves no data) and an
 `O_TMPFILE` one (an unnamed file in the directory it names) are left out and noted
 (`not_exported:open:O_PATH`), never written as an open of the file or the directory, and the
 calls on the descriptor with them; a flag of an open the trace file has no name for is left
