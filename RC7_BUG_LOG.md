@@ -365,3 +365,14 @@ moves a published number is not here until the user has accepted it.
 - **Evidence:** a_directory_of_a_hashs_first_digits_is_a_field (10 layouts, both orders);
   kv2a/kv2b 3 templates each, accepted with 0 differences; a real git repository reads
   .git/objects/{a:x2}/{b:x38}.
+
+## 27. The dry run of a trace took an unlinked, still open file for the new one of its name
+
+- **Level:** S1, rare
+- **Where:** runner/aeiou/src/metrics.rs `trace_walk`, `Stream::record`
+- **Found by:** Round 6 finder (trace), finding 6
+- **Defect:** Each open's file was kept by its path, so an open of a file made again under its
+  name replaced the first open's file.
+- **Fix:** A trace's files are kept by open id, as the trace's own metrics keep them.
+- **Evidence:** a_dry_run_of_a_trace_knows_a_file_by_its_open: the two documents differed (12488
+  distinct bytes against 8392), now equal; dl.py deleted now equal.

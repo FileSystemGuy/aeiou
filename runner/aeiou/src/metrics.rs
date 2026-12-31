@@ -951,7 +951,9 @@ impl<'m, 'a: 'm> Stream<'m, 'a> {
             OpKind::Read => R,
             OpKind::Write => W,
             OpKind::Close => {
-                files.remove(&held);
+                if oid.is_none() {
+                    files.remove(&held); // a trace's stays: a dup of the open may outlive this close
+                }
                 for k in 0..2 {
                     if let Some(r) = runs.remove(&(path, k)) {
                         m.run_done(k, &r);

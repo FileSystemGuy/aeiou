@@ -361,6 +361,9 @@ fn a_dry_run_of_a_trace_knows_a_file_by_its_open() {
         io("write", 0, 0, 50),
         io("read", 0, 4096, 4096),
         json!({"op": "close", "fd": 0}),
+        // a dup's use of it after that close, and the dup's own
+        io("read", 0, 0, 8192),
+        json!({"op": "close", "fd": 0}),
         io("read", 1, 0, 100),
         json!({"op": "ftruncate", "fd": 1, "len": 0}),
         io("read", 1, 0, 100),
