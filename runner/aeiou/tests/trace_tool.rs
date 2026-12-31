@@ -847,6 +847,98 @@ fn a_root_reached_through_a_link_is_counted_under_both_its_names() {
     assert_eq!(of(&cap, "/data"), of(&one, "/mnt/real"));
 }
 
+/// The strace of `calls` under `/d`, each a lane, its start in milliseconds, and its text.
+fn timed_strace(calls: &[(u32, u64, String)]) -> String {
+    calls.iter().map(|(pid, ms, c)| format!("{pid} {}.{:03}000 {c} <0.000010>\n", 1_700_000_000 + ms / 1000, ms % 1000)).collect()
+}
+
+/// The digest's document of `trace`, read under `/d` with `more`.
+fn digest_of(dir: &Path, trace: &str, more: &[&str]) -> Value {
+    let f = dir.join("t.strace");
+    std::fs::write(&f, trace).unwrap();
+    let o = tool(&[&["digest", s(&f), "--root", "/d", "--no-questions"], more].concat());
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o).1);
+    serde_json::from_slice(&o.stdout).unwrap()
+}
+
+/// A file of one write, synced, at `ms`: its calls.
+fn saved(ms: u64, path: &str) -> Vec<(u32, u64, String)> {
+    [
+        format!("openat(AT_FDCWD</d>, \"/d/{path}\", O_WRONLY|O_CREAT|O_TRUNC, 0644) = 3</d/{path}>"),
+        format!("write(3</d/{path}>, \"\"..., 1048576) = 1048576"),
+        format!("fsync(3</d/{path}>) = 0"),
+        format!("close(3</d/{path}>) = 0"),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, c)| (7, ms + i as u64, c))
+    .collect()
+}
+
+/// A save written under a temporary name, its file's or its directory's, renamed, and removed
+/// two saves later was `kept`, and its owner's true answer refused (RC6): the removal is of the
+/// open that wrote the file, whatever its name by then.
+#[test]
+fn a_save_renamed_into_place_and_pruned_is_kept_so_many() {
+    let d = tmp("renamed-saves");
+    let call = |ms: u64, c: String| (7u32, ms, c);
+    let retention = |calls: &[(u32, u64, String)], more: &[&str]| {
+        let doc = digest_of(&d, &timed_strace(calls), more);
+        let site = doc["sites"].as_array().unwrap().iter().find(|s| s["kind"] == "bulk_write").unwrap().clone();
+        (site["retention"].clone(), doc["rejected"].clone(), site["facts"].clone())
+    };
+    for how in ["direct", "file", "one name", "directory", "file and directory", "rotated"] {
+        let mut calls = vec![];
+        for n in 0..6u64 {
+            let ms = 1000 * n;
+            let dir = matches!(how, "directory" | "file and directory");
+            let (tmp, name) = match how {
+                "direct" => (format!("m_{n}.pt"), format!("m_{n}.pt")),
+                "file" => (format!("m_{n}.pt.part"), format!("m_{n}.pt")),
+                "one name" => ("new.part".into(), format!("m_{n}.pt")),
+                "directory" => (format!("tmp-c-{n}/x.bin"), format!("c-{n}/x.bin")),
+                "file and directory" => (format!("tmp-c-{n}/x.part"), format!("c-{n}/x.bin")),
+                _ => ("new.part".into(), "last.0".into()),
+            };
+            calls.extend(saved(ms, &tmp));
+            if how == "rotated" {
+                if n > 1 {
+                    // over the oldest from the third save on
+                    calls.push(call(ms + 10, "rename(\"/d/last.0\", \"/d/older.1\") = 0".into()));
+                } else if n == 1 {
+                    calls.push(call(ms + 10, "rename(\"/d/last.0\", \"/d/older.1\") = 0".into()));
+                }
+            }
+            if how == "file and directory" {
+                calls.push(call(ms + 10, format!("rename(\"/d/{tmp}\", \"/d/tmp-c-{n}/x.bin\") = 0")));
+            }
+            if dir {
+                calls.push(call(ms + 11, format!("rename(\"/d/tmp-c-{n}\", \"/d/c-{n}\") = 0")));
+            } else if tmp != name {
+                calls.push(call(ms + 11, format!("rename(\"/d/{tmp}\", \"/d/{name}\") = 0")));
+            }
+            if n >= 2 && how != "rotated" {
+                calls.push(call(ms + 12, format!("unlink(\"/d/{}\") = 0", name.replace(&n.to_string(), &(n - 2).to_string()))));
+            }
+        }
+        let (r, ..) = retention(&calls, &[]);
+        assert_eq!(r, json!({"verdict": "keeps", "n": 2, "deleted": 4, "unsafe": 0}), "{how}");
+    }
+    // removed before the next was written: as unsafe as under its own name
+    let mut calls = vec![];
+    for n in 0..4u64 {
+        if n > 0 {
+            calls.push(call(1000 * n - 1, format!("unlink(\"/d/m_{}.pt\") = 0", n - 1)));
+        }
+        calls.extend(saved(1000 * n, &format!("m_{n}.pt.part")));
+        calls.push(call(1000 * n + 11, format!("rename(\"/d/m_{n}.pt.part\", \"/d/m_{n}.pt\") = 0")));
+    }
+    assert_eq!(retention(&calls, &[]).0["verdict"], "unsafe");
+    // nothing removed
+    calls.retain(|(_, _, c)| !c.starts_with("unlink"));
+    assert_eq!(retention(&calls, &[]).0["verdict"], "kept");
+}
+
 /// G28 (brief item 88, addition 4, 2026-12-17): in a capture whose record says the command was
 /// `aeiou run`, a lane whose every call is on the root or a `.aeiou` name is the runner's own
 /// (its empty check, its manifest and the root's fsync), set aside before the analysis and

@@ -464,6 +464,9 @@ struct Template {
     runs: LogHist,
     touches: Vec<Touch>,
     removes: Vec<(i64, u32)>,
+    /// Its files removed, or replaced, under a name a rename gave them (`Digester::wrote`): when,
+    /// and the open that wrote each.
+    gone: Vec<(i64, usize)>,
     /// Its written files renamed over a file the trace had written or sized: the path here, and the
     /// name it took, by template and path id.
     over: Vec<(u32, (usize, u32))>,
@@ -1027,6 +1030,9 @@ struct Digester {
     /// Every path's (template, path id) under each directory above it, so a directory's rename
     /// moves its files without a look at any other (`FS_API_SWEEP.md` S-26).
     below: HashMap<String, Vec<(usize, u32)>>,
+    /// The open that wrote the file at a name, by (template, path id): the template and the touch of
+    /// each, moved by the file's renames and its directory's, so its removal is its save's (RC6).
+    wrote: HashMap<(usize, u32), (usize, usize)>,
     opens: HashMap<i64, Open>,
     /// The opens named after a close line, and the ops that name each still to come: each ends at
     /// its last, where any other ends at its close.
@@ -1151,6 +1157,7 @@ impl Digester {
                     runs: LogHist::default(),
                     touches: Vec::new(),
                     removes: Vec::new(),
+                    gone: Vec::new(),
                     over: Vec::new(),
                     space: Space::default(),
                     written: HashMap::default(),
@@ -1183,6 +1190,10 @@ impl Digester {
     /// A rename's file keeps its size and its writes under its new name; a file the trace wrote
     /// or sized there before is replaced, a removal (`FS_API_SWEEP.md` S-26).
     fn renamed(&mut self, t: i64, (tpl, p): (usize, u32), (t2, p2): (usize, u32)) {
+        let (by, before) = (self.wrote.remove(&(tpl, p)), self.wrote.remove(&(t2, p2)));
+        if let Some(by) = by {
+            self.wrote.insert((t2, p2), by);
+        }
         let (size, written) = (self.by_id[tpl].space.size.remove(&p), self.by_id[tpl].space.written.remove(&p));
         // the written bytes go with the name, and replace what the target's held
         let bytes = self.by_id[tpl].written.remove(&p);
@@ -1203,7 +1214,17 @@ impl Digester {
                 self.by_id[tpl].over.push((p, (t2, p2)));
             }
             self.by_id[t2].removes.push((t, p2));
+            // a save under a name it was given goes as another takes the name; one written for
+            // that name is `over`'s
+            if let Some((w, i)) = before.filter(|&b| self.moved(b, (t2, p2)) && !by.is_some_and(|by| by.0 == b.0 && !self.moved(by, (tpl, p)))) {
+                self.by_id[w].gone.push((t, i));
+            }
         }
+    }
+
+    /// Whether the file the touch `by` wrote had another name than `at` then.
+    fn moved(&self, by: (usize, usize), at: (usize, u32)) -> bool {
+        (by.0, self.by_id[by.0].touches[by.1].path) != at
     }
 
     fn slot(&mut self, lane: i64) -> u64 {
@@ -1278,6 +1299,9 @@ impl Digester {
         };
         if u.bytes[kind] == 0 && n > 0 {
             u.began[kind] = t;
+            if kind == 1 {
+                self.wrote.insert((u.tpl, u.path), (u.tpl, u.touch));
+            }
         }
         u.bytes[kind] += n;
         u.data.add(off, n);
@@ -1439,7 +1463,13 @@ impl Digester {
                 let (tpl, p) = self.template(path);
                 self.path_op(lane, op, t, dur, tpl);
                 if op == "unlink" && e.ret.as_ref().map_or(true, |r| r.as_i64() == Some(0)) {
-                    self.by_id[tpl].removes.push((t, p));
+                    let by = self.wrote.remove(&(tpl, p)).filter(|&b| self.moved(b, (tpl, p)));
+                    if let Some((w, i)) = by {
+                        self.by_id[w].gone.push((t, i));
+                    }
+                    if by.is_none_or(|b| b.0 != tpl) {
+                        self.by_id[tpl].removes.push((t, p));
+                    }
                     self.by_id[tpl].space.written.remove(&p);
                     self.by_id[tpl].space.size.remove(&p);
                 }
@@ -2518,7 +2548,8 @@ fn saves_of(touches: &[&Touch]) -> Vec<Save> {
     out
 }
 
-/// What the trace deleted of this template's saves: nothing (`kept`), only saves an already
+/// What the trace deleted of this template's saves, under the names it wrote or the ones renames
+/// gave them: nothing (`kept`), only saves an already
 /// stable later one replaced (`keeps` N, the most it held at once after a deletion), or a save
 /// before the next was stable (`unsafe`). A path the trace never wrote is a save from before it.
 /// Undecided where saves so near one another that a burst holds several may have been that next
@@ -2532,12 +2563,13 @@ fn retention_of(tp: &Template, saves: &[Save], touches: &[&Touch]) -> Value {
             save_of.entry(*p).or_insert(i as i64);
         }
     }
+    let its = |u: &Touch| saves.partition_point(|s| s.first <= u.first) as i64 - 1;
     let ends: Vec<i64> = saves.iter().map(|s| s.last).collect();
     // of each burst its opens as they began, each with the first end of it and those after it
     let mut opens: Vec<Vec<(i64, i64)>> = vec![vec![]; saves.len()];
     let mut closed: HashMap<u32, i64> = HashMap::default();
     for u in touches {
-        opens[save_of[&u.path] as usize].push((u.first, u.last));
+        opens[its(u) as usize].push((u.first, u.last));
         closed.entry(u.path).and_modify(|e| *e = (*e).max(u.last)).or_insert(u.last);
     }
     for o in &mut opens {
@@ -2546,13 +2578,14 @@ fn retention_of(tp: &Template, saves: &[Save], touches: &[&Touch]) -> Value {
     }
     let (mut deleted, mut unsafe_, mut untold, mut held) = (0u64, 0u64, 0u64, 0usize);
     let mut dead: HashSet<usize> = HashSet::default();
-    let mut removes = tp.removes.clone();
+    // when, of which path, of which save, and that file's end
+    let mut removes: Vec<(i64, u32, i64, Option<i64>)> = tp.removes.iter().map(|&(t, p)| (t, p, save_of.get(&p).copied().unwrap_or(-1), closed.get(&p).copied())).collect();
+    removes.extend(tp.gone.iter().map(|&(t, i)| (t, &tp.touches[i])).map(|(t, u)| (t, u.path, its(u), Some(u.last))));
     removes.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| tp.paths[a.1 as usize].cmp(&tp.paths[b.1 as usize])));
-    for (t, p) in removes {
-        let k = save_of.get(&p).copied().unwrap_or(-1);
+    for (t, _, k, end) in removes {
         deleted += 1;
         if !((k + 1) as usize..saves.len()).any(|j| ends[j] <= t) {
-            let after = closed.get(&p).zip(opens.get(k as usize)).is_some_and(|(&end, o)| o.get(o.partition_point(|x| x.0 < end)).is_some_and(|x| x.1 <= t));
+            let after = end.zip(opens.get(k as usize)).is_some_and(|(end, o)| o.get(o.partition_point(|x| x.0 < end)).is_some_and(|x| x.1 <= t));
             if after { untold += 1 } else { unsafe_ += 1 }
         }
         if k >= 0 {

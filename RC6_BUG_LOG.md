@@ -218,3 +218,15 @@ published number is not here until the user has accepted it.
 - **Evidence:** trace_tool::a_root_reached_through_a_link_is_counted_under_both_its_names,
   strace::tests::a_line_is_relinked_by_whole_names. The reviewer's checkpoint: 88 calls and
   25,172,040 bytes under either name.
+
+## 15. A checkpoint written under a temporary name, renamed, and pruned was called kept
+
+- **Level:** S1, common
+- **Where:** runner/aeiou/src/digest.rs Digester::wrote, renamed, retention_of
+- **Found by:** Round 5's trace review, its programs traced and digested; reproduced on v0.10.2.
+- **Defect:** The retention read only the unlinks of the written names, so a save's removal
+  under its final name was nobody's, and the owner's true answer was refused.
+- **Fix:** The open that wrote a file is carried through the file's renames and its directory's,
+  and its removal, or its replacement in a rotation, is that open's save's.
+- **Evidence:** trace_tool::a_save_renamed_into_place_and_pruned_is_kept_so_many: six ways to
+  name a save, each keeps 2; unsafe stays unsafe.

@@ -305,7 +305,8 @@ save keeps it, else undecided until one; its *rewrite* (a checkpoint is never ov
 so a byte of a path written again, by any later open, truncated or unlinked between or not, is
 evidence against one; several opens writing apart, `writers`, are not; and a save written under
 another name and renamed over the one before it, `replaced`, is not either), the share of opens with an `fsync`;
-*retention*, from its unlinks: `kept` (nothing deleted), `keeps` N (saves deleted only once
+*retention*, from its unlinks, a file followed through its renames and its directory's:
+`kept` (nothing deleted), `keeps` N (saves deleted only once
 a later one was stable; N the most held after a deletion, and 1 where each save replaced the
 one before it by a rename), or `unsafe` (a save deleted
 before the next was stable), undecided where saves so near one another that a burst holds
