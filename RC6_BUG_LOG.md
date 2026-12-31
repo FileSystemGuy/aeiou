@@ -37,3 +37,17 @@ published number is not here until the user has accepted it.
   where that is set, else HF_HOME's hub, a link followed.
 - **Evidence:** The new test failed (exit 0) and passes for no room, no right to write, and a
   model already held.
+
+## 3. aeiou-build made a lock again without its rules, and a run that did not pass then did
+
+- **Level:** S1, rare
+- **Where:** builder/aeiou/cli.py (_relock), man/aeiou-build.1.md, builder/REFERENCE.md
+- **Found by:** Round 5's review of the planning code: a lock with rules at the default place,
+  then a build of its abstract
+- **Defect:** aeiou-build locks every case of what it wrote again, and a lock made with
+  `aeiou-params lock --rules` at the default place lost its freeze and its constraints: the same
+  run went from exit 3 to exit 0, the workload id the same, with only `relocked FILE` said.
+- **Fix:** Such a lock is left alone, named in a FAIL line with the command that makes it, and
+  the build exits 1. A lock whose abstract has not changed is passed over.
+- **Evidence:** test_lock.py test_aeiou_build_leaves_a_lock_made_with_rules_alone: the old code
+  exits 0; the new passes, with the file's other 36 tests.

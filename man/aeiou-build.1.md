@@ -33,7 +33,8 @@ After a script's abstracts are written, the build re-locks every committed use c
 of them that has a lock (`cases/<case>/case.lock.json`, **aeiou-params**(1) `lock`): the
 abstract's hash, which the lock pins, has changed. It prints `relocked <file>` for a lock
 that changed, and fails, after writing the abstract, when a case no longer resolves against
-it. A case with no lock is left to its author; `--check` writes nothing and re-locks nothing.
+it. A case with no lock is left to its author, and so is a lock made with
+`aeiou-params lock --rules`, which the build names and exits 1 for; `--check` writes nothing and re-locks nothing.
 
 The builder enforces one discipline: a symbolic value has no truth value, cannot be
 iterated, and cannot be converted to an int. `for j in P.batch`, `if step % 500 == 0`, and

@@ -269,6 +269,15 @@ def main(argv=None) -> int:
     return status
 
 
+def _rules_of(f):
+    """The rules file a lock says it was made with (`aeiou-params lock --rules`), or None."""
+    try:
+        rules = json.loads(f.read_text(encoding="utf-8"))["provenance"]["rules"]
+        return rules["path"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 def _relock(paths) -> int:
     """The last step of a build (DESIGN_REVIEW.md §3.78 point 17): every committed case of an
     abstract just written that has a lock is locked again, since the abstract's hash, which every
@@ -277,6 +286,15 @@ def _relock(paths) -> int:
     status = 0
     cases = sorted({c for p in paths for c in lock.cases_of(p)})
     for case in cases:
+        f = case / lock.LOCK_FILE
+        rules = _rules_of(f)
+        if rules is not None and lock.pins_what_is_there(f, lock.workloads_of(case)):
+            continue
+        if rules is not None:                       # made again without them it would hold none of its freeze and constraints
+            print(f"FAIL {f}: the abstract was written, the lock of its case is not: it was made with the rules {rules}; "
+                  f"make it again with aeiou-params lock {case} --rules FILE", file=sys.stderr)
+            status = 1
+            continue
         try:
             workloads = lock.workloads_of(case)
             text = lock.render(lock.make_lock(case, workloads=workloads))
@@ -284,7 +302,6 @@ def _relock(paths) -> int:
             print(f"FAIL {case / lock.LOCK_FILE}: the abstract was written, the lock of its case is not: {e}", file=sys.stderr)
             status = 1
             continue
-        f = case / lock.LOCK_FILE
         try:
             if f.read_bytes() == text.encode("utf-8"):
                 continue

@@ -23,7 +23,7 @@ import pathlib
 import re
 import tomllib
 
-from .emit import record
+from .emit import record, sha256
 from .nodes import BuildError
 from . import params as P
 
@@ -595,6 +595,12 @@ def stale(case_dir, *, workloads) -> str | None:
     if f.read_bytes() != want.encode("utf-8"):
         return f"{LOCK_FILE} is stale (its abstract, case.toml, or a fragment changed): remake it with `aeiou-params lock {case_dir}`"
     return None
+
+
+def pins_what_is_there(f, workloads) -> bool:
+    """Whether every abstract the lock `f` pins is still the one it was made of."""
+    runs = json.loads(pathlib.Path(f).read_text(encoding="utf-8"))["runs"]
+    return all((p := pathlib.Path(workloads) / r["abstract"]).is_file() and sha256(json.loads(p.read_text(encoding="utf-8"))) == r["ast_sha256"] for r in runs)
 
 
 def cases_of(ast_path) -> list[pathlib.Path]:

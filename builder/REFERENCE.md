@@ -577,7 +577,8 @@ value's source, and records the fragments and the rules file with their hashes; 
 rendered one value to a line so its diff is a line per change, and it never carries a
 version of the tool, so a release does not make every lock stale. `lock.stale(case)` says why
 a committed lock is not the one its inputs make now; `aeiou-build` re-locks the committed cases
-of every abstract it writes (`cli._relock`), and leaves a case without a lock to its author.
+of every abstract it writes (`cli._relock`), and leaves a case without a lock to its author, and one
+made with rules too, with a `FAIL` line and exit 1 (2026-12-30: made again without them, it lost them).
 The runner computes a lock's workload id (`runner/REFERENCE.md`); the Python side never does,
 so the id has one definition.
 

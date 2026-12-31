@@ -314,6 +314,24 @@ def test_aeiou_build_relocks_the_cases_of_what_it_rebuilt(tmp_path, capsys):
     assert cli.main([str(script)]) == 0 and not (case / lock.LOCK_FILE).exists()
 
 
+def test_aeiou_build_leaves_a_lock_made_with_rules_alone(tmp_path, capsys):
+    """RC6: made again without them, it lost its freeze and constraints: a run that did not pass then did."""
+    case = _tree(tmp_path, {"h100.params.json": {"params": {"batch": {"default": 7}}}})
+    f = case / lock.LOCK_FILE
+    held = json.loads(lock.render(_lock(case)))
+    held["provenance"]["rules"] = {"path": "wg/rules.json", "sha256": "0" * 64, "name": "wg"}
+    f.write_text(lock.render(held))
+    before = f.read_bytes()
+    script = case.parents[1] / "toy.py"
+    capsys.readouterr()
+    assert cli.main([str(script)]) == 0 and f.read_bytes() == before and not capsys.readouterr().err  # its abstract as it was
+    script.write_text(SCRIPT.replace('w.param("workers", 2,', 'w.param("workers", 3,'))
+    capsys.readouterr()
+    assert cli.main([str(script)]) == 1 and f.read_bytes() == before
+    out = capsys.readouterr()
+    assert "relocked" not in out.out and "wg/rules.json" in out.err and "aeiou-params lock" in out.err
+
+
 def test_every_committed_case_has_a_current_lock():
     cases = sorted(p.parent for p in WORKLOADS.rglob("case.toml"))
     assert len(cases) >= 16
