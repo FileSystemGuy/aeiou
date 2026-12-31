@@ -22,7 +22,8 @@ The quantities, on the main agent's lines (a sub-agent's are skipped):
                    while the agent worked has none, nor a second typed before any reply
   tool_s           a tool call's time, from the call to its result; AskUserQuestion apart, as
   human_in_turn_s  the human's time inside a turn, answering the agent
-  steps_per_turn   the model requests from a human input to the next input of any kind
+  steps_per_turn   the model requests from a human input to the next input of any kind; a compaction's
+                   summary, inside a turn, is none
   turn_s           the tool's own `turn_duration`, from an input to the answer
   request_s        a model request, from the line before it to its last line
 """
@@ -97,7 +98,7 @@ def measure(paths):
                         calls[b.get("id")] = (t, b.get("name") or "")
                 answered = t if (d.get("message") or {}).get("stop_reason") == "end_turn" else None
             elif kind == "user":
-                if d.get("turnOrigin") is not None:
+                if d.get("turnOrigin") is not None and not d.get("isCompactSummary"):   # a summary may repeat its turn's origin
                     if steps is not None:
                         m["steps_per_turn"].append(steps)
                     steps = None

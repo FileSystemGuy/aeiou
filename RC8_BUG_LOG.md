@@ -1,0 +1,25 @@
+# Release-candidate 8 review: bug log
+
+Append-only. One entry per bug, written only once its fix is verified (a test that fails
+without the fix and passes with it, or the command output before and after), and committed and
+pushed together with that fix.
+The seventh round of the big polishing step, started at 975491e8 (v0.10.4, 2026-12-31), after rounds
+1 to 6 (`RC2_BUG_LOG.md` to `RC7_BUG_LOG.md`). It is limited to where every bug an ordinary user
+would have met in round 6 was: the trace tools, and the kits' scripts that turn an application's data
+into parameters, compared with the real applications on data unlike the examples. Levels and reach
+are those of `RC6_BUG_LOG.md`: S1 (wrong results, lost data, or a secret in a file that is shared)
+and S2 (a crash, a hang, or a valid run refused) are fixed and stand here; S3 and S4 are only listed,
+in `RC8_MINOR.md`. As in round 6, every fix was attacked before its push by an agent that neither
+found the bug nor wrote the fix, and again after each mending. A fix that moves a published number is
+not here until the user has accepted it.
+
+## 1. cc_timing.py ended a human's turn at a compaction and dropped the rest of its requests
+
+- **Level:** S1, common
+- **Where:** kit/cc_timing.py (measure)
+- **Found by:** Review, round 7 (kv)
+- **Defect:** A compaction's summary may repeat its turn's origin, which ended the turn; the
+  requests after it were counted nowhere, with no word.
+- **Fix:** A summary line does not end a turn.
+- **Evidence:** test_cc_timing_counts_a_turn_over_a_compaction: [1, 1] steps before, [3, 1]
+  after, the same with a summary of any origin and with none.

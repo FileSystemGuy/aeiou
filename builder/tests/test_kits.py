@@ -2634,6 +2634,24 @@ def test_cc_timing_gives_one_think_time_an_answer(monkeypatch, tmp_path):
     assert m["think_s"] == [20.0, 5.0] and m["human_inputs"] == 4
 
 
+def test_cc_timing_counts_a_turn_over_a_compaction(monkeypatch, tmp_path):
+    """A compaction's summary is no input: where it repeats the `turnOrigin` of the turn it stands in, it ended the turn and
+    the requests after it were counted nowhere (RC8). With an origin or without, a turn has the same requests."""
+    cc = _kit(monkeypatch, "cc_timing")
+    summary = lambda t, **kw: _cc(t, "user", message={"role": "user", "content": "SECRET"}, isCompactSummary=True, **kw)
+    got = []
+    for name, extra in (("none", []), ("plain", [summary(5)]), ("human", [summary(5, turnOrigin="human")]), ("peer", [summary(5, turnOrigin="peer")])):
+        p = tmp_path / (name + ".jsonl")
+        p.write_text("\n".join([_human(0), _asst(2, "m1", "tool_use", [("u1", "Bash")]), _result(4, "u1"), *extra,
+                                _asst(8, "m2", "tool_use", [("u2", "Bash")]), _result(9, "u2"), _asst(10, "m3", "end_turn"),
+                                *([summary(12, turnOrigin="human")] if extra else []), _human(30), _asst(31, "m4", "end_turn"),
+                                _human(40, "system", "task_notification"), _asst(41, "m5", "tool_use"), *([summary(42, turnOrigin="task_notification")] if extra else []),
+                                _asst(43, "m6", "end_turn")]) + "\n")
+        m = cc.measure([p])
+        got.append((m["steps_per_turn"], m["think_s"], m["human_inputs"]))
+    assert got == [([3, 1], [20.0], 2)] * 4
+
+
 def test_cc_timing_writes_aggregates_and_nothing_of_what_was_said(tmp_path):
     """The command's file holds counts, quantiles, and log-spaced histograms: no text, command, or
     MCP server's name from the transcripts."""
