@@ -99,11 +99,13 @@ is what a `dcp_save` run wrote, checked by its namespace manifest.
 - An item up to about 860 bytes longer than a `buf` above 4,096 is planned with up to five reads too few, and one
   whose storage ends within one `buf` of the first with a short read where the load fills the buffer (up
   to four calls an item too many; compared at 8 KiB to 4 MiB, 2026-12-30).
-- State every rank holds alike (an optimizer's `step`s and `param_groups`, a model under DDP) is
-  saved once, in one rank's file, and every rank's load reads it there. The abstract's ranks read
+- State several ranks hold alike (an optimizer's `step`s and `param_groups`, a model under DDP, the
+  replicas' of a mesh under HSDP) is saved once, in one rank's file, and each of their loads reads it there. The abstract's ranks read
   their own file only, so those reads are left out: `kit/params.py` says on stderr how many items
   and what share of a rank's bytes they are (2026-12-30: 16 of 28 items and 0.1 % for a small
-  model and AdamW under FSDP2 on two ranks, 3 of 4 and 33.4 % for one under DDP).
+  model and AdamW under FSDP2 on two ranks, 3 of 4 and 33.4 % for one under DDP; 2026-12-31: 50 of
+  75 and 50.1 % under HSDP, two replicas of two ranks). It counts the parts at offset zero, rank 0's on
+  a mesh of ranks in order; another rank's own state, a later pipeline stage's, is counted too, and it says so.
 - An item that is no tensor (an epoch, an `lr`) is kept as the tensor whose item is nearest its
   length: the real load issues about three seeks for one where the abstract issues 26.
 - `.metadata` was traced only below one buffer; its reads above one are an extrapolation.

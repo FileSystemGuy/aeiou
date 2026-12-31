@@ -1932,6 +1932,11 @@ def test_dcp_load_params_from_a_checkpoint_s_metadata(monkeypatch):
     said = dp.elsewhere(m)
     assert said.startswith("2 of the 7 items a rank reads, 19.9 % of its bytes,") and "or state of that rank's alone" in said
     assert values_of(dp.params(m, 777, 200, "d")) == p
+    # a tensor sharded and replicated (HSDP; a norm under tensor parallelism): rank 0's part, at offset zero, in its replica's file (RC8)
+    m.state_dict_metadata["norm"] = Tensor(f32, [Chunk((0,), (8,)), Chunk((8,), (8,))])
+    m.storage_data[Index("norm", (0,))] = Storage("__2_0.distcp", 0, 1000)
+    m.storage_data[Index("norm", (8,))] = Storage("__1_0.distcp", 1430, 1000)
+    assert dp.elsewhere(m).startswith("3 of the 8 items ")
     # a writer of two threads gives each rank two files; the abstract's ranks read one, and half was left out without a word (RC7)
     m.storage_data[Index("layer2.bias", (0,))] = Storage("__1_1.distcp", 0, 40)
     assert values_of(dp.params(m, 777, 200, "d")) == p             # another rank's is not rank 0's to read

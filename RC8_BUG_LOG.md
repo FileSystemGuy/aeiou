@@ -96,3 +96,15 @@ not here until the user has accepted it.
 - **Evidence:** test_dcp_load_params_reads_a_nested_state_dict_in_its_own_order, failing before.
   Real torch 2.13 loads: 61 of 61, 136 of 136, and 72 of 72 reads at 1 MiB; a mix of lists and
   dotted names visited in the planned order.
+
+## 8. dcp-load's params.py said nothing of what an HSDP rank reads from its replicas' files
+
+- **Level:** S1, common
+- **Where:** dcp-load/kit/params.py (elsewhere)
+- **Found by:** Review, round 7 (kits)
+- **Defect:** Only tensors of one chunk were counted. Under HSDP 50 of a rank's 75 items, half
+  its bytes, were left out of the plan with no word.
+- **Fix:** Every part at offset zero that is in another rank's file is counted and said, with
+  what the metadata cannot tell apart.
+- **Evidence:** test_dcp_load_params_from_a_checkpoint_s_metadata, extended and failing before.
+  Real saves on 2x2 meshes and over 3 ranks unevenly.
