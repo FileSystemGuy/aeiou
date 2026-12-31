@@ -219,6 +219,15 @@ def test_hops_counts_as_queries_what_follows_the_first_mark_and_nothing_before_i
     assert (rep["rounds_per_query"], rep["reads_per_query"]["max"]) == ({"1": 2, "2": 1}, 3)
     p = values_of(json.loads(_hops(trace, index, "--params", "doc").stdout))
     assert (p["queries"], p["beam"], p["node_cache"]) == (3, 2, 90)
+    # at a beam of 1 every query starts with one read, a medoid's only without a cache (node 7's sector is 2)
+    beam1 = "".join(mark + "".join(_submit(2, [s], True) for s in q) for q in ([10, 11, 20], [12, 10], [2, 30, 31]))
+    trace.write_text("".join(_submit(0.5, s, True) for s in load) + beam1)
+    p = values_of(json.loads(_hops(trace, index, "--params", "doc").stdout))
+    assert (p["beam"], p["node_cache"], "near" in p, p["hops"]["empirical"]["values"]) == (1, 90, False, [2, 3])
+    trace.write_text(_submit(0.5, [2], True) + beam1.replace(_submit(2, [10], True) + _submit(2, [11], True), _submit(2, [2], True) + _submit(2, [11], True))
+                     .replace(_submit(2, [12], True), _submit(2, [2], True)))
+    p = values_of(json.loads(_hops(trace, index, "--params", "doc").stdout))
+    assert (p["beam"], p["node_cache"], "near" in p, p["hops"]["empirical"]["values"]) == (1, 0, True, [0, 1])
 
 
 def _split(line, k):

@@ -93,7 +93,8 @@ def main():
     alloff = np.array([o for v in offs.values() for x in v for o in x]) // 4096
     cnt = np.sort(np.bincount(alloff, minlength=sectors))[::-1]
     top = max(1, sectors // 100)
-    cached = queries and first.get(1, 0) < len(queries)     # with a node cache no query starts at a medoid
+    # with a node cache no query starts at a medoid; at a beam of 1 every one starts with one read, so where it lies tells
+    cached = queries and (first.get(1, 0) < len(queries) or marked and any(o[0] not in med_off for v in offs.values() for o in v))
     second = [o // 4096 for t in q for b, x in zip(q[t], offs[t]) if len(b) > 1 for o in x[b[0]:b[0] + b[1]]]
     if a.params:
         k = 0 if cached else 2

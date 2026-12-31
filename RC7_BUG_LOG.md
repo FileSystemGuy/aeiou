@@ -194,3 +194,15 @@ moves a published number is not here until the user has accepted it.
   the index's 6 reads. test_faiss_kit_builds_searches_fits_and_faults_the_case_s_index fails
   before. The review's two cases, 2,560 and 16,000 list reads planned for 640, are in the same
   test and fail before 6ceeb2cf.
+
+## 14. hops.py fitted a cached search at a beam of 1 as one without a cache
+
+- **Level:** S1, rare
+- **Where:** workloads/vector-search/diskann-search/kit/hops.py
+- **Found by:** The adversarial review of the fixes, round 6 (smallkits)
+- **Defect:** A search whose every query starts with one read was taken as uncached, and at a
+  beam of 1 every one does: node_cache 0, the load left out.
+- **Fix:** With marks, such a search is uncached only if every first read is a medoid's sector.
+- **Evidence:** Real searches at beam 1, cache 500: node_cache 534 on one shard and 718 on
+  seven, 0 before; without a cache 0 as before; five earlier traces give the same parameters.
+  test_hops_counts_as_queries_what_follows_the_first_mark_and_nothing_before_it.

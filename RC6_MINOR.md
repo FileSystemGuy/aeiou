@@ -89,8 +89,9 @@ or rare. One that is fixed is struck through, with its commit.
 - S3 rare: `hops.py --params` on a trace that starts or ends inside a query can print a hop count of -1, which
   the runner takes as none; and a multi-shard index that lost both its medoids and centroids files is fitted
   as one shard.
-- S3 rare: `hops.py` drops the first query of each thread of a trace with query marks, no node cache, and an
-  index built in several shards, taking it for the load. The README traces such a search without marks.
+- ~~S3 rare: `hops.py` drops the first query of each thread of a trace with query marks, no node cache, and an
+  index built in several shards, taking it for the load. The README traces such a search without marks.~~ Fixed
+  2026-12-30, ec4bad28 ("RC7: hops.py counted part of the node cache's load of a one-shard index as a query").
 - S4 rare: `hops.py` on a trace with no query ends in a `TypeError`, not in words.
 - S3 rare, **fixed** since it failed a run of the checks: `aeiou-datagen` over several hosts, rank 0 refused by
   its own server for differing from the first host to connect, could end before the others were told why, and
