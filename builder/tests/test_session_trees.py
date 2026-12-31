@@ -502,6 +502,24 @@ def _alone(n):
 
 
 @needs_runner
+@pytest.mark.parametrize("sessions, groups", [
+    ([_alone(5), _alone(3)], (0, 0)),                                          # one agent alone
+    ([_alone(1)], (0, 0)),                                                     # and one request
+    ([[x for x in _session() if x.get("type") != "subagent"]], (1, 0)),         # a main agent's side calls, no sub-agent
+    ([_session()[:2] + _session()[4:]], (0, 1))])                              # a sub-agent's alone
+def test_a_fit_without_side_calls_plans(tmp_path, sessions, groups):
+    """A class with no helper group in the pool drew one from an empty range, for a node that sets off none, and every
+    dry run was refused (RC8)."""
+    r, f = _fit(tmp_path, sessions)
+    assert r.returncode == 0 and tuple(len(f["helpers"][c]) for c in ("main", "sub")) == groups, r.stderr
+    r, ast = _build(tmp_path)
+    assert r.returncode == 0, r.stderr
+    r = _dry(tmp_path, ast)
+    assert r.returncode == 0, r.stderr
+    assert int(r.stdout.split("count requests: ")[1].split()[0]) > 0
+
+
+@needs_runner
 def test_a_fit_of_few_human_waits_builds_and_plans(tmp_path):
     """A main agent's two modes of wait share one draw of their shapes, of one length: a mode of under 101 waits kept as
     many as it had, and `aeiou-build` stopped in a bare AssertionError (RC8)."""

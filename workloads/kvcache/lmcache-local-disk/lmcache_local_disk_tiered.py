@@ -155,6 +155,9 @@ def _library():
             pool.extend([len(nodes) // ROW, len(g)])
             for h in g:
                 node(h, [], [0, -1, m(h["delay"]), int(h["join"]), 0, 0])
+        if not FIT["helpers"][c]:                # a node that sets off none draws a group all the same: one of no helper
+            pool_n[-1] = 1
+            pool.extend([0, 0])
     return dict(trees=trees, tree_nodes=nodes, steps=steps, pool=pool, pool_n=pool_n, turns=turns)
 
 

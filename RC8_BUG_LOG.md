@@ -35,3 +35,14 @@ not here until the user has accepted it.
   and 8 side calls are refused in words.
 - **Evidence:** Three tests, each failing before with the bare assertion or another order; the
   whole corpus's fit is byte for byte the committed one.
+
+## 3. A fit without side calls built an abstract every dry run refused
+
+- **Level:** S2, rare
+- **Where:** lmcache_local_disk_tiered.py (_library)
+- **Found by:** Review, round 7 (kv)
+- **Defect:** A node with no helper draws a helper group all the same, from an empty range when
+  the corpus has none of its class.
+- **Fix:** Such a class has one group of no helper.
+- **Evidence:** test_a_fit_without_side_calls_plans: four fits refused with an empty range
+  before, planned after; aeiou-build --check ok.
