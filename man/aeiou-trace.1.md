@@ -1186,7 +1186,7 @@ of each node's trace and offset. A set's requests are not read as one: read a no
   dropped`) and `cache_drop`; `losses` (`events`, 0 under strace, which slows the application instead; under eBPF
   `per_cpu`, `windows`, each `cpu`, `events`, `first_ns` and `last_ns` on the monotonic clock,
   `buffer`, `suggested_buffer` when any was lost, and `untraced_processes`, children the full
-  tree could not hold, `untraced_rings`, `untraced_aio`, `skipped` (the times the kernel did not run a
+  tree could not hold, `untraced_rings`, `untraced_aio`, `calls_32_bit` (calls of 32-bit programs, not traced), `skipped` (the times the kernel did not run a
   probe since it was running on that CPU already, by its name; since 2026-12-29), and `unidentified`, records of threads whose ids could
   not be read, and `not_written`, records the reader had no room for, with `not_written_why`);
   `complete`, false when any event was lost, any process untraced, any

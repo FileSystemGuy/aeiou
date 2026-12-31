@@ -328,6 +328,18 @@ fn put_ring(buf: *mut u8, off: usize, fd: u64) -> usize {
     off + size_of::<Blob>() + 8
 }
 
+/// Whether the current call is a 32-bit program's (`int 0x80` too), whose number and arguments
+/// the 64-bit table would misread.
+#[inline(always)]
+fn compat() -> bool {
+    let Some(cfg) = CONFIG.get(0) else { return false };
+    if cfg.compat_bit == 0 {
+        return false;
+    }
+    let task = unsafe { aya_ebpf::helpers::bpf_get_current_task() } as *const u8;
+    unsafe { bpf_probe_read_kernel(task.add(cfg.compat_off as usize) as *const u32) }.is_ok_and(|w| w & cfg.compat_bit != 0)
+}
+
 /// The record in `buf`, `len` bytes, into the ring buffer, after a `GAP` for what this CPU
 /// lost since its last; a record with no room is counted.
 #[inline(always)]
@@ -369,6 +381,12 @@ pub fn sys_enter(ctx: RawTracePointContext) -> i32 {
     }
     let Some(&spec) = SPECS.get(nr as u32) else { return 0 };
     if spec & TRACED == 0 || !traced() {
+        return 0;
+    }
+    if compat() {
+        if let Some(loss) = LOSSES.get_ptr_mut(0) {
+            unsafe { (*loss).compat += 1 };
+        }
         return 0;
     }
     let Some(buf) = BUF.get_ptr_mut(0) else { return 0 };
@@ -460,6 +478,7 @@ pub fn sys_exit(ctx: RawTracePointContext) -> i32 {
         return 0;
     }
     let Some(&spec) = SPECS.get(nr as u32) else { return 0 };
+    // a 32-bit program's return has no entry (`sys_enter`), which the converter leaves out
     if spec & TRACED == 0 || !traced() {
         return 0;
     }
@@ -688,7 +707,7 @@ pub fn uring_calls(ctx: RawTracePointContext) -> i32 {
         return 0;
     }
     let ret: i64 = ctx.arg(1);
-    if ret < 0 || !traced() {
+    if ret < 0 || !traced() || compat() {
         return 0;
     }
     let Some(buf) = BUF.get_ptr_mut(0) else { return 0 };

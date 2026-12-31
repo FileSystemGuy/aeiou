@@ -323,6 +323,11 @@ pub struct Config {
     pub upid_size: u32,
     pub signal_off: u32,
     pub live_off: u32,
+    /// The word of the current task that says its call is a 32-bit one's, and its bit
+    /// (`thread_info`'s `status`, `TS_COMPAT`, on x86_64; `flags`, `TIF_32BIT`, on aarch64); no
+    /// bit where the kernel's BTF has no such word.
+    pub compat_off: u32,
+    pub compat_bit: u32,
     /// `task_struct`'s `group_leader`, whose id in the command's namespace is the process's: for a
     /// task in a PID namespace below it, which the kernel's helper gives no id (`head`).
     pub group_leader_off: u32,
@@ -385,4 +390,6 @@ pub struct Loss {
     pub unidentified: u64,
     /// libaio requests `AIO_REQS` could not hold: their completions are not traced.
     pub aio: u64,
+    /// Calls of 32-bit programs, not traced: their numbers are not the 64-bit table's.
+    pub compat: u64,
 }

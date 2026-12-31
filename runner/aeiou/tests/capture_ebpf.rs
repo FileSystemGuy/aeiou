@@ -642,6 +642,46 @@ fn a_killed_capture_of_a_slow_program_keeps_all_but_its_last_second() {
     assert_eq!(metrics(&out, &root)["total"]["bytes_read"], 1000);
 }
 
+/// A capture under eBPF of a Python program given `args`: its record, its metrics' document, and
+/// what `metrics` printed.
+fn of_python(tag: &str, prog: &str, args: &[&str]) -> (Value, Value, String) {
+    let exe = privileged();
+    let t = tmp(tag);
+    let root = t.join("data");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("a"), vec![7u8; 1 << 20]).unwrap();
+    let out = t.join("cap");
+    let o = capture(&exe, &[&["--source", "ebpf", "--root", s(&root), "-o", s(&out), "--", "python3", "-c", prog, s(&root)], args].concat());
+    assert!(o.status.success(), "{}", text(&o));
+    let m = Command::new(bin()).args(["metrics", "--root", s(&root), s(&out)]).output().unwrap();
+    assert!(m.status.success(), "{}", text(&m));
+    (record(&out), serde_json::from_slice(&m.stdout).unwrap(), String::from_utf8_lossy(&m.stderr).into_owned())
+}
+
+/// 32-bit calls (`int 0x80`, whose `read` is the 64-bit table's `close`) are not traced as
+/// others, and the capture says so.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn a_32_bit_program_s_calls_are_said_not_traced() {
+    let prog = r#"
+import ctypes, mmap, sys
+open(sys.argv[1] + "/a").close()
+m = mmap.mmap(-1, 1 << 16, flags=mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS | 0x40, prot=7)
+code = bytes.fromhex("5389f889f387d1cd805bc3")
+m[:len(code)] = code
+at = ctypes.addressof(ctypes.c_char.from_buffer(m))
+path = (sys.argv[1] + "/a").encode() + bytes(1)
+m[4096:4096 + len(path)] = path
+sys32 = ctypes.CFUNCTYPE(ctypes.c_int, *[ctypes.c_uint] * 4)(at)
+f = sys32(5, at + 4096, 0, 0)
+assert f >= 0 and sys32(3, f, at + 8192, 5000) == 5000
+"#;
+    let (rec, _, said) = of_python("compat", prog, &[]);
+    assert_eq!(rec["complete"], false);
+    assert_eq!(rec["losses"]["calls_32_bit"], 2, "{}", rec["losses"]);
+    assert!(said.contains("a 32-bit program ran under the command"), "{said}");
+}
+
 #[test]
 fn without_privilege_the_source_check_says_why_and_auto_takes_strace() {
     let t = tmp("unpriv");

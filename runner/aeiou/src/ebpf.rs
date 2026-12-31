@@ -543,7 +543,12 @@ pub fn page_size() -> u64 {
 
 fn base_layout(btf: &Btf, p: &str) -> Result<Config> {
     let off = |s: &str, m: &str| btf.offset(s, m).ok_or_else(|| anyhow!("{p}: no {s}.{m}"));
+    // x86's `TS_COMPAT` (arch/x86/include/asm/thread_info.h), arm64's `TIF_32BIT`
+    let (word, bit) = if cfg!(target_arch = "x86_64") { ("status", 0x2) } else { ("flags", 1 << 22) };
+    let compat = btf.offset("task_struct", "thread_info").zip(btf.offset("thread_info", word)).map(|(a, b)| a + b);
     Ok(Config {
+        compat_off: compat.unwrap_or(0),
+        compat_bit: if compat.is_some() { bit } else { 0 },
         tgid_off: off("task_struct", "tgid")?,
         exit_code_off: off("task_struct", "exit_code")?,
         thread_pid_off: off("task_struct", "thread_pid")?,
@@ -1104,6 +1109,7 @@ pub fn losses_record(losses: &[Loss], skipped: &BTreeMap<String, u64>, reading: 
         "not_written": reading.lost.records,
         "not_written_why": reading.lost.why,
         "skipped": skipped,
+        "calls_32_bit": losses.iter().map(|l| l.compat).sum::<u64>(),
         "untraced_aio": losses.iter().map(|l| l.aio).sum::<u64>(),
         "unidentified": losses.iter().map(|l| l.unidentified).sum::<u64>(),
     })
@@ -1130,6 +1136,8 @@ pub fn incomplete_because(losses: &Value, conversion: &Value) -> Vec<String> {
     say(r, format!("{r} io_uring ring(s) of the command whose completions were not traced: the probes' table of {URING_RINGS} rings was full"));
     let t = n(losses, "untraced_aio");
     say(t, format!("{t} libaio request(s) whose completions were not traced: the probes' table of requests in flight refused them"));
+    let t = n(losses, "calls_32_bit");
+    say(t, format!("a 32-bit program ran under the command: its calls ({t} or more) were not traced, their numbers not being the 64-bit table's"));
     // libaio's completions have a second program for what the first is not run for, and the
     // converter counts one lost to both
     for (name, k) in losses["skipped"].as_object().into_iter().flatten().filter(|(p, _)| !p.starts_with("aio_complete")) {

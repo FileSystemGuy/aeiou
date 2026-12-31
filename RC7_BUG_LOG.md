@@ -461,3 +461,14 @@ moves a published number is not here until the user has accepted it.
 - **Fix:** It writes what it holds once a second; CAPTURE.md says what is still lost.
 - **Evidence:** a_killed_capture_of_a_slow_program_keeps_all_but_its_last_second: no call in the
   converted trace before; all 100 reads after.
+
+## 34. A 32-bit program's calls were read with the 64-bit call table, the capture complete
+
+- **Level:** S1, rare
+- **Where:** capture-ebpf main.rs (sys_enter), ebpf.rs (base_layout, incomplete_because)
+- **Found by:** Review, strace and eBPF captures of one program compared, round 6 (ebpf)
+- **Defect:** The probes went by the call's number alone, so an ia32 read was a close.
+- **Fix:** The probe asks the task whether its call is a 32-bit one, leaves it out and counts
+  it; the capture is not complete and says why.
+- **Evidence:** a_32_bit_program_s_calls_are_said_not_traced: complete true before; false, with
+  2 calls counted, after.

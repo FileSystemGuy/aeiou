@@ -65,6 +65,10 @@ recorded when the kernel takes it and when it completes. Under strace a ring's I
 `io_uring_enter` calls, so for such an application use the eBPF source. The record's `uring`
 says whether this kernel's `io_uring` was traced, and why not.
 
+What it could not trace, it says: the capture ends with a box, `capture.json` has `complete`
+false, and `metrics` and `digest` warn. Besides lost events, that is a 32-bit program under the
+command (its calls are not traced; use `--source strace`).
+
 And it sees reads and writes through a mapping (`mmap`), which strace cannot: each page fault
 on a mapped file, where the application first touched a page, written as runs of faults.
 A page beside a faulting one is mapped with it where the kernel's fault-around is above one
