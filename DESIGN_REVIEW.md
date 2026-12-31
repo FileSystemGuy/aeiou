@@ -7690,7 +7690,8 @@ still gets the locked environment. aeiou has releases.
    complexity those bring"). Python is for authoring (`aeiou-build`, `aeiou-params lock`,
    `aeiou-trace`, the catalog), which the wheel serves (§3.82 point 6). Not yet: ~~an aarch64
    release (Grace hosts build from source),~~ (built the same day, §3.84) and `aeiou-header` under a `noexec` `/tmp` (PyInstaller
-   unpacks a one-file executable into `$TMPDIR` each start; not tested).
+   unpacks a one-file executable into `$TMPDIR` each start; ~~not tested~~ it fails there, and
+   since 2026-12-30 (RC7) `aeiou datagen` says to set `TMPDIR`).
 2. *A clone is for changing aeiou*, and needs rustup and uv; the rest the checkout names
    (§3.82) and they fetch. What a contributor would otherwise have to know (the header link,
    MinIO, the extras, the `AEIOU_REQUIRE` lists) is `dev.sh` at the root (the name kept over

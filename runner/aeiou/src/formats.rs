@@ -273,7 +273,13 @@ pub fn run_header_tool(tool: &std::path::Path, format: &Value, rows: &[i64]) -> 
     }
     let out = cmd.output().with_context(|| format!("running {}", tool.display()))?;
     if !out.status.success() {
-        bail!("{} failed ({}): {}", tool.display(), out.status, String::from_utf8_lossy(&out.stderr).trim());
+        // the release's tool is one file that unpacks its libraries at each start; its own refusals are 1 and 2
+        let unpacking = if out.status.code().is_some_and(|c| c > 2) {
+            "\n(the release's aeiou-header unpacks itself into $TMPDIR, /tmp when it is unset, at each start: if that is what failed, set TMPDIR to a directory with 200 MB free on a filesystem not mounted noexec)"
+        } else {
+            ""
+        };
+        bail!("{} failed ({}): {}{unpacking}", tool.display(), out.status, String::from_utf8_lossy(&out.stderr).trim());
     }
     let each = format["framing"]["file_header"].as_u64().ok_or_else(|| anyhow!("the framing has no file_header"))? as usize;
     if out.stdout.len() != each * rows.len() {
@@ -1136,6 +1142,11 @@ mod tests {
         assert!(e.contains("gave 7 bytes for 2 header(s) of 4 bytes, the framing's file_header"), "{e}");
         let e = run_header_tool(&fake_tool(&dir, "", 3), &fmt, &[16]).unwrap_err().to_string();
         assert!(e.contains("failed (exit status: 3)") && e.contains("args: --format") && e.contains("--rows 16"), "{e}");
+        // the loader's failures (127 under a noexec $TMPDIR, 255 in a full one), never the tool's own (1, 2)
+        for (code, unpacking) in [(1, false), (2, false), (127, true), (255, true)] {
+            let e = run_header_tool(&fake_tool(&dir, "", code), &fmt, &[16]).unwrap_err().to_string();
+            assert_eq!(e.contains("set TMPDIR to a directory with 200 MB free on a filesystem not mounted noexec"), unpacking, "{e}");
+        }
         let e = run_header_tool(&fake_tool(&dir, "AAAA", 0), &json!({"class": "hdf5"}), &[16]).unwrap_err().to_string();
         assert!(e.contains("the framing has no file_header"), "{e}");
         let e = format!("{:#}", run_header_tool(&dir.join("absent"), &fmt, &[16]).unwrap_err());

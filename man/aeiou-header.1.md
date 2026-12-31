@@ -63,6 +63,14 @@ built: another library could lay the header out otherwise.
   `--format` that is not JSON or not a format entry (an object with `class`), a `--rows`
   below one.
 
+## ENVIRONMENT
+
+- **TMPDIR**
+
+  Where the release's **aeiou-header**, one file, unpacks its libraries at each start; `/tmp`
+  when it is unset. It must have 200 MB free and not be mounted `noexec`: the tool then ends
+  before it begins, with status 127 or 255 and the loader's message.
+
 ## EXAMPLES
 
 ```
