@@ -174,6 +174,21 @@ def test_capture_records_are_refused(tree, old, new, message):
     assert any(message in p for p in problems(tree)), problems(tree)
 
 
+@pytest.mark.parametrize("change, message", [
+    (lambda d: d["params"].update(steps={"locked": 40}), "length 'steps' is locked"),
+    (lambda d: d.setdefault("run", {}).update(seed={"locked": 7}), "the seed is locked"),
+])
+def test_a_case_that_locks_what_its_shape_is_measured_at_is_named(tree, change, message):
+    """RC6: `write` stopped at the runner's refusal of --param or --seed, and wrote no case at all."""
+    edit(tree / CASE / "case.toml", 'kind = "example"', 'kind = "example"\nlength = "steps"')
+    f = tree / CASE / "params.json"
+    doc = json.loads(f.read_text())
+    assert not any("is locked" in p for p in problems(tree))
+    change(doc)
+    f.write_text(json.dumps(doc))
+    assert any("params.json" in p and message in p for p in problems(tree)), problems(tree)
+
+
 @pytest.mark.skipif(not RUNNER.exists(), reason="needs the runner binary")
 def test_a_shape_is_measured_on_one_host_whatever_the_environment_says(tmp_path, monkeypatch):
     """RC6: with AEIOU_RANKS=2 in the environment `write` recorded another plan of ior-hard, with no word."""

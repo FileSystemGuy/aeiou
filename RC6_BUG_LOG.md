@@ -380,3 +380,16 @@ published number is not here until the user has accepted it.
 - **Fix:** The dry run is told --ranks 1.
 - **Evidence:** The new test (AEIOU_RANKS=2, ior-hard's recorded fingerprint) fails on the old
   code and passes.
+
+## 28. A case that locks its length or the seed stopped aeiou-catalog write for every case
+
+- **Level:** S2, rare
+- **Where:** builder/aeiou/catalog.py (_load_case)
+- **Found by:** Round 5's review of the builder: a new mechanism taken through build, lock, and
+  catalog
+- **Defect:** A shape is measured at three seeds and at shorter lengths, which the runner
+  refuses of a locked value: write stopped at that refusal and wrote no case, and check named
+  write as the way on.
+- **Fix:** A record problem names the locked value and what to do; write and check both say it.
+- **Evidence:** The new test, a locked length and a locked seed, fails on the old code and
+  passes. No shipped case locks a value.

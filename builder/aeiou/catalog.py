@@ -447,6 +447,12 @@ def _load_case(c: pathlib.Path, m: dict, attrs: dict, root, problems: Problems) 
         if case["length"] is not None and not _length_ok(ast["doc"], case["length"]):
             problems.add(path, root, f"length {case['length']!r} is not an integer parameter of {r['ast']}")
             case["length"] = None
+        # a shape is measured at three seeds and at lengths of its own
+        for f in files:
+            held = json.loads(f.read_text(encoding="utf-8"))
+            for what, v in (("length " + repr(case["length"]), (held.get("params") or {}).get(case["length"])), ("the seed", (held.get("run") or {}).get("seed"))):
+                if isinstance(v, dict) and "locked" in v:
+                    problems.add(f, root, f"{what} is locked: the catalog measures a case at other values of it; give it as a `default`, and lock it with a rules file")
         case["runs"].append({"ast": r["ast"], "params": params if params.is_file() else None, "fragments": files, "abstract": ast})
     if len({r["ast"] for r in case["runs"]}) != len(case["runs"]):
         problems.add(path, root, "two runs of one AST: a case runs each abstract once")
