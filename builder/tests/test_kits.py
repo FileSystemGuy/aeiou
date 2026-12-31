@@ -3084,6 +3084,31 @@ def test_dcp_load_steps_back_through_each_item_s_end_under_a_4096_byte_buffer(tm
 
 
 @pytest.mark.skipif(not RUNNER_BIN.exists(), reason="runner binary not built")
+def test_diskann_build_reads_a_base_no_longer_than_a_block_in_one_read(tmp_path):
+    """DiskANN's block reader caches the smaller of 64 MiB and its file: every pass over a base of 51 MB is one read of
+    all of it and three seeks (diskannpy 0.7.0, traced 2026-12-31), where the abstract went row by row through the
+    stream, two million seeks a build. A base of more than a block is read as it was."""
+    values = {"dim": 64, "shards": 7, "pq_code": 16, "degree": 32, "shard_index_bytes": 5_000_000, "index_bytes": 20_000_000,
+              "sample_rows": 20_000, "pq_train": 0, "partition_time": 0, "build_time": 0}
+    block = 64 << 20
+    for n, whole in ((200_000, True), (block // 256 - 1, True), (block // 256, False), (300_000, False)):
+        r = _dry("vector-search/diskann-build/diskann_build.ast.json", tmp_path, {**values, "n": n}, "--emit-trace", str(tmp_path / "plan.jsonl"))
+        assert r.returncode == 0, r.stderr
+        passes, now = [], {}
+        for line in (tmp_path / "plan.jsonl").read_text().splitlines():
+            d = json.loads(line)
+            if d.get("op") == "open" and d["path"].endswith("base.fbin"):
+                now[d["fd"]] = []
+                passes.append(now[d["fd"]])
+            elif d.get("op") == "close":
+                now.pop(d["fd"], None)
+            elif d.get("fd") in now:
+                now[d["fd"]].append(d["op"])
+        assert len(passes) == 7 + 7 and (passes == [["lseek"] * 3 + ["read"]] * 14) is whole, n
+        assert whole or sorted(map(len, passes))[0] == 7, n        # a load: a block, the rest, and five seeks
+
+
+@pytest.mark.skipif(not RUNNER_BIN.exists(), reason="runner binary not built")
 def test_faiss_lists_longer_than_256_kib_are_read_whole_in_a_slot_that_holds_them(tmp_path):
     """The slot was 256 KiB whatever the index, so an index of longer lists was made and read cut to it."""
     values = {"threads": 1, "calls": 3, "batch": 1, "nprobe": 2, "list_pop": {"zipf": {"s": 0.2}}, "distance": 0, "lists": 8,

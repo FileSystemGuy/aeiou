@@ -13,7 +13,7 @@ configuration, the graphs it makes, and its compute are required (DESIGN_REVIEW.
 2026-10-23): the traced example sift1m-13-shards gives them, and the billion-point stand-in
 the defaults held until then is no case (its metrics exceed the dry run's limit).
 """
-from aeiou import ceil_div, const, KiB, max_, MiB, Workload
+from aeiou import ceil_div, const, KiB, max_, MiB, min_, Workload
 
 w = Workload("diskann_build",
              doc="Single builder: PQ training and compression, partition into shards, per-shard build, merge, disk layout, sample.")
@@ -38,6 +38,7 @@ w.param("build_time", kind=int, unit="ns", doc="[measure] per shard; scaled by -
 
 row = P.dim * 4
 base_bytes = P.n * row + 8
+whole = base_bytes <= P.cache                          # the reader's block is no longer than its file
 shard_rows = P.overlap * P.n // P.shards               # modeled equal; traced 52 to 111 MB of rows per shard, mean 79
 shard_bytes = shard_rows * row + 8
 ids_bytes = shard_rows * 4 + 8
@@ -63,32 +64,39 @@ def put(cur, f, total, chunk):
 
 def block_pass(cur, f):
     """The base file through the block reader: whole blocks, each a stream fill and the rest of the
-    block; then the last partial block row by row through the stream, the position asked twice a row."""
+    block; then the last partial block row by row through the stream, the position asked twice a row.
+    A file no longer than a block is one block of its own length, read whole (traced 2026-12-31)."""
     u = next(uid)
     cur.open(f, "RDONLY")
     cur.lseek(f, 0, "END")
+    with cur.when(whole):
+        cur.lseek(f, 0, "CUR")
     cur.lseek(f, 0, "SET")
-    with cur.loop(f"blk{u}", base_bytes // P.cache):
-        cur.read(f, P.stream)
-        cur.read(f, P.cache - P.stream)
-    with cur.loop(f"fill{u}", ceil_div(base_bytes % P.cache, P.stream)):
-        cur.read(f, P.stream)
-        with cur.loop(f"row{u}", ceil_div(P.stream, row)):
-            cur.lseek(f, 0, "CUR")
-            cur.lseek(f, 0, "CUR")
+    with cur.when(whole):
+        cur.read(f, base_bytes)
+    with cur.when(~whole):
+        with cur.loop(f"blk{u}", base_bytes // P.cache):
+            cur.read(f, P.stream)
+            cur.read(f, P.cache - P.stream)
+        with cur.loop(f"fill{u}", ceil_div(base_bytes % P.cache, P.stream)):
+            cur.read(f, P.stream)
+            with cur.loop(f"row{u}", ceil_div(P.stream, row)):
+                cur.lseek(f, 0, "CUR")
+                cur.lseek(f, 0, "CUR")
     cur.close(f)
 
 
 def load_pass(cur, f):
-    """The base file loaded into memory: one block, then everything else in one read."""
+    """The base file loaded into memory: one block, then everything else in one read, if there is more."""
     cur.open(f, "RDONLY")
     cur.lseek(f, 0, "END")
     cur.lseek(f, 0, "CUR")
     cur.lseek(f, 0, "SET")
-    cur.read(f, P.cache)
-    cur.lseek(f, 0, "CUR")
-    cur.read(f, P.big, repeat=ceil_div(base_bytes - P.cache, P.big))
-    cur.lseek(f, 0, "CUR")
+    cur.read(f, min_(P.cache, base_bytes))
+    with cur.when(~whole):
+        cur.lseek(f, 0, "CUR")
+        cur.read(f, P.big, repeat=ceil_div(base_bytes - P.cache, P.big))
+        cur.lseek(f, 0, "CUR")
     cur.close(f)
 
 

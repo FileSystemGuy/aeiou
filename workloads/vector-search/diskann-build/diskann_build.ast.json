@@ -187,19 +187,9 @@
                 }
               },
               {
-                "lseek": {
-                  "file": {
-                    "ref": "base_f"
-                  },
-                  "offset": 0,
-                  "whence": "SET"
-                }
-              },
-              {
-                "loop": {
-                  "index": "blk0",
-                  "to": {
-                    "div": [
+                "cond": {
+                  "if": {
+                    "le": [
                       {
                         "add": [
                           {
@@ -225,30 +215,81 @@
                       }
                     ]
                   },
-                  "body": [
+                  "then": [
                     {
-                      "read": {
+                      "lseek": {
                         "file": {
                           "ref": "base_f"
                         },
-                        "len": {
-                          "param": "stream"
-                        }
+                        "offset": 0,
+                        "whence": "CUR"
                       }
-                    },
+                    }
+                  ]
+                }
+              },
+              {
+                "lseek": {
+                  "file": {
+                    "ref": "base_f"
+                  },
+                  "offset": 0,
+                  "whence": "SET"
+                }
+              },
+              {
+                "cond": {
+                  "if": {
+                    "le": [
+                      {
+                        "add": [
+                          {
+                            "mul": [
+                              {
+                                "param": "n"
+                              },
+                              {
+                                "mul": [
+                                  {
+                                    "param": "dim"
+                                  },
+                                  4
+                                ]
+                              }
+                            ]
+                          },
+                          8
+                        ]
+                      },
+                      {
+                        "param": "cache"
+                      }
+                    ]
+                  },
+                  "then": [
                     {
                       "read": {
                         "file": {
                           "ref": "base_f"
                         },
                         "len": {
-                          "sub": [
+                          "add": [
                             {
-                              "param": "cache"
+                              "mul": [
+                                {
+                                  "param": "n"
+                                },
+                                {
+                                  "mul": [
+                                    {
+                                      "param": "dim"
+                                    },
+                                    4
+                                  ]
+                                }
+                              ]
                             },
-                            {
-                              "param": "stream"
-                            }
+                            8
                           ]
                         }
                       }
@@ -257,18 +298,153 @@
                 }
               },
               {
-                "loop": {
-                  "index": "fill0",
-                  "to": {
-                    "ceil_div": [
-                      {
-                        "mod": [
+                "cond": {
+                  "if": {
+                    "not": {
+                      "le": [
+                        {
+                          "add": [
+                            {
+                              "mul": [
+                                {
+                                  "param": "n"
+                                },
+                                {
+                                  "mul": [
+                                    {
+                                      "param": "dim"
+                                    },
+                                    4
+                                  ]
+                                }
+                              ]
+                            },
+                            8
+                          ]
+                        },
+                        {
+                          "param": "cache"
+                        }
+                      ]
+                    }
+                  },
+                  "then": [
+                    {
+                      "loop": {
+                        "index": "blk0",
+                        "to": {
+                          "div": [
+                            {
+                              "add": [
+                                {
+                                  "mul": [
+                                    {
+                                      "param": "n"
+                                    },
+                                    {
+                                      "mul": [
+                                        {
+                                          "param": "dim"
+                                        },
+                                        4
+                                      ]
+                                    }
+                                  ]
+                                },
+                                8
+                              ]
+                            },
+                            {
+                              "param": "cache"
+                            }
+                          ]
+                        },
+                        "body": [
                           {
-                            "add": [
-                              {
-                                "mul": [
+                            "read": {
+                              "file": {
+                                "ref": "base_f"
+                              },
+                              "len": {
+                                "param": "stream"
+                              }
+                            }
+                          },
+                          {
+                            "read": {
+                              "file": {
+                                "ref": "base_f"
+                              },
+                              "len": {
+                                "sub": [
                                   {
-                                    "param": "n"
+                                    "param": "cache"
+                                  },
+                                  {
+                                    "param": "stream"
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "loop": {
+                        "index": "fill0",
+                        "to": {
+                          "ceil_div": [
+                            {
+                              "mod": [
+                                {
+                                  "add": [
+                                    {
+                                      "mul": [
+                                        {
+                                          "param": "n"
+                                        },
+                                        {
+                                          "mul": [
+                                            {
+                                              "param": "dim"
+                                            },
+                                            4
+                                          ]
+                                        }
+                                      ]
+                                    },
+                                    8
+                                  ]
+                                },
+                                {
+                                  "param": "cache"
+                                }
+                              ]
+                            },
+                            {
+                              "param": "stream"
+                            }
+                          ]
+                        },
+                        "body": [
+                          {
+                            "read": {
+                              "file": {
+                                "ref": "base_f"
+                              },
+                              "len": {
+                                "param": "stream"
+                              }
+                            }
+                          },
+                          {
+                            "loop": {
+                              "index": "row0",
+                              "to": {
+                                "ceil_div": [
+                                  {
+                                    "param": "stream"
                                   },
                                   {
                                     "mul": [
@@ -280,65 +456,26 @@
                                   }
                                 ]
                               },
-                              8
-                            ]
-                          },
-                          {
-                            "param": "cache"
-                          }
-                        ]
-                      },
-                      {
-                        "param": "stream"
-                      }
-                    ]
-                  },
-                  "body": [
-                    {
-                      "read": {
-                        "file": {
-                          "ref": "base_f"
-                        },
-                        "len": {
-                          "param": "stream"
-                        }
-                      }
-                    },
-                    {
-                      "loop": {
-                        "index": "row0",
-                        "to": {
-                          "ceil_div": [
-                            {
-                              "param": "stream"
-                            },
-                            {
-                              "mul": [
+                              "body": [
                                 {
-                                  "param": "dim"
+                                  "lseek": {
+                                    "file": {
+                                      "ref": "base_f"
+                                    },
+                                    "offset": 0,
+                                    "whence": "CUR"
+                                  }
                                 },
-                                4
+                                {
+                                  "lseek": {
+                                    "file": {
+                                      "ref": "base_f"
+                                    },
+                                    "offset": 0,
+                                    "whence": "CUR"
+                                  }
+                                }
                               ]
-                            }
-                          ]
-                        },
-                        "body": [
-                          {
-                            "lseek": {
-                              "file": {
-                                "ref": "base_f"
-                              },
-                              "offset": 0,
-                              "whence": "CUR"
-                            }
-                          },
-                          {
-                            "lseek": {
-                              "file": {
-                                "ref": "base_f"
-                              },
-                              "offset": 0,
-                              "whence": "CUR"
                             }
                           }
                         ]
@@ -404,77 +541,136 @@
                     "ref": "base_f"
                   },
                   "len": {
-                    "param": "cache"
+                    "min": [
+                      {
+                        "param": "cache"
+                      },
+                      {
+                        "add": [
+                          {
+                            "mul": [
+                              {
+                                "param": "n"
+                              },
+                              {
+                                "mul": [
+                                  {
+                                    "param": "dim"
+                                  },
+                                  4
+                                ]
+                              }
+                            ]
+                          },
+                          8
+                        ]
+                      }
+                    ]
                   }
                 }
               },
               {
-                "lseek": {
-                  "file": {
-                    "ref": "base_f"
+                "cond": {
+                  "if": {
+                    "not": {
+                      "le": [
+                        {
+                          "add": [
+                            {
+                              "mul": [
+                                {
+                                  "param": "n"
+                                },
+                                {
+                                  "mul": [
+                                    {
+                                      "param": "dim"
+                                    },
+                                    4
+                                  ]
+                                }
+                              ]
+                            },
+                            8
+                          ]
+                        },
+                        {
+                          "param": "cache"
+                        }
+                      ]
+                    }
                   },
-                  "offset": 0,
-                  "whence": "CUR"
-                }
-              },
-              {
-                "loop": {
-                  "index": "rep",
-                  "to": {
-                    "ceil_div": [
-                      {
-                        "sub": [
-                          {
-                            "add": [
-                              {
-                                "mul": [
-                                  {
-                                    "param": "n"
-                                  },
-                                  {
-                                    "mul": [
-                                      {
-                                        "param": "dim"
-                                      },
-                                      4
-                                    ]
-                                  }
-                                ]
-                              },
-                              8
-                            ]
-                          },
-                          {
-                            "param": "cache"
-                          }
-                        ]
-                      },
-                      {
-                        "param": "big"
-                      }
-                    ]
-                  },
-                  "body": [
+                  "then": [
                     {
-                      "read": {
+                      "lseek": {
                         "file": {
                           "ref": "base_f"
                         },
-                        "len": {
-                          "param": "big"
-                        }
+                        "offset": 0,
+                        "whence": "CUR"
+                      }
+                    },
+                    {
+                      "loop": {
+                        "index": "rep",
+                        "to": {
+                          "ceil_div": [
+                            {
+                              "sub": [
+                                {
+                                  "add": [
+                                    {
+                                      "mul": [
+                                        {
+                                          "param": "n"
+                                        },
+                                        {
+                                          "mul": [
+                                            {
+                                              "param": "dim"
+                                            },
+                                            4
+                                          ]
+                                        }
+                                      ]
+                                    },
+                                    8
+                                  ]
+                                },
+                                {
+                                  "param": "cache"
+                                }
+                              ]
+                            },
+                            {
+                              "param": "big"
+                            }
+                          ]
+                        },
+                        "body": [
+                          {
+                            "read": {
+                              "file": {
+                                "ref": "base_f"
+                              },
+                              "len": {
+                                "param": "big"
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "lseek": {
+                        "file": {
+                          "ref": "base_f"
+                        },
+                        "offset": 0,
+                        "whence": "CUR"
                       }
                     }
                   ]
-                }
-              },
-              {
-                "lseek": {
-                  "file": {
-                    "ref": "base_f"
-                  },
-                  "offset": 0,
-                  "whence": "CUR"
                 }
               },
               {
@@ -644,19 +840,9 @@
                 }
               },
               {
-                "lseek": {
-                  "file": {
-                    "ref": "base_f"
-                  },
-                  "offset": 0,
-                  "whence": "SET"
-                }
-              },
-              {
-                "loop": {
-                  "index": "blk1",
-                  "to": {
-                    "div": [
+                "cond": {
+                  "if": {
+                    "le": [
                       {
                         "add": [
                           {
@@ -682,30 +868,81 @@
                       }
                     ]
                   },
-                  "body": [
+                  "then": [
                     {
-                      "read": {
+                      "lseek": {
                         "file": {
                           "ref": "base_f"
                         },
-                        "len": {
-                          "param": "stream"
-                        }
+                        "offset": 0,
+                        "whence": "CUR"
                       }
-                    },
+                    }
+                  ]
+                }
+              },
+              {
+                "lseek": {
+                  "file": {
+                    "ref": "base_f"
+                  },
+                  "offset": 0,
+                  "whence": "SET"
+                }
+              },
+              {
+                "cond": {
+                  "if": {
+                    "le": [
+                      {
+                        "add": [
+                          {
+                            "mul": [
+                              {
+                                "param": "n"
+                              },
+                              {
+                                "mul": [
+                                  {
+                                    "param": "dim"
+                                  },
+                                  4
+                                ]
+                              }
+                            ]
+                          },
+                          8
+                        ]
+                      },
+                      {
+                        "param": "cache"
+                      }
+                    ]
+                  },
+                  "then": [
                     {
                       "read": {
                         "file": {
                           "ref": "base_f"
                         },
                         "len": {
-                          "sub": [
+                          "add": [
                             {
-                              "param": "cache"
+                              "mul": [
+                                {
+                                  "param": "n"
+                                },
+                                {
+                                  "mul": [
+                                    {
+                                      "param": "dim"
+                                    },
+                                    4
+                                  ]
+                                }
+                              ]
                             },
-                            {
-                              "param": "stream"
-                            }
+                            8
                           ]
                         }
                       }
@@ -714,18 +951,153 @@
                 }
               },
               {
-                "loop": {
-                  "index": "fill1",
-                  "to": {
-                    "ceil_div": [
-                      {
-                        "mod": [
+                "cond": {
+                  "if": {
+                    "not": {
+                      "le": [
+                        {
+                          "add": [
+                            {
+                              "mul": [
+                                {
+                                  "param": "n"
+                                },
+                                {
+                                  "mul": [
+                                    {
+                                      "param": "dim"
+                                    },
+                                    4
+                                  ]
+                                }
+                              ]
+                            },
+                            8
+                          ]
+                        },
+                        {
+                          "param": "cache"
+                        }
+                      ]
+                    }
+                  },
+                  "then": [
+                    {
+                      "loop": {
+                        "index": "blk1",
+                        "to": {
+                          "div": [
+                            {
+                              "add": [
+                                {
+                                  "mul": [
+                                    {
+                                      "param": "n"
+                                    },
+                                    {
+                                      "mul": [
+                                        {
+                                          "param": "dim"
+                                        },
+                                        4
+                                      ]
+                                    }
+                                  ]
+                                },
+                                8
+                              ]
+                            },
+                            {
+                              "param": "cache"
+                            }
+                          ]
+                        },
+                        "body": [
                           {
-                            "add": [
-                              {
-                                "mul": [
+                            "read": {
+                              "file": {
+                                "ref": "base_f"
+                              },
+                              "len": {
+                                "param": "stream"
+                              }
+                            }
+                          },
+                          {
+                            "read": {
+                              "file": {
+                                "ref": "base_f"
+                              },
+                              "len": {
+                                "sub": [
                                   {
-                                    "param": "n"
+                                    "param": "cache"
+                                  },
+                                  {
+                                    "param": "stream"
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "loop": {
+                        "index": "fill1",
+                        "to": {
+                          "ceil_div": [
+                            {
+                              "mod": [
+                                {
+                                  "add": [
+                                    {
+                                      "mul": [
+                                        {
+                                          "param": "n"
+                                        },
+                                        {
+                                          "mul": [
+                                            {
+                                              "param": "dim"
+                                            },
+                                            4
+                                          ]
+                                        }
+                                      ]
+                                    },
+                                    8
+                                  ]
+                                },
+                                {
+                                  "param": "cache"
+                                }
+                              ]
+                            },
+                            {
+                              "param": "stream"
+                            }
+                          ]
+                        },
+                        "body": [
+                          {
+                            "read": {
+                              "file": {
+                                "ref": "base_f"
+                              },
+                              "len": {
+                                "param": "stream"
+                              }
+                            }
+                          },
+                          {
+                            "loop": {
+                              "index": "row1",
+                              "to": {
+                                "ceil_div": [
+                                  {
+                                    "param": "stream"
                                   },
                                   {
                                     "mul": [
@@ -737,65 +1109,26 @@
                                   }
                                 ]
                               },
-                              8
-                            ]
-                          },
-                          {
-                            "param": "cache"
-                          }
-                        ]
-                      },
-                      {
-                        "param": "stream"
-                      }
-                    ]
-                  },
-                  "body": [
-                    {
-                      "read": {
-                        "file": {
-                          "ref": "base_f"
-                        },
-                        "len": {
-                          "param": "stream"
-                        }
-                      }
-                    },
-                    {
-                      "loop": {
-                        "index": "row1",
-                        "to": {
-                          "ceil_div": [
-                            {
-                              "param": "stream"
-                            },
-                            {
-                              "mul": [
+                              "body": [
                                 {
-                                  "param": "dim"
+                                  "lseek": {
+                                    "file": {
+                                      "ref": "base_f"
+                                    },
+                                    "offset": 0,
+                                    "whence": "CUR"
+                                  }
                                 },
-                                4
+                                {
+                                  "lseek": {
+                                    "file": {
+                                      "ref": "base_f"
+                                    },
+                                    "offset": 0,
+                                    "whence": "CUR"
+                                  }
+                                }
                               ]
-                            }
-                          ]
-                        },
-                        "body": [
-                          {
-                            "lseek": {
-                              "file": {
-                                "ref": "base_f"
-                              },
-                              "offset": 0,
-                              "whence": "CUR"
-                            }
-                          },
-                          {
-                            "lseek": {
-                              "file": {
-                                "ref": "base_f"
-                              },
-                              "offset": 0,
-                              "whence": "CUR"
                             }
                           }
                         ]
@@ -831,19 +1164,9 @@
                 }
               },
               {
-                "lseek": {
-                  "file": {
-                    "ref": "base_f"
-                  },
-                  "offset": 0,
-                  "whence": "SET"
-                }
-              },
-              {
-                "loop": {
-                  "index": "blk2",
-                  "to": {
-                    "div": [
+                "cond": {
+                  "if": {
+                    "le": [
                       {
                         "add": [
                           {
@@ -869,30 +1192,81 @@
                       }
                     ]
                   },
-                  "body": [
+                  "then": [
                     {
-                      "read": {
+                      "lseek": {
                         "file": {
                           "ref": "base_f"
                         },
-                        "len": {
-                          "param": "stream"
-                        }
+                        "offset": 0,
+                        "whence": "CUR"
                       }
-                    },
+                    }
+                  ]
+                }
+              },
+              {
+                "lseek": {
+                  "file": {
+                    "ref": "base_f"
+                  },
+                  "offset": 0,
+                  "whence": "SET"
+                }
+              },
+              {
+                "cond": {
+                  "if": {
+                    "le": [
+                      {
+                        "add": [
+                          {
+                            "mul": [
+                              {
+                                "param": "n"
+                              },
+                              {
+                                "mul": [
+                                  {
+                                    "param": "dim"
+                                  },
+                                  4
+                                ]
+                              }
+                            ]
+                          },
+                          8
+                        ]
+                      },
+                      {
+                        "param": "cache"
+                      }
+                    ]
+                  },
+                  "then": [
                     {
                       "read": {
                         "file": {
                           "ref": "base_f"
                         },
                         "len": {
-                          "sub": [
+                          "add": [
                             {
-                              "param": "cache"
+                              "mul": [
+                                {
+                                  "param": "n"
+                                },
+                                {
+                                  "mul": [
+                                    {
+                                      "param": "dim"
+                                    },
+                                    4
+                                  ]
+                                }
+                              ]
                             },
-                            {
-                              "param": "stream"
-                            }
+                            8
                           ]
                         }
                       }
@@ -901,18 +1275,153 @@
                 }
               },
               {
-                "loop": {
-                  "index": "fill2",
-                  "to": {
-                    "ceil_div": [
-                      {
-                        "mod": [
+                "cond": {
+                  "if": {
+                    "not": {
+                      "le": [
+                        {
+                          "add": [
+                            {
+                              "mul": [
+                                {
+                                  "param": "n"
+                                },
+                                {
+                                  "mul": [
+                                    {
+                                      "param": "dim"
+                                    },
+                                    4
+                                  ]
+                                }
+                              ]
+                            },
+                            8
+                          ]
+                        },
+                        {
+                          "param": "cache"
+                        }
+                      ]
+                    }
+                  },
+                  "then": [
+                    {
+                      "loop": {
+                        "index": "blk2",
+                        "to": {
+                          "div": [
+                            {
+                              "add": [
+                                {
+                                  "mul": [
+                                    {
+                                      "param": "n"
+                                    },
+                                    {
+                                      "mul": [
+                                        {
+                                          "param": "dim"
+                                        },
+                                        4
+                                      ]
+                                    }
+                                  ]
+                                },
+                                8
+                              ]
+                            },
+                            {
+                              "param": "cache"
+                            }
+                          ]
+                        },
+                        "body": [
                           {
-                            "add": [
-                              {
-                                "mul": [
+                            "read": {
+                              "file": {
+                                "ref": "base_f"
+                              },
+                              "len": {
+                                "param": "stream"
+                              }
+                            }
+                          },
+                          {
+                            "read": {
+                              "file": {
+                                "ref": "base_f"
+                              },
+                              "len": {
+                                "sub": [
                                   {
-                                    "param": "n"
+                                    "param": "cache"
+                                  },
+                                  {
+                                    "param": "stream"
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "loop": {
+                        "index": "fill2",
+                        "to": {
+                          "ceil_div": [
+                            {
+                              "mod": [
+                                {
+                                  "add": [
+                                    {
+                                      "mul": [
+                                        {
+                                          "param": "n"
+                                        },
+                                        {
+                                          "mul": [
+                                            {
+                                              "param": "dim"
+                                            },
+                                            4
+                                          ]
+                                        }
+                                      ]
+                                    },
+                                    8
+                                  ]
+                                },
+                                {
+                                  "param": "cache"
+                                }
+                              ]
+                            },
+                            {
+                              "param": "stream"
+                            }
+                          ]
+                        },
+                        "body": [
+                          {
+                            "read": {
+                              "file": {
+                                "ref": "base_f"
+                              },
+                              "len": {
+                                "param": "stream"
+                              }
+                            }
+                          },
+                          {
+                            "loop": {
+                              "index": "row2",
+                              "to": {
+                                "ceil_div": [
+                                  {
+                                    "param": "stream"
                                   },
                                   {
                                     "mul": [
@@ -924,65 +1433,26 @@
                                   }
                                 ]
                               },
-                              8
-                            ]
-                          },
-                          {
-                            "param": "cache"
-                          }
-                        ]
-                      },
-                      {
-                        "param": "stream"
-                      }
-                    ]
-                  },
-                  "body": [
-                    {
-                      "read": {
-                        "file": {
-                          "ref": "base_f"
-                        },
-                        "len": {
-                          "param": "stream"
-                        }
-                      }
-                    },
-                    {
-                      "loop": {
-                        "index": "row2",
-                        "to": {
-                          "ceil_div": [
-                            {
-                              "param": "stream"
-                            },
-                            {
-                              "mul": [
+                              "body": [
                                 {
-                                  "param": "dim"
+                                  "lseek": {
+                                    "file": {
+                                      "ref": "base_f"
+                                    },
+                                    "offset": 0,
+                                    "whence": "CUR"
+                                  }
                                 },
-                                4
+                                {
+                                  "lseek": {
+                                    "file": {
+                                      "ref": "base_f"
+                                    },
+                                    "offset": 0,
+                                    "whence": "CUR"
+                                  }
+                                }
                               ]
-                            }
-                          ]
-                        },
-                        "body": [
-                          {
-                            "lseek": {
-                              "file": {
-                                "ref": "base_f"
-                              },
-                              "offset": 0,
-                              "whence": "CUR"
-                            }
-                          },
-                          {
-                            "lseek": {
-                              "file": {
-                                "ref": "base_f"
-                              },
-                              "offset": 0,
-                              "whence": "CUR"
                             }
                           }
                         ]
@@ -1048,77 +1518,136 @@
                     "ref": "base_f"
                   },
                   "len": {
-                    "param": "cache"
+                    "min": [
+                      {
+                        "param": "cache"
+                      },
+                      {
+                        "add": [
+                          {
+                            "mul": [
+                              {
+                                "param": "n"
+                              },
+                              {
+                                "mul": [
+                                  {
+                                    "param": "dim"
+                                  },
+                                  4
+                                ]
+                              }
+                            ]
+                          },
+                          8
+                        ]
+                      }
+                    ]
                   }
                 }
               },
               {
-                "lseek": {
-                  "file": {
-                    "ref": "base_f"
+                "cond": {
+                  "if": {
+                    "not": {
+                      "le": [
+                        {
+                          "add": [
+                            {
+                              "mul": [
+                                {
+                                  "param": "n"
+                                },
+                                {
+                                  "mul": [
+                                    {
+                                      "param": "dim"
+                                    },
+                                    4
+                                  ]
+                                }
+                              ]
+                            },
+                            8
+                          ]
+                        },
+                        {
+                          "param": "cache"
+                        }
+                      ]
+                    }
                   },
-                  "offset": 0,
-                  "whence": "CUR"
-                }
-              },
-              {
-                "loop": {
-                  "index": "rep_2",
-                  "to": {
-                    "ceil_div": [
-                      {
-                        "sub": [
-                          {
-                            "add": [
-                              {
-                                "mul": [
-                                  {
-                                    "param": "n"
-                                  },
-                                  {
-                                    "mul": [
-                                      {
-                                        "param": "dim"
-                                      },
-                                      4
-                                    ]
-                                  }
-                                ]
-                              },
-                              8
-                            ]
-                          },
-                          {
-                            "param": "cache"
-                          }
-                        ]
-                      },
-                      {
-                        "param": "big"
-                      }
-                    ]
-                  },
-                  "body": [
+                  "then": [
                     {
-                      "read": {
+                      "lseek": {
                         "file": {
                           "ref": "base_f"
                         },
-                        "len": {
-                          "param": "big"
-                        }
+                        "offset": 0,
+                        "whence": "CUR"
+                      }
+                    },
+                    {
+                      "loop": {
+                        "index": "rep_2",
+                        "to": {
+                          "ceil_div": [
+                            {
+                              "sub": [
+                                {
+                                  "add": [
+                                    {
+                                      "mul": [
+                                        {
+                                          "param": "n"
+                                        },
+                                        {
+                                          "mul": [
+                                            {
+                                              "param": "dim"
+                                            },
+                                            4
+                                          ]
+                                        }
+                                      ]
+                                    },
+                                    8
+                                  ]
+                                },
+                                {
+                                  "param": "cache"
+                                }
+                              ]
+                            },
+                            {
+                              "param": "big"
+                            }
+                          ]
+                        },
+                        "body": [
+                          {
+                            "read": {
+                              "file": {
+                                "ref": "base_f"
+                              },
+                              "len": {
+                                "param": "big"
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "lseek": {
+                        "file": {
+                          "ref": "base_f"
+                        },
+                        "offset": 0,
+                        "whence": "CUR"
                       }
                     }
                   ]
-                }
-              },
-              {
-                "lseek": {
-                  "file": {
-                    "ref": "base_f"
-                  },
-                  "offset": 0,
-                  "whence": "CUR"
                 }
               },
               {
@@ -1496,77 +2025,136 @@
                           "ref": "base_f"
                         },
                         "len": {
-                          "param": "cache"
+                          "min": [
+                            {
+                              "param": "cache"
+                            },
+                            {
+                              "add": [
+                                {
+                                  "mul": [
+                                    {
+                                      "param": "n"
+                                    },
+                                    {
+                                      "mul": [
+                                        {
+                                          "param": "dim"
+                                        },
+                                        4
+                                      ]
+                                    }
+                                  ]
+                                },
+                                8
+                              ]
+                            }
+                          ]
                         }
                       }
                     },
                     {
-                      "lseek": {
-                        "file": {
-                          "ref": "base_f"
+                      "cond": {
+                        "if": {
+                          "not": {
+                            "le": [
+                              {
+                                "add": [
+                                  {
+                                    "mul": [
+                                      {
+                                        "param": "n"
+                                      },
+                                      {
+                                        "mul": [
+                                          {
+                                            "param": "dim"
+                                          },
+                                          4
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  8
+                                ]
+                              },
+                              {
+                                "param": "cache"
+                              }
+                            ]
+                          }
                         },
-                        "offset": 0,
-                        "whence": "CUR"
-                      }
-                    },
-                    {
-                      "loop": {
-                        "index": "rep_5",
-                        "to": {
-                          "ceil_div": [
-                            {
-                              "sub": [
-                                {
-                                  "add": [
-                                    {
-                                      "mul": [
-                                        {
-                                          "param": "n"
-                                        },
-                                        {
-                                          "mul": [
-                                            {
-                                              "param": "dim"
-                                            },
-                                            4
-                                          ]
-                                        }
-                                      ]
-                                    },
-                                    8
-                                  ]
-                                },
-                                {
-                                  "param": "cache"
-                                }
-                              ]
-                            },
-                            {
-                              "param": "big"
-                            }
-                          ]
-                        },
-                        "body": [
+                        "then": [
                           {
-                            "read": {
+                            "lseek": {
                               "file": {
                                 "ref": "base_f"
                               },
-                              "len": {
-                                "param": "big"
-                              }
+                              "offset": 0,
+                              "whence": "CUR"
+                            }
+                          },
+                          {
+                            "loop": {
+                              "index": "rep_5",
+                              "to": {
+                                "ceil_div": [
+                                  {
+                                    "sub": [
+                                      {
+                                        "add": [
+                                          {
+                                            "mul": [
+                                              {
+                                                "param": "n"
+                                              },
+                                              {
+                                                "mul": [
+                                                  {
+                                                    "param": "dim"
+                                                  },
+                                                  4
+                                                ]
+                                              }
+                                            ]
+                                          },
+                                          8
+                                        ]
+                                      },
+                                      {
+                                        "param": "cache"
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "param": "big"
+                                  }
+                                ]
+                              },
+                              "body": [
+                                {
+                                  "read": {
+                                    "file": {
+                                      "ref": "base_f"
+                                    },
+                                    "len": {
+                                      "param": "big"
+                                    }
+                                  }
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "lseek": {
+                              "file": {
+                                "ref": "base_f"
+                              },
+                              "offset": 0,
+                              "whence": "CUR"
                             }
                           }
                         ]
-                      }
-                    },
-                    {
-                      "lseek": {
-                        "file": {
-                          "ref": "base_f"
-                        },
-                        "offset": 0,
-                        "whence": "CUR"
                       }
                     },
                     {
@@ -2483,19 +3071,9 @@
                 }
               },
               {
-                "lseek": {
-                  "file": {
-                    "ref": "base_f"
-                  },
-                  "offset": 0,
-                  "whence": "SET"
-                }
-              },
-              {
-                "loop": {
-                  "index": "blk3",
-                  "to": {
-                    "div": [
+                "cond": {
+                  "if": {
+                    "le": [
                       {
                         "add": [
                           {
@@ -2521,30 +3099,81 @@
                       }
                     ]
                   },
-                  "body": [
+                  "then": [
                     {
-                      "read": {
+                      "lseek": {
                         "file": {
                           "ref": "base_f"
                         },
-                        "len": {
-                          "param": "stream"
-                        }
+                        "offset": 0,
+                        "whence": "CUR"
                       }
-                    },
+                    }
+                  ]
+                }
+              },
+              {
+                "lseek": {
+                  "file": {
+                    "ref": "base_f"
+                  },
+                  "offset": 0,
+                  "whence": "SET"
+                }
+              },
+              {
+                "cond": {
+                  "if": {
+                    "le": [
+                      {
+                        "add": [
+                          {
+                            "mul": [
+                              {
+                                "param": "n"
+                              },
+                              {
+                                "mul": [
+                                  {
+                                    "param": "dim"
+                                  },
+                                  4
+                                ]
+                              }
+                            ]
+                          },
+                          8
+                        ]
+                      },
+                      {
+                        "param": "cache"
+                      }
+                    ]
+                  },
+                  "then": [
                     {
                       "read": {
                         "file": {
                           "ref": "base_f"
                         },
                         "len": {
-                          "sub": [
+                          "add": [
                             {
-                              "param": "cache"
+                              "mul": [
+                                {
+                                  "param": "n"
+                                },
+                                {
+                                  "mul": [
+                                    {
+                                      "param": "dim"
+                                    },
+                                    4
+                                  ]
+                                }
+                              ]
                             },
-                            {
-                              "param": "stream"
-                            }
+                            8
                           ]
                         }
                       }
@@ -2553,18 +3182,153 @@
                 }
               },
               {
-                "loop": {
-                  "index": "fill3",
-                  "to": {
-                    "ceil_div": [
-                      {
-                        "mod": [
+                "cond": {
+                  "if": {
+                    "not": {
+                      "le": [
+                        {
+                          "add": [
+                            {
+                              "mul": [
+                                {
+                                  "param": "n"
+                                },
+                                {
+                                  "mul": [
+                                    {
+                                      "param": "dim"
+                                    },
+                                    4
+                                  ]
+                                }
+                              ]
+                            },
+                            8
+                          ]
+                        },
+                        {
+                          "param": "cache"
+                        }
+                      ]
+                    }
+                  },
+                  "then": [
+                    {
+                      "loop": {
+                        "index": "blk3",
+                        "to": {
+                          "div": [
+                            {
+                              "add": [
+                                {
+                                  "mul": [
+                                    {
+                                      "param": "n"
+                                    },
+                                    {
+                                      "mul": [
+                                        {
+                                          "param": "dim"
+                                        },
+                                        4
+                                      ]
+                                    }
+                                  ]
+                                },
+                                8
+                              ]
+                            },
+                            {
+                              "param": "cache"
+                            }
+                          ]
+                        },
+                        "body": [
                           {
-                            "add": [
-                              {
-                                "mul": [
+                            "read": {
+                              "file": {
+                                "ref": "base_f"
+                              },
+                              "len": {
+                                "param": "stream"
+                              }
+                            }
+                          },
+                          {
+                            "read": {
+                              "file": {
+                                "ref": "base_f"
+                              },
+                              "len": {
+                                "sub": [
                                   {
-                                    "param": "n"
+                                    "param": "cache"
+                                  },
+                                  {
+                                    "param": "stream"
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "loop": {
+                        "index": "fill3",
+                        "to": {
+                          "ceil_div": [
+                            {
+                              "mod": [
+                                {
+                                  "add": [
+                                    {
+                                      "mul": [
+                                        {
+                                          "param": "n"
+                                        },
+                                        {
+                                          "mul": [
+                                            {
+                                              "param": "dim"
+                                            },
+                                            4
+                                          ]
+                                        }
+                                      ]
+                                    },
+                                    8
+                                  ]
+                                },
+                                {
+                                  "param": "cache"
+                                }
+                              ]
+                            },
+                            {
+                              "param": "stream"
+                            }
+                          ]
+                        },
+                        "body": [
+                          {
+                            "read": {
+                              "file": {
+                                "ref": "base_f"
+                              },
+                              "len": {
+                                "param": "stream"
+                              }
+                            }
+                          },
+                          {
+                            "loop": {
+                              "index": "row3",
+                              "to": {
+                                "ceil_div": [
+                                  {
+                                    "param": "stream"
                                   },
                                   {
                                     "mul": [
@@ -2576,65 +3340,26 @@
                                   }
                                 ]
                               },
-                              8
-                            ]
-                          },
-                          {
-                            "param": "cache"
-                          }
-                        ]
-                      },
-                      {
-                        "param": "stream"
-                      }
-                    ]
-                  },
-                  "body": [
-                    {
-                      "read": {
-                        "file": {
-                          "ref": "base_f"
-                        },
-                        "len": {
-                          "param": "stream"
-                        }
-                      }
-                    },
-                    {
-                      "loop": {
-                        "index": "row3",
-                        "to": {
-                          "ceil_div": [
-                            {
-                              "param": "stream"
-                            },
-                            {
-                              "mul": [
+                              "body": [
                                 {
-                                  "param": "dim"
+                                  "lseek": {
+                                    "file": {
+                                      "ref": "base_f"
+                                    },
+                                    "offset": 0,
+                                    "whence": "CUR"
+                                  }
                                 },
-                                4
+                                {
+                                  "lseek": {
+                                    "file": {
+                                      "ref": "base_f"
+                                    },
+                                    "offset": 0,
+                                    "whence": "CUR"
+                                  }
+                                }
                               ]
-                            }
-                          ]
-                        },
-                        "body": [
-                          {
-                            "lseek": {
-                              "file": {
-                                "ref": "base_f"
-                              },
-                              "offset": 0,
-                              "whence": "CUR"
-                            }
-                          },
-                          {
-                            "lseek": {
-                              "file": {
-                                "ref": "base_f"
-                              },
-                              "offset": 0,
-                              "whence": "CUR"
                             }
                           }
                         ]
@@ -3126,19 +3851,9 @@
                 }
               },
               {
-                "lseek": {
-                  "file": {
-                    "ref": "base_f"
-                  },
-                  "offset": 0,
-                  "whence": "SET"
-                }
-              },
-              {
-                "loop": {
-                  "index": "blk4",
-                  "to": {
-                    "div": [
+                "cond": {
+                  "if": {
+                    "le": [
                       {
                         "add": [
                           {
@@ -3164,30 +3879,81 @@
                       }
                     ]
                   },
-                  "body": [
+                  "then": [
                     {
-                      "read": {
+                      "lseek": {
                         "file": {
                           "ref": "base_f"
                         },
-                        "len": {
-                          "param": "stream"
-                        }
+                        "offset": 0,
+                        "whence": "CUR"
                       }
-                    },
+                    }
+                  ]
+                }
+              },
+              {
+                "lseek": {
+                  "file": {
+                    "ref": "base_f"
+                  },
+                  "offset": 0,
+                  "whence": "SET"
+                }
+              },
+              {
+                "cond": {
+                  "if": {
+                    "le": [
+                      {
+                        "add": [
+                          {
+                            "mul": [
+                              {
+                                "param": "n"
+                              },
+                              {
+                                "mul": [
+                                  {
+                                    "param": "dim"
+                                  },
+                                  4
+                                ]
+                              }
+                            ]
+                          },
+                          8
+                        ]
+                      },
+                      {
+                        "param": "cache"
+                      }
+                    ]
+                  },
+                  "then": [
                     {
                       "read": {
                         "file": {
                           "ref": "base_f"
                         },
                         "len": {
-                          "sub": [
+                          "add": [
                             {
-                              "param": "cache"
+                              "mul": [
+                                {
+                                  "param": "n"
+                                },
+                                {
+                                  "mul": [
+                                    {
+                                      "param": "dim"
+                                    },
+                                    4
+                                  ]
+                                }
+                              ]
                             },
-                            {
-                              "param": "stream"
-                            }
+                            8
                           ]
                         }
                       }
@@ -3196,18 +3962,153 @@
                 }
               },
               {
-                "loop": {
-                  "index": "fill4",
-                  "to": {
-                    "ceil_div": [
-                      {
-                        "mod": [
+                "cond": {
+                  "if": {
+                    "not": {
+                      "le": [
+                        {
+                          "add": [
+                            {
+                              "mul": [
+                                {
+                                  "param": "n"
+                                },
+                                {
+                                  "mul": [
+                                    {
+                                      "param": "dim"
+                                    },
+                                    4
+                                  ]
+                                }
+                              ]
+                            },
+                            8
+                          ]
+                        },
+                        {
+                          "param": "cache"
+                        }
+                      ]
+                    }
+                  },
+                  "then": [
+                    {
+                      "loop": {
+                        "index": "blk4",
+                        "to": {
+                          "div": [
+                            {
+                              "add": [
+                                {
+                                  "mul": [
+                                    {
+                                      "param": "n"
+                                    },
+                                    {
+                                      "mul": [
+                                        {
+                                          "param": "dim"
+                                        },
+                                        4
+                                      ]
+                                    }
+                                  ]
+                                },
+                                8
+                              ]
+                            },
+                            {
+                              "param": "cache"
+                            }
+                          ]
+                        },
+                        "body": [
                           {
-                            "add": [
-                              {
-                                "mul": [
+                            "read": {
+                              "file": {
+                                "ref": "base_f"
+                              },
+                              "len": {
+                                "param": "stream"
+                              }
+                            }
+                          },
+                          {
+                            "read": {
+                              "file": {
+                                "ref": "base_f"
+                              },
+                              "len": {
+                                "sub": [
                                   {
-                                    "param": "n"
+                                    "param": "cache"
+                                  },
+                                  {
+                                    "param": "stream"
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "loop": {
+                        "index": "fill4",
+                        "to": {
+                          "ceil_div": [
+                            {
+                              "mod": [
+                                {
+                                  "add": [
+                                    {
+                                      "mul": [
+                                        {
+                                          "param": "n"
+                                        },
+                                        {
+                                          "mul": [
+                                            {
+                                              "param": "dim"
+                                            },
+                                            4
+                                          ]
+                                        }
+                                      ]
+                                    },
+                                    8
+                                  ]
+                                },
+                                {
+                                  "param": "cache"
+                                }
+                              ]
+                            },
+                            {
+                              "param": "stream"
+                            }
+                          ]
+                        },
+                        "body": [
+                          {
+                            "read": {
+                              "file": {
+                                "ref": "base_f"
+                              },
+                              "len": {
+                                "param": "stream"
+                              }
+                            }
+                          },
+                          {
+                            "loop": {
+                              "index": "row4",
+                              "to": {
+                                "ceil_div": [
+                                  {
+                                    "param": "stream"
                                   },
                                   {
                                     "mul": [
@@ -3219,65 +4120,26 @@
                                   }
                                 ]
                               },
-                              8
-                            ]
-                          },
-                          {
-                            "param": "cache"
-                          }
-                        ]
-                      },
-                      {
-                        "param": "stream"
-                      }
-                    ]
-                  },
-                  "body": [
-                    {
-                      "read": {
-                        "file": {
-                          "ref": "base_f"
-                        },
-                        "len": {
-                          "param": "stream"
-                        }
-                      }
-                    },
-                    {
-                      "loop": {
-                        "index": "row4",
-                        "to": {
-                          "ceil_div": [
-                            {
-                              "param": "stream"
-                            },
-                            {
-                              "mul": [
+                              "body": [
                                 {
-                                  "param": "dim"
+                                  "lseek": {
+                                    "file": {
+                                      "ref": "base_f"
+                                    },
+                                    "offset": 0,
+                                    "whence": "CUR"
+                                  }
                                 },
-                                4
+                                {
+                                  "lseek": {
+                                    "file": {
+                                      "ref": "base_f"
+                                    },
+                                    "offset": 0,
+                                    "whence": "CUR"
+                                  }
+                                }
                               ]
-                            }
-                          ]
-                        },
-                        "body": [
-                          {
-                            "lseek": {
-                              "file": {
-                                "ref": "base_f"
-                              },
-                              "offset": 0,
-                              "whence": "CUR"
-                            }
-                          },
-                          {
-                            "lseek": {
-                              "file": {
-                                "ref": "base_f"
-                              },
-                              "offset": 0,
-                              "whence": "CUR"
                             }
                           }
                         ]
@@ -3577,11 +4439,11 @@
   "provenance": {
     "generator": {
       "script": "diskann_build.py",
-      "sha256": "518d91db2b6ca55448cd92726a7ab6e18c42e37e47885b94740609973bd755b5",
-      "builder_version": "0.6.0",
-      "git": "1c893cd61b9d"
+      "sha256": "9a6d3ae5190858179319f29e803da2a806d1bfe52259e24dc7bdac741f44b779",
+      "builder_version": "0.10.3",
+      "git": "9d49e68b0714-dirty"
     },
     "python": "3.12.13",
-    "ast_sha256": "1cc2ae9ea21d0743df4e86daed484069fa94a459b1204eb69af1ccb6b6d75c4b"
+    "ast_sha256": "eabd069fcbe60ff59fb36d46f89f01be229c6964f652615ea72f6434058b8ec7"
   }
 }

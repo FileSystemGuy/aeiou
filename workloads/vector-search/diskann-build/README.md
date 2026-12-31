@@ -13,7 +13,8 @@ One builder process, one op at a time, over one input file (the base, `n × dim 
 the files it writes. It reads the base whole about twenty times at 13 shards: five passes through
 a 64 MiB block reader (an 8,191-byte stream fill and the rest of each block, then the last partial
 block row by row with two `lseek`s that move nothing per row) and loads into memory (one 64 MiB
-read, then the rest in calls of at most 2 GiB less a page), one of them per shard. It writes the
+read, then the rest in calls of at most 2 GiB less a page), one of them per shard; a base of at most 64
+MiB in one read a pass. It writes the
 PQ file in one call; per shard an ids file, a copy of its rows (read back through the stream),
 its graph, and a second copy of the rows, in 8 KiB writes; the merge reads every ids file and
 graph with one call each, writes the merged graph in one, and unlinks the shards' files; the
@@ -63,7 +64,8 @@ that is not fp32 (`kit/params.py` refuses one). The two
 rows each, not by the rows themselves: 165,024 a pass for 164,992 in the case (512-byte rows),
 but more where a row is a large part of a fill, 480 for 316 at 1,536 dimensions (500 points, a 1
 MiB block) and 152 for 100 at 3,072 (50 points). They move no byte, and at most one block's rows
-a pass have them (2026-12-30). The traced base was smaller than the client's memory, so its
+a pass have them (2026-12-30). A pass's first block is planned as a stream fill and the rest where
+the build reads it whole (a base of 77 MB, 2026-12-31). The traced base was smaller than the client's memory, so its
 twenty reads were one on the wire; a base larger than memory, the case this abstract exists for,
 is not measured.
 

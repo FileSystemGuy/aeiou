@@ -1119,7 +1119,9 @@ vectors), degree 64, 20 threads, a memory budget that gives 13 shards; 407 s; ki
 - **The block reader** asks for 64 MiB at a time, which reaches the kernel as a stream fill
   of 8,191 bytes and one read of the rest; the last partial block is read row by row
   through the stream: 8,191-byte reads, with two `lseek(0, SEEK_CUR)` per row. Those are
-  825,000 of the trace's 1.3 million calls and move nothing.
+  825,000 of the trace's 1.3 million calls and move nothing. *2026-12-31:* its block is the
+  smaller of 64 MiB and the file, so a base of at most 64 MiB is one read a pass, with three seeks and no rows
+  (traced, 200,000 × 64); the committed script has it.
 - **A load** is a 64 MiB read and then the rest of the file in one `read` (445 MB here; the
   kernel caps a call at 2 GiB less a page, so a larger file takes more).
 - **No small random reads.** The PQ sample is taken during a sequential block pass, not by

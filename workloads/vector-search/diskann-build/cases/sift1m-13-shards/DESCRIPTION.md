@@ -7,7 +7,7 @@ application's I/O is the README's [Fidelity](README.md#fidelity) section, writte
 
 ## In brief
 
-Single builder: PQ training and compression, partition into shards, per-shard build, merge, disk layout, sample. In the catalog it is `vector-search/diskann-build`: application `diskann`, format `diskann-index`, phase indexing, domain ai. An example case (`sift1m-13-shards`: vectors data), its parameters holding at 1 replica. Traced: captured, but rows are outside; each has its recorded reason. `base` holds 1,000,000 samples, slots of one file (488.3 MiB in 1 file), looked up by id; sizes always 512 bytes. It writes the objects of `tmp`, each as written. It writes the objects of `out`, each as written. The one `gpu` actor: in phase `pq`, open, lseek twice; 7 times: read 8.0 KiB, read 64.0 MiB; 5,157 times: read 8.0 KiB; 16 times: lseek twice; close; compute for 59 s; open, lseek 3 times, read 64 MiB, lseek; once: read 2.0 GiB; lseek, close; on an object of `out`, open for writing; write 30.5 MiB; on an object of `out`, close; in phase `partition`, open, lseek twice; 7 times: read 8.0 KiB, read 64.0 MiB; 5,157 times: read 8.0 KiB; 16 times: lseek twice; close, open, lseek twice; 7 times: read 8.0 KiB, read 64.0 MiB; 5,157 times: read 8.0 KiB; 16 times: lseek twice; close; compute for 91 s; open, lseek 3 times, read 64 MiB, lseek; once: read 2.0 GiB; lseek, close; 13 times: on an object of `tmp`, open for writing; 75 times: write 8 KiB; write 992 bytes; on an object of `tmp`, close; in phase `shard_build`, 13 times: on an object of `tmp`, open for writing, open, read 8.0 KiB; once: read 2.0 GiB; on an object of `tmp`, close, open, lseek 3 times, read 64 MiB, lseek; once: read 2.0 GiB; lseek, close; 9,615 times: write 8 KiB; write 3.0 KiB; on an object of `tmp`, close, open; 9,617 times: read 8.0 KiB; on an object of `tmp`, close; compute for 20 s; on an object of `tmp`, open for writing; 2,698 times: write 8 KiB; write 4.0 KiB; on an object of `tmp`, close; on an object of `tmp`, open for writing; 9,615 times: write 8 KiB; write 3.0 KiB; on an object of `tmp`, close, unlink; in phase `merge`, 13 times: on an object of `tmp`, open, read 8.0 KiB; once: read 2.0 GiB; on an object of `tmp`, close; on an object of `tmp`, open; once: read 2.0 GiB; on an object of `tmp`, close; 13 times: unlink 3 times; on an object of `out`, open for writing; write 195.8 MiB; on an object of `out`, close; in phase `layout`, open, lseek twice; 7 times: read 8.0 KiB, read 64.0 MiB; 5,157 times: read 8.0 KiB; 16 times: lseek twice; close; on an object of `out`, open; 25,070 times: read 8.0 KiB; on an object of `out`, close; on an object of `out`, open for writing; 12 times: write 64.0 MiB; write 13.2 MiB; on an object of `out`, close; in phase `sample`, open, lseek twice; 7 times: read 8.0 KiB, read 64.0 MiB; 5,157 times: read 8.0 KiB; 16 times: lseek twice; close; on an object of `out`, open for writing; 6,258 times: write 8 KiB; write 1.5 KiB; on an object of `out`, close; on an object of `out`, open for writing; 48 times: write 8 KiB; write 7.1 KiB; on an object of `out`, close. Measured by dry run at 1 replica (1,293,972 ops: 825,205 lseek, 292,414 write, 176,041 read, 130 close, 130 open, 52 unlink; 11.0 GiB read, 3.2 GiB written): read runs: large (448 MiB); write runs: large (64 MiB); read requests: large (1.8 GiB); write requests: tiny (8 KiB); share of bytes read: mixed (77.3%); metadata ops per data op: none (0.000666); reads its own writes: yes; share of bytes read that are re-reads: repeated (82.7%); share of accessed bytes on the most accessed 1% of bytes: uniform (5.21%).
+Single builder: PQ training and compression, partition into shards, per-shard build, merge, disk layout, sample. In the catalog it is `vector-search/diskann-build`: application `diskann`, format `diskann-index`, phase indexing, domain ai. An example case (`sift1m-13-shards`: vectors data), its parameters holding at 1 replica. Traced: captured, but rows are outside; each has its recorded reason. `base` holds 1,000,000 samples, slots of one file (488.3 MiB in 1 file), looked up by id; sizes always 512 bytes. It writes the objects of `tmp`, each as written. It writes the objects of `out`, each as written. The one `gpu` actor: in phase `pq`, open, lseek; lseek; 7 times: read 8.0 KiB, read 64.0 MiB; 5,157 times: read 8.0 KiB; 16 times: lseek twice; close; compute for 59 s; open, lseek 3 times, read 64 MiB; lseek; once: read 2.0 GiB; lseek; close; on an object of `out`, open for writing; write 30.5 MiB; on an object of `out`, close; in phase `partition`, open, lseek; lseek; 7 times: read 8.0 KiB, read 64.0 MiB; 5,157 times: read 8.0 KiB; 16 times: lseek twice; close, open, lseek; lseek; 7 times: read 8.0 KiB, read 64.0 MiB; 5,157 times: read 8.0 KiB; 16 times: lseek twice; close; compute for 91 s; open, lseek 3 times, read 64 MiB; lseek; once: read 2.0 GiB; lseek; close; 13 times: on an object of `tmp`, open for writing; 75 times: write 8 KiB; write 992 bytes; on an object of `tmp`, close; in phase `shard_build`, 13 times: on an object of `tmp`, open for writing, open, read 8.0 KiB; once: read 2.0 GiB; on an object of `tmp`, close, open, lseek 3 times, read 64 MiB; lseek; once: read 2.0 GiB; lseek; close; 9,615 times: write 8 KiB; write 3.0 KiB; on an object of `tmp`, close, open; 9,617 times: read 8.0 KiB; on an object of `tmp`, close; compute for 20 s; on an object of `tmp`, open for writing; 2,698 times: write 8 KiB; write 4.0 KiB; on an object of `tmp`, close; on an object of `tmp`, open for writing; 9,615 times: write 8 KiB; write 3.0 KiB; on an object of `tmp`, close, unlink; in phase `merge`, 13 times: on an object of `tmp`, open, read 8.0 KiB; once: read 2.0 GiB; on an object of `tmp`, close; on an object of `tmp`, open; once: read 2.0 GiB; on an object of `tmp`, close; 13 times: unlink 3 times; on an object of `out`, open for writing; write 195.8 MiB; on an object of `out`, close; in phase `layout`, open, lseek; lseek; 7 times: read 8.0 KiB, read 64.0 MiB; 5,157 times: read 8.0 KiB; 16 times: lseek twice; close; on an object of `out`, open; 25,070 times: read 8.0 KiB; on an object of `out`, close; on an object of `out`, open for writing; 12 times: write 64.0 MiB; write 13.2 MiB; on an object of `out`, close; in phase `sample`, open, lseek; lseek; 7 times: read 8.0 KiB, read 64.0 MiB; 5,157 times: read 8.0 KiB; 16 times: lseek twice; close; on an object of `out`, open for writing; 6,258 times: write 8 KiB; write 1.5 KiB; on an object of `out`, close; on an object of `out`, open for writing; 48 times: write 8 KiB; write 7.1 KiB; on an object of `out`, close. Measured by dry run at 1 replica (1,293,972 ops: 825,205 lseek, 292,414 write, 176,041 read, 130 close, 130 open, 52 unlink; 11.0 GiB read, 3.2 GiB written): read runs: large (448 MiB); write runs: large (64 MiB); read requests: large (1.8 GiB); write requests: tiny (8 KiB); share of bytes read: mixed (77.3%); metadata ops per data op: none (0.000666); reads its own writes: yes; share of bytes read that are re-reads: repeated (82.7%); share of accessed bytes on the most accessed 1% of bytes: uniform (5.21%).
 
 ## The account
 
@@ -51,26 +51,32 @@ The API the traced application used: `posix` sync (none declared); a run under a
 - Phase `pq`:
   - `open` `base_f` (RDONLY).
   - `lseek` `base_f` to 0 from the end.
+  - If `n × (dim × 4) + 8 ≤ cache` (false here: skipped):
+    - `lseek` `base_f` to 0 from the current position.
   - `lseek` `base_f` to 0 from the start.
-  - 7 times (`(n × (dim × 4) + 8) div cache`), `blk0` = 0 to 6:
-    - `read` `base_f`: 8.0 KiB (`stream`) at the file position.
-    - `read` `base_f`: 64.0 MiB (`cache − stream`) at the file position.
-  - 5,157 times (`⌈((n × (dim × 4) + 8) mod cache) / stream⌉`), `fill0` = 0 to 5,156:
-    - `read` `base_f`: 8.0 KiB (`stream`) at the file position.
-    - 16 times (`⌈stream / (dim × 4)⌉`), `row0` = 0 to 15:
-      - `lseek` `base_f` to 0 from the current position.
-      - `lseek` `base_f` to 0 from the current position.
+  - If `n × (dim × 4) + 8 ≤ cache` (false here: skipped):
+    - `read` `base_f`: 488.3 MiB (`n × (dim × 4) + 8`) at the file position.
+  - If `not n × (dim × 4) + 8 ≤ cache` (true here):
+    - 7 times (`(n × (dim × 4) + 8) div cache`), `blk0` = 0 to 6:
+      - `read` `base_f`: 8.0 KiB (`stream`) at the file position.
+      - `read` `base_f`: 64.0 MiB (`cache − stream`) at the file position.
+    - 5,157 times (`⌈((n × (dim × 4) + 8) mod cache) / stream⌉`), `fill0` = 0 to 5,156:
+      - `read` `base_f`: 8.0 KiB (`stream`) at the file position.
+      - 16 times (`⌈stream / (dim × 4)⌉`), `row0` = 0 to 15:
+        - `lseek` `base_f` to 0 from the current position.
+        - `lseek` `base_f` to 0 from the current position.
   - `close` `base_f`.
   - Computes for 59 s (`pq_train`), no I/O.
   - `open` `base_f` (RDONLY).
   - `lseek` `base_f` to 0 from the end.
   - `lseek` `base_f` to 0 from the current position.
   - `lseek` `base_f` to 0 from the start.
-  - `read` `base_f`: 64 MiB (`cache`) at the file position.
-  - `lseek` `base_f` to 0 from the current position.
-  - Once (`⌈(n × (dim × 4) + 8 − cache) / big⌉`), `rep` = 0 to 0:
-    - `read` `base_f`: 2.0 GiB (`big`) at the file position.
-  - `lseek` `base_f` to 0 from the current position.
+  - `read` `base_f`: 64 MiB (`min(cache, n × (dim × 4) + 8)`) at the file position.
+  - If `not n × (dim × 4) + 8 ≤ cache` (true here):
+    - `lseek` `base_f` to 0 from the current position.
+    - Once (`⌈(n × (dim × 4) + 8 − cache) / big⌉`), `rep` = 0 to 0:
+      - `read` `base_f`: 2.0 GiB (`big`) at the file position.
+    - `lseek` `base_f` to 0 from the current position.
   - `close` `base_f`.
   - `c` is the object of `out` named by name = `pq_compressed.bin`.
   - `open` `c` (WRONLY|CREAT|TRUNC).
@@ -82,38 +88,49 @@ The API the traced application used: `posix` sync (none declared); a run under a
 - Phase `partition`:
   - `open` `base_f` (RDONLY).
   - `lseek` `base_f` to 0 from the end.
+  - If `n × (dim × 4) + 8 ≤ cache` (false here: skipped):
+    - `lseek` `base_f` to 0 from the current position.
   - `lseek` `base_f` to 0 from the start.
-  - 7 times (`(n × (dim × 4) + 8) div cache`), `blk1` = 0 to 6:
-    - `read` `base_f`: 8.0 KiB (`stream`) at the file position.
-    - `read` `base_f`: 64.0 MiB (`cache − stream`) at the file position.
-  - 5,157 times (`⌈((n × (dim × 4) + 8) mod cache) / stream⌉`), `fill1` = 0 to 5,156:
-    - `read` `base_f`: 8.0 KiB (`stream`) at the file position.
-    - 16 times (`⌈stream / (dim × 4)⌉`), `row1` = 0 to 15:
-      - `lseek` `base_f` to 0 from the current position.
-      - `lseek` `base_f` to 0 from the current position.
+  - If `n × (dim × 4) + 8 ≤ cache` (false here: skipped):
+    - `read` `base_f`: 488.3 MiB (`n × (dim × 4) + 8`) at the file position.
+  - If `not n × (dim × 4) + 8 ≤ cache` (true here):
+    - 7 times (`(n × (dim × 4) + 8) div cache`), `blk1` = 0 to 6:
+      - `read` `base_f`: 8.0 KiB (`stream`) at the file position.
+      - `read` `base_f`: 64.0 MiB (`cache − stream`) at the file position.
+    - 5,157 times (`⌈((n × (dim × 4) + 8) mod cache) / stream⌉`), `fill1` = 0 to 5,156:
+      - `read` `base_f`: 8.0 KiB (`stream`) at the file position.
+      - 16 times (`⌈stream / (dim × 4)⌉`), `row1` = 0 to 15:
+        - `lseek` `base_f` to 0 from the current position.
+        - `lseek` `base_f` to 0 from the current position.
   - `close` `base_f`.
   - `open` `base_f` (RDONLY).
   - `lseek` `base_f` to 0 from the end.
+  - If `n × (dim × 4) + 8 ≤ cache` (false here: skipped):
+    - `lseek` `base_f` to 0 from the current position.
   - `lseek` `base_f` to 0 from the start.
-  - 7 times (`(n × (dim × 4) + 8) div cache`), `blk2` = 0 to 6:
-    - `read` `base_f`: 8.0 KiB (`stream`) at the file position.
-    - `read` `base_f`: 64.0 MiB (`cache − stream`) at the file position.
-  - 5,157 times (`⌈((n × (dim × 4) + 8) mod cache) / stream⌉`), `fill2` = 0 to 5,156:
-    - `read` `base_f`: 8.0 KiB (`stream`) at the file position.
-    - 16 times (`⌈stream / (dim × 4)⌉`), `row2` = 0 to 15:
-      - `lseek` `base_f` to 0 from the current position.
-      - `lseek` `base_f` to 0 from the current position.
+  - If `n × (dim × 4) + 8 ≤ cache` (false here: skipped):
+    - `read` `base_f`: 488.3 MiB (`n × (dim × 4) + 8`) at the file position.
+  - If `not n × (dim × 4) + 8 ≤ cache` (true here):
+    - 7 times (`(n × (dim × 4) + 8) div cache`), `blk2` = 0 to 6:
+      - `read` `base_f`: 8.0 KiB (`stream`) at the file position.
+      - `read` `base_f`: 64.0 MiB (`cache − stream`) at the file position.
+    - 5,157 times (`⌈((n × (dim × 4) + 8) mod cache) / stream⌉`), `fill2` = 0 to 5,156:
+      - `read` `base_f`: 8.0 KiB (`stream`) at the file position.
+      - 16 times (`⌈stream / (dim × 4)⌉`), `row2` = 0 to 15:
+        - `lseek` `base_f` to 0 from the current position.
+        - `lseek` `base_f` to 0 from the current position.
   - `close` `base_f`.
   - Computes for 91 s (`partition_time`), no I/O.
   - `open` `base_f` (RDONLY).
   - `lseek` `base_f` to 0 from the end.
   - `lseek` `base_f` to 0 from the current position.
   - `lseek` `base_f` to 0 from the start.
-  - `read` `base_f`: 64 MiB (`cache`) at the file position.
-  - `lseek` `base_f` to 0 from the current position.
-  - Once (`⌈(n × (dim × 4) + 8 − cache) / big⌉`), `rep_2` = 0 to 0:
-    - `read` `base_f`: 2.0 GiB (`big`) at the file position.
-  - `lseek` `base_f` to 0 from the current position.
+  - `read` `base_f`: 64 MiB (`min(cache, n × (dim × 4) + 8)`) at the file position.
+  - If `not n × (dim × 4) + 8 ≤ cache` (true here):
+    - `lseek` `base_f` to 0 from the current position.
+    - Once (`⌈(n × (dim × 4) + 8 − cache) / big⌉`), `rep_2` = 0 to 0:
+      - `read` `base_f`: 2.0 GiB (`big`) at the file position.
+    - `lseek` `base_f` to 0 from the current position.
   - `close` `base_f`.
   - 13 times (`shards`), `kp` = 0 to 12:
     - `ip` is the object of `tmp` named by k = `kp`, part = `ids`.
@@ -137,11 +154,12 @@ The API the traced application used: `posix` sync (none declared); a run under a
     - `lseek` `base_f` to 0 from the end.
     - `lseek` `base_f` to 0 from the current position.
     - `lseek` `base_f` to 0 from the start.
-    - `read` `base_f`: 64 MiB (`cache`) at the file position.
-    - `lseek` `base_f` to 0 from the current position.
-    - Once (`⌈(n × (dim × 4) + 8 − cache) / big⌉`), `rep_5` = 0 to 0:
-      - `read` `base_f`: 2.0 GiB (`big`) at the file position.
-    - `lseek` `base_f` to 0 from the current position.
+    - `read` `base_f`: 64 MiB (`min(cache, n × (dim × 4) + 8)`) at the file position.
+    - If `not n × (dim × 4) + 8 ≤ cache` (true here):
+      - `lseek` `base_f` to 0 from the current position.
+      - Once (`⌈(n × (dim × 4) + 8 − cache) / big⌉`), `rep_5` = 0 to 0:
+        - `read` `base_f`: 2.0 GiB (`big`) at the file position.
+      - `lseek` `base_f` to 0 from the current position.
     - `close` `base_f`.
     - 9,615 times (`((overlap × n div shards) × (dim × 4) + 8) div chunk`), `rep_6` = 0 to 9,614:
       - `write` `d`: 8 KiB (`chunk`) at the file position.
@@ -195,15 +213,20 @@ The API the traced application used: `posix` sync (none declared); a run under a
 - Phase `layout`:
   - `open` `base_f` (RDONLY).
   - `lseek` `base_f` to 0 from the end.
+  - If `n × (dim × 4) + 8 ≤ cache` (false here: skipped):
+    - `lseek` `base_f` to 0 from the current position.
   - `lseek` `base_f` to 0 from the start.
-  - 7 times (`(n × (dim × 4) + 8) div cache`), `blk3` = 0 to 6:
-    - `read` `base_f`: 8.0 KiB (`stream`) at the file position.
-    - `read` `base_f`: 64.0 MiB (`cache − stream`) at the file position.
-  - 5,157 times (`⌈((n × (dim × 4) + 8) mod cache) / stream⌉`), `fill3` = 0 to 5,156:
-    - `read` `base_f`: 8.0 KiB (`stream`) at the file position.
-    - 16 times (`⌈stream / (dim × 4)⌉`), `row3` = 0 to 15:
-      - `lseek` `base_f` to 0 from the current position.
-      - `lseek` `base_f` to 0 from the current position.
+  - If `n × (dim × 4) + 8 ≤ cache` (false here: skipped):
+    - `read` `base_f`: 488.3 MiB (`n × (dim × 4) + 8`) at the file position.
+  - If `not n × (dim × 4) + 8 ≤ cache` (true here):
+    - 7 times (`(n × (dim × 4) + 8) div cache`), `blk3` = 0 to 6:
+      - `read` `base_f`: 8.0 KiB (`stream`) at the file position.
+      - `read` `base_f`: 64.0 MiB (`cache − stream`) at the file position.
+    - 5,157 times (`⌈((n × (dim × 4) + 8) mod cache) / stream⌉`), `fill3` = 0 to 5,156:
+      - `read` `base_f`: 8.0 KiB (`stream`) at the file position.
+      - 16 times (`⌈stream / (dim × 4)⌉`), `row3` = 0 to 15:
+        - `lseek` `base_f` to 0 from the current position.
+        - `lseek` `base_f` to 0 from the current position.
   - `close` `base_f`.
   - `mr` is the object of `out` named by name = `mem.index`.
   - `open` `mr` (RDONLY).
@@ -220,15 +243,20 @@ The API the traced application used: `posix` sync (none declared); a run under a
 - Phase `sample`:
   - `open` `base_f` (RDONLY).
   - `lseek` `base_f` to 0 from the end.
+  - If `n × (dim × 4) + 8 ≤ cache` (false here: skipped):
+    - `lseek` `base_f` to 0 from the current position.
   - `lseek` `base_f` to 0 from the start.
-  - 7 times (`(n × (dim × 4) + 8) div cache`), `blk4` = 0 to 6:
-    - `read` `base_f`: 8.0 KiB (`stream`) at the file position.
-    - `read` `base_f`: 64.0 MiB (`cache − stream`) at the file position.
-  - 5,157 times (`⌈((n × (dim × 4) + 8) mod cache) / stream⌉`), `fill4` = 0 to 5,156:
-    - `read` `base_f`: 8.0 KiB (`stream`) at the file position.
-    - 16 times (`⌈stream / (dim × 4)⌉`), `row4` = 0 to 15:
-      - `lseek` `base_f` to 0 from the current position.
-      - `lseek` `base_f` to 0 from the current position.
+  - If `n × (dim × 4) + 8 ≤ cache` (false here: skipped):
+    - `read` `base_f`: 488.3 MiB (`n × (dim × 4) + 8`) at the file position.
+  - If `not n × (dim × 4) + 8 ≤ cache` (true here):
+    - 7 times (`(n × (dim × 4) + 8) div cache`), `blk4` = 0 to 6:
+      - `read` `base_f`: 8.0 KiB (`stream`) at the file position.
+      - `read` `base_f`: 64.0 MiB (`cache − stream`) at the file position.
+    - 5,157 times (`⌈((n × (dim × 4) + 8) mod cache) / stream⌉`), `fill4` = 0 to 5,156:
+      - `read` `base_f`: 8.0 KiB (`stream`) at the file position.
+      - 16 times (`⌈stream / (dim × 4)⌉`), `row4` = 0 to 15:
+        - `lseek` `base_f` to 0 from the current position.
+        - `lseek` `base_f` to 0 from the current position.
   - `close` `base_f`.
   - `sd` is the object of `out` named by name = `sample_data.bin`.
   - `open` `sd` (WRONLY|CREAT|TRUNC).

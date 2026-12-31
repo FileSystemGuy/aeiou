@@ -570,3 +570,14 @@ moves a published number is not here until the user has accepted it.
 - **Evidence:** The same seeks and reads in the same order as torch 2.13 at 4096 for four
   checkpoints; no op moved at 5000 bytes to 4 MiB.
   test_dcp_load_steps_back_through_each_item_s_end_under_a_4096_byte_buffer.
+
+## 43. diskann_build read a base of one block or less row by row
+
+- **Level:** S1, rare
+- **Where:** workloads/vector-search/diskann-build/diskann_build.py
+- **Found by:** Review, the real application, round 6 (smallkits)
+- **Defect:** DiskANN's reader caches the smaller of 64 MiB and its file; the abstract planned a
+  small base as a last partial block, 2,000,375 seeks and 46,435 reads for 192 and 15,210.
+- **Fix:** A base no longer than a block is one read and three seeks a pass.
+- **Evidence:** Every pass over the base is the real build's at 51 MB; a 77 MB base is planned
+  as before. test_diskann_build_reads_a_base_no_longer_than_a_block_in_one_read.
