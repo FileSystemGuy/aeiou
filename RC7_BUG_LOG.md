@@ -139,3 +139,15 @@ moves a published number is not here until the user has accepted it.
   parameters are still printed; the README's Limits say so. The abstract is not extended.
 - **Evidence:** DDP: 3 of 4 items, 33.4 % of the bytes; FSDP2 with AdamW: 16 of 28, 0.1 %; an
   FSDP2 model alone: no warning.
+
+## 10. diskann-build's params.py took an int8 or uint8 base for fp32
+
+- **Level:** S1, rare
+- **Where:** workloads/vector-search/diskann-build/kit/params.py
+- **Found by:** Review, the real application, round 6 (smallkits)
+- **Defect:** A base of one byte a value was read as four: degree -64 and 3.6 times the reads,
+  exit 0.
+- **Fix:** A base whose size is not 8 + n * dim * 4 bytes is refused with both sizes; the
+  README's Limits say fp32 only.
+- **Evidence:** test_diskann_build_params_from_a_trace_and_the_files_the_build_left; the output
+  for a real fp32 build is byte for byte what it was.

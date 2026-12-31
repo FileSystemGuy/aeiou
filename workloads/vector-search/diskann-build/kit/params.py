@@ -29,6 +29,9 @@ ap.add_argument("--set", action="append", default=[], metavar="NAME=VALUE")
 a = ap.parse_args()
 with open(a.base, "rb") as f:
     n, dim = struct.unpack("<II", f.read(8))
+if os.path.getsize(a.base) != 8 + n * dim * 4:       # a base of int8 or uint8 gave a negative degree and four times its reads
+    sys.exit(f"params.py: {a.base} is {os.path.getsize(a.base):,} bytes where its header's {n:,} points of {dim} dimensions take "
+             f"{8 + n * dim * 4:,} as fp32, the only type diskann_build models")
 graph = re.compile(r" read\(\d+<[^>]*subshard-(\d+)_mem\.index>.*\) = (\d+)")
 merged = re.compile(r" writev\(\d+<[^>]*" + re.escape(a.prefix) + r"_mem\.index>.*\) = (\d+)")
 shard, index_bytes = {}, 0

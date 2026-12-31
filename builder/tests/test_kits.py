@@ -221,7 +221,7 @@ def test_diskann_build_params_from_a_trace_and_the_files_the_build_left(tmp_path
     and its count), and the sizes of the files the build left; a disk index whose header and
     size disagree is refused; `--set` adds the compute, which no trace measures."""
     base = tmp_path / "base.fbin"
-    base.write_bytes(struct.pack("<II", 1000, 16) + bytes(64))
+    base.write_bytes(struct.pack("<II", 1000, 16) + bytes(1000 * 16 * 4))
     index = tmp_path / "index"
     index.mkdir()
     (index / "ann_pq_compressed.bin").write_bytes(bytes(8 + 1000 * 32))
@@ -254,6 +254,10 @@ def test_diskann_build_params_from_a_trace_and_the_files_the_build_left(tmp_path
     r = _run(DISKANN_BUILD / "params.py", trace, base, index, "a doc", "--set", "pq_train=59000000000", "--set", "build_time=2")
     assert r.returncode == 0, r.stderr
     assert values_of(json.loads(r.stdout))["pq_train"] == 59000000000 and values_of(json.loads(r.stdout))["build_time"] == 2
+    u8 = tmp_path / "base.u8bin"                            # a byte a value: the degree came out of a node four times too wide (RC7)
+    u8.write_bytes(struct.pack("<II", 1000, 16) + bytes(1000 * 16))
+    r = _run(DISKANN_BUILD / "params.py", trace, u8, index, "a doc")
+    assert r.returncode == 1 and "is 16,008 bytes where its header's 1,000 points of 16 dimensions take 64,008 as fp32" in r.stderr, r.stdout + r.stderr
     trace.write_text("")
     r = _run(DISKANN_BUILD / "params.py", trace, base, index, "a doc")
     assert r.returncode == 1 and r.stderr.strip() == ("params.py: the trace reads no shard graph (subshard-N_mem.index): "
