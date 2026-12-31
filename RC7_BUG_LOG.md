@@ -86,3 +86,20 @@ moves a published number is not here until the user has accepted it.
   part alone is said.
 - **Evidence:** a_hooks_command_is_shown_without_its_secrets: passing, failing, misnamed, two
   hosts alike, and two that differ in the secret alone; red before, green after.
+
+## 6. Two commands could own one root where a third had been killed as it took a dead claim over
+
+- **Level:** S1, rare
+- **Where:** runner/aeiou/src/claim.rs (At::replace)
+- **Found by:** A test of claim.rs that failed under load in another fix's suite run, round 6
+- **Defect:** Taking a dead claim over goes through a second name, .aeiou-claim.next. One killed
+  at that step leaves it, and the next command removed it by name after reading that it was
+  dead; by then it could be the .next of a live command, whose rename then moved a third one's
+  file over the winner's claim, and both went on. In v0.10.2 and v0.10.3.
+- **Fix:** It is taken over as the claim itself is, by a step only one can win; nobody removes a
+  file of the protocol that is not its own. A v0.10.3 command beside a newer one can still do
+  it.
+- **Evidence:** one_of_many_wins under load: two winners in 18 of 1,746 runs before, none in
+  1,828 after; a_dead_takeover_is_taken_over_not_removed fails before and passes after. A model
+  of the protocol, one system call a step with a pause or a kill anywhere, finds the defect in
+  the old code with three commands and nothing in the new with four.

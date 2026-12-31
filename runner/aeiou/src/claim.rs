@@ -20,8 +20,10 @@
 //! started, so on the same host a claim whose process is gone is known to be dead and is taken over without a word.
 //! Elsewhere it cannot be known, and the refusal says whose it is and the one command that gives it
 //! up: to empty the file, which is a claim of nobody's. Taking one over, too, is a step only one
-//! can win: `link` to a second name, the claim read again, and that name renamed to the first; on
-//! an object store a `PUT` with `If-Match`.
+//! can win: `link` to a second name, the claim read again, and that name renamed to the first. The
+//! second name of one that died at that step is taken over the same way, by a third: nobody removes
+//! a file of this protocol that is not its own, since between its reading and its removal it may
+//! have become another's. On an object store a `PUT` with `If-Match`.
 
 use std::io::ErrorKind;
 use std::path::PathBuf;
@@ -132,13 +134,22 @@ impl At {
             At::Dir(d) => {
                 let next = format!("{name}.next");
                 if !self.make(&next, body)? {
-                    // one that was killed as it took the claim over left this: gone, and tried again
-                    if self.read(&next)?.is_none_or(|s| refusal(self, &next, &s.raw).is_none()) {
-                        self.remove(&next)?;
+                    let mut left = self.read(&next)?;
+                    // (no links: about to be filled)
+                    if left.as_ref().is_some_and(|s| s.raw.is_empty()) {
+                        std::thread::sleep(FILLING);
+                        left = self.read(&next)?;
+                    }
+                    let Some(left) = left else { return Ok(false) };
+                    if left.raw != body && refusal(self, &next, &left.raw).is_some() {
+                        let path = self.show(&next);
+                        bail!("{path}: another command is taking over the claim of one that is dead; run this again, and if this file is still there, remove it: rm {}", quoted(&path));
+                    }
+                    // one that was killed as it took the claim over left this: taken over as the claim
+                    // itself is, never removed, for by now it may be the `next` of one that lives
+                    if left.raw != body && !self.replace(&next, &left, body)? {
                         return Ok(false);
                     }
-                    let path = self.show(&next);
-                    bail!("{path}: another command is taking over the claim of one that is dead; run this again, and if this file is still there, remove it: rm {}", quoted(&path));
                 }
                 let same = self.read(name).map(|s| s.is_some_and(|s| s.raw == was.raw));
                 if !matches!(same, Ok(true)) {
@@ -426,7 +437,7 @@ mod tests {
             }
             // one killed as it took a dead one over
             if round % 3 > 1 {
-                std::fs::write(d.join(format!("{CLAIM}.next")), b"").unwrap();
+                std::fs::write(d.join(format!("{CLAIM}.next")), if round == 2 { "" } else { "{}" }).unwrap();
             }
             let at = std::sync::Barrier::new(8);
             let won: Vec<Option<Claim>> = std::thread::scope(|s| {
@@ -447,6 +458,28 @@ mod tests {
             drop(won);
             assert_eq!(std::fs::read_dir(&d).unwrap().count(), 0, "round {round}: nothing is left");
         }
+        std::fs::remove_dir(&d).unwrap();
+    }
+
+    /// What one killed as it took a dead claim over left is itself taken over by a step only one can
+    /// win, and never removed (RC7: it was, and what was removed could be a live one's, two of
+    /// `one_of_many_wins` then holding the root).
+    #[test]
+    fn a_dead_takeover_is_taken_over_not_removed() {
+        let d = dir("takeover");
+        let (next, third) = (d.join(format!("{CLAIM}.next")), d.join(format!("{CLAIM}.next.next")));
+        std::fs::write(d.join(CLAIM), "{}").unwrap();
+        std::fs::write(&next, "{\"left\": 1}").unwrap();
+        std::fs::write(&third, json!({"owner": owner("a", "aeiou datagen")}).to_string()).unwrap();
+        let e = take_it(&d, owner("b", "aeiou run")).err().map(|e| e.to_string());
+        assert!(e.as_ref().is_some_and(|e| e.contains("another command is taking over")), "{e:?}");
+        assert_eq!(std::fs::read(&next).unwrap(), b"{\"left\": 1}");
+        // that one dead too
+        std::fs::write(&third, "{}").unwrap();
+        let c = take_it(&d, owner("b", "aeiou run")).unwrap();
+        assert!(c.mine().unwrap());
+        drop(c);
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 0);
         std::fs::remove_dir(&d).unwrap();
     }
 
