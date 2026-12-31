@@ -1474,6 +1474,9 @@ impl Digester {
                 let path = e.path.as_deref().unwrap_or("");
                 let (tpl, p) = self.template(path);
                 self.path_op(lane, op, t, dur, tpl);
+                if op == "rmdir" && !e.failed() {
+                    self.by_id[tpl].removes.push((t, p));
+                }
                 if op == "unlink" && e.ret.as_ref().map_or(true, |r| r.as_i64() == Some(0)) {
                     let by = self.wrote.remove(&(tpl, p)).filter(|&b| self.moved(b, (tpl, p)));
                     if let Some((w, i)) = by {

@@ -253,3 +253,12 @@ published number is not here until the user has accepted it.
 - **Fix:** An APPEND open's write to a file whose size the trace does not show is an append
   whatever its offset.
 - **Evidence:** trace_tool::a_log_appended_by_another_lane_than_opened_it_is_not_rewritten.
+
+## 18. A metadata site's directories removed were counted 0 removed
+
+- **Level:** S1, common
+- **Where:** runner/aeiou/src/digest.rs Digester::read
+- **Found by:** Round 5's trace review, its programs traced and digested; reproduced on v0.10.2.
+- **Defect:** Only a successful unlink was an item's removal.
+- **Fix:** A successful rmdir is one.
+- **Evidence:** trace_tool::a_directory_removed_is_counted.

@@ -1018,6 +1018,18 @@ fn a_log_appended_by_another_lane_than_opened_it_is_not_rewritten() {
     }
 }
 
+/// A directory removed is an item removed (RC6): only unlinks were counted, and IO500's
+/// mdtest directories were `0 removed` under a life of `mkdir > rmdir`.
+#[test]
+fn a_directory_removed_is_counted() {
+    let d = tmp("rmdir");
+    let mut calls: Vec<(u32, u64, String)> = (0..4u64).map(|i| (7, i, format!("mkdir(\"/d/dir.{i}\", 0777) = 0"))).collect();
+    calls.push((7, 5, "rmdir(\"/d/dir.3\") = -1 ENOTEMPTY (Directory not empty)".into()));
+    calls.extend((0..3u64).map(|i| (7, 10 + i, format!("rmdir(\"/d/dir.{i}\") = 0"))));
+    let s = digest_of(&d, &timed_strace(&calls), &[])["sites"][0].clone();
+    assert_eq!((&s["kind"], &s["items"], &s["lifetime"]["removed"]), (&json!("metadata"), &json!(4), &json!(3)), "{s}");
+}
+
 /// G28 (brief item 88, addition 4, 2026-12-17): in a capture whose record says the command was
 /// `aeiou run`, a lane whose every call is on the root or a `.aeiou` name is the runner's own
 /// (its empty check, its manifest and the root's fsync), set aside before the analysis and
