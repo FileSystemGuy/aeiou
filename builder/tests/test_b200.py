@@ -2237,3 +2237,36 @@ def test_weights_without_an_index_are_held_as_their_names_say(node, names, held)
         (snap / n).write_text("w")
     r = _sh(dict(env, MODEL="a/b", HF_HOME=str(tmp / "hf"), FAKE_HF="401"), "check")
     assert r.returncode == 1 - held, r.stderr
+
+
+def test_a_corpus_or_a_fit_of_other_blocks_stops_the_check(load, node):
+    """The check passed, and each floor failed once its engine had loaded."""
+    tmp, env = node
+    fit, trace = tmp / "f.json", tmp / "out" / "corpus" / "trace.jsonl"
+    fit.write_text(json.dumps(dict(json.loads((KV / "trees.fit.json").read_text()), block_tokens=128)))
+    r = _sh(dict(env, CORPUS="0", LOAD_ARGS=env.get("LOAD_ARGS", "") + " --fit %s" % fit), "check")
+    assert r.returncode == 1 and "blocks are of 128 tokens" in r.stderr, r.stderr
+    trace.parent.mkdir(parents=True)
+    trace.write_text('{"aeiou_prompt_trace": 1, "source": {}, "block_tokens": 128, "blocks": "session", "clock": "session"}\n')
+    env["CORPUS"] = "1"
+    assert _sh(env, "check").returncode == 0                                 # a corpus phase that failed, to be run again
+    (trace.parent / "DONE").write_text("")                                   # v0.10.3's, which looked at no block
+    r = _sh(env, "check")
+    assert r.returncode == 1 and "blocks are of 128 tokens" in r.stderr and "CORPUS=0" in r.stderr, r.stderr
+    assert _sh(env, "compute").returncode == 0 and _sh(dict(env, CORPUS="0"), "check").returncode == 0
+
+
+@pytest.mark.parametrize("args", [["replay", "T", "--fit", "F", "--seed", "1"], ["check", "T", "--even", "F", "--odd", "F", "--jobs", "1", "-o", "O"], ["tail", "T", "--fit", "F"],
+                                  ["point", "--fit", "F", "--seed", "1", "--params", *map(str, PARAMS)]], ids=lambda a: a[0])
+def test_every_command_of_heldout_refuses_a_fit_of_other_blocks(load, tmp_path, args, monkeypatch):
+    def went_on(*a, **kw):
+        raise AssertionError("not refused")
+    for f in ("replay", "point", "generate"):
+        monkeypatch.setattr(load.heldout, f, went_on)
+    q = dict(type="n", t=0.0, api_time=1.0, out=2, hash_ids=[1, 2], model="m", **{"in": 128})
+    (tmp_path / "raw.jsonl").write_text(json.dumps(dict(id="a", hash_id_scope="local", block_size=64, requests=[q])) + "\n")
+    importlib.import_module("read_agentx").convert(tmp_path / "raw.jsonl", tmp_path / "t.jsonl")
+    fit = tmp_path / "f.json"
+    fit.write_text(json.dumps(dict(json.loads((KV / "trees.fit.json").read_text()), block_tokens=128)))
+    with pytest.raises(ValueError, match="blocks are of 128 tokens"):
+        load.heldout.main([{"T": str(tmp_path / "t.jsonl"), "F": str(fit), "O": str(tmp_path / "o")}.get(a, a) for a in args])

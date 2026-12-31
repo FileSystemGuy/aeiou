@@ -269,3 +269,19 @@ moves a published number is not here until the user has accepted it.
 - **Fix:** Every file that is packed is searched, whatever its bytes (-a).
 - **Evidence:** test_a_token_in_a_log_with_a_nul_byte_is_taken_out: the token in the tarball
   before; after, taken out and every other byte as it was.
+
+## 20. A corpus or a fit of blocks other than 64 tokens was replayed as other prompts
+
+- **Level:** S1, rare
+- **Where:** kit/heldout.py (of_blocks, load_fit, Corpus), kit/b200_load.py (run), kit/b200.sh
+  (ph_corpus, checks)
+- **Found by:** Review, a stand-in node, round 6 (b200kit)
+- **Defect:** A block was counted as 64 tokens whatever the header said: 4,545 tokens recorded,
+  2,304 sent, with no word.
+- **Fix:** Such a trace or fit is refused by name, by the corpus phase, and (mended after its
+  review) by the check, before an engine is loaded.
+- **Evidence:**
+  test_a_trace_or_a_fit_of_other_blocks_is_refused_and_not_sent_as_shorter_prompts: not raised
+  before, raised after; 64 passes. test_a_corpus_or_a_fit_of_other_blocks_stops_the_check failed
+  on the first fix; each caller of load_fit undone in turn fails
+  test_every_command_of_heldout_refuses_a_fit_of_other_blocks.

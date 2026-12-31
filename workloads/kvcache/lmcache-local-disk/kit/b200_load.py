@@ -441,10 +441,12 @@ def run(a):
         raise SystemExit('b200_load.py: the case starts at a history of %s s; a real engine starts empty, give --set history_s=0' % P['history_s'])
     if not a.trace and not os.path.isfile(a.fit):
         raise SystemExit('b200_load.py: --fit %s: no such file' % a.fit)
-    if a.check:
-        return 0
     try:
         D = None if a.trace else heldout.load_fit(a.fit)
+        if a.check:                                 # a trace may not be there yet
+            if a.trace and os.path.isfile(a.trace):
+                heldout.of_blocks(heldout.prompt_trace.read(a.trace)[0], a.trace)
+            return 0
         corpus = heldout.Corpus(a.trace) if a.trace else None
     except ValueError as e:
         raise SystemExit('b200_load.py: %s' % e) from None

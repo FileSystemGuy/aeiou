@@ -883,11 +883,13 @@ EOF
     if [ $imports != 124 ] && bound 900 "$PY" -c 'import aeiou' 2>/dev/null; then
         # shellcheck disable=SC2086
         why=$(bound 900 "$PY" "$KIT/b200_load.py" compute --check --params $PARAMS $COMPUTE_ARGS -o /dev/null 2>&1) || fail "COMPUTE_ARGS ($COMPUTE_ARGS): $(echo "$why" | tail -1)"
-        for src in "" "--trace $OUT/corpus/trace.jsonl"; do
+        # the corpus itself is looked at where it will be read: one not done, or to be made anew, says nothing
+        t=$OUT/corpus/trace.jsonl; [ -f "$OUT/corpus/DONE" ] && case "$cmd" in check|all|floor-corpus-*) ;; *) false ;; esac || t=$OUT/corpus/none
+        for src in "" "--trace $t"; do
             [ -z "$src" ] || [ "$CORPUS" = 1 ] || continue
             # shellcheck disable=SC2086
             why=$(bound 900 "$PY" "$KIT/b200_load.py" run --check --params $PARAMS --seed 1 $src $LOAD_ARGS -o /dev/null 2>&1) || {
-                fail "LOAD_ARGS ($LOAD_ARGS): $(echo "$why" | tail -1)"; break; }
+                fail "LOAD_ARGS ($LOAD_ARGS)${src:+, on the corpus (CORPUS=0 goes without it)}: $(echo "$why" | tail -1)"; break; }
         done
     fi
     if command -v nvidia-smi > /dev/null; then
