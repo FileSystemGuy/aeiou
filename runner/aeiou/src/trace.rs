@@ -1153,8 +1153,8 @@ pub fn check_root(tf: &TraceFile, place: &(impl Place + ?Sized), creates: bool) 
         let missing = |e: String| {
             // one the trace takes away is missing after a replay, whatever the file leaves out
             let taken = tf.lines.iter().flat_map(|l| l.op.members()).any(|op| matches!(op, LineOp::Rename { path, ret, .. } | LineOp::Unlink { path, ret } | LineOp::Rmdir { path, ret } if !matches!(ret, Ret::Err(_)) && p.strip_prefix(path.as_str()).is_some_and(|r| r.is_empty() || r.starts_with('/'))));
-            let left = if taken && !mv { "; the trace renames or removes it, so an earlier replay may have: put the tree back as it was" } else { &left };
-            anyhow!("trace `{}`: {} ({at}): {e}: the application's data must be under --root (or the endpoint of the name it falls under){left}", tf.name, p)
+            let took = if taken && !mv { "; the trace renames or removes it, so an earlier replay may have: put the tree back as it was" } else { "" };
+            anyhow!("trace `{}`: {} ({at}): {e}: the application's data must be under --root (or the endpoint of the name it falls under){took}{left}", tf.name, p)
         };
         let (is_file, len) = r.map_err(|e| missing(e.to_string()))?.ok_or_else(|| missing(std::io::Error::from_raw_os_error(libc::ENOENT).to_string()))?;
         if let Some(need) = tf.read_extent.get(p) {

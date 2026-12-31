@@ -286,7 +286,7 @@ fn before(issued: Option<f64>, lane: usize, end: End) -> bool {
 }
 
 /// `p` and every path below it, of `m`'s.
-fn under<T>(m: &BTreeMap<String, T>, p: &str) -> Vec<String> {
+pub(crate) fn under<T>(m: &BTreeMap<String, T>, p: &str) -> Vec<String> {
     if m.is_empty() {
         return vec![];
     }

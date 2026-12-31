@@ -446,6 +446,16 @@ fn a_file_in_doubt_is_never_removed() {
     assert!(aeiou::trace::check_counts(&loaded.ast, &loaded.traces, &[("app", 2)]).is_err());
 }
 
+/// One missing at a name a left-out call made says so though the trace renames it too (RC8).
+#[test]
+fn a_missing_input_the_trace_renames_may_still_be_a_links() {
+    let d = tmpdir("links-taken");
+    let p = abstract_with(&d, "{\"aeiou_trace\":1,\"lanes\":1,\"creates\":[],\"notes\":{\"not_counted:symlink\":1}}\n{\"lane\":0,\"op\":\"rename\",\"path\":\"x\",\"to\":\"y\"}\n", Some(1));
+    let (loaded, _) = leaked(&p, 1);
+    let e = aeiou::trace::check_root(loaded.traces.get("t.jsonl").unwrap(), &d, true).unwrap_err().to_string();
+    assert!(e.contains("an earlier replay may have") && e.contains("leaves out made it, of symlink (1)"), "{e}");
+}
+
 /// A file of v0.10.3 that left out `mv`'s renames is to be exported again, never cleaned for
 /// (RC7); the note of a refused one, which made nothing, is another. And a directory the trace made
 /// above one it renamed there carries the hint too.

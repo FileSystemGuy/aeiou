@@ -365,6 +365,65 @@ fn exported_and_said(tag: &str, input: &str) -> (Value, Vec<Value>, String) {
     (l.remove(0), l, e)
 }
 
+/// A symbolic link the trace made is no file of the replay's, which makes none: its rename, its
+/// removal, and the looks at it are left out and noted, and a path through it is the file it leads
+/// to (RC8: `latest`, as every trainer keeps one, stopped the replay).
+#[test]
+fn a_symbolic_link_the_trace_made_is_left_out_and_seen_through() {
+    let mk = [r#"mkdir("/d/s2", 0755) = 0"#, r#"openat(AT_FDCWD</d>, "/d/s2/m", O_WRONLY|O_CREAT|O_EXCL, 0644) = 3</d/s2/m>"#, "close(3</d/s2/m>) = 0"];
+    let ops = |tag: &str, more: &[&str]| {
+        let (h, l, _) = exported_and_said(tag, &strace(&[&mk[..], more].concat()));
+        (l[3..].iter().map(|e| format!("{} {}", e["op"].as_str().unwrap(), e["path"].as_str().unwrap_or(""))).collect::<Vec<_>>(), h)
+    };
+    let link = [r#"symlink("s2", "/d/latest.tmp") = 0"#, r#"rename("/d/latest.tmp", "/d/latest") = 0"#];
+    let (l, h) = ops("latest", &[&link[..], &[
+        r#"lstat("/d/latest", {st_mode=S_IFLNK|0777, st_size=2, ...}) = 0"#,
+        r#"stat("/d/latest/m", {st_mode=S_IFREG|0644, st_size=0, ...}) = 0"#,
+        r#"access("/d/latest/../s2/m", F_OK) = 0"#,
+        r#"truncate("/d/latest/m", 7) = 0"#,
+        r#"unlink("/d/latest") = 0"#,
+        r#"stat("/d/latest/m", 0x7ffc00000000) = -1 ENOENT (No such file or directory)"#,
+    ]].concat());
+    assert_eq!(l, ["stat s2/m", "access s2/m", "truncate s2/m", "stat latest/m"], "{h}");
+    assert_eq!((&h["creates"], h.get("moved_to")), (&json!(["s2", "s2/m"]), None), "{h}");
+    let n = &h["notes"];
+    assert_eq!((&n["calls_not_exported"], &n["not_exported:rename:a symbolic link the trace made"], &n["not_exported:stat:a symbolic link the trace made"], &n["not_exported:unlink:a symbolic link the trace made"]), (&json!(3), &json!(1), &json!(1), &json!(1)), "{h}");
+    // its directory renamed; a link by a descriptor, absolute, to a file; one of a link; and a
+    // truncate, which follows it
+    let (l, h) = ops("moved", &[
+        r#"mkdir("/d/t", 0755) = 0"#,
+        r#"symlinkat("/d/s2/m", 5</d/t>, "f") = 0"#,
+        r#"symlink("f", "/d/t/g") = 0"#,
+        r#"rename("/d/t", "/d/u") = 0"#,
+        r#"truncate("/d/u/g", 3) = 0"#,
+        r#"openat(AT_FDCWD, "/d/u/f", O_RDONLY) = 4"#,
+        r#"close(4) = 0"#,
+    ]);
+    assert_eq!(l, ["mkdir t", "rename t", "truncate s2/m", "open s2/m", "close "], "{h}");
+    // a file renamed over the link is a file; the refused link was none
+    let (l, _) = ops("over", &[
+        r#"symlink("s2/m", "/d/x") = 0"#,
+        r#"symlink("s2/m", "/d/s2") = -1 EEXIST (File exists)"#,
+        r#"rename("/d/s2/m", "/d/x") = 0"#,
+        r#"unlink("/d/x") = 0"#,
+        r#"rmdir("/d/s2") = 0"#,
+    ]);
+    assert_eq!(l, ["rename s2/m", "unlink x", "rmdir s2"]);
+    // a directory entered by a link is the one it led to then
+    let (l, _) = ops("entered", &[
+        r#"symlink("s2", "/d/latest") = 0"#,
+        r#"chdir("/d/latest") = 0"#,
+        r#"unlink("/d/latest") = 0"#,
+        r#"symlink("s3", "/d/latest") = 0"#,
+        r#"stat("m", {st_mode=S_IFREG|0644, st_size=0, ...}) = 0"#,
+        r#"stat("../latest/n", 0x7ffc00000000) = -1 ENOENT (No such file or directory)"#,
+    ]);
+    assert_eq!(l, ["stat s2/m", "stat s3/n"]);
+    // two links of a circle lead nowhere, and end
+    let (l, _) = ops("circle", &[r#"symlink("q", "/d/p") = 0"#, r#"symlink("p", "/d/q") = 0"#, r#"stat("/d/p/x", 0x7ffc00000000) = -1 ELOOP (Too many levels of symbolic links)"#]);
+    assert_eq!(l.len(), 1, "{l:?}");
+}
+
 const HEAD: &str = r#"{"aeiou_requests":1}"#;
 
 fn request(at: f64, method: &str, target: &str) -> String {

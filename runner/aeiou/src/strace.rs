@@ -33,7 +33,7 @@ use std::rc::{Rc, Weak};
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 
-use crate::export::Exporter;
+use crate::export::{under, Exporter};
 use crate::metrics::{Opts as MetricsOpts, TraceMetrics};
 
 pub const R: usize = 0;
@@ -1242,6 +1242,9 @@ pub struct Tracer {
     /// as at the last look (`name`).
     names: BTreeMap<Rc<str>, NameRef>,
     names_kept: usize,
+    /// The symbolic links the trace made that are there now, each with where it leads: no op
+    /// makes one, so a replay has none (`through`).
+    made_links: BTreeMap<String, String>,
     /// The names no longer in a directory that an open still holds: a rename of a directory
     /// above moves them too.
     gone: Vec<Weak<RefCell<Name>>>,
@@ -1337,6 +1340,7 @@ impl Tracer {
             kept: 0,
             names: BTreeMap::new(),
             names_kept: 0,
+            made_links: BTreeMap::new(),
             gone: Vec::new(),
             renamed: Default::default(),
             pending: HashMap::new(),
@@ -1785,6 +1789,48 @@ impl Tracer {
         self.cwds.get(&tid).and_then(|c| c.borrow().as_ref().map(|n| n.borrow().path.to_string())).or_else(|| self.cwd.as_deref().map(|c| self.real(c))).filter(|c| !c.is_empty())
     }
 
+    /// `path` with every symbolic link the trace made undone as the kernel does, its last name's
+    /// too where `last`.
+    fn through(&self, path: String, last: bool) -> String {
+        if self.made_links.is_empty() || !path.starts_with('/') {
+            return path;
+        }
+        let parts = |p: &str| p.split('/').rev().map(str::to_string).collect::<Vec<_>>();
+        let (mut at, mut left, mut followed) = (String::new(), parts(&path), 0);
+        while let Some(c) = left.pop() {
+            match c.as_str() {
+                "" | "." => {}
+                ".." => at.truncate(at.rfind('/').unwrap_or(0)),
+                _ => {
+                    let next = format!("{at}/{c}");
+                    match self.made_links.get(&next).filter(|_| (last || !left.is_empty()) && followed < 40) {
+                        Some(to) => {
+                            followed += 1;
+                            if to.starts_with('/') {
+                                at.clear();
+                            }
+                            left.extend(parts(to));
+                        }
+                        None => at = next,
+                    }
+                }
+            }
+        }
+        if at.is_empty() { "/".into() } else { at }
+    }
+
+    /// What a rename from `from` to `to` that was done, or a removal of `from`, does to the links
+    /// the trace made: each there and below it goes with it, and one at the new name is gone.
+    fn links_moved(&mut self, from: &str, to: Option<&str>, exchange: bool) {
+        let mut take = |p: &str| under(&self.made_links, p).into_iter().map(|k| { let v = self.made_links.remove(&k).unwrap(); (k, v) }).collect::<Vec<_>>();
+        let (here, there) = (take(from), to.map(&mut take).unwrap_or_default());
+        let Some(to) = to else { return };
+        self.made_links.extend(here.into_iter().filter_map(|(k, v)| Some((moved(&k, from, to)?, v))));
+        if exchange {
+            self.made_links.extend(there.into_iter().filter_map(|(k, v)| Some((moved(&k, to, from)?, v))));
+        }
+    }
+
     fn resolve(&mut self, tid: i64, dirfd_tok: Option<&str>, path: Option<String>) -> Option<String> {
         let known = path.is_some();
         let p = self.resolved(tid, dirfd_tok, path);
@@ -1794,12 +1840,12 @@ impl Tracer {
         p
     }
 
-    /// `resolve`, with nothing noted. A link is undone in the whole name, never in a part: the
+    /// `resolve`, with nothing noted, through the links the trace made in all but its last name. A link is undone in the whole name, never in a part: the
     /// name may be relative to a directory above the link's end (RC6).
     fn resolved(&mut self, tid: i64, dirfd_tok: Option<&str>, path: Option<String>) -> Option<String> {
         let path = no_more_at_a_nul(path?);
         if path.starts_with('/') {
-            return Some(if self.at == 0 { path } else { self.real(&path) });
+            return Some(self.through(if self.at == 0 { path } else { self.real(&path) }, false));
         }
         if !self.tables.contains_key(&tid) {
             // its parent's directory, though its first call names no descriptor
@@ -1816,7 +1862,7 @@ impl Tracer {
             }
         }
         let p = join(&base.or_else(|| self.cwd_of(tid))?, &path);
-        Some(if self.at == 0 { p } else { self.real(&p) })
+        Some(self.through(if self.at == 0 { p } else { self.real(&p) }, false))
     }
 
     // ---- processes
@@ -2266,6 +2312,12 @@ impl Tracer {
             }
             if let Some((k, r)) = ret_split(body).filter(|&(k, _)| may_name_a_path(name, &body[i..k])) {
                 let args = split_args(&body[i + 1..k]);
+                if let ("symlink" | "symlinkat", Some(to), Some("0")) = (name, args.first().and_then(|x| c_string(x)), ret_token(&body[r..]).map(|t| t.0)) {
+                    let (d, p) = if name == "symlink" { (None, 1) } else { (args.get(1).map(String::as_str), 2) };
+                    if let Some(at) = self.resolved(tid, d, args.get(p).and_then(|x| c_string(x))) {
+                        self.made_links.insert(name_key(&at), to);
+                    }
+                }
                 // the path one of these named was there, which the export's `creates` is told
                 let named = match name {
                     "link" | "chmod" | "chown" | "lchown" | "utime" | "utimes" => Some((None, 0)),
@@ -2274,6 +2326,7 @@ impl Tracer {
                 };
                 if let Some((d, p)) = named.filter(|_| self.export.is_some() && ret_token(&body[r..]).is_some_and(|t| t.0 == "0")) {
                     let p = self.resolved(tid, d, args.get(p).and_then(|x| c_string(x)).filter(|x| !x.is_empty()));
+                    let p = p.filter(|p| !self.made_links.contains_key(p));
                     if let (Some(p), Some(ex)) = (self.under(p.as_deref()), self.export.as_mut()) {
                         ex.shown_at(&p);
                     }
@@ -2797,6 +2850,8 @@ impl Tracer {
                         self.by_clone(tid);
                     }
                     let r = self.resolve(tid, None, Some(p.clone())).unwrap_or(p);
+                    // where it is, whatever a link it was named by leads to after
+                    let r = self.through(r, true);
                     let r = self.name(&r);
                     *self.cwds.entry(tid).or_default().borrow_mut() = Some(r);
                 }
@@ -2907,7 +2962,10 @@ impl Tracer {
                     self.led(named, &p, writes);
                     Some(p)
                 }
-                None => self.resolve(tid, dir, c_string(&a[pi])),
+                None => {
+                    let follows = !a.iter().any(|x| x.contains("O_NOFOLLOW") || x.contains("O_EXCL"));
+                    self.resolve(tid, dir, c_string(&a[pi])).map(|p| self.through(p, follows))
+                }
             };
             // `openat2` holds them in its `{flags=…, mode=…, resolve=…}`, `creat` has a mode only
             let (flags, mode, resolve) = match name {
@@ -3402,11 +3460,16 @@ impl Tracer {
                 return Ok(());
             }
             let dir = di.map(|d| a[d].clone());
-            let path = self.resolve(tid, dir.as_deref(), arg);
+            let path = self.resolve(tid, dir.as_deref(), arg).map(|p| self.through(p, kind == "truncate"));
             if name == "unlinkat" && a.last().is_some_and(|x| x.contains("AT_REMOVEDIR")) {
                 kind = "rmdir";
             }
             let p = self.under(path.as_deref());
+            let link = path.as_deref().is_some_and(|p| self.made_links.contains_key(name_key(p).as_str()));
+            if let (0, "rename" | "unlink", false) = (ret, kind, self.made_links.is_empty()) {
+                let (from, to, exchange) = if kind == "rename" { self.rename_paths(tid, name, a) } else { (path.clone(), None, false) };
+                self.links_moved(&name_key(from.as_deref().unwrap_or_default()), to.as_deref().map(name_key).as_deref(), exchange);
+            }
             // renameat2's flags (exchange, whiteout): no rename of the trace file's yet
             // (FS_API_SWEEP.md S-27, S-40). One with RENAME_NOREPLACE alone, `mv`'s, is what a plain one
             // is, but where it was refused for what is there, which a plain one would replace, or by
@@ -3462,7 +3525,11 @@ impl Tracer {
             if let (Some(_), Some(p)) = (inst, &p) {
                 self.count(tid, kind);
                 let refused = if flags.is_some() && err == Some("EEXIST") { self.rename_target(tid, a, di, pi) } else { None };
-                if let (Some(f), Some(ex)) = (flags, self.export.as_mut()) {
+                if let (true, Some(ex)) = (link, self.export.as_mut()) {
+                    // no line makes the link, so none is on it
+                    ex.note("calls_not_exported", 1);
+                    ex.note(&format!("not_exported:{kind}:a symbolic link the trace made"), 1);
+                } else if let (Some(f), Some(ex)) = (flags, self.export.as_mut()) {
                     ex.note("calls_not_exported", 1);
                     // told from one that was done, which a file of v0.10.3 left out
                     ex.note(&format!("not_exported:renameat2:{f}{}", if err.is_some() { crate::trace::REFUSED } else { "" }), 1);

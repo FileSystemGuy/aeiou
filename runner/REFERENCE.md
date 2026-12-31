@@ -3342,7 +3342,11 @@ back before the second.
   inputs), but where it was refused for what is there (`EEXIST`, which a plain one would replace) or for the flag
   (`EINVAL`), noted `not_exported:renameat2:RENAME_NOREPLACE refused`; with another flag it is left out and noted (`not_exported:renameat2:…`). A
   `link` is left out too (`not_counted:link`): a trace that uses the name it makes, git's, cannot be replayed,
-  and the refusal before the gate names the calls. Nothing that frees or moves a
+  and the refusal before the gate names the calls. A `symlink` is left out as well, and the replay makes no
+  link; what the trace does to the link itself since (a rename of it, its removal, a stat or an access of its name) is
+  left out and noted (`not_exported:rename:a symbolic link the trace made`), and a path through it is written as the one
+  it led to (`Tracer::through`, 2026-12-31, RC8: `latest`, as trainers keep one, was taken for an input, and the replay
+  refused). Nothing that frees or moves a
   file's space is dropped: the filesystem's work of taking a file's extents apart and
   reclaiming them, deferred, is a load of its own. The runner issues both as the trace made
   them under every API (`truncate` inline under `io_uring`, which has no opcode for a path;
