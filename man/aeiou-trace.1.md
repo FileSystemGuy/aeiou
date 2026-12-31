@@ -440,11 +440,16 @@ line above), `requests.jsonl` no header that carries one (Object requests, below
 (an option `password=X`, or `token` followed by `X`, written with its dashes, or
 `AWS_SECRET_ACCESS_KEY=X`; a name holding password, passwd,
 secret, token, key, credential, auth, signature, session, or cookie, or, since 2026-12-30,
-whose last word is pass, pwd, passphrase, sig, hmac, or bearer: `DB_PASS=X`), of a header
+whose last word is pass, pwd, passphrase, passcode, cred, creds, sig, hmac, or bearer:
+`DB_PASS=X`; Hydra's `+NAME=X` and `++NAME=X` too), of a header
 (`Authorization: X`, also joined to an option's name by `=`), and the password of every URL (`scheme://user:password@host`, in
 `--endpoint` too) and what signs a presigned one (`X-Amz-Signature`, `X-Amz-Credential`, a
-SAS's `sig`, and any parameter so named) replaced by `<redacted>`, the places listed; a secret passed by position is not recognized, and `--argv none` keeps the
-program's name alone. `--convert DIR` writes `trace.txt` again from `syscalls.bin`
+SAS's `sig`, and any parameter so named) replaced by `<redacted>`, the places listed. Such a name is found inside an argument too, a
+script's text (`bash -c "export HF_TOKEN=X; run"`), a connection string
+(`host=h password=X`), or a document (`{"password": "X"}`), its value replaced and the name
+kept; where the text can be read two ways, more is replaced than less. A secret passed by
+position (`login X`, `-u USER:X`, `-pX`), or under a name that says nothing (an option `pat`), is not
+recognized: `--argv none` keeps the program's name alone. `--convert DIR` writes `trace.txt` again from `syscalls.bin`
 (and `requests.jsonl` from `requests.bin`). It needs
 root, or the file capabilities `cap_bpf,cap_perfmon` (`cap_sys_admin` before Linux 5.8) granted
 once by an administrator on a node-local copy of `aeiou-trace` (`setcap

@@ -145,16 +145,20 @@ pub fn strace_line() -> Vec<String> {
 
 pub const REDACTED: &str = "<redacted>";
 
-/// `name` an option's or a variable's name (`--NAME`, `NAME`; letters, digits, `_.-`), not a
-/// script's text.
+fn name_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b"_.-".contains(&b)
+}
+
+/// `name` an option's or a variable's name (`--NAME`, `NAME`, Hydra's `+NAME`, `++NAME`; letters,
+/// digits, `_.-`), not a script's text.
 fn plain_name(name: &str) -> bool {
-    let bare = name.trim_start_matches('-');
-    name.len() - bare.len() <= 2 && !bare.is_empty() && bare.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+    let bare = name.trim_start_matches(['-', '+']);
+    name.len() - bare.len() <= 2 && !bare.is_empty() && bare.bytes().all(name_byte)
 }
 
 /// The short words that name a secret as a name's last one (`--pass`, `DB_PASS`), and are parts
 /// of names that do not (`--bypass`, `--compass`).
-const SECRET_LAST: [&str; 6] = ["pass", "pwd", "passphrase", "sig", "hmac", "bearer"];
+const SECRET_LAST: [&str; 9] = ["pass", "pwd", "passphrase", "passcode", "cred", "creds", "sig", "hmac", "bearer"];
 
 /// A `plain_name` holding a word of `aeiou_interpose::secret::WORDS`, or whose last word is one
 /// of `SECRET_LAST`; `PWD` alone is the shell's directory.
@@ -179,6 +183,122 @@ pub fn scrub_url(u: &str) -> String {
     String::from_utf8(out).unwrap_or_else(|_| REDACTED.to_string())
 }
 
+/// The quote at `t[i..]`, escaped or not (`"`, `\"`): its length.
+fn quote_at(t: &str, i: usize) -> Option<usize> {
+    let n = t.as_bytes()[i..].iter().take_while(|b| **b == b'\\').count();
+    matches!(t.as_bytes().get(i + n), Some(b'"' | b'\'' | b'`')).then_some(n + 1)
+}
+
+/// The end of the quoted text that begins at `t[i..]` after the quote `q`: the next `q`, for one
+/// not escaped the next not escaped, or the text's end.
+fn quote_ends(t: &str, i: usize, q: &str) -> usize {
+    let escaped = |j: usize| q.len() == 1 && t[i..j].bytes().rev().take_while(|b| *b == b'\\').count() % 2 == 1;
+    t[i..].match_indices(q).map(|(j, _)| i + j).find(|&j| !escaped(j)).unwrap_or(t.len())
+}
+
+/// The value that begins at `t[i..]`, what of it to replace: a quoted one's text; else to the
+/// blank or the quote that ends it, a quote inside it (`a"b c"`) and an escaped blank its own, less
+/// what closes a list or a command after it.
+fn value_at(t: &str, i: usize) -> std::ops::Range<usize> {
+    if let Some(n) = quote_at(t, i) {
+        return i + n..quote_ends(t, i + n, &t[i..i + n]);
+    }
+    let b = t.as_bytes();
+    let mut j = i;
+    while j < b.len() && !b[j].is_ascii_whitespace() {
+        match quote_at(t, j) {
+            Some(n) if b.get(j + n).is_none_or(|c| c.is_ascii_whitespace() || b",;:)]}|&".contains(c)) => break,
+            Some(n) => j = (quote_ends(t, j + n, &t[j..j + n]) + n).min(b.len()),
+            None => j += if b[j] == b'\\' { 2 } else { 1 },
+        }
+    }
+    // an escape before a character of several bytes, or at the text's end
+    j = (j.min(b.len())..=b.len()).find(|&j| t.is_char_boundary(j)).unwrap_or(b.len());
+    i..i + t[i..j].trim_end_matches([';', ',', ')', ']', '}']).len()
+}
+
+/// Where the value of the secret's name `t[at..end]` is in a text, or nothing where none follows:
+/// `NAME=value`, `NAME: value`, `"NAME": "value"`, `["NAME"] = "value"`, and, for an option, a
+/// `setenv`, or a quoted name before a quoted value in a list, the next word.
+fn value_of(t: &str, at: usize, end: usize) -> Option<std::ops::Range<usize>> {
+    let b = t.as_bytes();
+    let blank = |mut i: usize| {
+        while i < b.len() && (b[i].is_ascii_whitespace() || (b[i] == b'\\' && b.get(i + 1) == Some(&b'\n'))) {
+            i += 1;
+        }
+        i
+    };
+    // the quote the name is in, `"NAME"` or `"NAME: value"`
+    let before = t[..at].bytes().rev().skip(1).take_while(|c| *c == b'\\').count();
+    let around = at.checked_sub(1 + before).and_then(|i| quote_at(t, i)).map(|n| &t[at - n..at]);
+    let quoted = around.is_some_and(|q| t[end..].starts_with(q));
+    let after = if quoted { end + around.unwrap().len() } else { end };
+    let mut i = blank(after);
+    if quoted && b.get(i) == Some(&b']') {
+        i = blank(i + 1);
+    }
+    if t[i..].starts_with("+=") {
+        i += 1;
+    }
+    let sign = i;
+    while i < b.len() && b":=>".contains(&b[i]) && i < sign + 2 {
+        i += 1;
+    }
+    if i > sign {
+        // `NAME= command` sets nothing
+        let from = if sign > after || b[sign] == b':' || quoted { blank(i) } else { i };
+        let name = t[at..end].to_ascii_lowercase();
+        let scheme = t[from..].split(|c: char| !c.is_ascii_alphanumeric()).next().unwrap_or("").to_ascii_lowercase();
+        let words = name.contains("auth") || name.contains("cookie") || ["bearer", "basic", "digest", "token", "apikey", "negotiate"].contains(&scheme.as_str());
+        if words && !quoted && quote_at(t, from).is_none() {
+            // a header's value is of several words, to the end of its quotes or its line
+            let line = t[from..].find('\n').map_or(t.len(), |n| from + n);
+            let to = match around {
+                Some(q) => quote_ends(t, from, q),
+                None => (from..line).find(|&j| t.is_char_boundary(j) && quote_at(t, j).is_some()).unwrap_or(line),
+            };
+            return Some(from..to);
+        }
+        return Some(value_at(t, from));
+    }
+    if quoted && b.get(i) == Some(&b',') {
+        let from = blank(i + 1);
+        return quote_at(t, from).map(|_| value_at(t, from));
+    }
+    let option = b[at] == b'-' || t[..at].trim_end().ends_with("setenv");
+    (option && i > after && b.get(i) != Some(&b'-')).then(|| value_at(t, i))
+}
+
+/// `t`, a script's text, a connection string, a document in JSON, with the value of every option
+/// and variable in it named as a secret replaced, and its URLs scrubbed (`scrub_url`). Where the
+/// text can be read two ways, more is replaced (RC6; before, a text's names were left alone, and
+/// a secret after one with them).
+fn scrub_text(t: &str) -> String {
+    let b = t.as_bytes();
+    let (mut out, mut kept, mut i) = (String::with_capacity(t.len()), 0, 0);
+    while i < b.len() {
+        if !name_byte(b[i]) && b[i] != b'+' {
+            i += 1;
+            continue;
+        }
+        let end = (i..b.len()).find(|&j| !(name_byte(b[j]) || j < i + 2 && b[j] == b'+')).unwrap_or(b.len());
+        let word = t[..i].rfind(|c: char| c.is_ascii_whitespace() || "\"'`".contains(c)).map_or(0, |j| j + 1);
+        // a URL's parameters are `scrub_url`'s, and a path's parts are no names
+        let url = t[word..i].contains("://") || t[word..i].contains('?');
+        let prev = i.checked_sub(1).map(|j| b[j]);
+        let own = if url { matches!(prev, Some(b',' | b';')) } else { prev != Some(b'/') };
+        let value = (own && secret_name(&t[i..end])).then(|| value_of(t, i, end)).flatten();
+        i = end;
+        if let Some(v) = value.filter(|v| !v.is_empty()) {
+            out += &t[kept..v.start];
+            out += REDACTED;
+            (kept, i) = (v.end, v.end);
+        }
+    }
+    out += &t[kept..];
+    scrub_url(&out)
+}
+
 /// One argument, or the value of one, as `scrub_argv` keeps it.
 fn scrub_arg(a: &str) -> String {
     if let Some((name, value)) = a.split_once('=') {
@@ -192,7 +312,7 @@ fn scrub_arg(a: &str) -> String {
     // a header, with the space after its colon or without
     match a.split_once(':') {
         Some((name, value)) if !value.starts_with("//") && secret_name(name) => format!("{name}:{}{REDACTED}", if value.starts_with(' ') { " " } else { "" }),
-        _ => scrub_url(a),
+        _ => scrub_text(a),
     }
 }
 
@@ -201,7 +321,8 @@ fn scrub_arg(a: &str) -> String {
 /// option) whose name is a secret's (`secret_name`), and a URL's password and
 /// signature (`scrub_url`), replaced by `<redacted>`; and the indices replaced. A `NAME=value`
 /// whose own name says nothing has its value read the same way (`--header=Authorization: X`,
-/// `--env=API_KEY=X`). By name and pattern alone: a secret passed by position is not found
+/// `--env=API_KEY=X`), and the text of a script or a document has every such name in it read so
+/// (`scrub_text`). By name and pattern alone: a secret passed by position is not found
 /// (`--argv none`).
 pub fn scrub_argv(argv: &[String]) -> (Vec<String>, Vec<usize>) {
     let mut out = Vec::with_capacity(argv.len());
@@ -2641,6 +2762,62 @@ mod tests {
         ] {
             let of = |v: &[&str]| std::iter::once("x").chain(v.iter().copied()).map(String::from).collect::<Vec<_>>();
             assert_eq!(scrub_argv(&of(&argv)).0, of(&want));
+        }
+    }
+
+    /// A secret inside an argument's text, a script's, a connection string's, a document's, and
+    /// one under Hydra's `+`, were kept (RC6), where the guide says no file of a capture holds one.
+    /// `ZZ` stands for a secret, and each must be gone, the names kept.
+    #[test]
+    fn a_secret_in_a_text_is_redacted() {
+        let of = |a: &str| scrub_argv(&["x".to_string(), a.to_string()]).0.remove(1);
+        for (a, want) in [
+            // the shell's
+            ("export WANDB_API_KEY=ZZ; true --token ZZ; HF_TOKEN=ZZ true", "export WANDB_API_KEY=R; true --token R; HF_TOKEN=R true"),
+            ("cd /w && HF_TOKEN='ZZ ZZ' python t.py --password \"ZZ \\\" ZZ\" --lr 1", "cd /w && HF_TOKEN='R' python t.py --password \"R\" --lr 1"),
+            ("x; KEY=a\"ZZ ZZ\"ZZ y; KEY=ZZ\\ ZZ z", "x; KEY=R y; KEY=R z"),
+            ("x --token \\\n  ZZ \\\n  --epochs 3", "x --token \\\n  R \\\n  --epochs 3"),
+            ("setenv API_KEY ZZ; run", "setenv API_KEY R; run"),
+            ("export PATH=/bin; A_TOKEN+=ZZ; b", "export PATH=/bin; A_TOKEN+=R; b"),
+            ("curl -H 'Authorization: Bearer ZZ' -H \"X-Api-Key: ZZ\" -H 'Cookie: a=\"ZZ\"; b=ZZ' h", "curl -H 'Authorization: R' -H \"X-Api-Key: R\" -H 'Cookie: R' h"),
+            ("curl -o f 'https://h/x?sig=ZZ&a=1' && b --sig ZZ", "curl -o f 'https://h/x?sig=R&a=1' && b --sig R"),
+            ("sh -c \"python -c \\\"login(token=\\\\\\\"ZZ\\\\\\\")\\\"\"", "sh -c \"python -c \\\"login(token=\\\\\\\"R\\\\\\\")\\\"\""),
+            // a program's
+            ("import os; os.environ[\"HF_TOKEN\"] = \"ZZ\"; os.environ.setdefault('S_KEY', 'ZZ'); f(token='ZZ', n=1)", "import os; os.environ[\"HF_TOKEN\"] = \"R\"; os.environ.setdefault('S_KEY', 'R'); f(token='R', n=1)"),
+            ("run([\"a\", \"--token\", \"ZZ\", \"--n\", \"1\"])", "run([\"a\", \"--token\", \"R\", \"--n\", \"1\"])"),
+            ("password = ZZ\nuser = me", "password = R\nuser = me"),
+            // connection strings and documents
+            ("host=h password=ZZ user=u", "host=h password=R user=u"),
+            ("Protocol=https;AccountKey=ZZ==;", "Protocol=https;AccountKey=R;"),
+            ("jdbc:db://h/d;password=ZZ", "jdbc:db://h/d;password=R"),
+            ("{\"password\": \"ZZ\", \"token\":\"ZZ\", \"n\": 1}", "{\"password\": \"R\", \"token\":\"R\", \"n\": 1}"),
+            ("{\"url\":\"http://h/x\",\"secret\":\"ZZ\"}", "{\"url\":\"http://h/x\",\"secret\":\"R\"}"),
+            ("{password: ZZ, n: 1}", "{password: R, n: 1}"),
+            ("--conf={\"a.secret\": \"ZZ\"}", "--conf={\"a.secret\": \"R\"}"),
+            // Hydra's
+            ("+wandb.api_key=ZZ", "+wandb.api_key=R"),
+            ("++trainer.hf_token=ZZ", "++trainer.hf_token=R"),
+            ("--creds=ZZ", "--creds=R"),
+        ] {
+            assert_eq!(of(a).replace(REDACTED, "R"), want, "{a}");
+            assert!(!of(a).contains("ZZ"), "{}", of(a));
+        }
+        // no name of a secret, or nothing after it, and what is not ASCII whole
+        for a in [
+            "echo \"$TOKEN\"; a=1", "python train.py --data /mnt/tokens:/t --lr 3e-4 'é — ü'", "test -n \"$KEY\" && KEY= run", "http://token:9000/key/x", "---key=x", "a\\", "--token", "ls /d/key=3/x",
+            "x --token --lr 1", "key\\é", "\"", "+", "x KEY=\"\"",
+        ] {
+            assert_eq!(of(a), a);
+        }
+        for a in ["x KEY=\\é b", "x token: \\é", "x KEY=é\\", "x KEY='é", "x \\\"KEY\\\": \\\"é"] {
+            assert!(!of(a).contains('é'), "{}", of(a));
+        }
+        // whatever the text, it is read to its end
+        let parts = ["KEY", "--token", "=", ":", " ", "\"", "'", "\\", "é", "://", "?", "&", ",", "]", "+", "\n", "x", "auth", "Bearer"];
+        let mut x = 88172645463325252u64;
+        for _ in 0..20_000 {
+            let t: String = (0..12).map(|_| (x ^= x << 13, x ^= x >> 7, x ^= x << 17, parts[(x >> 16) as usize % parts.len()]).3).collect();
+            of(&t);
         }
     }
 

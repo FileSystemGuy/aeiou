@@ -9738,6 +9738,9 @@ part.
   (2026-12-29: and what signs a presigned URL, and a header's `NAME: value`; the library's
   allowlist is by whole names, no longer the prefix `x-amz-`, which had kept S3 Express's
   session token, and a redirect's `Location` is redacted; `runner/interpose/src/secret.rs`);
+  (2026-12-30, RC6: a script's text is read too, the names in it kept and their values
+  replaced, as are Hydra's `+NAME=value` and a name's value in a connection string or JSON;
+  before, a token exported in a `bash -c` text stayed in the record, which the guide denied);
   `command.redacted` lists the places. Pattern matching misses a secret passed by position, so
   `--argv none` keeps the program's name alone; `recorded` is the default, since the arguments
   say what the job was.

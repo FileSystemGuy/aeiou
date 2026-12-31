@@ -177,12 +177,13 @@ pub fn no_secret_reaches_a_capture_file(exe: &Path, source: &str, extra: &[&str]
     let root = d.join("data");
     std::fs::create_dir(&root).unwrap();
     let out = d.join("cap");
-    let secrets = ["S1-env-a8f3c0", "S2-data-b71e22", "S3-option-c90d41", "S4-value-d0e5a7", "S5-url-e44f19"];
+    let secrets = ["S1-env-a8f3c0", "S2-data-b71e22", "S3-option-c90d41", "S4-value-d0e5a7", "S5-url-e44f19", "S6-script-f61b20"];
     // the data's secret in a file, so it is on no command line
     std::fs::write(d.join("src"), secrets[1]).unwrap();
     let src = d.join("src");
     let script = format!(
-        "cat {src} > {r}/f; cat {r}/f > /dev/null; printf %s \"$AEIOU_TEST_SECRET\" | cat > /dev/null; python3 -I -c 'import socket; a, b = socket.socketpair(); a.send(open(\"{src}\", \"rb\").read()); b.recv(64)'",
+        "export IN_A_SCRIPT_KEY={}; cat {src} > {r}/f; cat {r}/f > /dev/null; printf %s \"$AEIOU_TEST_SECRET\" | cat > /dev/null; python3 -I -c 'import socket; a, b = socket.socketpair(); a.send(open(\"{src}\", \"rb\").read()); b.recv(64)'",
+        secrets[5],
         src = s(&src),
         r = s(&root)
     );
@@ -208,8 +209,9 @@ pub fn no_secret_reaches_a_capture_file(exe: &Path, source: &str, extra: &[&str]
     let rec = record(&out);
     let argv: Vec<&str> = rec["command"]["argv"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
     assert_eq!(argv[..2], ["env", "AEIOU_TEST_SECRET=<redacted>"]);
+    assert!(argv.iter().any(|a| a.contains("export IN_A_SCRIPT_KEY=<redacted>")), "{argv:?}");
     assert_eq!(argv[argv.len() - 4..], ["--password=<redacted>", "--token", "<redacted>", "https://user:<redacted>@host/b"]);
-    assert_eq!(rec["command"]["redacted"], serde_json::json!([1, 6, 8, 9]));
+    assert_eq!(rec["command"]["redacted"], serde_json::json!([1, 4, 6, 8, 9]));
     assert_eq!(rec["command"]["argv_kept"], "recorded");
     // the calls are there, as addresses where the bytes were
     let t = std::fs::read_to_string(out.join("trace.txt")).unwrap();

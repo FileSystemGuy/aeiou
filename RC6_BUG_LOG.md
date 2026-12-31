@@ -262,3 +262,17 @@ published number is not here until the user has accepted it.
 - **Defect:** Only a successful unlink was an item's removal.
 - **Fix:** A successful rmdir is one.
 - **Evidence:** trace_tool::a_directory_removed_is_counted.
+
+## 19. capture.json kept secrets inside an argument's text and under Hydra's +
+
+- **Level:** S1, common
+- **Where:** runner/aeiou/src/capture.rs plain_name, scrub_text; CAPTURE.md; aeiou-trace(1)
+- **Found by:** Round 5's trace review, its programs traced and digested; reproduced on v0.10.2.
+- **Defect:** Only a whole argument was read as NAME=value, so a token exported in a bash -c
+  text, a password in a connection string or JSON, and +wandb.api_key=X stayed in the record,
+  which the guide says holds none.
+- **Fix:** A text is read for every name of a secret, its value replaced and the name kept;
+  Hydra's prefixes are taken off; the guide says what cannot be recognized. One place serves
+  both sources.
+- **Evidence:** capture::tests::a_secret_in_a_text_is_redacted,
+  capture::no_secret_reaches_a_strace_capture_and_argv_none_keeps_the_program_alone.
