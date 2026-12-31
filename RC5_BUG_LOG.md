@@ -1838,3 +1838,13 @@ A fix that moves a published number is not here until the user has accepted it.
   did not know: it went into the small tarball after every later phase.
 - **Fix:** trace.jsonl* is left out.
 - **Evidence:** The test failed before (the file in the tarball), passes after.
+
+## 158. b200.sh's check gave the first import a limit and the next ones, and the look into HF_HOME, none.
+
+- **Where:** kit/b200.sh (checks)
+- **Found by:** Review: a Python and an `ls` that hang
+- **Defect:** The first import had a limit; the second, the two `b200_load.py --check`s, and the
+  look into HF_HOME had none, so the check waited for ever.
+- **Fix:** Each has one; no second import after a hung one; a cache that does not answer is
+  named.
+- **Evidence:** Both cases failed before (51 s for two with hangs of 12 s), pass after.

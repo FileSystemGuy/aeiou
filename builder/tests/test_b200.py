@@ -1147,6 +1147,21 @@ def test_a_run_ended_for_hanging_leaves_the_run_across_nodes_to_go_on(node):
     assert list((tmp / "out" / "suite").glob("aeiou-b200-run2-*/report.json")), log
 
 
+@pytest.mark.parametrize("tool, when, says", [("py", "*", "cannot import vllm, lmcache, and aeiou"), ("ls", "*/snapshots*", "hf, does not answer: set HF_HOME")])
+def test_the_check_waits_once_for_an_environment_or_a_cache_that_hangs(node, tool, when, says):
+    """The first import had an end, and the next, of the same environment, had none; nor had the look into HF_HOME."""
+    tmp, env = node
+    p = tmp / "path" / tool
+    p.write_text('#!/bin/sh\ncase "$*" in %s) exec sleep 40 ;; esac\nexec /usr/bin/%s "$@"\n' % (when, tool))
+    p.chmod(0o755)
+    (tmp / "hf" / "hub").mkdir(parents=True)
+    env.update({"PY": str(p)} if tool == "py" else {"HF_HOME": str(tmp / "hf")})
+    t0 = time.monotonic()
+    r = _sh(dict(env, HANG_S="3"), "check")
+    assert r.returncode == 1 and says in r.stderr, r.stderr
+    assert time.monotonic() - t0 < 35 and not _left(tmp), r.stderr
+
+
 def test_a_directory_that_cannot_be_emptied_is_waited_for_once(node):
     """The removal ended for hanging was read as an ordinary failure, by the status of the command before it, and tried
     twice more, each for its two hours."""

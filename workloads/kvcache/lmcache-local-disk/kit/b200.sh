@@ -742,10 +742,14 @@ checks() {
                 fail "HOSTS has nodes the suite cannot run on: ssh from here, as root, must reach each without a password, the same release at $AEIOU"
         else fail "HOSTS ($HOSTS): $(nodes 2>&1 | head -1)"; fi
     fi
-    why=$(bound 900 "$PY" -c 'import vllm, lmcache, aeiou' 2>&1) || fail "$PY cannot import vllm, lmcache, and aeiou (the release's wheel): $(echo "$why" | tail -1)"
+    why=$(bound 900 "$PY" -c 'import vllm, lmcache, aeiou' 2>&1); imports=$?
+    [ $imports = 0 ] || fail "$PY cannot import vllm, lmcache, and aeiou (the release's wheel): $(echo "$why" | tail -1)"
     command -v vllm > /dev/null && command -v lmcache > /dev/null || fail "vllm and lmcache are not on PATH (activate their environment)"
     hf=${HF_HOME:-$HOME/.cache/huggingface}
-    if [ ! -d "$MODEL" ] && ! ls -d "$hf/hub/models--$(echo "$MODEL" | sed 's,/,--,g')/snapshots"/* > /dev/null 2>&1; then
+    # HF_HOME may be on a shared file system
+    [ -d "$MODEL" ] || bound 60 sh -c 'ls -d "$1"/*' ls "$hf/hub/models--$(echo "$MODEL" | sed 's,/,--,g')/snapshots" > /dev/null 2>&1; held=$?
+    if [ $held = 124 ]; then fail "Hugging Face's cache, $hf, does not answer: set HF_HOME to one that does"
+    elif [ $held != 0 ]; then
         token=${HF_TOKEN:-$(cat "$hf/token" 2>/dev/null)}   # given to curl on its standard input: no command line shows it
         code=$({ [ -z "$token" ] || printf 'header = "Authorization: Bearer %s"\n' "$token"; } |
             curl -K - -sL -m 30 -o /dev/null -w '%{http_code}' "${HF_ENDPOINT:-https://huggingface.co}/$MODEL/resolve/main/config.json")
@@ -756,13 +760,13 @@ checks() {
         esac
     fi
     # the load's own parser on the flags it will be given, or it would refuse them with the engine loaded
-    if "$PY" -c 'import aeiou' 2>/dev/null; then
+    if [ $imports != 124 ] && bound 900 "$PY" -c 'import aeiou' 2>/dev/null; then
         # shellcheck disable=SC2086
-        why=$("$PY" "$KIT/b200_load.py" compute --check --params $PARAMS $COMPUTE_ARGS -o /dev/null 2>&1) || fail "COMPUTE_ARGS ($COMPUTE_ARGS): $(echo "$why" | tail -1)"
+        why=$(bound 900 "$PY" "$KIT/b200_load.py" compute --check --params $PARAMS $COMPUTE_ARGS -o /dev/null 2>&1) || fail "COMPUTE_ARGS ($COMPUTE_ARGS): $(echo "$why" | tail -1)"
         for src in "" "--trace $OUT/corpus/trace.jsonl"; do
             [ -z "$src" ] || [ "$CORPUS" = 1 ] || continue
             # shellcheck disable=SC2086
-            why=$("$PY" "$KIT/b200_load.py" run --check --params $PARAMS --seed 1 $src $LOAD_ARGS -o /dev/null 2>&1) || {
+            why=$(bound 900 "$PY" "$KIT/b200_load.py" run --check --params $PARAMS --seed 1 $src $LOAD_ARGS -o /dev/null 2>&1) || {
                 fail "LOAD_ARGS ($LOAD_ARGS): $(echo "$why" | tail -1)"; break; }
         done
     fi
