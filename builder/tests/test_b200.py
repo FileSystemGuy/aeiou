@@ -2196,3 +2196,44 @@ def test_a_part_that_cannot_be_listed_is_no_pack(node):
     f.chmod(0o755)
     r = _sh(env, "pack")
     assert r.returncode == 1 and "packing the results failed" in r.stderr and not list((tmp / "out" / "pack").glob("*")), r.stderr
+
+
+def test_the_rest_of_a_model_needs_the_room_of_the_rest(node):
+    """An engine's own download ended by READY_S: the check then asked for the room of the whole model beside what is there."""
+    tmp, env = node
+    env.update(HF_HOME=str(tmp / "hf"), CORPUS="0")
+    _model(tmp / "hf" / "hub", files=("model-00001-of-00002.safetensors",))
+    blobs = tmp / "hf" / "hub" / "models--RedHatAI--Llama-4-Scout-17B-16E-Instruct-FP8-dynamic" / "blobs"
+    os.truncate(blobs / "abcmodel-00001-of-00002.safetensors", 70 * 10**9)
+    for free, rc, says in (("41", 0, None), ("39", 1, "39 GB free and 70 GB of it")):
+        r = _sh(dict(env, FAKE_FREE_HF=free), "check")
+        assert r.returncode == rc and (says or "check: passed") in r.stderr and "begun" not in r.stderr, r.stderr
+    os.truncate(blobs / "abcmodel-00002-of-00002.safetensors.incomplete", 30 * 10**9)    # gone on with by some versions
+    r = _sh(dict(env, FAKE_FREE_HF="15"), "check")
+    assert r.returncode == 0 and "70 GB whole and 30 GB begun" in r.stderr, r.stderr
+    assert _sh(dict(env, FAKE_FREE_HF="9"), "check").returncode == 1
+
+
+def test_the_snapshot_that_vllm_is_told_to_read_is_the_one_looked_at(node):
+    """A revision held whole and pinned was refused for refs/main's, another that is not; and one pinned that is not, let by."""
+    tmp, env = node
+    env.update(HF_HOME=str(tmp / "hf"), CORPUS="0", FAKE_FREE_HF="40")
+    hub = tmp / "hf" / "hub"
+    _model(hub)
+    _model(hub, files=(), commit="def")
+    (hub / "models--RedHatAI--Llama-4-Scout-17B-16E-Instruct-FP8-dynamic" / "refs" / "v1").write_text("abc")
+    for args, rc in (("", 1), ("--revision abc", 0), ("--seed 1 --revision=v1", 0), ("--revision def", 1), ("--revision v2", 1)):
+        r = _sh(dict(env, VLLM_ARGS=args), "check")
+        assert r.returncode == rc, (args, r.stderr)
+
+
+@pytest.mark.parametrize("names, held", [(("consolidated.00.pth",), 1), (("q-00001-of-00002.gguf", "q-00002-of-00002.gguf"), 1),
+                                         (("m-00001-of-00002.safetensors", "training_args.bin"), 0), (("tokenizer.json",), 0)])
+def test_weights_without_an_index_are_held_as_their_names_say(node, names, held):
+    tmp, env = node
+    snap = tmp / "hf" / "hub" / "models--a--b" / "snapshots" / "x"
+    snap.mkdir(parents=True)
+    for n in names:
+        (snap / n).write_text("w")
+    r = _sh(dict(env, MODEL="a/b", HF_HOME=str(tmp / "hf"), FAKE_HF="401"), "check")
+    assert r.returncode == 1 - held, r.stderr
