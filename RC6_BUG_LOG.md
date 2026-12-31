@@ -230,3 +230,15 @@ published number is not here until the user has accepted it.
   and its removal, or its replacement in a rotation, is that open's save's.
 - **Evidence:** trace_tool::a_save_renamed_into_place_and_pruned_is_kept_so_many: six ways to
   name a save, each keeps 2; unsafe stays unsafe.
+
+## 16. An open that moved no data was judged as a save, or as a sample's read
+
+- **Level:** S1, common
+- **Where:** runner/aeiou/src/digest.rs parts_of, moving
+- **Found by:** Round 5's trace review, its programs traced and digested; reproduced on v0.10.2.
+- **Defect:** Of a template whose data goes one way every open was judged, so a file opened
+  again for a stat, an fsync, or cp made twice the saves, half of them synced, and a look over
+  the files a second pass.
+- **Fix:** Only the opens that moved data are judged, and those that read or made an empty file;
+  an fsync by a later open is counted for the open that wrote the file.
+- **Evidence:** trace_tool::an_open_that_moved_no_data_is_no_save_and_no_read.

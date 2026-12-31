@@ -1162,7 +1162,9 @@ scripted console, and the command to its refusals~~ (the interview and the comma
 §3.89 stage 3, below).
 
 **The site kinds (built 2026-10-29, revised 2026-10-30, §3.88):** `parts_of` turns a
-template into its sites, each a `Part` (the template, its kind, its `phase`, its opens):
+template into its sites, each a `Part` (the template, its kind, its `phase`, its opens; of a
+template only read or only written, since 2026-12-30 (RC6), those that moved data, or read or made
+an empty file (`moving`), an fsync by another open its file's writer's):
 one site of its kind, or, where the template is two phases, two with `phase` `write` and
 `read`. A `set` (opened twice or more, read: the verdicts above; read-only names with a hex
 field noted that a store written elsewhere fits too); `keyed` (writes and reads

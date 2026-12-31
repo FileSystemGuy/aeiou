@@ -939,6 +939,61 @@ fn a_save_renamed_into_place_and_pruned_is_kept_so_many() {
     assert_eq!(retention(&calls, &[]).0["verdict"], "kept");
 }
 
+/// An open that moved no data (for a stat, an fsync, an advice, a copy in the kernel) was a save
+/// or a sample's read like the rest (RC6), where a template's data goes one way: twice the saves,
+/// half of them synced, sizes drawn, and two passes where there was one.
+#[test]
+fn an_open_that_moved_no_data_is_no_save_and_no_read() {
+    let d = tmp("moved-nothing");
+    let site = |calls: &[(u32, u64, String)]| digest_of(&d, &timed_strace(calls), &[])["sites"][0].clone();
+    let open = |ms: u64, p: &str, then: &[&str]| -> Vec<(u32, u64, String)> {
+        let mut v = vec![(7, ms, format!("openat(AT_FDCWD</d>, \"/d/{p}\", O_RDONLY) = 3</d/{p}>"))];
+        v.extend(then.iter().map(|c| (7, ms, c.replace("FD", &format!("3</d/{p}>")))));
+        v.push((7, ms, format!("close(3</d/{p}>) = 0")));
+        v
+    };
+    let stat = "fstat(FD, {st_mode=S_IFREG|0644, st_size=1048576, ...}) = 0";
+    for then in [stat, "fsync(FD) = 0"] {
+        let mut calls = vec![];
+        for n in 0..6u64 {
+            let mut one = saved(1000 * n, &format!("m_{n}.pt"));
+            if then != stat {
+                // synced by the later open alone
+                one.retain(|(_, _, c)| !c.starts_with("fsync"));
+            }
+            calls.extend(one);
+            calls.extend(open(1000 * n + 500, &format!("m_{n}.pt"), &[then]));
+        }
+        let s = site(&calls);
+        assert_eq!((&s["kind"], &s["saves"]["count"], &s["sync"]["fsync_share"], &s["size"]["verdict"]), (&json!("bulk_write"), &json!(6), &json!(1.0), &json!("constant")), "{then}: {s}");
+        assert_eq!(s["saves"]["interval_ns"]["n"], 5, "{s}");
+    }
+    // a file made and left empty is of its save
+    let mut calls = vec![];
+    for n in 0..4u64 {
+        calls.extend(saved(1000 * n, &format!("m_{n}_0.pt")));
+        calls.extend(saved(1000 * n + 5, &format!("m_{n}_1.pt")).into_iter().filter(|(_, _, c)| !c.starts_with("write")));
+    }
+    let s = site(&calls);
+    assert_eq!((&s["touches"], &s["saves"]["count"]), (&json!(8), &json!(4)), "{s}");
+    // every file looked at in order, then one shuffled pass that reads them
+    let read = |n: u64| format!("read(FD, \"\"..., 1048576) = {n}");
+    let mut calls: Vec<_> = (0..100u64).flat_map(|i| open(i, &format!("s_{i:03}"), &[stat])).collect();
+    let (mut order, mut x): (Vec<usize>, u64) = ((0..100).collect(), 88172645463325252);
+    for i in (1..100).rev() {
+        (x ^= x << 13, x ^= x >> 7, x ^= x << 17);
+        order.swap(i, (x >> 16) as usize % (i + 1));
+    }
+    let pass: Vec<_> = order.iter().enumerate().map(|(i, p)| open(1000 + i as u64, &format!("s_{p:03}"), &[&read(4096)])).collect();
+    calls.extend(pass.concat());
+    let s = site(&calls);
+    assert_eq!((&s["kind"], &s["touches"], &s["epochs"]), (&json!("set"), &json!(100), &json!([100])), "{s}");
+    assert_eq!((&s["selection"]["verdict"], &s["order"]["verdict"], &s["size"]["verdict"]), (&json!("undecided"), &json!("permuted"), &json!("constant")), "{s}");
+    // an empty sample is read, at its end
+    let calls: Vec<_> = (0..20u64).flat_map(|i| open(i, &format!("s_{i:03}"), &[&read(if i == 3 { 0 } else { 4096 })])).collect();
+    assert_eq!(site(&calls)["touches"], 20);
+}
+
 /// G28 (brief item 88, addition 4, 2026-12-17): in a capture whose record says the command was
 /// `aeiou run`, a lane whose every call is on the root or a `.aeiou` name is the runner's own
 /// (its empty check, its manifest and the root's fsync), set aside before the analysis and

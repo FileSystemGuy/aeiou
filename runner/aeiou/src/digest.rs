@@ -400,7 +400,10 @@ struct Touch {
     bytes: [i64; 2],
     /// When its first read and its first write that moved bytes began.
     began: [i64; 2],
+    /// Fsynced, by itself or by a later open that wrote nothing.
     synced: bool,
+    /// Opened to make its file (`CREAT`) or to empty it (`TRUNC`).
+    makes: bool,
     span: i64,
     ndata: u64,
     positioned: bool,
@@ -1381,7 +1384,8 @@ impl Digester {
                 let tp = &mut self.by_id[tpl];
                 tp.opens += 1;
                 tp.count("open", t, self.now.1);
-                tp.touches.push(Touch { t, path: p, lane, first: t, last: t + dur, ..Default::default() });
+                let makes = truncating || e.flags.as_ref().is_some_and(|f| f.iter().any(|x| x == "CREAT"));
+                tp.touches.push(Touch { t, path: p, lane, first: t, last: t + dur, makes, ..Default::default() });
                 let touch = tp.touches.len() - 1;
                 let append = e.flags.as_ref().is_some_and(|f| f.iter().any(|x| x == "APPEND"));
                 let o = Open { lane, slot, tpl, touch, path: p, ops: vec![open], first: t, last: t + dur, bytes: [0, 0], began: [0, 0], synced: false, pos: 0, data: Data::default(), append, rewrote: false, closed: false };
@@ -1447,11 +1451,16 @@ impl Digester {
                         }
                     }
                 }
-                if op == "fsync" || op == "fdatasync" {
-                    u.synced = true;
-                }
+                let sync = op == "fsync" || op == "fdatasync";
+                u.synced |= sync;
                 u.op(id, t, dur);
                 let (tpl, path) = (u.tpl, u.path);
+                if sync && u.bytes[1] == 0 {
+                    // the file's bytes are synced, whichever open wrote them
+                    if let Some(&(i, k)) = self.wrote.get(&(tpl, path)) {
+                        self.by_id[i].touches[k].synced = true;
+                    }
+                }
                 self.by_id[tpl].count(op, t, self.now.1);
                 if e.ret.as_ref().map_or(true, |r| !r.is_string()) {
                     self.by_id[tpl].space.changed(op, path, e);
@@ -1521,7 +1530,7 @@ impl Digester {
         th.last = u.last;
         th.bytes = u.bytes;
         th.began = u.began;
-        th.synced = u.synced;
+        th.synced |= u.synced;
         th.span = u.data.span.unwrap_or(0);
         th.ndata = u.data.n;
         th.positioned = cls == "positioned";
@@ -2209,6 +2218,16 @@ fn reads_apart(tp: &Template, phase: Option<&'static str>, touches: Vec<usize>) 
     out
 }
 
+/// Of the opens of a template whose data went one way, those that moved some, and one that found or
+/// made an empty file: a read at a file's end, or an open that made a file no open wrote. An open
+/// for a stat, an fsync, an advice, or a copy in the kernel is no save and no sample's read (RC6).
+fn moving(tp: &Template, touches: &[usize]) -> Vec<usize> {
+    let moved = |u: &Touch| u.bytes != [0, 0];
+    let held: HashSet<u32> = touches.iter().map(|&i| &tp.touches[i]).filter(|u| moved(u)).map(|u| u.path).collect();
+    let empty = |u: &Touch| !held.contains(&u.path) && if tp.bytes[1] > 0 { u.makes } else { u.ndata > 0 };
+    touches.iter().copied().filter(|&i| moved(&tp.touches[i]) || empty(&tp.touches[i])).collect()
+}
+
 /// The sites of a template, in time order. `early` ends the trace's first quarter, within which
 /// a restore's reads start (§3.88, 2026-10-31: an application restoring a checkpoint does its
 /// start-up I/O, reads the model, then the parameters and optimizer state, the checkpoint).
@@ -2222,6 +2241,9 @@ fn parts_of(tp: &Template, early: i64) -> Vec<Part> {
     // no data moved: its items' life, never a sample set's questions (G21, 2026-12-17)
     if tp.bytes == [0, 0] && (touches.len() >= 2 || tp.paths.len() >= 2) {
         return vec![Part::new(tp, "metadata", None, touches, false, 0)];
+    }
+    if tp.bytes[0] == 0 || tp.bytes[1] == 0 {
+        touches = moving(tp, &touches);
     }
     if touches.len() < 2 {
         return if !touches.is_empty() && is_within(tp, &touches) { vec![Part::new(tp, "within", None, touches, false, 0)] } else { vec![] };

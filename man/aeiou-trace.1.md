@@ -273,7 +273,9 @@ truncates discarded where the trace shows the size (set by a truncate and moved 
 and allocation after it, carried through a `rename`, of the file or of a directory above it), with the truncates of a size it does not
 show counted apart, never guessed; an open with `TRUNC` reads
 nothing where one without may read the whole file. **Sites**: what the digest judges, a template or, where
-a template is two phases, the opens of one (`0/write`, `0/read`), of six kinds. A
+a template is two phases, the opens of one (`0/write`, `0/read`), of six kinds; an open that moved
+no data (for a stat, an fsync, an advice, or a copy in the kernel) is no save and no sample's read
+where the others' data goes one way. A
 *metadata* site is a template that moves no data, opened twice or more or of two items or
 more (empty files made, statted, and removed; directories walked): its items; its *life*,
 each lane's order of stages (each kind of call but `close`, `open > stat > unlink`), the
@@ -304,7 +306,7 @@ otherwise, and their interval; every field of its name, `varies`, `constant` onc
 save keeps it, else undecided until one; its *rewrite* (a checkpoint is never overwritten,
 so a byte of a path written again, by any later open, truncated or unlinked between or not, is
 evidence against one; several opens writing apart, `writers`, are not; and a save written under
-another name and renamed over the one before it, `replaced`, is not either), the share of opens with an `fsync`;
+another name and renamed over the one before it, `replaced`, is not either), the share of opens with an `fsync`, their own or a later open's;
 *retention*, from its unlinks, a file followed through its renames and its directory's:
 `kept` (nothing deleted), `keeps` N (saves deleted only once
 a later one was stable; N the most held after a deletion, and 1 where each save replaced the
