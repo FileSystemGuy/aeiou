@@ -208,7 +208,7 @@ before 2026-10-22), which has numbers and no structure; the abstract's digest is
 a backend issues the abstract's calls.
 
 **Structure**, when both are digests, by equality. *B*'s own I/O is set aside first and
-listed: a name beginning `.aeiou` (no workload name may, V13) and a template of the root that
+listed: a name beginning `.aeiou` (no workload name may, V13) and, where *A* has no template of the root, one of it that
 is only stats; the runner's checks before the gate (a `stat` of a dataset's file) are not, and
 show on an strace of `aeiou run`. Templates pair by `--pair`, then by identical text, then by
 shape (the same fields with the same kinds and widths, and the same kinds of site) where one

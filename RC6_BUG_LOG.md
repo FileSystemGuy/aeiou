@@ -190,3 +190,15 @@ published number is not here until the user has accepted it.
   not its mark or manifest, and run again.
 - **Evidence:** hosts::a_clean_of_a_full_file_system_names_the_way_on: fails with the old
   binary; after the rm it names, the same command passes.
+
+## 13. compare called a digest different from itself where the application stats its root
+
+- **Level:** S1, common
+- **Where:** runner/aeiou/src/compare.rs structure
+- **Found by:** Round 5's trace review, its programs traced and digested; reproduced on v0.10.2.
+- **Defect:** The root's stat was set aside from B as the runner's own even where A has the
+  root's template, which then had no partner: exit 1.
+- **Fix:** It is set aside only where A has no template of the root.
+- **Evidence:** compare_tool::a_digest_with_the_roots_stat_is_the_same_as_itself, every golden
+  digest against itself too. Eight captured runs of shipped cases against their plans: same,
+  where they differed.

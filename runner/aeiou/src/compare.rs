@@ -435,15 +435,22 @@ fn text_of(t: &Value) -> &str {
     t["template"].as_str().unwrap_or("")
 }
 
+const ROOT_STAT: &str = "the root's stat";
+
+fn is_root(t: &Value) -> bool {
+    matches!(text_of(t), "" | ".")
+}
+
 /// What of a template is the runner's own I/O on the run side, never the workload's: a name
-/// beginning `.aeiou` (V13 keeps them out of every workload), and the stat of the root.
+/// beginning `.aeiou` (V13 keeps them out of every workload), and the stat of the root
+/// (`ROOT_STAT`), which is the workload's where A has the root too (`structure`).
 fn runners_own(t: &Value) -> Option<String> {
     let text = text_of(t);
     if text.split('/').any(|c| c.starts_with(".aeiou")) {
         return Some(text.to_string());
     }
     let only_stat = t["ops"].as_object().is_some_and(|m| m.keys().all(|k| k == "stat"));
-    ((text.is_empty() || text == ".") && only_stat).then(|| "the root's stat".to_string())
+    (is_root(t) && only_stat).then(|| ROOT_STAT.to_string())
 }
 
 fn fields_of(t: &Value) -> Vec<(String, i64)> {
@@ -704,7 +711,7 @@ pub fn structure(a: &Value, b: &Value, pairs: &[(String, String)]) -> Result<Str
     let mut s = Structure { lanes: [int(&a["contexts"]), int(&b["contexts"])], ..Default::default() };
     let mut tb: Vec<&Value> = Vec::new();
     for t in b["templates"].as_array().unwrap_or(&empty) {
-        match runners_own(t) {
+        match runners_own(t).filter(|what| what != ROOT_STAT || !ta.iter().any(|t| is_root(t))) {
             Some(what) => s.set_aside.push(what),
             None => tb.push(t),
         }

@@ -1289,7 +1289,8 @@ has one (2026-11-02: truncating opens, of a path written before, `truncate`, `ft
 length 0, `fallocate` by mode; never their counts), the motifs, and the peak of lanes at once (the
 phases on the template as intervals of their lanes); lanes shown, not judged. B's own I/O is
 set aside and listed: names beginning `.aeiou`, and a template of the root that is only stats;
-B only, since an application's root stat is its own. A template of A with no partner is a
+B only, and the root's only where A has no template of it, since an application's root stat is
+its own. A template of A with no partner is a
 difference, one of B listed; a difference exits 1 and, under `--judge`, makes the verdict `not
 accepted` whatever the rows. `--json` prints the comparison as one document (`aeiou_compare:
 1`), which the Python tests read rows from. B is the digest of `aeiou dry-run --emit-trace`

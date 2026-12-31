@@ -370,6 +370,49 @@ fn the_runners_own_io_on_b_is_set_aside() {
     assert!(out.contains("template .aeiou-dataset.json: A only, DIFFERENT"), "{out}");
 }
 
+/// The root's stat is B's own only where A has none (RC6): set aside from B always, it left the
+/// stat an application makes of its root with no partner, and a digest differed from itself.
+#[test]
+fn a_digest_with_the_roots_stat_is_the_same_as_itself() {
+    let d = crate::common::tmpdir("compare-tool", "root-stat");
+    let p = names("s", 28);
+    let calls = strace(&reads(100, &shuffled(&p), false));
+    let of = |name: &str, calls: String| {
+        let (trace, out) = (d.join(format!("{name}.strace")), d.join(format!("{name}.digest.json")));
+        std::fs::write(&trace, calls).unwrap();
+        let o = tool(&["digest", s(&trace), "--root", "/d", "--no-questions", "-o", s(&out)]);
+        assert_eq!(o.status.code(), Some(0), "{}", self::text(&o).1);
+        s(&out).to_string()
+    };
+    let stat = "100 1700000000.000001 stat(\"/d\", {st_mode=S_IFDIR|0755, st_size=4096, ...}) = 0 <0.000005>\n";
+    let (with, without) = (of("with", format!("{stat}{calls}")), of("without", calls.clone()));
+    let (code, out, _) = compare(&with, &with, &[]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("structure: same") && !out.contains("set aside"), "{out}");
+    // B's alone, a run's check of its root: still set aside; A's alone: still a difference
+    let (code, out, _) = compare(&without, &with, &[]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("set aside from B, the runner's own I/O: the root's stat\n"), "{out}");
+    let (code, out, _) = compare(&with, &without, &[]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("template .: A only, DIFFERENT"), "{out}");
+    // every golden digest against itself, but one of a run's own files
+    let mut n = 0;
+    for e in std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/digest")).unwrap() {
+        let path = e.unwrap().path();
+        if !path.file_name().unwrap().to_str().unwrap().starts_with("digest-") {
+            continue;
+        }
+        let case: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        if case["want"].is_object() && !case["want"]["templates"].to_string().contains(".aeiou") {
+            let same = aeiou::compare::structure(&case["want"], &case["want"], &[]).unwrap();
+            assert_eq!((same.differences(), same.set_aside.len()), (0, 0), "{}", path.display());
+            n += 1;
+        }
+    }
+    assert!(n >= 80, "{n}");
+}
+
 /// The depth is judged where both sides can have one (RC2, 2026-12-29): an strace read with
 /// `--chain-gap-us` against its own export, which holds no chains, was `OUTSIDE` on `depth`.
 /// A dry run's metrics, which always count it, are judged even when they have none.
