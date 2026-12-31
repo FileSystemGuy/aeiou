@@ -1889,3 +1889,19 @@ A fix that moves a published number is not here until the user has accepted it.
   shell's.
 - **Evidence:** claim::tests::a_dead_owner_is_told_where_it_can_be runs the printed command:
   'Unterminated quoted string' before, and the root is free after it now.
+
+## 162. One failed request in thousands failed a whole floor of the B200 kit
+
+- **Where:** workloads/kvcache/lmcache-local-disk/kit/b200_load.py (run_status, run), b200.sh
+  (load, ph_floor), B200.md
+- **Found by:** The after-review of the kit; the rule decided by the user, 2026-12-30
+- **Defect:** VLLM's kv_load_failure_policy is `fail` by default, so a chunk evicted between a
+  request's lookup and its load ends that request on a sound engine; any failed request failed
+  the phase, and its hours were run again.
+- **Fix:** No more than one failed request in 1,000 (a judgement, not a measurement), every
+  judged one with its first token, ends the run with 3 and the phase as `done, but`, with how
+  many. An engine that ended, metrics that failed, a server never sampled, a lost process, or a
+  judged request with no first token still fails it.
+- **Evidence:** Nine of eleven new test cases failed before (the table of counts, and a floor
+  with 2 of 7,000 failed, exit 1 for 3); all pass after, a floor whose engine ended or whose
+  metrics failed still FAILED.

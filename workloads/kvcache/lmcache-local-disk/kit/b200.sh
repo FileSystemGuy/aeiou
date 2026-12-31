@@ -421,7 +421,7 @@ load() { # DIR COMMAND...
         sleep 2
     done
     # refused at every connection, a load may fail sooner than it is looked at: the engine's end is still the reason
-    wait "$l" || { back=$?; ended_in "$d"; return $back; }
+    wait "$l" || { back=$?; ended_in "$d" && back=1; return $back; }
 }
 
 # the budget's hours, and how long this OUT has been worked on for `status`: since OUT/started, written once the checks
@@ -614,7 +614,11 @@ ph_floor() { # SEED SOURCE MODE DIR: a run of the case's sessions on an engine w
     whole "$d/cap" || return 1                      # the trace is what the phase is for
     roots="--root $G3"; [ "$mode" = g4 ] && roots="$roots --root $G4"
     # shellcheck disable=SC2086
-    x "$BIN/aeiou-trace" metrics $roots -o "$d/metrics.json" "$d/cap/trace.txt" || { say "the metrics failed; the trace is kept"; [ $rc != 0 ] || rc=1; }
+    x "$BIN/aeiou-trace" metrics $roots -o "$d/metrics.json" "$d/cap/trace.txt" || { say "the metrics failed; the trace is kept"; rc=1; }
+    # a few requests failed and the run stands (b200_load.py's run_status): done, and said
+    if [ $rc = 3 ]; then
+        left_out "$d" "$(tail -n 1 "$d/run.jsonl" | sed -n 's/.*"issued": \([0-9]*\).*"errors": \([0-9]*\).*/\2 of \1/p') requests failed, no more than one in 1,000: \`err\` in run.jsonl says why"; rc=0
+    fi
     return $rc
 }
 

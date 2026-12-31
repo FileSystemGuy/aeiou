@@ -1646,6 +1646,58 @@ def test_the_release_tarball_carries_the_b200_kit_and_every_module_it_imports():
     assert {"heldout", "trees", "agentx", "prompt_trace", "fit", "gaps"} <= seen
 
 
+@pytest.mark.parametrize("counts, unseen, rc", [
+    (dict(issued=5000, errors=0, judged_without_ttft=0), [], 0),
+    (dict(issued=5000, errors=5, judged_without_ttft=0), [], 3),            # one in 1,000, and no more
+    (dict(issued=5000, errors=6, judged_without_ttft=0), [], 1),
+    (dict(issued=999, errors=1, judged_without_ttft=0), [], 1),
+    (dict(issued=5000, errors=1, judged_without_ttft=1), [], 1),            # one of those the floor is judged by
+    (dict(issued=5000, errors=0, judged_without_ttft=1), [], 1),
+    (dict(issued=5000, errors=1, judged_without_ttft=None), [], 1),         # a process of the load lost
+    (dict(issued=5000, errors=1, judged_without_ttft=0), ["u"], 1)])        # a server never sampled
+def test_a_run_with_a_few_failed_requests_is_told_from_a_failed_one(load, counts, unseen, rc):
+    """Decided 2026-12-30: vLLM fails a request whose chunk went between its lookup and its load, on a sound engine."""
+    assert load.run_status(counts, unseen) == rc
+
+
+FEW = '''#!PYTHON
+import json, os, subprocess, sys
+rc = subprocess.run([sys.executable, *sys.argv[1:]]).returncode
+if rc == 0 and "run" in sys.argv and "-o" in sys.argv and "--check" not in sys.argv:
+    out = sys.argv[sys.argv.index("-o") + 1]
+    lines = open(out).read().splitlines()
+    end = json.loads(lines[-1])
+    end["summary"].update(issued=7000, errors=2)
+    open(out, "w").write("\\n".join(lines[:-1] + [json.dumps(end)]) + "\\n")
+    if os.environ.get("FEW_DIES"):
+        os.kill(int(open(os.path.join(os.path.dirname(out), "vllm.pid")).read().split()[0]), 9)
+    rc = 3
+sys.exit(rc)
+'''
+
+
+@pytest.mark.parametrize("bad", [None, "metrics", "engine"])
+def test_a_floor_with_a_few_failed_requests_is_done_and_says_so(node, bad):
+    """One failed request in thousands cost the whole phase, and its hours again; nothing else that fails is let by with it."""
+    tmp, env = node
+    py = tmp / "path" / "few"
+    py.write_text(FEW.replace("PYTHON", sys.executable))
+    py.chmod(0o755)
+    env.update(PY=str(py))
+    if bad == "metrics":
+        t = tmp / "aeiou" / "bin" / "aeiou-trace"
+        head, _, rest = t.read_text().partition("\n")
+        t.write_text(head + "\n" + ("case \"$1\" in metrics) exit 1 ;; esac\n" if head.endswith("sh") else "import sys\nif sys.argv[1] == 'metrics': sys.exit(1)\n") + rest)
+    r = _sh(dict(env, FEW_DIES="1") if bad == "engine" else env, "floor-1")
+    d = tmp / "out" / "floor-1"
+    log = (d / "phase.log").read_text()
+    if bad:
+        assert r.returncode == 1 and "floor-1: FAILED" in r.stderr and not (d / "DONE").exists(), r.stderr + log
+        return
+    assert r.returncode == 3 and "floor-1: done" in r.stderr, r.stderr + log
+    assert re.search(r"floor-1 +done, but: 2 of 7000 requests failed", _sh(env, "status").stderr)
+
+
 def test_a_floor_whose_capture_is_not_whole_has_failed_and_runs_again(node):
     """The trace is what a floor run is for: one never written, or that its own record calls incomplete, left the phase
     done, and no later `all` made it again."""

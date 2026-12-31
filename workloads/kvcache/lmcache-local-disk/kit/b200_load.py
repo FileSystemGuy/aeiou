@@ -421,6 +421,19 @@ def sample_metrics(urls, every, path, stop, t0, got=None):
             f.flush()
 
 
+FEW = 1000                                          # one failed request in so many leaves a run standing
+
+
+def run_status(counts, unseen):
+    """How `run` ends: 0; 3 where requests failed, no more than one in FEW, and the run stands (vLLM fails a request whose
+    chunk is evicted between its lookup and its load, on a sound engine); else 1. A judged request with no first token, a
+    lost process of the load, or a server that never gave its metrics (`unseen`) is never let by. A reply the run's end
+    cut short past its first token is no failure."""
+    if counts['judged_without_ttft'] != 0 or unseen:
+        return 1
+    return 0 if not counts['errors'] else 3 if counts['errors'] * FEW <= counts['issued'] else 1
+
+
 def run(a):
     P = heldout.case_params(a.params)
     P.update(overrides(a.set, P))
@@ -466,7 +479,11 @@ def run(a):
     unseen = [(u, why) for u, (n, why) in sampled.items() if not n]
     for u, why in unseen:
         print('b200_load.py: no sample of the metrics at %s: %s' % (u, why), file=sys.stderr)
-    return 0 if not counts['errors'] and lost == 0 and not unseen else 1      # a reply the run's end cut short past its first token is no failure
+    rc = run_status(counts, unseen)
+    if rc == 3:
+        print('b200_load.py: %d of %d requests failed, no more than one in %d, and every judged one has its first token: the run stands'
+              % (counts['errors'], counts['issued'], FEW), file=sys.stderr)
+    return rc
 
 
 def rows_of(path):
