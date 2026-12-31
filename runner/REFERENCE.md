@@ -3282,7 +3282,11 @@ aeiou run app.ast.json --replicas 1 --root /mnt/data --time-scale 0 [--[no-]clea
 ```
 
 **The file** (`trace.rs`; written by `aeiou-trace export`, `export.rs` since 2026-10-29, `builder/REFERENCE.md` §7). JSON
-Lines: a header, then one op per line in the order the calls returned.
+Lines: a header, then one op per line in the order the calls returned; but since 2026-12-30 (RC7) a
+`mkdir`, or an open with `O_CREAT` and `O_EXCL`, that made a path is written before the calls refused
+with `EEXIST` for it that returned first, which a replay would have let make it and then failed on
+the one that did. Where its lane had a line since, or its directory was made since, those of them
+that are still their lane's last are written after it instead, so every lane's lines keep their order.
 
 ```
 {"aeiou_trace":1,"source":"strace","root":"/mnt/data","lanes":4,"lines":390,"opens":49,"creates":[],"notes":{}}

@@ -1,6 +1,7 @@
 //! `aeiou-trace export`: the runner's trace file (`DESIGN_REVIEW.md` §3.58, `runner/REFERENCE.md`
 //! §13) from an strace or an object-store log, and the metrics of such a file. JSON Lines: a
-//! header, then one op per line in the order the calls returned, each on a lane (a traced task)
+//! header, then one op per line in the order the calls returned (but for the one that made a path
+//! others were refused for, and those, `Exporter::made`), each on a lane (a traced task)
 //! and naming its open by id (`fd`) through every `dup` and inheritance the tracer resolved.
 //!
 //! Two passes over the input, so the state is per open and per path, never per call (§3.89):
@@ -209,7 +210,24 @@ struct Open {
     named: u64,
     closed: bool,
     late: bool,
+    /// Its open's line.
+    line: usize,
 }
+
+/// A path no line has yet shown made while calls that would have made it were refused (`EEXIST`):
+/// their lines, and whether a line before them had shown it there.
+#[derive(Debug, Default)]
+struct Refused {
+    lines: Vec<usize>,
+    seen: bool,
+}
+
+/// A line written at another place than its own (`Exporter::made`): when its call was issued, and it.
+type Moved = (Option<f64>, Event);
+
+/// Where a line is written: at line `.0`, before it (0), as it (1), or after it (2), and among
+/// those by `.2`.
+type Place = (usize, u8, usize);
 
 /// The opens named again after a close line, by id, each with how many ops name it: what tells a
 /// reader of the lines which was an open's last (`digest.rs`).
@@ -242,6 +260,12 @@ pub struct Plan {
     dropped: HashSet<(usize, usize)>,
     /// A synthesized open's access mode, by open id.
     synth: HashMap<usize, &'static str>,
+    /// The lines written before and after another, by that one's index, and the indices they had
+    /// (`made`).
+    beside: HashMap<usize, [Vec<Moved>; 2]>,
+    moved: HashSet<usize>,
+    /// Each open's id in the file, where a moved line is an open's: ids are in line order.
+    ids: Vec<usize>,
 }
 
 /// The exporter of one pass.
@@ -264,6 +288,12 @@ pub struct Exporter {
     dropped: HashSet<(usize, usize)>,
     /// Each `submit`'s members, by its line's index: one whose every member is dropped is no line.
     submits: HashMap<usize, usize>,
+    /// The first pass's, for `made`: the paths refused; the paths made anew and there still, with
+    /// where each was; each lane's last line, and it where it was refused; and the lines to move.
+    refused: HashMap<String, Refused>,
+    there: HashMap<String, usize>,
+    last: Vec<Option<(usize, Option<Moved>)>>,
+    moves: BTreeMap<usize, (Place, Moved)>,
     /// The lines of the second pass, until the driver takes them.
     pub queue: Vec<Event>,
     /// The opens synthesized (`synthesize`), for the header.
@@ -307,6 +337,10 @@ impl Exporter {
             ats: HashMap::new(),
             dropped: HashSet::new(),
             submits: HashMap::new(),
+            refused: HashMap::new(),
+            there: HashMap::new(),
+            last: Vec::new(),
+            moves: BTreeMap::new(),
             queue: Vec::new(),
             missing: Vec::new(),
             fans: None,
@@ -422,17 +456,30 @@ impl Exporter {
                 "write" | "ftruncate" | "fallocate" => o.writes = true,
                 _ => {}
             }
-            if e.op != "open" {
+            if e.op == "open" {
+                o.line = index;
+            } else {
                 o.names(e.op);
             }
         }
         match &self.plan {
-            None => self.learn(&e),
+            None => {
+                self.made(index, issued, &e);
+                self.learn(&e);
+            }
             Some(plan) => {
-                e.t = match (issued, plan.t0) {
+                let at = |issued: Option<f64>| match (issued, plan.t0) {
                     (Some(i), Some(t0)) => round_ns(i - t0),
                     _ => 0,
                 };
+                let id = |fd: usize| plan.ids.get(fd).copied().unwrap_or(fd);
+                let moved = |m: &[Moved]| m.iter().map(|(issued, e)| Event { t: at(*issued), fd: e.fd.map(id), ..e.clone() }).collect::<Vec<_>>();
+                let [before, after] = plan.beside.get(&index).map(|b| [moved(&b[0]), moved(&b[1])]).unwrap_or_default();
+                self.queue.extend(before);
+                if plan.moved.contains(&index) {
+                    return;
+                }
+                e.t = at(issued);
                 if let (Some(at), None, Some(fd)) = (e.at, e.offset, e.fd) {
                     if plan.positioned[fd] {
                         e.offset = Some(at);
@@ -455,10 +502,78 @@ impl Exporter {
                     if ops.is_empty() {
                         return;
                     }
+                    ops.iter_mut().for_each(|m| m.fd = id(m.fd));
                 }
+                e.fd = e.fd.map(id);
                 self.queue.push(e);
+                self.queue.extend(after);
             }
         }
+    }
+
+    /// The first pass's bookkeeping of the calls that make a path anew, a `mkdir` and an open with
+    /// `O_EXCL` (RC7): one refused with `EEXIST` was refused for what another made, whose own line
+    /// comes after when it returned later. That line is then written before the refused ones', and
+    /// what they did next; or, where its lane has had a line since, or its directory was made
+    /// since (a capture set's nodes' lines, merged by when their calls began), each refused one
+    /// that is still its lane's last is written after it. Every lane's lines keep their order.
+    fn made(&mut self, index: usize, issued: Option<f64>, e: &Event) {
+        if self.last.len() <= e.lane {
+            self.last.resize_with(e.lane + 1, || None);
+        }
+        let before = self.last[e.lane].replace((index, None)).map(|l| l.0);
+        let Some(p) = &e.path else { return };
+        let ok = e.ret.is_null();
+        let anew = e.op == "mkdir" || e.op == "open" && e.flags.as_ref().is_some_and(|f| f.contains(&"CREAT") && f.contains(&"EXCL"));
+        if anew && e.ret == "EEXIST" && !self.there.contains_key(p) {
+            let seen = self.seen.contains(p);
+            self.refused.entry(p.clone()).or_insert(Refused { lines: vec![], seen }).lines.push(index);
+            self.last[e.lane] = Some((index, Some((issued, e.clone()))));
+        } else if anew && ok {
+            let mut at = index;
+            if let Some(r) = self.refused.remove(p) {
+                let since = before.max(p.rsplit_once('/').and_then(|(d, _)| self.there.get(d).copied()));
+                if let Some(&f) = r.lines.iter().find(|&&f| since.is_none_or(|s| f > s)) {
+                    at = f;
+                    self.moves.insert(index, ((f, 0, 0), (issued, e.clone())));
+                }
+                for (i, line) in self.last.iter_mut().flatten() {
+                    if *i < at && line.as_ref().is_some_and(|(_, l)| l.path == e.path) && r.lines.contains(i) {
+                        self.moves.insert(*i, (if at < index { (at, 0, *i + 1) } else { (at, 2, *i) }, line.take().unwrap()));
+                        *i = at;
+                    }
+                }
+                if !r.seen {
+                    // only what this call made was seen
+                    self.seen.remove(p);
+                }
+            }
+            self.there.insert(p.clone(), at);
+        } else if ok && matches!(e.op, "unlink" | "rmdir" | "rename") {
+            // what refused the calls before was there until now
+            for p in e.path.iter().chain(&e.to) {
+                self.refused.remove(p);
+                self.there.remove(p);
+            }
+            if let Some(to) = &e.to {
+                self.there.insert(to.clone(), index);
+            }
+        }
+    }
+
+    /// Each open's id in the file, by the line it is written at (`made`); none where no open's
+    /// line moved.
+    fn ids(&self) -> Vec<usize> {
+        if !self.moves.values().any(|(_, (_, e))| e.op == "open") {
+            return vec![];
+        }
+        let mut order: Vec<(Place, usize)> = self.opens.iter().enumerate().map(|(id, o)| (self.moves.get(&o.line).map_or((o.line, 1, 0), |m| m.0), id)).collect();
+        order.sort_unstable();
+        let mut ids = vec![0; order.len()];
+        for (new, (_, old)) in order.into_iter().enumerate() {
+            ids[old] = new;
+        }
+        ids
     }
 
     /// The first pass's bookkeeping of a line: the creates, in the order the lines come.
@@ -756,7 +871,8 @@ impl Exporter {
     }
 
     pub(crate) fn ahead(&mut self) -> Ahead {
-        let late = self.opens.iter().enumerate().filter(|(_, o)| o.late).map(|(i, o)| (i as i64, o.named)).collect();
+        let ids = self.ids();
+        let late = self.opens.iter().enumerate().filter(|(_, o)| o.late).map(|(i, o)| (ids.get(i).copied().unwrap_or(i) as i64, o.named)).collect();
         Ahead { late, fans: self.fans.take().map(crate::digest::FansSeen::fans).unwrap_or_default() }
     }
 
@@ -771,7 +887,13 @@ impl Exporter {
             notes.entry(k.clone()).or_insert(json!(v));
         }
         let synth = self.opens.iter().enumerate().filter(|(_, o)| o.synth).map(|(i, o)| (i, match (o.reads, o.writes) { (_, false) => "RDONLY", (false, true) => "WRONLY", (true, true) => "RDWR" })).collect();
-        let plan = Plan { t0: self.t0, positioned: self.opens.iter().map(|o| o.multi || o.pinned).collect(), rets: self.rets.clone(), ats: self.ats.clone(), dropped: self.dropped.clone(), synth };
+        let mut moves: Vec<&(Place, Moved)> = self.moves.values().collect();
+        moves.sort_by_key(|m| m.0);
+        let mut beside: HashMap<usize, [Vec<Moved>; 2]> = HashMap::new();
+        for ((at, side, _), m) in moves {
+            beside.entry(*at).or_default()[usize::from(*side == 2)].push(m.clone());
+        }
+        let plan = Plan { t0: self.t0, positioned: self.opens.iter().map(|o| o.multi || o.pinned).collect(), rets: self.rets.clone(), ats: self.ats.clone(), dropped: self.dropped.clone(), synth, beside, moved: self.moves.keys().copied().collect(), ids: self.ids() };
         let header = json!({
             "aeiou_trace": TRACE_FORMAT,
             "source": source,
@@ -1130,6 +1252,118 @@ mod tests {
             assert!(ex.rel(bad).unwrap_err().to_string().contains("internal error"), "{bad}");
         }
         assert_eq!(Exporter::new("/").rel("/a").unwrap(), "a");
+    }
+
+    /// The export of `lines`, `PID START DUR CALL`, each written when it returned: the header, and
+    /// each line's lane, op, path, open id, and result.
+    fn exported(lines: &[&str]) -> (Value, Vec<String>) {
+        let mut at: Vec<(f64, String)> = Vec::new();
+        for l in lines {
+            let mut w = l.splitn(4, ' ');
+            let (pid, start, dur, call) = (w.next().unwrap(), w.next().unwrap(), w.next().unwrap(), w.next().unwrap());
+            let (start, dur) = (1_000_001.0 + start.parse::<f64>().unwrap(), dur.parse::<f64>().unwrap());
+            let (head, ret) = call.rsplit_once(" = ").unwrap();
+            let name = head.split('(').next().unwrap();
+            let args = head.strip_suffix(')').unwrap();
+            at.push((start, format!("{pid} {start:.6} {args} <unfinished ...>\n")));
+            at.push((start + dur, format!("{pid} {:.6} <... {name} resumed>) = {ret} <{dur:.6}>\n", start + dur)));
+        }
+        at.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let text: String = at.into_iter().map(|(_, l)| l).collect();
+        let write = || {
+            let mut out = Vec::new();
+            strace(&|| Ok(Box::new(text.as_bytes())), "/d", &[], Some("/d"), &mut out).unwrap();
+            out
+        };
+        let out = write();
+        assert_eq!(out, write(), "the same bytes every time");
+        let docs: Vec<Value> = String::from_utf8(out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let show = |v: &Value| {
+            let _: Line = serde_json::from_value(v.clone()).unwrap();
+            let end = v["t"].as_i64().unwrap() + v["dur"].as_i64().unwrap();
+            format!("{} {} {}{} {end}", v["lane"], v["op"].as_str().unwrap(), v["path"].as_str().map(String::from).unwrap_or_else(|| v["fd"].to_string()), v["ret"].as_str().map(|r| format!(" {r}")).unwrap_or_default())
+        };
+        (docs[0].clone(), docs[1..].iter().map(show).collect())
+    }
+
+    /// RC7 (2026-12-30): of calls that raced to make one directory or file, one refused with
+    /// `EEXIST` can return before the one that made it does, and a replay in the lines' order then
+    /// made it by the first and failed the second. The call that made it is written before it, and
+    /// no other line changes its place.
+    #[test]
+    fn a_call_that_made_a_path_is_written_before_those_refused_for_it() {
+        let ms = |v: &[String]| v.iter().map(|l| l.rsplit_once("000000").map_or(l.clone(), |(a, _)| a.to_string())).collect::<Vec<_>>();
+        // two refused before the maker returned, and what one did next in the directory
+        let (h, l) = exported(&[
+            "1 0.000 0.001 stat(\"/d\", {}) = 0",
+            "1 0.010 0.020 mkdir(\"/d/ck\", 0777) = 0",
+            "2 0.011 0.002 mkdir(\"/d/ck\", 0777) = -1 EEXIST (File exists)",
+            "3 0.012 0.003 mkdir(\"/d/ck\", 0777) = -1 EEXIST (File exists)",
+            "2 0.014 0.002 openat(AT_FDCWD</d>, \"/d/ck/x\", O_WRONLY|O_CREAT, 0644) = 3</d/ck/x>",
+            "1 0.031 0.001 rmdir(\"/d/ck\") = -1 ENOTEMPTY (Directory not empty)",
+        ]);
+        assert_eq!(ms(&l), ["0 stat . 1", "0 mkdir ck 30", "1 mkdir ck EEXIST 13", "2 mkdir ck EEXIST 15", "1 open ck/x 16", "0 rmdir ck ENOTEMPTY 32"]);
+        assert_eq!(h["creates"], json!(["ck/x", "ck"]));
+
+        // a file made with O_EXCL: the open ids stay in the lines' order
+        let (h, l) = exported(&[
+            "1 0.010 0.020 openat(AT_FDCWD</d>, \"/d/lock\", O_WRONLY|O_CREAT|O_EXCL, 0644) = 3</d/lock>",
+            "2 0.011 0.002 openat(AT_FDCWD</d>, \"/d/lock\", O_WRONLY|O_CREAT|O_EXCL, 0644) = -1 EEXIST (File exists)",
+            "2 0.014 0.002 openat(AT_FDCWD</d>, \"/d/a\", O_WRONLY|O_CREAT, 0644) = 3</d/a>",
+            "2 0.017 0.002 write(3</d/a>, \"\"..., 10) = 10",
+            "1 0.031 0.001 write(3</d/lock>, \"\"..., 10) = 10",
+        ]);
+        assert_eq!(ms(&l), ["1 open lock 20", "0 open lock EEXIST 3", "0 open a 6", "0 write 2 9", "1 write 0 22"]);
+        assert_eq!(h["creates"], json!(["a", "lock"]));
+
+        // the maker's lane had a line since, or its directory was made since: the refused go after
+        // it, but for one whose lane has gone on; and an open's id goes with it
+        let (_, l) = exported(&[
+            "1 0.000 0.001 openat(AT_FDCWD</d>, \"/d/a\", O_WRONLY|O_CREAT|O_EXCL, 0644) = -1 EEXIST (File exists)",
+            "3 0.001 0.001 openat(AT_FDCWD</d>, \"/d/a\", O_WRONLY|O_CREAT|O_EXCL, 0644) = -1 EEXIST (File exists)",
+            "3 0.003 0.001 stat(\"/d/b\", {}) = 0",
+            "2 0.005 0.001 stat(\"/d/b\", {}) = 0",
+            "4 0.006 0.002 openat(AT_FDCWD</d>, \"/d/a\", O_WRONLY|O_CREAT|O_EXCL, 0644) = -1 EEXIST (File exists)",
+            "2 0.007 0.003 openat(AT_FDCWD</d>, \"/d/a\", O_WRONLY|O_CREAT|O_EXCL, 0644) = 3</d/a>",
+            "1 0.011 0.001 stat(\"/d/a\", {}) = 0",
+            "2 0.012 0.001 close(3</d/a>) = 0",
+        ]);
+        assert_eq!(ms(&l), ["1 open a EEXIST 2", "1 stat b 4", "2 stat b 6", "2 open a 10", "0 open a EEXIST 1", "3 open a EEXIST 8", "0 stat a 12", "2 close 1 13"]);
+        let (_, l) = exported(&[
+            "1 0.000 0.002 mkdir(\"/d/p/a\", 0777) = -1 EEXIST (File exists)",
+            "2 0.001 0.004 mkdir(\"/d/p\", 0777) = 0",
+            "3 0.0015 0.020 mkdir(\"/d/p/a\", 0777) = 0",
+        ]);
+        assert_eq!(l.iter().map(|l| l.rsplit_once(' ').unwrap().0).collect::<Vec<_>>(), ["1 mkdir p", "2 mkdir p/a", "0 mkdir p/a EEXIST"]);
+
+        // lines that stay where they returned
+        for (what, lines) in [
+            ("the refused came after", vec!["1 0.010 0.002 mkdir(\"/d/a\", 0777) = 0", "2 0.011 0.009 mkdir(\"/d/a\", 0777) = -1 EEXIST (File exists)"]),
+            ("it was there, was removed, and was made again", vec![
+                "1 0.010 0.001 mkdir(\"/d/a\", 0777) = -1 EEXIST (File exists)",
+                "2 0.009 0.004 rmdir(\"/d/a\") = 0",
+                "3 0.005 0.020 mkdir(\"/d/a\", 0777) = 0",
+            ]),
+            ("another name took its place", vec![
+                "1 0.010 0.001 mkdir(\"/d/a\", 0777) = -1 EEXIST (File exists)",
+                "2 0.009 0.004 rename(\"/d/a\", \"/d/b\") = 0",
+                "3 0.005 0.020 mkdir(\"/d/a\", 0777) = 0",
+            ]),
+            ("both lanes were elsewhere since", vec![
+                "1 0.010 0.001 mkdir(\"/d/a\", 0777) = -1 EEXIST (File exists)",
+                "1 0.012 0.001 stat(\"/d/b\", {}) = 0",
+                "2 0.013 0.001 stat(\"/d/b\", {}) = 0",
+                "2 0.015 0.001 mkdir(\"/d/a\", 0777) = 0",
+            ]),
+            ("not made to be new", vec![
+                "1 0.010 0.001 openat(AT_FDCWD</d>, \"/d/a\", O_WRONLY|O_CREAT|O_EXCL, 0644) = -1 EEXIST (File exists)",
+                "2 0.009 0.004 openat(AT_FDCWD</d>, \"/d/a\", O_WRONLY|O_CREAT, 0644) = 3</d/a>",
+            ]),
+        ] {
+            let (_, l) = exported(&lines);
+            let ends: Vec<i64> = l.iter().map(|l| l.rsplit(' ').next().unwrap().parse().unwrap()).collect();
+            assert!(l.len() == lines.len() && ends.is_sorted(), "{what}: {l:?}");
+        }
     }
 
     #[test]

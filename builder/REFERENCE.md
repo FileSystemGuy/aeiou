@@ -1051,7 +1051,8 @@ the default backend (`runner/REFERENCE.md` §4).
 `DESIGN_REVIEW.md` §3.58, `runner/REFERENCE.md` §13).** The same `strace`, through the same
 resolver (descriptor tables, `clone` and `fork`, `dup`, `cwd`, the paths under the root),
 written as the file the runner executes literally: JSON Lines, a header, one op per line in
-the order the calls returned, a lane per traced task, opens by id, paths relative to the one
+the order the calls returned (but for a call that made a path others were refused for, which is
+written before them, `runner/REFERENCE.md` §13), a lane per traced task, opens by id, paths relative to the one
 `--root`.
 
 ```

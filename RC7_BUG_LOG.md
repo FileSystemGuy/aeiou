@@ -340,3 +340,15 @@ moves a published number is not here until the user has accepted it.
   counted under `anchors_left_out`.
 - **Evidence:** the_captures_anchors_are_not_the_applications_requests: 4 stats before, 2 after,
   names like an anchor's kept.
+
+## 25. An export could list a refused mkdir before the one that made the directory, and its replay failed
+
+- **Level:** S2, common
+- **Where:** runner/aeiou/src/export.rs `Exporter::made`, `ids`
+- **Found by:** Round 6 finder (trace), finding 5
+- **Defect:** Of calls racing to make a path, one refused with EEXIST can return first; in that
+  order the replay made the path by it and the call that had made it failed the run.
+- **Fix:** The call that made it is written before those refused for it, or they after it where
+  it would pass its own lane's lines.
+- **Evidence:** a_call_that_made_a_path_is_written_before_those_refused_for_it; raced mkdirs on
+  two nodes, 4 of 4 replays exit 1 before and 0 after; a DCP save exits 0.
