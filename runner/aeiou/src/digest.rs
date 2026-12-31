@@ -9,7 +9,8 @@
 //! file, and reduces them to:
 //!
 //! - **path templates**: every run of digits in a path is a field (`train/{a:05}/sample_{b:09}.npz`),
-//!   a run of 16 or more hex digits with a letter in it, or a dashed UUID, a hex field (`{a:x32}`); per template, how
+//!   a run of 16 or more hex digits with a letter in it, or a dashed UUID, a hex field (`{a:x32}`), and so a
+//!   directory named for the first digits of the hash below it (`{a:x2}/{b:x64}`); per template, how
 //!   many values each field took and their range, the op mix, bytes, request sizes, and how each
 //!   open moved through its file (`whole`, `sequential`, `positioned`). No raw path unless asked.
 //! - **lanes and phases**: a lane is a traced task; a unit is the calls on one open from `open` to
@@ -30,6 +31,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{BuildHasherDefault, Hasher};
 use std::io::Write;
+use std::rc::Rc;
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde::Deserialize;
@@ -366,40 +368,156 @@ fn may_be_word(path: &str) -> bool {
     path.split('/').any(|c| is_rust_tmp(c) && c.bytes().skip(4).all(|c| c.is_ascii_lowercase()))
 }
 
-/// `path` split as `split` splits it, but with the eight characters after `tmp` a field of any
-/// letters (`text`, the fields that are) in each component that is `tmp`, them, and a suffix from
-/// a `.` or nothing, and the six after `.tmp` in each that `is_rust_tmp`. `None` where no
-/// component is.
-fn split_tmp(path: &str) -> Option<(String, Vec<(bool, &str)>, Vec<bool>)> {
-    let (mut key, mut fields, mut text) = (String::new(), Vec::new(), Vec::new());
-    let (mut from, mut at) = (0, 0);
-    let b = path.as_bytes();
-    let mut piece = |upto: usize, from: usize, fields: &mut Vec<_>, text: &mut Vec<bool>| {
-        let (k, f) = split(&path[from..upto]);
-        key.push_str(&k);
-        text.resize(text.len() + f.len(), false);
-        fields.extend(f);
+/// `path` split as `split` splits it, but with each of `marks`, `(from, to, text)` in order and
+/// apart, a field of its own: a temporary name's of any letters (`text`), or a hash directory's.
+fn split_at<'p>(path: &'p str, marks: &[(usize, usize, bool)]) -> (String, Vec<(bool, &'p str)>, Vec<bool>) {
+    let (mut key, mut fields) = split(&path[..marks.first().map_or(path.len(), |m| m.0)]);
+    let mut text = vec![false; fields.len()];
+    for (i, &(from, to, any)) in marks.iter().enumerate() {
         key.push_str(TEXT_MARK);
-    };
+        fields.push((true, &path[from..to]));
+        text.push(any);
+        let (k, f) = split(&path[to..marks.get(i + 1).map_or(path.len(), |m| m.0)]);
+        key.push_str(&k);
+        fields.extend(f);
+        text.resize(fields.len(), false);
+    }
+    (key, fields, text)
+}
+
+/// The marks of the temporary names in `path`: the eight characters after `tmp` in each component
+/// that is `tmp`, them, and a suffix from a `.` or nothing, and the six after `.tmp` in each that
+/// `is_rust_tmp`.
+fn tmp_marks(path: &str) -> Vec<(usize, usize, bool)> {
+    let (b, mut at, mut out) = (path.as_bytes(), 0, Vec::new());
     for comp in path.split('/') {
         let rust = is_rust_tmp(comp);
         let (t, end) = if rust { (at + 4, at + 10) } else { (at + 3, at + 3 + TMP) };
         at += comp.len() + 1;
         if rust || comp.starts_with("tmp") && comp.len() >= 3 + TMP && b[t..end].iter().all(|&c| is_tmp(c)) && b.get(end).is_none_or(|c| matches!(c, b'.' | b'/')) {
-            piece(t, from, &mut fields, &mut text);
-            fields.push((true, &path[t..end]));
-            text.push(true);
-            from = end;
+            out.push((t, end, true));
         }
     }
-    if from == 0 {
+    out
+}
+
+/// The hash directories of a trace: under which path (its key, `split`'s), and how many digits
+/// each level's name has (`FansSeen`).
+pub(crate) type Fans = std::collections::HashMap<String, Vec<usize>>;
+
+/// The marks of the hash directories in `path`.
+fn fan_marks(path: &str, fans: &Fans) -> Vec<(usize, usize, bool)> {
+    let mut out = Vec::new();
+    if fans.is_empty() {
+        return out;
+    }
+    let comps = components(path);
+    let mut i = 0;
+    while i < comps.len() {
+        let widths = if is_short_hex(&path[comps[i].0..comps[i].1]) { fans.get(&split(&path[..comps[i].0]).0) } else { None };
+        let n = widths.map_or(0, |w| w.iter().zip(&comps[i..]).take_while(|(w, (a, z))| z - a == **w && is_short_hex(&path[*a..*z])).count());
+        out.extend(comps[i..i + n].iter().map(|&(a, z)| (a, z, false)));
+        i += n.max(1);
+    }
+    out
+}
+
+/// Where each component of `path` begins and ends.
+fn components(path: &str) -> Vec<(usize, usize)> {
+    let mut at = 0;
+    path.split('/').map(|c| {
+        let a = at;
+        at += c.len() + 1;
+        (a, a + c.len())
+    }).collect()
+}
+
+/// Two to four hex digits of one case: what a hash directory's name is, and `be`, `ad`, `cafe`.
+fn is_short_hex(c: &str) -> bool {
+    let b = c.as_bytes();
+    (2..=4).contains(&b.len()) && (b.iter().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')) || b.iter().all(|c| matches!(c, b'0'..=b'9' | b'A'..=b'F')))
+}
+
+/// `split`, the hash directories fields too.
+fn split_fans<'p>(path: &'p str, fans: &Fans) -> (String, Vec<(bool, &'p str)>) {
+    let (key, fields, _) = split_at(path, &fan_marks(path, fans));
+    (key, fields)
+}
+
+/// `split_fans`, the temporary names' random parts fields too, and which those are. `None` where
+/// there is none.
+fn split_tmp<'p>(path: &'p str, fans: &Fans) -> Option<(String, Vec<(bool, &'p str)>, Vec<bool>)> {
+    let mut marks = tmp_marks(path);
+    if marks.is_empty() {
         return None;
     }
-    let (k, f) = split(&path[from..]);
-    key.push_str(&k);
-    text.resize(text.len() + f.len(), false);
-    fields.extend(f);
-    Some((key, fields, text))
+    marks.extend(fan_marks(path, fans));
+    marks.sort_unstable();
+    Some(split_at(path, &marks))
+}
+
+/// What the paths of a trace, all read before the digest reads its calls, say of directories named
+/// for the first digits of the hash of what is in them (RC7): `3f/3f9a...`, the hash whole below
+/// them, or git's `3f/9a...`, the rest of an MD5's, a SHA-1's, or a SHA-256's 32, 40, or 64 digits.
+#[derive(Default)]
+pub(crate) struct FansSeen(HashMap<String, FanSeen>);
+
+/// Those under one path.
+#[derive(Default)]
+struct FanSeen {
+    widths: Vec<usize>,
+    first: String,
+    /// A second directory was seen, as one alone shows nothing.
+    second: bool,
+    /// The paths whose directories are their hash's, and the others there with a hash below a
+    /// directory of such a name: in a directory named for anything else, `be`, one hash in 256
+    /// begins with its digits.
+    shown: u64,
+    others: u64,
+}
+
+impl FansSeen {
+    pub(crate) fn see(&mut self, path: &str) {
+        let comps = components(path);
+        let short = |i: usize| comps.get(i).is_some_and(|&(a, z)| is_short_hex(&path[a..z]));
+        if !(0..comps.len()).any(short) {
+            return;
+        }
+        let hashes: Vec<(usize, &str)> = split(path).1.into_iter().filter(|(hex, _)| *hex).map(|(_, h)| (h.as_ptr() as usize - path.as_ptr() as usize, h)).collect();
+        let Some(&(last, _)) = hashes.last() else { return };
+        let mut i = 0;
+        while i < comps.len() && comps[i].0 < last {
+            if !short(i) {
+                i += 1;
+                continue;
+            }
+            let shown = (1..=4).take_while(|n| short(i + n - 1)).filter(|n| {
+                let digits: String = comps[i..i + n].iter().map(|&(a, z)| &path[a..z]).collect();
+                let end = comps[i + n - 1].1;
+                hashes.iter().any(|&(at, h)| at > end && (h.starts_with(&digits) || at == end + 1 && matches!(digits.len() + h.len(), 32 | 40 | 64) && path.as_bytes().get(at + h.len()).is_none_or(|c| matches!(c, b'.' | b'/'))))
+            }).last();
+            let widths: Vec<usize> = comps[i..i + shown.unwrap_or(0)].iter().map(|(a, z)| z - a).collect();
+            let fan = self.0.entry(split(&path[..comps[i].0]).0).or_default();
+            if fan.widths.is_empty() {
+                fan.widths.clone_from(&widths);
+            }
+            if !widths.is_empty() && fan.widths == widths {
+                let name = &path[comps[i].0..comps[i + widths.len() - 1].1];
+                if fan.first.is_empty() {
+                    fan.first = name.to_string();
+                }
+                fan.second |= fan.first != name;
+                fan.shown += 1;
+            } else {
+                fan.others += 1;
+            }
+            i += widths.len().max(1);
+        }
+    }
+
+    pub(crate) fn fans(self) -> Fans {
+        self.0.into_iter().filter(|(_, f)| f.second && f.shown * 8 >= f.others).map(|(k, f)| (k, f.widths)).collect()
+    }
 }
 
 /// One open of a template, as a site judges it.
@@ -470,6 +588,8 @@ struct Template {
     /// The fields that are a temporary name's (`split_tmp`): its paths split so. Empty where
     /// there is none.
     text: Vec<bool>,
+    /// The trace's hash directories (`Digester::fans`).
+    fans: Rc<Fans>,
     index: HashMap<String, u32>,
     paths: Vec<String>,
     opens: u64,
@@ -647,7 +767,7 @@ impl Template {
         let mut fields: Vec<Field> = self.kinds.iter().enumerate().map(|(i, &h)| Field::new(h, self.text.get(i) == Some(&true))).collect();
         for p in paths {
             let path = &self.paths[p as usize];
-            let values = if self.text.is_empty() { split(path).1 } else { split_tmp(path).expect("a path of this template").1 };
+            let values = if self.text.is_empty() { split_fans(path, &self.fans).1 } else { split_tmp(path, &self.fans).expect("a path of this template").1 };
             for (f, (_, text)) in fields.iter_mut().zip(values) {
                 f.add(text);
             }
@@ -1054,6 +1174,8 @@ struct Digester {
     /// The opens named after a close line, and the ops that name each still to come: each ends at
     /// its last, where any other ends at its close.
     late: export::Late,
+    /// The hash directories, known from every path before the first call is read.
+    fans: Rc<Fans>,
     lanes: BTreeMap<i64, Lane>,
     /// The first start and the last end of a unit.
     span: Option<(i64, i64)>,
@@ -1104,6 +1226,11 @@ impl Ev {
 }
 
 impl Digester {
+    /// What the pass before learned, before the first call.
+    fn reads_after(&mut self, a: export::Ahead) {
+        (self.late, self.fans) = (a.late, Rc::new(a.fans));
+    }
+
     fn op_id(&mut self, name: &str) -> u16 {
         // a few dozen names at most: a scan beats a hash
         if let Some(i) = self.op_names.iter().position(|n| n == name) {
@@ -1122,8 +1249,8 @@ impl Digester {
     /// both words by their look (`may_be_word`). The
     /// first such name's template, its paths all of that shape, becomes the template of them all.
     fn split_seen<'p>(&mut self, path: &'p str) -> (String, Vec<(bool, &'p str)>, Vec<bool>) {
-        let (key, values) = split(path);
-        let Some((tmp, tvalues, text)) = path.contains("tmp").then(|| split_tmp(path)).flatten() else { return (key, values, Vec::new()) };
+        let (key, values) = split_fans(path, &self.fans);
+        let Some((tmp, tvalues, text)) = path.contains("tmp").then(|| split_tmp(path, &self.fans)).flatten() else { return (key, values, Vec::new()) };
         match self.tmp_seen.get(&tmp) {
             None => {
                 self.tmp_seen.insert(tmp, Some(key.clone()));
@@ -1133,7 +1260,7 @@ impl Digester {
             Some(Some(first)) => {
                 if let Some(&id) = self.templates.get(first) {
                     let t = &mut self.by_id[id];
-                    if t.paths.iter().all(|p| split_tmp(p).is_some_and(|(k, ..)| k == tmp)) {
+                    if t.paths.iter().all(|p| split_tmp(p, &self.fans).is_some_and(|(k, ..)| k == tmp)) {
                         self.templates.remove(first);
                         self.templates.insert(tmp.clone(), id);
                         (t.key, t.kinds, t.text) = (tmp.clone(), tvalues.iter().map(|(h, _)| *h).collect(), text.clone());
@@ -1151,7 +1278,7 @@ impl Digester {
     /// Whether an earlier call named `path`.
     fn known(&self, path: &str) -> bool {
         let has = |key: &str| self.templates.get(key).is_some_and(|&i| self.by_id[i].index.contains_key(path));
-        has(&split(path).0) || path.contains("tmp") && split_tmp(path).is_some_and(|(key, ..)| has(&key))
+        has(&split_fans(path, &self.fans).0) || path.contains("tmp") && split_tmp(path, &self.fans).is_some_and(|(key, ..)| has(&key))
     }
 
     fn template(&mut self, path: &str) -> (usize, u32) {
@@ -1165,6 +1292,7 @@ impl Digester {
                     key: key.clone(),
                     kinds: values.iter().map(|(h, _)| *h).collect(),
                     text,
+                    fans: self.fans.clone(),
                     index: HashMap::default(),
                     paths: Vec::new(),
                     opens: 0,
@@ -3050,7 +3178,7 @@ struct Sink<'a> {
     /// Lanes whose lines are not read (G28).
     skip: HashSet<i64>,
     /// The export's, there once it writes.
-    late: &'a RefCell<export::Late>,
+    ahead: &'a RefCell<export::Ahead>,
 }
 
 /// The number of `"key":N` in an exported line at or after byte `from`, and where it ends; the
@@ -3068,13 +3196,22 @@ fn number_of(line: &str, key: &str, from: usize) -> Option<(i64, usize)> {
     }
 }
 
-/// `export::Late` of an exported file: a pass over it that looks at the ids alone.
-fn late_of(input: impl std::io::BufRead) -> Result<export::Late> {
+/// `export::Ahead` of an exported file: a pass over it that looks at the ids and the paths alone.
+fn ahead_of(input: impl std::io::BufRead) -> Result<export::Ahead> {
+    #[derive(Deserialize)]
+    struct Names {
+        path: Option<String>,
+        to: Option<String>,
+    }
+    let mut fans = FansSeen::default();
     // per open id: the ops that name it, whether closed, whether named after
     let mut opens: HashMap<i64, (u64, bool, bool)> = HashMap::default();
     strace::for_each_line(input, |line| {
         let is = |op: &str| line.split("\"op\"").nth(1).and_then(|r| r.trim_start().strip_prefix(':')).is_some_and(|r| r.trim_start().starts_with(op));
         let (open, close) = (is("\"open\""), is("\"close\""));
+        if let Some(n) = line.contains("\"path\"").then(|| serde_json::from_str::<Names>(line).ok()).flatten() {
+            n.path.iter().chain(&n.to).for_each(|p| fans.see(p));
+        }
         let mut at = 0;
         while let Some((fd, end)) = number_of(line, "\"fd\"", at) {
             at = end;
@@ -3086,7 +3223,7 @@ fn late_of(input: impl std::io::BufRead) -> Result<export::Late> {
         }
         Ok(())
     })?;
-    Ok(opens.into_iter().filter(|(_, o)| o.2).map(|(fd, o)| (fd, o.0)).collect())
+    Ok(export::Ahead { late: opens.into_iter().filter(|(_, o)| o.2).map(|(fd, o)| (fd, o.0)).collect(), fans: fans.fans() })
 }
 
 /// An exported line's lane, read without parsing the line: `{"lane":N,...`.
@@ -3215,8 +3352,8 @@ impl Write for Sink<'_> {
             if lane_of(&line).is_some_and(|l| self.skip.contains(&l)) {
                 continue;
             }
-            if !self.late.borrow().is_empty() {
-                self.r.d.late = self.late.take();
+            if self.r.header.is_none() {
+                self.r.d.reads_after(self.ahead.take());
             }
             if self.err.is_none() {
                 if let Err(e) = self.r.line(&line) {
@@ -3251,7 +3388,7 @@ pub fn analyze(open: &Opener, first: &str, root: Option<&str>, exclude: &[String
         }
     }
     if first.starts_with("{\"aeiou_trace\"") {
-        r.d.late = late_of(crate::exclude::excluding(open()?, exclude))?;
+        r.d.reads_after(ahead_of(crate::exclude::excluding(open()?, exclude))?);
         strace::for_each_line(crate::exclude::excluding(open()?, exclude), |line| r.line(line))?;
         let header = r.header.clone().unwrap_or(json!({}));
         let hroot = header.get("root").and_then(Value::as_str).unwrap_or("").to_string();
@@ -3276,17 +3413,17 @@ pub fn analyze(open: &Opener, first: &str, root: Option<&str>, exclude: &[String
             runner_lanes = survey.runners();
             skip.extend(runner_lanes.iter().copied());
         }
-        let late = RefCell::default();
-        let mut sink = Sink { buf: Vec::new(), r: &mut r, err: None, skip, late: &late };
+        let ahead = RefCell::default();
+        let mut sink = Sink { buf: Vec::new(), r: &mut r, err: None, skip, ahead: &ahead };
         let summary = if let Some(kind) = objectlog::source_of(first) {
-            let s = objectlog::export(open, root, exclude, kind, &mut sink)?;
+            let s = objectlog::export(open, root, exclude, kind, Some(&ahead), &mut sink)?;
             if s.lines == 0 {
                 bail!("no request under --root {} ({} request(s) read)", root.trim_matches('/'), s.header["requests"].as_u64().unwrap_or(0));
             }
             s
         } else {
             let mo = strace::Opts { instance_roots: m.instance_roots.clone(), chain_gap_us: m.chain_gap_us, block: m.block, ..Default::default() };
-            let (s, doc) = export::strace_with_metrics(open, &strace::abspath(root), exclude, cwd, &m.links, Some(&mo), Some(&late), None, &mut sink)?;
+            let (s, doc) = export::strace_with_metrics(open, &strace::abspath(root), exclude, cwd, &m.links, Some(&mo), Some(&ahead), None, &mut sink)?;
             traced = doc;
             if s.lines == 0 {
                 let r = s.header["root"].as_str().unwrap_or("").to_string();
@@ -4891,6 +5028,63 @@ mod tests {
         }
     }
 
+    /// `n` hex digits, another run of them each call.
+    fn hex(x: &mut u64, n: usize) -> String {
+        (0..n).map(|_| {
+            *x = x.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(0x1405_7b7e_f767_814f);
+            char::from_digit((*x >> 33) as u32 % 16, 16).unwrap()
+        }).collect()
+    }
+
+    /// RC7: files spread over directories by the first digits of their hash (`3f/3f9a...`, git's
+    /// `3f/9a...`) made a template and a site a directory's name, digits and letters apart, so a
+    /// store of 400 keys had 44 sites and two runs of one program were judged unlike.
+    #[test]
+    fn a_directory_of_a_hashs_first_digits_is_a_field() {
+        let mut x = 5u64;
+        let mut keys = |n: usize| (0..60).map(|_| hex(&mut x, n)).collect::<Vec<_>>();
+        let k = keys(64);
+        let sha1 = keys(40);
+        let of = |f: &dyn Fn(&str) -> String, k: &[String]| k.iter().map(|h| f(h)).collect::<Vec<_>>();
+        let git: Vec<String> = of(&|h| format!("o/{}/{}", &h[..2], &h[2..]), &sha1).into_iter().chain(["o/pack/pack-1.idx".into(), "o/info/packs".into()]).collect();
+        let plain = of(&|h| format!("{}/{h}.kv", &h[..2]), &k);
+        let mut made: Vec<String> = of(&|h| h[..2].to_string(), &k);
+        made.extend(plain.clone());
+        // written under a name without the hash, then renamed (opened, here) by it
+        let tmp: Vec<String> = k.iter().enumerate().flat_map(|(i, h)| [format!("{}/w-{i}.part", &h[..2]), format!("{}/kv_{h}", &h[..2])]).collect();
+        let locale = |l: &str| of(&|h| format!("{l}/{h}"), &k);
+        // a hash in 256 begins with its directory's letters by chance
+        let words: Vec<String> = ["be", "ad", "cafe"].iter().flat_map(|l| locale(l).into_iter().chain([format!("{l}/{l}{}", "0123456789abcdef0123"), format!("{l}/notes.txt")])).collect();
+        for (what, names, want) in [
+            ("the hash whole", plain.clone(), vec!["{a:x2}/{b:x64}.kv"]),
+            ("its directories made first", made, vec!["{a:x2}", "{a:x2}/{b:x64}.kv"]),
+            ("the rest of it", git, vec!["o/info/packs", "o/pack/pack-{a}.idx", "o/{a:x2}/{b:x38}"]),
+            ("two levels", of(&|h| format!("s/{}/{}/{h}/data", &h[..2], &h[2..4]), &k), vec!["s/{a:x2}/{b:x2}/{c:x64}/data"]),
+            ("two levels, the rest", of(&|h| format!("{}/{}/{}", &h[..2], &h[2..4], &h[4..]), &sha1), vec!["{a:x2}/{b:x2}/{c:x36}"]),
+            ("uppercase", of(&|h| format!("{0}/{1}", &h[..3], h).to_uppercase(), &k), vec!["{a:x3}/{b:x64}"]),
+            ("other files beside them", tmp, vec!["{a:x2}/kv_{b:x64}", "{a:x2}/w-{b}.part"]),
+            ("words", words, vec!["ad/notes.txt", "ad/{a:x}", "be/notes.txt", "be/{a:x}", "cafe/notes.txt", "cafe/{a:x}"]),
+            ("one directory", locale(&"ab"[..]).iter().take(3).map(|p| p.replacen("ab/", "ab/ab", 1)).collect(), vec!["ab/{a:x66}"]),
+            ("numbers", (0..40).map(|i| format!("{i:02}/{:020}", i * 7)).collect(), vec!["{a:02}/{b:020}"]),
+        ] {
+            // in this order and the other
+            for names in [names.clone(), names.into_iter().rev().collect()] {
+                let mut got: Vec<String> = templates_of(&names).into_iter().map(|(t, _)| t).collect();
+                got.sort();
+                assert_eq!(got, want, "{what}");
+            }
+        }
+        // one site; and of the exported file as of the strace
+        let calls: Vec<(u32, String)> = plain.iter().chain(&plain).flat_map(|p| [(1, format!("openat(AT_FDCWD</d>, \"/d/{p}\", O_RDONLY) = 3</d/{p}>")), (1, format!("read(3</d/{p}>, \"\"..., 4096) = 4096")), (1, format!("close(3</d/{p}>) = 0"))]).collect();
+        let d = doc_of_calls(&calls);
+        let sites = d["sites"].as_array().unwrap();
+        assert_eq!((sites.len(), sites[0]["kind"].as_str(), sites[0]["distinct"].as_i64(), sites[0]["touches"].as_i64()), (1, Some("set"), Some(60), Some(120)), "{}", d["sites"]);
+        let text = "{\"aeiou_trace\":1,\"source\":\"strace\",\"root\":\"/d\"}\n".to_string() + &plain.iter().enumerate().map(|(i, p)| format!("{{\"lane\":0,\"t\":{i},\"dur\":0,\"op\":\"stat\",\"path\":\"{p}\"}}\n")).collect::<String>();
+        let opener = || -> std::io::Result<Box<dyn std::io::BufRead + '_>> { Ok(Box::new(text.as_bytes())) };
+        let an = analyze(&opener, "{\"aeiou_trace\"", None, &[], None, &Default::default()).unwrap();
+        assert_eq!(an.names, ["{a:x2}/{b:x64}.kv"]);
+    }
+
     /// The templates a digest makes of `names`, each opened and closed in order; every path is of
     /// one template, the one its own key names.
     fn templates_of(names: &[String]) -> Vec<(String, Vec<String>)> {
@@ -4902,7 +5096,7 @@ mod tests {
         for t in &an.d.by_id {
             for p in &t.paths {
                 assert!(seen.insert(p.clone()), "{p} is of two templates: {names:?}");
-                let (key, fields) = if t.text.is_empty() { split(p) } else { split_tmp(p).map(|(k, f, text)| { assert_eq!(text, t.text, "{p}: {names:?}"); (k, f) }).unwrap_or_default() };
+                let (key, fields) = if t.text.is_empty() { split_fans(p, &t.fans) } else { split_tmp(p, &t.fans).map(|(k, f, text)| { assert_eq!(text, t.text, "{p}: {names:?}"); (k, f) }).unwrap_or_default() };
                 assert!(key == t.key && fields.len() == t.kinds.len(), "{p} is not of `{}`: {names:?}", t.name());
             }
         }
@@ -4934,7 +5128,7 @@ mod tests {
     #[test]
     fn every_path_is_of_its_template() {
         const PARTS: &[&str] = &["tmp1", "tmp7", "tmp12", "tmpabcdefgh", "tmpxyzwvuts", "tmpk3j9x_2a", "tmpq8w7e6r5", "tmpk4j9x_2a", "tmp12345678", "tmp23456789", "tmp1234567", "tmpdownloads",
-            "tmp_shard_1", "tmp_train_1", "tmp", ".tmpaB3xYz", ".tmpQrStUv", ".tmpfolder", ".tmpbackup", ".tmp123456", ".tmpfile", "part-3", "part-04", "a", "b", "0123456789abcdef0", "tmp0123456789abcdef", "DEADBEEFDEADBEEF", "3f2a9c0e-1b7d-4e6f-8a9b-0c1d2e3f4a5b", "tmp________"];
+            "tmp_shard_1", "tmp_train_1", "tmp", ".tmpaB3xYz", ".tmpQrStUv", ".tmpfolder", ".tmpbackup", ".tmp123456", ".tmpfile", "part-3", "part-04", "a", "b", "01", "de", "be", "0123456789abcdef0", "deadbeefdeadbeef", "tmp0123456789abcdef", "DEADBEEFDEADBEEF", "3f2a9c0e-1b7d-4e6f-8a9b-0c1d2e3f4a5b", "tmp________"];
         const ENDS: &[&str] = &["", "", ".pt", ".7", ".incomplete", "x", "-1"];
         const MIXES: usize = 1500;
         let mut x = 11u64;

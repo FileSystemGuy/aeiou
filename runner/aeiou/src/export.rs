@@ -215,6 +215,13 @@ struct Open {
 /// reader of the lines which was an open's last (`digest.rs`).
 pub type Late = HashMap<i64, u64>;
 
+/// What the first pass knows that a reader of the lines (`digest.rs`) needs before the first.
+#[derive(Default)]
+pub struct Ahead {
+    pub late: Late,
+    pub(crate) fans: crate::digest::Fans,
+}
+
 impl Open {
     fn names(&mut self, op: &str) {
         self.named += 1;
@@ -261,6 +268,8 @@ pub struct Exporter {
     pub queue: Vec<Event>,
     /// The opens synthesized (`synthesize`), for the header.
     missing: Vec<Value>,
+    /// What the paths say of hash directories, where a digest reads the lines (`Ahead`).
+    pub(crate) fans: Option<crate::digest::FansSeen>,
 }
 
 /// An errno name, or the count when it is not 0 (`_ret` of the Python).
@@ -300,6 +309,7 @@ impl Exporter {
             submits: HashMap::new(),
             queue: Vec::new(),
             missing: Vec::new(),
+            fans: None,
         }
     }
 
@@ -454,6 +464,9 @@ impl Exporter {
     /// The first pass's bookkeeping of a line: the creates, in the order the lines come.
     fn learn(&mut self, e: &Event) {
         let ok = e.ret.is_null();
+        if let Some(f) = &mut self.fans {
+            e.path.iter().chain(&e.to).for_each(|p| f.see(p));
+        }
         match e.op {
             "open" => {
                 let p = e.path.clone().unwrap_or_default();
@@ -742,8 +755,9 @@ impl Exporter {
         Ok(())
     }
 
-    fn late(&self) -> Late {
-        self.opens.iter().enumerate().filter(|(_, o)| o.late).map(|(i, o)| (i as i64, o.named)).collect()
+    pub(crate) fn ahead(&mut self) -> Ahead {
+        let late = self.opens.iter().enumerate().filter(|(_, o)| o.late).map(|(i, o)| (i as i64, o.named)).collect();
+        Ahead { late, fans: self.fans.take().map(crate::digest::FansSeen::fans).unwrap_or_default() }
     }
 
     /// The end of the first pass: the plan of the second, and the header.
@@ -821,11 +835,11 @@ const BATCH: usize = 1 << 20;
 /// An export whose first pass also reads the strace as `aeiou-trace metrics` does, under
 /// `metrics` (its roots, exclusions, and directory this export's): the metrics document, the
 /// strace's own, beside the summary. A tracer of its own, since instances and the notes of
-/// either must not change the other. `late`, when given, holds the export's before its first line
+/// either must not change the other. `ahead`, when given, holds the first pass's before the first line
 /// is written. `incomplete`, why the capture the strace is of is not whole, is said in the
 /// header's notes.
 #[allow(clippy::too_many_arguments)]
-pub fn strace_with_metrics(open: &Opener, root: &str, exclude: &[String], cwd: Option<&str>, links: &[(i64, Vec<strace::Link>)], metrics: Option<&strace::Opts>, late: Option<&std::cell::RefCell<Late>>, incomplete: Option<&str>, out: &mut dyn Write) -> Result<(Summary, Option<Value>)> {
+pub fn strace_with_metrics(open: &Opener, root: &str, exclude: &[String], cwd: Option<&str>, links: &[(i64, Vec<strace::Link>)], metrics: Option<&strace::Opts>, ahead: Option<&std::cell::RefCell<Ahead>>, incomplete: Option<&str>, out: &mut dyn Write) -> Result<(Summary, Option<Value>)> {
     let o = strace::Opts { roots: vec![root.to_string()], exclude: exclude.to_vec(), cwd: cwd.map(str::to_string), links: links.to_vec(), ..Default::default() };
     let mo = metrics.map(|m| strace::Opts { roots: o.roots.clone(), exclude: o.exclude.clone(), cwd: o.cwd.clone(), links: o.links.clone(), ..m.clone() });
     let root = normpath(root);
@@ -834,6 +848,7 @@ pub fn strace_with_metrics(open: &Opener, root: &str, exclude: &[String], cwd: O
     if let Some(why) = incomplete {
         ex.notes.insert(strace::CAPTURE_INCOMPLETE.into(), json!(why));
     }
+    ex.fans = ahead.map(|_| Default::default());
     let mut t = Tracer::new(&o, false, Some(ex));
     match &mo {
         None => t.feed(open()?)?,
@@ -881,8 +896,8 @@ pub fn strace_with_metrics(open: &Opener, root: &str, exclude: &[String], cwd: O
     if lines == 0 {
         return Ok((Summary { header, lines, sha256: String::new(), seen }, metrics_doc));
     }
-    if let Some(l) = late {
-        l.replace(t.export.as_ref().unwrap().late());
+    if let Some(a) = ahead {
+        a.replace(t.export.as_mut().unwrap().ahead());
     }
     let sha256 = write_file(out, &header, |write| {
         let mut t = Tracer::new(&o, false, Some(Exporter::emitting(&root, plan)));

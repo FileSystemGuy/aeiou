@@ -255,7 +255,8 @@ exported trace file. **Path templates**: every run of digits in a path under the
 field (`train/{a:05}/sample_{b:09}.npz`; a run of 16 or more hex digits of one case with a letter in it a
 hex field, `{a:x32}`, and so a UUID with its dashes, `{a:x36}`; the random characters of a
 temporary name of Python's or Rust's `tempfile`, once a second one is seen, a text field,
-`tmp{a:s8}` or `.tmp{a:s6}`), with how many values each field took and their range, and per
+`tmp{a:s8}` or `.tmp{a:s6}`; a directory named for the first digits of the hashes in it, once a
+second one is seen, a hex field, `{a:x2}/{b:x64}`), with how many values each field took and their range, and per
 template the op mix, bytes, request sizes, and how each open moved through its file
 (`whole`, one sequential run from offset 0; `sequential`, one run from elsewhere;
 `positioned`, more than one run). **Lanes and phases**: a lane is a traced task; a unit is

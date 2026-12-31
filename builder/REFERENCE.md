@@ -1102,7 +1102,14 @@ of `[a-z0-9_]`, and nothing or a suffix from a `.`, once the trace shows a secon
 from the first there in more than its numbers, so one `tmpdownload/` stays as written; and (RC7) the six after `.tmp` in a name Rust's `tempfile`
 makes, `.tmp{a:s6}`, safetensors' own while it writes, a whole component of `.tmp` and six letters
 or digits, confirmed the same way, though not by two names of lowercase letters alone, which may be
-words (`.tmpfolder`, `.tmpbackup`); `mktemp`'s
+words (`.tmpfolder`, `.tmpbackup`); and (RC7) a directory named for the first digits of the hash
+below it, `{a:x2}/{b:x64}.kv`, or two such levels, `{a:x2}/{b:x2}/{c:x64}`: a name of two to four hex
+digits of one case, with a hash later in the path that begins with them (`3f/3f9a…`), or, as git's
+objects, the rest of one right below (`3f/9a…`, 32, 40, or 64 digits in all). Every path of the
+trace is read for these before the first call is (`FansSeen`): two directories must show it, and at
+least one path in nine of those there with a hash, since a hash in 256 begins with the letters of
+the `be/` or `ad/` it happens to be in; every name of that length there is then the field, with or
+without a hash below it. `mktemp`'s
 `tmp.XXXXXXXXXX` and `mkstemp`'s suffix are of any letters and cannot be told from a word, and
 stay a template a name), with each field's value count and range, the
 op mix, bytes, request sizes, and per open how it moved through its file (`whole`,

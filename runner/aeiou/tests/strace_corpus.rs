@@ -169,7 +169,7 @@ fn every_golden_case_is_reproduced() {
             "objectlog" => {
                 let (root, format) = (args["root"].as_str().unwrap(), args["format"].as_str().unwrap());
                 let mut out = Vec::new();
-                let got = objectlog::export(&opener, root, &[], format, &mut out).map(|s| split(&out, &s));
+                let got = objectlog::export(&opener, root, &[], format, None, &mut out).map(|s| split(&out, &s));
                 check(name, "export", got, &want["export"]).unwrap();
                 if let Some(w) = want.get("metrics") {
                     check(name, "metrics", objectlog::metrics(&opener, root, &[], format, None).map(|(d, _)| d), w).unwrap();

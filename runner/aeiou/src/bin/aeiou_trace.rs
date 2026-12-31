@@ -694,7 +694,7 @@ fn export_cmd(a: ExportArgs) -> Result<()> {
         let f = File::create(&tmp).map_err(|e| anyhow!("{}: {}", out.display(), cause(&e)))?;
         let mut w = std::io::BufWriter::with_capacity(1 << 20, f);
         let summary = if let Some(kind) = objectlog::source_of(&first) {
-            let s = objectlog::export(&opener, &root, &a.exclude, kind, &mut w).map_err(|e| anyhow!("{trace}: {e:#}"))?;
+            let s = objectlog::export(&opener, &root, &a.exclude, kind, None, &mut w).map_err(|e| anyhow!("{trace}: {e:#}"))?;
             if s.lines == 0 {
                 return Err(anyhow!("{trace}: no request under --root {} ({} request(s) read)", root.trim_matches('/'), s.header["requests"].as_u64().unwrap_or(0)));
             }

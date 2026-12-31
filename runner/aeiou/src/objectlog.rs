@@ -840,12 +840,17 @@ fn check(root: &str, format: &str) -> Result<String> {
 }
 
 /// The first pass: the plan of the second and the header.
-fn plan(open: &Opener, root: &str, exclude: &[String], format: &str) -> Result<(export::Plan, Value, Parts)> {
+fn plan(open: &Opener, root: &str, exclude: &[String], format: &str, ahead: Option<&std::cell::RefCell<export::Ahead>>) -> Result<(export::Plan, Value, Parts)> {
     let mut ex = Exporter::new(root);
+    ex.fans = ahead.map(|_| Default::default());
     let mut parts = Parts::default();
     let (n, notes) = pass(open, root, exclude, format, &mut ex, &mut parts, |_| Ok(()))?;
     parts.fixed = true;
     let (plan, mut header) = ex.finish(root, format, &BTreeMap::new());
+    if let Some(a) = ahead {
+        // a log's opens are closed by their own lines
+        a.borrow_mut().fans = ex.ahead().fans;
+    }
     header["requests"] = json!(n);
     let h = header["notes"].as_object_mut().unwrap();
     for (k, v) in notes {
@@ -869,10 +874,10 @@ fn plan(open: &Opener, root: &str, exclude: &[String], format: &str) -> Result<(
     Ok((plan, header, parts))
 }
 
-/// Export an object log under `root` = `BUCKET[/PREFIX]`.
-pub fn export(open: &Opener, root: &str, exclude: &[String], format: &str, out: &mut dyn Write) -> Result<Summary> {
+/// Export an object log under `root` = `BUCKET[/PREFIX]`. `ahead`: as `export::strace_with_metrics`'s.
+pub fn export(open: &Opener, root: &str, exclude: &[String], format: &str, ahead: Option<&std::cell::RefCell<export::Ahead>>, out: &mut dyn Write) -> Result<Summary> {
     let root = check(root, format)?;
-    let (plan, header, mut parts) = plan(open, &root, exclude, format)?;
+    let (plan, header, mut parts) = plan(open, &root, exclude, format, ahead)?;
     let lines = header["lines"].as_u64().unwrap_or(0) as usize;
     let seen = Seen { lines: header["requests"].as_u64().unwrap_or(0), calls: header["requests"].as_u64().unwrap_or(0) };
     if lines == 0 {
@@ -892,7 +897,7 @@ pub fn export(open: &Opener, root: &str, exclude: &[String], format: &str, out: 
 /// The `aeiou_metrics: 2` document of an object log, and the requests it read.
 pub fn metrics(open: &Opener, root: &str, exclude: &[String], format: &str, block: Option<u64>) -> Result<(Value, u64)> {
     let root = check(root, format)?;
-    let (plan, header, mut parts) = plan(open, &root, exclude, format)?;
+    let (plan, header, mut parts) = plan(open, &root, exclude, format, None)?;
     let mut fm = export::FileMetrics::new(block);
     let mut ex = Exporter::emitting(&root, plan);
     let mut buf = Vec::new();
@@ -1028,7 +1033,7 @@ mod tests {
         assert_eq!(doc["notes"].get("sizes_unknown"), None);
         assert!(doc["notes"]["end_is_response_head"].is_string());
         let mut out = Vec::new();
-        let s = export(&open, "bench", &[], "aeiou-requests", &mut out).unwrap();
+        let s = export(&open, "bench", &[], "aeiou-requests", None, &mut out).unwrap();
         assert_eq!(s.header["lanes"], 2, "{}", s.header);
     }
 
