@@ -363,9 +363,9 @@ fn is_rust_tmp(comp: &str) -> bool {
     comp.len() == 10 && comp.strip_prefix(".tmp").is_some_and(|r| r.bytes().all(|c| c.is_ascii_alphanumeric()))
 }
 
-/// Whether such a name in `path` may be a word (`.tmpfolder`): two of these confirm nothing.
+/// Whether such a name in `path` may be a word (`.tmpfolder`, `.tmpImages`): two of these confirm nothing.
 fn may_be_word(path: &str) -> bool {
-    path.split('/').any(|c| is_rust_tmp(c) && c.bytes().skip(4).all(|c| c.is_ascii_lowercase()))
+    path.split('/').any(|c| is_rust_tmp(c) && c.as_bytes()[4].is_ascii_alphabetic() && c.bytes().skip(5).all(|c| c.is_ascii_lowercase()))
 }
 
 /// `path` split as `split` splits it, but with each of `marks`, `(from, to, text)` in order and
@@ -5019,6 +5019,7 @@ mod tests {
             (".tmpfile .tmpfiles .tmp .tmp1 .tmpaB3xYz.bin .tmpqR7tUv.bin", ".tmp{a}=1 .tmpaB{a}xYz.bin=1 .tmpfile=1 .tmpfiles=1 .tmp=1 .tmpqR{a}tUv.bin=1"),
             // two of the length, both words; a name of the shape beside them
             (".tmpfolder/a .tmpbackup/a .tmpfolder/a", ".tmpbackup/a=1 .tmpfolder/a=1"),
+            (".tmpImages/a .tmpModels/a", ".tmpImages/a=1 .tmpModels/a=1"),
             (".tmpfolder/a .tmpaB3xYz/a .tmpQrStUv/a", ".tmp{a:s6}/a=3"),
             // only digits: a number, as any run of them
             (".tmp123456 .tmp234567", ".tmp{a:06}=2"),

@@ -390,3 +390,15 @@ moves a published number is not here until the user has accepted it.
 - **Evidence:** two_processes_that_hold_the_same_descriptor_keep_a_table_each (9 layouts); a
   three-node set 716 descriptors_without_open to none; par2 32 runs of 1 op to 2 of 16; no
   committed or published trace moves.
+
+## 29. A file written under a Rust temporary name was a template and no save
+
+- **Level:** S1, common
+- **Where:** runner/aeiou/src/digest.rs `split_tmp`, `split_seen`
+- **Found by:** Round 6 finder (trace), finding 2
+- **Defect:** Safetensors writes under `.tmp` and six random letters or digits before its
+  rename: a template a file, no save site, two runs of one program unlike.
+- **Fix:** Those six are a text field once a second name confirms it, two all-lowercase names
+  confirming nothing.
+- **Evidence:** a_rust_temporary_name_is_one_field_once_a_second_is_seen; the pairs st_a/st_b
+  and hs_a/hs_b now accepted with 0 differences.

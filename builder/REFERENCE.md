@@ -1102,8 +1102,8 @@ with its dashes, `{a:x36}`; *since 2026-12-30* the eight characters after `tmp` 
 of `[a-z0-9_]`, and nothing or a suffix from a `.`, once the trace shows a second name that differs
 from the first there in more than its numbers, so one `tmpdownload/` stays as written; and (RC7) the six after `.tmp` in a name Rust's `tempfile`
 makes, `.tmp{a:s6}`, safetensors' own while it writes, a whole component of `.tmp` and six letters
-or digits, confirmed the same way, though not by two names of lowercase letters alone, which may be
-words (`.tmpfolder`, `.tmpbackup`); and (RC7) a directory named for the first digits of the hash
+or digits, confirmed the same way, though not by two names of letters alone, none a capital but the
+first, which may be words (`.tmpfolder`, `.tmpImages`); and (RC7) a directory named for the first digits of the hash
 below it, `{a:x2}/{b:x64}.kv`, or two such levels, `{a:x2}/{b:x2}/{c:x64}`: a name of two to four hex
 digits of one case, with a hash later in the path that begins with them (`3f/3f9a…`), or, as git's
 objects, two digits and the other 38 right below (`3f/9a…`). Every path of the
