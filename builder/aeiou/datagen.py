@@ -617,7 +617,14 @@ def _main(a, ap: usage.Parser) -> int:
         identity = {"aeiou_version": __version__, "ast_sha256": sha, "replicas": a.replicas, "tp": int(values.get("tp", 1)), "pp": int(values.get("pp", 1)),
                     "gpus": values["gpus"], "params": values, "dedupe": a.dedupe, "compress": a.compress,
                     "datasets": a.dataset}
-        client = coord.Client(a.coordinator, a.rank, a.ranks, host, identity, layers.json())
+        try:
+            client = coord.Client(a.coordinator, a.rank, a.ranks, host, identity, layers.json())
+        except BaseException as e:
+            # rank 0 refused by its own server: the turn that told it may still owe the others the reason, and holds the
+            # lock `stop` takes, so this process does not end before they are told (as `coord.rs`'s Server's drop)
+            if server is not None:
+                server.stop(str(e) or type(e).__name__)
+            raise
         print(f"coordinator {client.addr}: connected as rank {a.rank} of {a.ranks}  identity {coord.identity_hash(identity)[:16]}…", flush=True)
     try:
         jobs = _plan(a, ast, values, at)

@@ -117,6 +117,34 @@ def test_a_different_host_stops_every_host_before_anything_is_written(tmp_path):
     assert not root.exists() or not any(p.is_file() for p in root.rglob("*"))
 
 
+def test_rank_0_refused_by_its_own_server_tells_the_others_before_it_ends(tmp_path):
+    """Rank 1's Hello comes first, so rank 0 is the one refused; it hears so before rank 1 is told, and ended then:
+    rank 1 failed with a reset connection and no reason. Made certain here by a slow broadcast."""
+    pytest.importorskip("numpy")
+    slow = """if True:
+        import runpy, sys, time
+        from aeiou import coord
+        say, hello = coord.Server._broadcast, coord.Client.__init__
+        coord.Server._broadcast = lambda self, m: (time.sleep(1), say(self, m))
+        def late(self, addr, rank, *a):
+            while server[0].identity is None:
+                time.sleep(0.01)
+            hello(self, addr, rank, *a)
+        server, made = [], coord.Server.__init__
+        coord.Server.__init__ = lambda self, *a: (server.append(self), made(self, *a))[1]
+        coord.Client.__init__ = late
+        runpy.run_module("aeiou.datagen", run_name="__main__", alter_sys=True)"""
+    addr = f"127.0.0.1:{free_port()}"
+    procs = []
+    for r, extra in ((0, []), (1, ["--dedupe", 2])):
+        cmd = _cmd(tmp_path / "root", "--writers", 2, "--ranks", 2, "--rank", r, "--coordinator", addr, *extra)
+        cmd[1:3] = ["-c", slow] if r == 0 else cmd[1:3]
+        procs.append(subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=str(BUILDER), env=_env()))
+    for p in procs:
+        o, e = p.communicate(timeout=60)
+        assert p.returncode == 1 and "dedupe 1 differs from rank 1's 2" in e, o + e
+
+
 def test_the_coordinator_in_process():
     """The server and its clients on threads: the gate, the gathering, the verdict, and the
     refusals (a different identity, a wrong --ranks, a rank taken twice)."""
