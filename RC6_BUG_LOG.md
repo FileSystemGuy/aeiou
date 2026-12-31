@@ -357,3 +357,14 @@ published number is not here until the user has accepted it.
   recognized. A list of variables may have other members between a name and its value, or call
   the name `key`.
 - **Evidence:** capture::tests::a_secret_in_a_text_is_redacted, 14 strings more.
+
+## 26. A Host header with a user's password in it was kept in requests.jsonl
+
+- **Level:** S1, rare
+- **Where:** runner/capture-shim/src/lib.rs filter
+- **Found by:** Round 5's second reading of the trace fixes (findings/trace2.md, 7); reproduced
+  with its captures.
+- **Defect:** Only a password after :// was taken out, and Python's http.client sends Host:
+  u:PASSWORD@h. Older than this round.
+- **Fix:** A Host's part before its @ is dropped.
+- **Evidence:** aeiou-capture-shim tests::a_host_loses_its_user_and_password.

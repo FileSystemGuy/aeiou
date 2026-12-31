@@ -157,6 +157,9 @@ fn filter(dir: u8, data: &[u8], mut o: Out) -> (usize, bool) {
         } else if let Some(colon) = line.iter().position(|&c| c == b':') {
             if named(&line[..colon], &URLS) {
                 line_with(&line[..=colon], &line[colon + 1..], b"", &mut o);
+            } else if let Some(at) = line.iter().rposition(|&c| c == b'@').filter(|&at| at > colon && named(&line[..colon], &["host"])) {
+                // a client given a URL with a user and a password in it may send them here
+                o.put(&[&line[..=colon], b" ", &line[at + 1..], b"\n"]);
             } else if named(&line[..colon], &KEEP) {
                 o.put(&[line, b"\n"]);
             }
@@ -1069,6 +1072,12 @@ Range: bytes=0-99\r\n\
         for secret in ["AKIA", "deadbeef", "tok", "UNSIGNED", "someone", "c2VjcmV0", "bWQ1", "s=1", "abc", "express", "bearer", "copied", "inquery", "goog", "sas"] {
             assert!(!text.contains(secret), "{secret} in {text}");
         }
+    }
+
+    /// Python's `http.client`, asked for `http://u:pw@h/k` whole, sends `Host: u:pw@h` (RC6).
+    #[test]
+    fn a_host_loses_its_user_and_password() {
+        assert_eq!(kept(SENT, b"GET /k HTTP/1.1\r\nHost: u:p@w@h:80\r\nRange: bytes=0-9\r\n\r\n").0, "GET /k HTTP/1.1\nHost: h:80\nRange: bytes=0-9\n");
     }
 
     #[test]
