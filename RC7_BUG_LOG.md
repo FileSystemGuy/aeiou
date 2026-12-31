@@ -298,3 +298,16 @@ moves a published number is not here until the user has accepted it.
 - **Evidence:** test_an_interrupt_before_the_phase_s_process_is_noted_ends_it_too, the moment
   held open 3 s, dash and bash, three kinds of interrupt: all 6 failed before and pass after;
   the test that failed at times passed 30 of 30.
+
+## 22. b200.sh packed everything under OUT, HF_HOME's token and model among it
+
+- **Level:** S1, rare
+- **Where:** kit/b200.sh (is_ours, ours, others, pack_results, pack_traces), B200.md
+- **Found by:** Review, a stand-in node, round 6 (b200kit)
+- **Defect:** All of OUT less a few names went into the tarball to send: with HF_HOME there, its
+  token file in clear and the model, after each phase. Any DIR/cap went into the traces.
+- **Fix:** Only what the script makes is packed, by name; the log names what else lies in OUT
+  and was left out. (Mended after its review: those names go to the terminal, not into b200.log,
+  which is sent; status lists the phases alone.)
+- **Evidence:** test_only_what_the_script_made_is_packed_or_changed, failing before and passing
+  after; a phase's files are all there.

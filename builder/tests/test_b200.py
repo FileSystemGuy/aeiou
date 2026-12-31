@@ -2296,3 +2296,34 @@ def test_an_interrupt_before_the_phase_s_process_is_noted_ends_it_too(node, shel
     log = (tmp / "out" / "b200.log").read_text()
     assert not _left(tmp) and p.returncode == 143 and log.count("interrupted: stopping") == 1, (_left(tmp), p.returncode, log)
     assert not list((tmp / "out").glob("*.pid"))
+
+
+def test_a_file_that_goes_while_it_is_packed_is_named_and_the_rest_is_packed(node):
+    """`pack` by hand beside `all`, which moves an earlier try aside: tar's list named what was no longer there."""
+    tmp, env = node
+    out = tmp / "out"
+    def files():
+        for f in ("compute/phase.log", "compute/gone.log", "floor-1/cap/trace.txt", "floor-1/cap/gone.txt", "suite/phase.log"):
+            (out / f).parent.mkdir(parents=True, exist_ok=True)
+            (out / f).write_text("kept")
+    files()
+    tar, find = tmp / "path" / "tar", tmp / "path" / "find"
+    tar.write_text('#!/bin/sh\nl=$(mktemp -p "%s")\ncat > "$l"\ncase "$*" in *results*) rm -f "%s"/*/gone.log ;; *) rm -f "%s"/*/cap/gone.txt ;; esac\n/usr/bin/tar "$@" < "$l"\n' % (tmp, out, out))
+    find.write_text('#!/bin/sh\nrm -rf "%s/suite"\nexec /usr/bin/find "$@"\n' % out)
+    for f in (tar, find):
+        f.chmod(0o755)
+    r = _sh(env, "pack")
+    held, _ = _packed(tmp)
+    assert r.returncode == 0 and "out/compute/phase.log" in held and not [x for x in held if "gone.log" in x or "suite" in x], (held, r.stderr)
+    said = [x for x in r.stderr.splitlines() if "gone while" in x]
+    assert [x.split(": ")[-1].split() for x in said] == [["out/suite"], ["out/compute/gone.log"], ["floor-1/cap/gone.txt"]], r.stderr
+    (traces,) = (out / "pack").glob("b200-traces-*.tar.*")
+    assert "floor-1/cap/trace.txt" in subprocess.run(["tar", "tf", str(traces)], capture_output=True, text=True).stdout
+    assert not list((out / "pack").glob("*.part*"))
+    # but a file it could not read, beside one that is gone, is no pack; and the last one packed stays
+    files()
+    before = {f: f.read_bytes() for f in (out / "pack").iterdir()}
+    tar.write_text(tar.read_text() + 'echo "/usr/bin/tar: out/x: Read error at byte 0, while reading 9 bytes: Input/output error" >&2\nexit 2\n')
+    r = _sh(env, "pack")
+    assert r.returncode == 1 and "packing the results failed" in r.stderr, r.stderr
+    assert {f: f.read_bytes() for f in (out / "pack").iterdir()} == before

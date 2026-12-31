@@ -698,7 +698,7 @@ done ) }
 # followed: tar packs a link as a link. No other link is, wherever it leads; `unfollowed` names those
 files() { # PATH...
     for p in "$@"; do [ ! -L "$p/cap" ] || ! leads "$p/cap" || set -- "$@" "$p/cap"; done
-    find -H "$@" -ignore_readdir_race ! -type l -print0 || echo failed > "$part.bad"      # one it could not look at: no pack
+    packed find -H "$@" -ignore_readdir_race ! -type l -print0 || echo failed > "$part.bad"      # one it could not look at: no pack
 }
 unfollowed() { ( cd "$OUT" && for n in *; do
     is_ours "$n" || continue
@@ -722,7 +722,19 @@ redact() { # NAME... in OUT
 }
 
 # tar's 1 is a file that changed as it was read (a log): packed all the same
-packed() { "$@"; [ $? -le 1 ]; }
+# One that went between the listing and the packing (`pack` by hand while `all` moves a try aside) is said, and the rest
+# packed; find lists with the same rule
+packed() { # COMMAND...
+    true > "$part.said$1" || return 1
+    LC_ALL=C "$@" 2> "$part.said$1"; r3=$?
+    gone=$(sed -n 's/^[^ ]*: \(.*\): No such file or directory$/\1/p' "$part.said$1" | sed "s/: Cannot [a-z]*$//; s/^'\(.*\)'$/\1/" | tr '\n' ' ')
+    if [ $r3 -gt 1 ] || [ "$1$r3" = find1 ]; then
+        [ $r3 -le 2 ] && [ -n "$gone" ] && ! grep -qvE ': (No such file or directory|Exiting with failure status due to previous errors|File removed before we read it|File shrank by [0-9]+ bytes; padding with zeros|file changed as we read it|socket ignored)$' "$part.said$1"; r3=$?
+    else r3=0; fi
+    cat "$part.said$1" >&2; rm -f "$part.said$1"
+    [ $r3 != 0 ] || [ -z "$gone" ] || say "gone while it was packed, and not in the tarball: ${gone% }"
+    return $r3
+}
 
 # FILE's line of SHA256SUMS made anew, the other tarball's kept: it is large
 sum() { # FILE
