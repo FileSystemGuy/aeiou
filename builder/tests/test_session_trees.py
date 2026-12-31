@@ -5,7 +5,9 @@ from __future__ import annotations
 import importlib
 import json
 import math
+import os
 import pathlib
+import shutil
 import subprocess
 import sys
 
@@ -466,3 +468,75 @@ def test_the_corpus_is_read_from_the_common_trace_by_place(tmp_path, kit):
     import random
     assert {c.pick(random.Random(i), "even") for i in range(30)} == {0, 2} and {c.pick(random.Random(i), "odd") for i in range(9)} == {1}
     assert {c.pick(random.Random(i)) for i in range(40)} == {0, 1, 2}
+
+
+# --- the fit read by the abstract's script (README, "The cache hierarchy on a timeline") -----------
+
+RUNNER = pathlib.Path(os.environ.get("AEIOU_RUNNER", KIT.parents[3] / "runner" / "target" / "release" / "aeiou"))
+needs_runner = pytest.mark.skipif(not RUNNER.exists(), reason="needs the runner binary")
+
+
+def _build(tmp_path, gaps=None):
+    """`aeiou-build` of the KV abstract's script over the fit `_fit` left, and the kit's `gaps.json` or `gaps`."""
+    d = tmp_path / "mechanism"
+    (d / "kit").mkdir(parents=True)
+    shutil.copy(KIT.parent / "lmcache_local_disk_tiered.py", d)
+    shutil.copy(tmp_path / "trees.json", d / "kit" / "trees.fit.json")
+    (d / "kit" / "gaps.json").write_text(json.dumps(gaps) if gaps else (KIT / "gaps.json").read_text())
+    r = subprocess.run([sys.executable, "-m", "aeiou.cli", str(d / "lmcache_local_disk_tiered.py")], capture_output=True, text=True)
+    return r, d / "lmcache_local_disk_tiered.ast.json"
+
+
+def _dry(tmp_path, ast):
+    """The abstract's dry run at a small load point, seed 1."""
+    p = json.loads((KIT.parent / "cases" / "agentx-tiered" / "params.json").read_text())
+    p["params"].update({k: {"default": v} for k, v in POINT.items()})
+    (tmp_path / "point.json").write_text(json.dumps(p))
+    return subprocess.run([str(RUNNER), "dry-run", str(ast), "--params-file", str(tmp_path / "point.json"), "--replicas", "1", "--seed", "1"],
+                          capture_output=True, text=True)
+
+
+def _alone(n):
+    """A main agent of n requests, no side call and no sub-agent, a wait of 5 s before each."""
+    return [_q(7.0 * k, PRE + list(range(100, 102 + 2 * k)), 10) for k in range(n)]
+
+
+@needs_runner
+def test_a_fit_of_few_human_waits_builds_and_plans(tmp_path):
+    """A main agent's two modes of wait share one draw of their shapes, of one length: a mode of under 101 waits kept as
+    many as it had, and `aeiou-build` stopped in a bare AssertionError (RC8)."""
+    waits = [5, 50, 6, 7, 120, 5, 6, 300, 5, 40, 60, 8, 90, 200]               # 7 of a human's
+    r, f = _fit(tmp_path, [_turns(waits), _session()])
+    shapes = f["shapes"]["main"]
+    assert len(shapes["wait"]) == len(shapes["human"]) == 101
+    assert sorted(shapes["human"]) == shapes["human"] and {shapes["human"].count(x) for x in shapes["human"]} == {14, 15}
+    r, ast = _build(tmp_path)
+    assert r.returncode == 0, r.stderr
+    r = _dry(tmp_path, ast)
+    assert r.returncode == 0, r.stderr
+
+
+def test_the_fit_takes_sub_agents_in_the_order_they_start(tmp_path):
+    """Sub-agents the source lists out of the order they start in stopped `aeiou-build` in a bare AssertionError (RC8)."""
+    s = _session()
+    a, b = [i for i, x in enumerate(s) if x.get("type") == "subagent"]
+    (tmp_path / "0").mkdir(), (tmp_path / "1").mkdir()
+    _, f = _fit(tmp_path / "0", [s])
+    s[a], s[b] = s[b], s[a]
+    _, g = _fit(tmp_path / "1", [s])
+    assert [x["at"] for x in f["trees"][0]["subs"]] == [2, 4] and g == f
+    r, _ = _build(tmp_path / "1")
+    assert r.returncode == 0, r.stderr
+
+
+def test_a_fit_whose_request_sets_off_too_many_side_calls_is_refused_by_name(tmp_path):
+    """Eight side calls of one request overrun the timeline groups a request has: a bare AssertionError (RC8)."""
+    side = [_q(12.0 + k / 10, [900 + 10 * k, 901 + 10 * k], 40, 3.0) for k in range(8)]
+    for n in (7, 8):
+        s = tmp_path / str(n)
+        s.mkdir()
+        r, f = _fit(s, [_alone(2) + [dict(q, t=q["t"] + 30) for q in _alone(5)[2:]] + side[:n]])
+        assert r.returncode == 0 and max(map(len, f["helpers"]["main"])) == n, r.stderr
+        r, ast = _build(s)
+        assert (r.returncode == 0) == (n == 7), r.stderr
+    assert "AssertionError" not in r.stderr and "sets off 8 side calls" in r.stderr and "at most 7" in r.stderr

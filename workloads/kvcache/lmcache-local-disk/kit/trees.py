@@ -25,8 +25,8 @@ its own, and never an event:
 and of all of them `main_prefix`; `longest`, the longest prompt, in blocks; ~~`growth_tenths`, the main agent's plain steps
 by the tenth of its requests they fall in, over all of theirs;~~ `growth_edges` and `growth_bands`, a main agent's plain
 steps' growth by their request's index (each band's first, from 0) against their node's (2026-12-28); `helpers`, the groups one request sets off, drawn whole, at most 300 a class;
-`shapes`, a class's standardized waits and replies and its growth over its mean, 101 equal shares each, and a main
-agent's human waits apart (`human`); and `opening`, the mean log by position (`pos_edges`) against the node's own, of
+`shapes`, a class's standardized waits and replies and its growth over its mean, 101 equal shares each or every value of
+fewer, and a main agent's human waits apart (`human`), as many as its `wait`; and `opening`, the mean log by position (`pos_edges`) against the node's own, of
 each mode.
 
 A step is `[kind, lag, share, new]`: `e` goes on from the prompt `lag` requests back, whole; `a` cuts it to `share` of
@@ -274,11 +274,11 @@ def tree(requests, main_prefix):
         return {"requests": len(v), "first": len(prompts[0]), "kept": agentx.common(shared, prompts[0]), "units": steps(prompts, shared),
                 "wait": [max(0.0, q_(n)["t"] - max(end[j] for j, _ in q_(n)["after"])) for n in v[1:]],
                 "reply": [max(1, q_(n)["out"]) for n in v], "helpers": [], "longest": max(map(len, prompts))}
-    subs = sorted(g for g in by if 0 <= g < HELPER)
+    subs = sorted((g for g in by if 0 <= g < HELPER), key=lambda g: by[g][0])        # as they start, whatever order the source lists
     nodes = {g: node(g, pre if g < 0 else sp) for g in [-1] + subs}
     place, last = {n: i for i, n in enumerate(by[-1])}, {by[g][-1]: g for g in subs}
     sent, upto = set(), 0                        # the main agent's prompts sent, as far as the sub-agents have asked
-    for g in sorted(subs, key=lambda g: by[g][0]):
+    for g in subs:
         q = q_(by[g][0])
         at = place[q["after"][0][0]]
         while upto <= at:
@@ -397,7 +397,12 @@ def traits(trees):
     def table(c, k):
         v = shape[c, k] or ([1.0] if k == "growth" else [-1.0, 0.0, 1.0])
         return [round(y, 3) for y in (level(shares(v), v) if k == "growth" else shares(v))]
-    return opening, {c: {k: table(c, k) for k in ("wait", "reply", "growth", "human")} for c in CLASSES}
+    shapes = {c: {k: table(c, k) for k in ("wait", "reply", "growth", "human")} for c in CLASSES}
+    wait, human = shapes["main"]["wait"], shapes["main"]["human"]
+    if len(wait) != len(human):                  # the abstract draws one place in either: both of `SHARES`, a short one's values repeated
+        for k, v in (("wait", wait), ("human", human)):
+            shapes["main"][k] = [v[int((i + 0.5) * len(v) / SHARES)] for i in range(SHARES)]
+    return opening, shapes
 
 
 def growth_bands(trees):

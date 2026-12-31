@@ -148,7 +148,10 @@ def _library():
     for c in ("main", "sub"):
         pool_n.append(len(FIT["helpers"][c]))
         for g in FIT["helpers"][c]:
-            assert len(g) < TURN
+            if len(g) >= TURN:
+                raise ValueError(f"kit/trees.fit.json: a request sets off {len(g)} side calls, and the timeline group of a request holds at "
+                                 f"most {TURN - 1}: fit a trace without that session (the calls' first prompts are of "
+                                 f"{', '.join(str(h['first']) for h in g)} blocks)")
             pool.extend([len(nodes) // ROW, len(g)])
             for h in g:
                 node(h, [], [0, -1, m(h["delay"]), int(h["join"]), 0, 0])
@@ -166,7 +169,8 @@ for _c in WHO:
         SHAPES.extend(round(x * MS) for x in FIT["shapes"][_c][_k])
 OPEN = ("wait", "reply", "human")              # the kinds an opening is fitted for
 OPENING = [round(x * MS) for c in WHO for k in OPEN for x in FIT["opening"][c][k]]
-assert SHAPE_N[KINDS.index("wait")] == SHAPE_N[KINDS.index("human")]     # a main agent's wait draws one share of either
+assert SHAPE_N[KINDS.index("wait")] == SHAPE_N[KINDS.index("human")], \
+    "kit/trees.fit.json: a main agent's `wait` and `human` shapes differ in length: fit it again with this kit's trees.py"      # a wait draws one share of either
 LOG_HUMAN = round(MS * math.log(10 ** 1.5))                              # `trees.LOG_HUMAN`, in thousandths
 # e to the power of x thousandths, times 10^6: a step of 0.1 and one of 0.001 in it, multiplied
 EXP_TENTHS = [round(1e6 * math.exp(k / 10 - LOW / MS)) for k in range((LOW + HIGH) // 100)]

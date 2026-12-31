@@ -23,3 +23,15 @@ not here until the user has accepted it.
 - **Fix:** A summary line does not end a turn.
 - **Evidence:** test_cc_timing_counts_a_turn_over_a_compaction: [1, 1] steps before, [3, 1]
   after, the same with a summary of any origin and with none.
+
+## 2. aeiou-build stopped in a bare AssertionError on fits of few human waits
+
+- **Level:** S2, rare
+- **Where:** kit/trees.py (traits, tree), lmcache_local_disk_tiered.py (_library)
+- **Found by:** Review, round 7 (kv)
+- **Defect:** The wait and human shapes of a fit of few waits differed in length; so did it stop
+  on sub-agents listed out of the order they start in, and on a request of 8 side calls.
+- **Fix:** Both shapes are written at 101 when they differ, sub-agents are taken as they start,
+  and 8 side calls are refused in words.
+- **Evidence:** Three tests, each failing before with the bare assertion or another order; the
+  whole corpus's fit is byte for byte the committed one.
