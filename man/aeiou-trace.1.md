@@ -303,7 +303,9 @@ writes, starting in the trace's first quarter (from its first call to its last),
 *restore* (a load of an earlier checkpoint, after the application's start-up I/O and its
 model) and the writes after it a bulk write; starting later, they are a reader. A *bulk write* site, opened at least twice and only written (a checkpoint, an index
 build), finds its *saves*: bursts of opens, each starting within the burst's own length of
-the one before, `simultaneous` when every save's lanes open their first files within a
+the one before, and bursts a pause parted in one save's directory (`checkpoint-{a}/`) joined, where
+the directories tell the saves apart and other ranks wrote other files of it in each (rank 0's file
+written once the model is); `simultaneous` when every save's lanes open their first files within a
 quarter of its length (a distributed checkpoint), `one_writer` when one process writes them
 all, one lane a save (plain DDP's rank 0, whose writer count at scale is asked; a thread started
 for each save is of its process where the trace shows the `clone` that made it, which an exported

@@ -2720,7 +2720,7 @@ impl Save {
 }
 
 /// The bursts: an open starting later after the burst than the burst has lasted begins the next.
-fn saves_of(touches: &[&Touch]) -> Vec<Save> {
+fn saves_of(tp: &Template, touches: &[&Touch]) -> Vec<Save> {
     let mut sorted: Vec<&&Touch> = touches.iter().collect();
     sorted.sort_by_key(|t| t.first);
     let mut out: Vec<Save> = Vec::new();
@@ -2743,6 +2743,59 @@ fn saves_of(touches: &[&Touch]) -> Vec<Save> {
                 lanes.insert(u.lane);
             }
         }
+    }
+    a_directory_a_save(tp, out)
+}
+
+/// The bursts, those of one save's directory joined (RC8): files a pause parts, as rank 0's written
+/// once the model is, ten seconds after the other ranks'. Only where the directory's name tells the
+/// saves apart, each directory written in one stretch of bursts and never come back to; and there
+/// only bursts of other processes and other files each, by processes that write in other
+/// directories too: one that writes there again (a run's checkpoints, a directory a run) begins a
+/// save, and one seen once may be a task made for that save.
+fn a_directory_a_save(tp: &Template, bursts: Vec<Save>) -> Vec<Save> {
+    fn dir(p: &str) -> &str {
+        p.rsplit_once('/').map_or("", |(d, _)| d)
+    }
+    let of = |s: &Save| {
+        let d = dir(&tp.paths[s.paths[0] as usize]);
+        s.paths.iter().all(|p| dir(&tp.paths[*p as usize]) == d).then(|| d.to_string())
+    };
+    let mut stretches: Vec<(Option<String>, Vec<Save>)> = vec![];
+    for s in bursts {
+        let d = of(&s);
+        match stretches.last_mut() {
+            Some((last, its)) if d.is_some() && *last == d => its.push(s),
+            _ => stretches.push((d, vec![s])),
+        }
+    }
+    let dirs: HashSet<&String> = stretches.iter().filter_map(|(d, _)| d.as_ref()).collect();
+    let told = dirs.len() > 1 && dirs.len() == stretches.iter().filter(|(d, _)| d.is_some()).count();
+    let mut writes_in: HashMap<i64, u64> = HashMap::default();
+    for (_, its) in &stretches {
+        its.iter().flat_map(|s| &s.processes).collect::<HashSet<_>>().into_iter().for_each(|p| *writes_in.entry(*p).or_insert(0) += 1);
+    }
+    let mut out = vec![];
+    for (_, its) in stretches {
+        let (mut by, mut files) = (HashSet::default(), HashSet::default());
+        let one = told
+            && its.iter().all(|s| {
+                let (p, f): (HashSet<i64>, HashSet<u32>) = (s.processes.iter().copied().collect(), s.paths.iter().copied().collect());
+                p.iter().all(|p| writes_in[p] > 1 && by.insert(*p)) && f.iter().all(|f| files.insert(*f))
+            });
+        let mut its = its.into_iter();
+        let mut save = its.next().unwrap();
+        for s in its {
+            if one {
+                save.last = save.last.max(s.last);
+                save.lanes.extend(s.lanes);
+                save.processes.extend(s.processes);
+                save.paths.extend(s.paths);
+            } else {
+                out.push(std::mem::replace(&mut save, s));
+            }
+        }
+        out.push(save);
     }
     out
 }
@@ -2828,7 +2881,7 @@ fn by_other_names(retention: &mut Value, notes: &Value) {
 /// checkpoint, which the trace refutes (a rewrite, a read after the first write) but never decides.
 fn bulk_of(tp: &Template, part: &Part) -> Value {
     let touches = part.touches(tp);
-    let saves = saves_of(&touches);
+    let saves = saves_of(tp, &touches);
     let mut per_path: HashMap<u32, u64> = HashMap::default();
     for p in part.paths(tp) {
         *per_path.entry(p).or_insert(0) += 1;
@@ -4730,6 +4783,60 @@ mod tests {
         let close = early.iter().position(|l| l.contains("close(") && l.starts_with("11 ")).unwrap();
         early.insert(close + 1, "9 1700000001.001100 <... clone resumed>) = 11 <0.900000>");
         assert_eq!(saves(&(early.join("\n") + "\n")).0, "one_writer");
+    }
+
+    /// RC8: a save whose files a pause parts was two: rank 0 writes its `rng_state_0.pth` once the
+    /// model is written, ten seconds after the others wrote theirs, and eight checkpoints with two
+    /// kept were sixteen saves, keeping five, so the owner's own `keep` 2 was refused.
+    #[test]
+    fn a_save_parted_by_a_pause_is_one() {
+        let ranks = |dir: &dyn Fn(usize) -> String, own: &dyn Fn(usize) -> f64| {
+            let mut calls = vec![];
+            for s in 0..8 {
+                let t = 1.0 + 60.0 * s as f64;
+                for r in 0..4u32 {
+                    let at = if r == 0 { t + own(s) } else { t + f64::from(r) * 1e-5 };
+                    file_written(&mut calls, 11 + r, at, &format!("{}/rng_state_{r}.pth", dir(s)), 0.001);
+                }
+                if s >= 2 && dir(s) != dir(s - 2) {
+                    calls.extend((0..4).map(|r| (t + 11.0 + f64::from(r) * 1e-4, 11, format!("unlink(\"/d/{}/rng_state_{r}.pth\") = 0", dir(s - 2)))));
+                }
+            }
+            calls
+        };
+        let of = |calls: Vec<(f64, u32, String)>| {
+            let mut s = doc_of_text(&traced(&[11, 12, 13, 14], FORK, calls))["sites"][0].take();
+            (s["saves"].take(), s["retention"].take())
+        };
+        let each = |s: usize| format!("out/checkpoint-{}", (s + 1) * 100);
+        let calls = ranks(&each, &|_| 10.1);
+        let (saves, kept) = of(calls.clone());
+        assert_eq!((&saves["count"], &saves["verdict"], &saves["lanes"]["max"]), (&json!(8), &json!("staggered"), &json!(4)), "{saves}");
+        assert_eq!((&kept["verdict"], &kept["n"], &kept["deleted"]), (&json!("keeps"), &json!(2), &json!(24)), "{kept}");
+        assert!(saves["interval_ns"]["mean"].as_f64().unwrap() > 5e10, "{saves}");
+        // the owner's answers are the trace's
+        let text = traced(&[11, 12, 13, 14], FORK, calls);
+        let name = doc_of_text(&text)["templates"][0]["template"].clone();
+        let a = |fact: &str, value: i64| json!({"template": name, "fact": fact, "value": value});
+        let doc = doc_of_text_answered(&text, &[a("keep", 2), a("passes", 8)]);
+        assert_eq!((&doc["rejected"], doc["asserted"].as_array().unwrap().len()), (&json!([]), 2), "{}", doc["rejected"]);
+        // whether the pause parts a save or not does not change what it is
+        assert_eq!(of(ranks(&each, &|s| if s % 2 == 0 { 10.1 } else { 0.0012 })).0["count"], 8);
+        // one directory written again on purpose, or two in turn: each time a save, as before
+        assert_eq!(of(ranks(&|_| "out/last".into(), &|_| 0.0)).0["count"], 8);
+        assert_eq!(of(ranks(&|s| format!("out/slot{}", s % 2), &|_| 0.0)).0["count"], 8);
+        assert_eq!(of(ranks(&|s| format!("out/run{}/last", s / 4), &|_| 0.0)).0["count"], 8);
+        // two runs of four checkpoints each, in one process or a thread a save: eight saves
+        for how in [FORK, THREAD] {
+            let mut calls = vec![];
+            (0..8u32).for_each(|s| file_written(&mut calls, if how == FORK { 11 } else { 11 + s }, 1.0 + 60.0 * f64::from(s), &format!("run-{}/ckpt-{}.pt", s / 4, s % 4), 0.001));
+            let s = doc_of_text(&traced(&(11..19).collect::<Vec<_>>(), how, calls))["sites"][0].take();
+            assert_eq!((&s["saves"]["count"], &s["saves"]["verdict"]), (&json!(8), &json!("one_writer")), "{s}");
+        }
+        // workers that take shards in turn, many a directory: no worker's shards are one save
+        let mut calls = vec![];
+        (0..32u32).for_each(|i| file_written(&mut calls, 11 + i % 4, 1.0 + f64::from(i), &format!("part-{}/shard-{i}.npy", i / 16), 0.001));
+        assert_eq!(of(calls).0["count"], 32);
     }
 
     /// An open that failed is a call on its path and opened nothing (RC2, 2026-12-29): counted

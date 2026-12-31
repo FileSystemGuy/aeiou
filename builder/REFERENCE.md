@@ -1201,7 +1201,10 @@ write, of paths never written, starting in the trace's first quarter (`parts_of`
 from the first call of any lane to the last), a `restore` part (later, a `set` part) (files and bytes; `size`) and a
 `bulk_write` part; `bulk_write` (opened twice or more and only written: `bulk_of` finds
 the saves, `saves_of`'s bursts, an open beginning the next once it starts later after the
-burst than the burst has lasted, judged `simultaneous` when each save's lanes open their
+burst than the burst has lasted, and since 2026-12-31 (RC8) `a_directory_a_save` joining the
+bursts of one directory whose files a pause parted, only where each directory is written in one
+stretch and each burst's processes, which write in other directories too, wrote in no other burst
+of it, judged `simultaneous` when each save's lanes open their
 first files within `SIMULTANEOUS` (a quarter) of its length, `one_writer` (one process,
 one lane a save; since 2026-12-31, RC8, several processes that each write a save alone are
 `staggered`, as they are where two of their writes overlap; a lane is of the process its `clone`
