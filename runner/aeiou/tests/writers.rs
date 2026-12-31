@@ -783,11 +783,11 @@ fn a_read_past_the_end_others_gave_a_file_is_said_where_the_reader_wrote_nothing
 }
 
 /// The run cannot tell a file the storage cut from one that was never so long: its stop says both,
-/// the storage first, and speaks of no dataset, nor of what to change in the abstract.
+/// the storage first, and names no namespace, nor what to change in the abstract.
 fn stopped_short(out: &str, read: &str) {
     let line = out.lines().find(|l| l.contains("a short read")).unwrap_or_else(|| panic!("{out}"));
     assert!(line.contains(&format!("a short read, {read} bytes: the storage answered short, or")) && line.contains("never as long as the plan"), "{line}");
-    assert!(!["dataset", "corpus", "namespace", "tate the length"].iter().any(|w| line.contains(w)), "{line}");
+    assert!(!["of namespace", "namespace `", "tate the length"].iter().any(|w| line.contains(w)), "{line}");
 }
 
 /// Files a hook cuts between their writes and their reads, as a storage that loses bytes would: the

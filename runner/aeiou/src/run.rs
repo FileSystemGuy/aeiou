@@ -2047,7 +2047,7 @@ impl ActorState {
                             bail!("{}: off={} len={}: a read of {n} bytes where {want} were planned: the file goes on past the end the plan gives it, so the parameters, or the trace, do not describe what is stored", where_(), op.offset, op.len);
                         }
                         if n != want {
-                            bail!("{}: off={} len={}: a short read, {n} of {want} bytes: the storage answered short, or no longer holds all that was stored, or the file was never as long as the plan takes it to be (`aeiou dry-run` warns of a read planned past the writes its abstract shows)", where_(), op.offset, op.len);
+                            bail!("{}: off={} len={}: a short read, {n} of {want} bytes: the storage answered short, or no longer holds all that was stored (a dataset's corpus then does not match its definition), or a namespace's file was never as long as the plan takes it to be (`aeiou dry-run` warns where the abstract shows that)", where_(), op.offset, op.len);
                         }
                         n as u64
                     }

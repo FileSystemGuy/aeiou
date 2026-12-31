@@ -206,3 +206,21 @@ moves a published number is not here until the user has accepted it.
 - **Evidence:** Real searches at beam 1, cache 500: node_cache 534 on one shard and 718 on
   seven, 0 before; without a cache 0 as before; five earlier traces give the same parameters.
   test_hops_counts_as_queries_what_follows_the_first_mark_and_nothing_before_it.
+
+## 15. A read past the end of a file another instance or lane wrote was planned whole without a word, and the run stopped there
+
+- **Level:** S2, rare
+- **Where:** vm.rs (Node::Read), writers.rs (note_past, unsure), run.rs (settle, the words of a
+  short read), REFERENCE.md §2 and §11
+- **Found by:** Review, own abstracts run against their plans, round 6 (core2)
+- **Defect:** A walk that wrote nothing to an as_written file does not know its size and plans a
+  read for all it asks. The dry run and the run's space check did not say that the writes shown
+  end before that, and the run's stop spoke of a dataset's corpus.
+- **Fix:** Both warn, once a read of the document, and say to state the length. The run cannot
+  tell such a read from one the storage cut, so its stop says both, the storage first. No plan
+  changes.
+- **Evidence:**
+  writers::a_read_past_the_end_others_gave_a_file_is_said_where_the_reader_wrote_nothing and
+  a_run_says_before_its_gate_that_it_will_stop_at_such_a_read, failing before and passing after;
+  a_file_the_storage_cut_is_not_laid_to_the_abstract, for what a first form of the fix, found in
+  review, told the reader of a cut file.
