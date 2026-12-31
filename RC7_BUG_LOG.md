@@ -115,3 +115,15 @@ moves a published number is not here until the user has accepted it.
 - **Fix:** ivf_of takes the IVF index inside, and the queries through its transforms.
 - **Evidence:** OPQ32_64,IVF256,PQ32 and PCA32,IVF256,Flat run through the whole kit; the probed
   lists' sizes sum to faiss's own ndis. test_faiss_kit_takes_an_index_behind_a_transform.
+
+## 8. dcp-load's params.py stopped on an item that is no tensor
+
+- **Level:** S2, common
+- **Where:** workloads/checkpointing/dcp-load/kit/params.py
+- **Found by:** Review, the real application, round 6 (smallkits)
+- **Defect:** An epoch or an lr in rank 0's file has no size in the metadata, and the kit
+  stopped in a TypeError.
+- **Fix:** Such an item is kept by its length in storage_data, as the tensor whose item in the
+  file is nearest that length.
+- **Evidence:** Real torch 2.13 checkpoints with an epoch first, and a one-rank optimizer's, now
+  fit; the kit's test holds a non-tensor item.

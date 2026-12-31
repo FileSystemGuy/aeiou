@@ -87,6 +87,8 @@ is what a `dcp_save` run wrote, checked by its namespace manifest.
 
 - Traced at 2 ranks, at most 17 items, CPU tensors, one NFS mount with a 1 MiB buffer, and
   only with `shard_readers` 1: the fan-in of replicated state saved once is not traced.
+- An item that is no tensor (an epoch, an `lr`) is kept as the tensor whose item is nearest its
+  length: the real load issues about three seeks for one where the abstract issues 26.
   `hdr`, `trailer`, `rec2`, `eocd_scan`, and `tail_back` are torch 2.14's archive layout and its
   zip reader's; another version changes the numbers. A small last item has its records 44
   bytes nearer its ends than `rec2` and `tail_back` say (the 88 bytes above).
