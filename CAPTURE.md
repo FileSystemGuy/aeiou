@@ -67,9 +67,10 @@ says whether this kernel's `io_uring` was traced, and why not.
 
 What it could not trace, it says: the capture ends with a box, `capture.json` has `complete`
 false, and `metrics` and `digest` warn. Besides lost events, that is a 32-bit program under the
-command (its calls are not traced; use `--source strace`), and files read or written at offsets
-through descriptors received over a socket (which files is not known). Plain reads, writes, and
-maps of received descriptors, most often pipes and shared memory, are only noted.
+command (its calls are not traced; use `--source strace`), files read or written at offsets
+through descriptors received over a socket (which files is not known), and files registered with
+one of several `io_uring` rings by the ring's registered index. Plain reads, writes, and maps of
+received descriptors, most often pipes and shared memory, are only noted.
 
 And it sees reads and writes through a mapping (`mmap`), which strace cannot: each page fault
 on a mapped file, where the application first touched a page, written as runs of faults.

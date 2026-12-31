@@ -414,6 +414,8 @@ pub struct Stats {
     /// Reads, writes, and syncs whose completion was not recorded (the kernel gave the request's
     /// address to another), or was told by a `user_data` several in flight had.
     pub uring_completions_lost: u64,
+    /// Registrations of files with a ring named by its registered index, one of several rings.
+    pub uring_registrations_unknown: u64,
     /// Calls that moved data on a descriptor the trace has no name for, most often one received
     /// over a socket: those only a file takes, and those a pipe, a socket, or shared memory does.
     pub files_unnamed: u64,
@@ -471,6 +473,7 @@ impl Stats {
             "uring_completions_unmatched": self.uring_completions_unmatched,
             "uring_in_flight_at_end": self.uring_in_flight_at_end,
             "uring_completions_lost": self.uring_completions_lost,
+            "uring_registrations_unknown": self.uring_registrations_unknown,
             "files_unnamed": self.files_unnamed,
             "calls_unnamed": self.calls_unnamed,
             "faults": self.faults,
@@ -1567,11 +1570,18 @@ impl<W: Write> Text<W> {
     /// The ring an `io_uring_register` names, and the files it registers, updates, or drops.
     fn register(&mut self, task: &Task, args: &[u64; 6], blobs: &[(u8, u8, Vec<u8>)]) {
         let (fd, op) = (args[0] as i32 as i64, args[1] & 0x7fff_ffff);
-        if args[1] & 0x8000_0000 != 0 {
-            // the ring named by its registered index: which ring is not known here
+        if args[1] & 0x8000_0000 != 0 && self.rings.len() != 1 {
+            // the ring named by its registered index: which of several is not known here, and
+            // matters where a file is registered (not a socket, nor an empty slot)
+            let file = |d: i32| d >= 0 && task.files.borrow().get(&(d as i64)).and_then(|f| f.path.clone()).is_none_or(|p| p.starts_with('/'));
+            let list = blob(blobs, if op == 2 { 2 } else { 3 }).filter(|_| matches!(op, 2 | 6 | 13 | 14));
+            if list.is_some_and(|b| b.chunks_exact(4).any(|c| file(i32::from_le_bytes(c.try_into().unwrap())))) {
+                self.stats.uring_registrations_unknown += 1;
+            }
             return;
         }
-        let Some(ring) = task.files.borrow().get(&fd).and_then(|f| f.ring).filter(|r| self.rings.contains_key(r)) else { return };
+        let only = if args[1] & 0x8000_0000 != 0 { self.rings.keys().next().copied() } else { None };
+        let Some(ring) = only.or_else(|| task.files.borrow().get(&fd).and_then(|f| f.ring).filter(|r| self.rings.contains_key(r))) else { return };
         let fds = |arg: u8| -> Vec<i32> { blob(blobs, arg).map(|b| b.chunks_exact(4).map(|c| i32::from_le_bytes(c.try_into().unwrap())).collect()).unwrap_or_default() };
         let (offset, list) = match op {
             2 => (Some(0), fds(2)),
@@ -3751,6 +3761,17 @@ mod tests {
         let (why, _, t) = of_rings(&[read_of(10, 1, 1, 0, 7, 0), read_of(11, 2, 2, 0, 7, 0), done(12, OVERFLOWED, 2, 9), done(13, 1, 1, 8)], 1);
         assert!(why.is_empty() && t.contains("id=2, user_data=0x2, flags=0) = 9") && t.contains("id=1, user_data=0x1, flags=0) = 8"), "{why} {t}");
         assert!(of_rings(&[read_of(10, 1, 5, 0, 7, 0), read_of(11, 2, 5, 0, 7, 0), done(12, OVERFLOWED, 5, 9)], 1).0.contains("not told from another's"));
+    }
+
+    /// Files registered with a ring named by its index (RC7): the one ring's, or one of two's,
+    /// where a slot left empty or a socket (here the other ring) is no file to miss.
+    #[test]
+    fn files_registered_by_the_ring_s_index() {
+        let reg = |fd: i32| uring_call(S + 10, NR_IO_URING_REGISTER, 0, [0, 2 | 0x8000_0000, 0xb000, 1, 0, 0], &[(2, BYTES, &fd.to_le_bytes())]);
+        let (why, _, t) = of_rings(&[reg(7), read_of(11, 1, 1, 1, 0, 0)], 1);
+        assert!(why.is_empty() && t.contains("fd=7</w/d/a>, fixed=0</w/d/a>"), "{why} {t}");
+        assert!(of_rings(&[reg(7)], 2).0.starts_with("1 registration(s)"));
+        assert_eq!((of_rings(&[reg(-1)], 2).0, of_rings(&[reg(20)], 2).0), (String::new(), String::new()));
     }
 
     /// A request on a descriptor of no name (RC7): past offset 0 a file's, at 0 perhaps a pipe's.
