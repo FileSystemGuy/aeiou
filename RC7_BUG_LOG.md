@@ -505,3 +505,14 @@ moves a published number is not here until the user has accepted it.
   capture incomplete; none of their bytes is counted.
 - **Evidence:** A program of 256 such reads and others: complete with 163,840 of 1,048,576 bytes
   before; not complete, 131,072 counted and 917,504 said, after. Two tests, failing before.
+
+## 38. Files registered with io_uring by the ring's registered index were unknown, unsaid
+
+- **Level:** S1, rare
+- **Where:** ebpf_text.rs (register)
+- **Found by:** Review, strace and eBPF captures of one program compared, round 6 (ebpf)
+- **Defect:** The converter dropped such a registration, so reads of the files named none.
+- **Fix:** It is the one ring the calling thread can have registered; where that is several, the
+  capture is not complete.
+- **Evidence:** files_registered_by_a_ring_s_index_are_known_or_not_complete: 0 of 1,048,576
+  bytes and complete before; all of them after.

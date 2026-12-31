@@ -172,9 +172,16 @@ struct Fd {
 struct Ring {
     fd: Option<i64>,
     fixed: HashMap<u32, (Option<i64>, Option<String>)>,
-    /// The threads that registered its descriptor (`IORING_REGISTER_RING_FDS`, liburing's on the
-    /// ring itself): theirs by its index even once the descriptor is closed.
+    /// The threads that may have registered its descriptor (`IORING_REGISTER_RING_FDS`, made while
+    /// they had it open): theirs by its index even once the descriptor is closed.
     by: HashSet<u32>,
+}
+
+impl Ring {
+    /// `n` slots from `from` are of no known file.
+    fn drop_slots(&mut self, from: u64, n: u64) {
+        self.fixed.retain(|k, _| !(from..from + n).contains(&(*k as u64)));
+    }
 }
 
 /// An `io_uring` request in flight: the number its records carry, the thread that submitted it,
@@ -197,6 +204,8 @@ struct Req {
     /// A read or a write of a file that asked for no completion: the bytes, or none for a vectored
     /// one, whose lengths are not copied.
     asks: Option<Option<u64>>,
+    /// A read or a write of a registered file the trace cannot name.
+    nameless: bool,
     open: Option<(Option<String>, u64, u32)>,
     close: Option<(i64, u32)>,
 }
@@ -435,7 +444,9 @@ pub struct Stats {
     /// Registrations of files with a ring named by its registered index, the calling thread having
     /// several rings (or none known).
     pub uring_registrations_unknown: u64,
-    /// Requests that moved data on a registered file the trace has no registration of.
+    /// Requests that moved data on a registered file the trace cannot name: put in its slot by a
+    /// registration of a ring not known, or by a request (`IORING_OP_FILES_UPDATE`) whose
+    /// descriptors are not recorded.
     pub uring_files_unknown: u64,
     /// Calls that moved data on a descriptor the trace has no name for, most often one received
     /// over a socket: those only a file takes, and those a pipe or a socket does.
@@ -1605,72 +1616,93 @@ impl<W: Write> Text<W> {
 
     // ---- io_uring (DESIGN_REVIEW.md §3.98)
 
-    /// The ring an `io_uring_register` names, and the files it registers, updates, or drops.
+    /// The ring an `io_uring_register` names, and the files it registers, updates, or drops. Where
+    /// the ring is not known, the slots it may have changed are of no known file from here, in
+    /// every ring it can be: a read is never said to be of the slot's old one.
     fn register(&mut self, tid: u32, task: &Task, args: &[u64; 6], blobs: &[(u8, u8, Vec<u8>)]) {
         let (fd, op) = (args[0] as i32 as i64, args[1] & 0x7fff_ffff);
-        let by_index = args[1] & 0x8000_0000 != 0;
-        // the rings an index of this thread can mean: those open in its table, and those it
-        // registered and closed
-        let mut can: Vec<u64> = Vec::new();
-        if by_index {
-            can.extend(task.files.borrow().values().filter_map(|f| f.ring).filter(|r| self.rings.contains_key(r)));
-            can.extend(self.rings.iter().filter(|(_, r)| r.by.contains(&tid)).map(|(k, _)| *k));
-            can.sort_unstable();
-            can.dedup();
-        }
-        if by_index && can.len() != 1 {
-            // which is not known, and matters where a file is registered (not a socket, nor an
-            // empty slot)
-            let file = |d: i32| d >= 0 && task.files.borrow().get(&(d as i64)).and_then(|f| f.path.clone()).is_none_or(|p| p.starts_with('/'));
-            let list = blob(blobs, if op == 2 { 2 } else { 3 }).filter(|_| matches!(op, 2 | 6 | 13 | 14));
-            if list.is_some_and(|b| b.chunks_exact(4).any(|c| file(i32::from_le_bytes(c.try_into().unwrap())))) {
-                self.stats.uring_registrations_unknown += 1;
+        let open: Vec<u64> = task.files.borrow().values().filter_map(|f| f.ring).filter(|r| self.rings.contains_key(r)).collect();
+        if op == 20 {
+            // IORING_REGISTER_RING_FDS: which rings its array holds is not recorded, and any the
+            // thread has open can be
+            for r in &open {
+                self.rings.get_mut(r).unwrap().by.insert(tid);
             }
             return;
         }
-        let Some(ring) = can.pop().or_else(|| task.files.borrow().get(&fd).and_then(|f| f.ring).filter(|r| self.rings.contains_key(r))) else { return };
+        let mut by: Vec<u64> = self.rings.iter().filter(|(_, r)| r.by.contains(&tid)).map(|(k, _)| *k).collect();
+        if op == 21 {
+            // IORING_UNREGISTER_RING_FDS: of several, which is not known
+            if let [r] = by[..] {
+                self.rings.get_mut(&r).unwrap().by.remove(&tid);
+            }
+            return;
+        }
+        let ring = if args[1] & 0x8000_0000 == 0 {
+            // by its descriptor
+            let Some(r) = task.files.borrow().get(&fd).and_then(|f| f.ring).filter(|r| self.rings.contains_key(r)) else { return };
+            Some(r)
+        } else if by.len() == 1 {
+            by.pop()
+        } else {
+            None
+        };
         let fds = |arg: u8| -> Vec<i32> { blob(blobs, arg).map(|b| b.chunks_exact(4).map(|c| i32::from_le_bytes(c.try_into().unwrap())).collect()).unwrap_or_default() };
         let (offset, list) = match op {
             2 => (Some(0), fds(2)),
-            3 => {
-                self.rings.get_mut(&ring).unwrap().fixed.clear();
-                return;
-            }
-            // IORING_REGISTER_RING_FDS, IORING_UNREGISTER_RING_FDS
-            20 | 21 => {
-                let by = &mut self.rings.get_mut(&ring).unwrap().by;
-                if op == 20 { by.insert(tid) } else { by.remove(&tid) };
-                return;
-            }
+            // IORING_UNREGISTER_FILES
+            3 => (None, vec![]),
             6 | 14 => (blob(blobs, 2).filter(|b| b.len() >= 4).map(|b| u32_at(b, 0)), fds(3)),
             13 => (Some(0), fds(3)),
             _ => return,
         };
         // the descriptors given, as the probe finds their count (`put_files`)
         let given = match op {
+            3 => 0,
             13 => blob(blobs, 2).filter(|b| b.len() >= 4).map_or(0, |b| u32_at(b, 0) as u64),
             14 => blob(blobs, 2).filter(|b| b.len() >= 28).map_or(0, |b| u32_at(b, 24) as u64),
             _ => args[3] as u32 as u64,
         };
         self.stats.array_elements_not_copied += given.saturating_sub(list.len() as u64);
-        let Some(offset) = offset else { return };
         let files = task.files.borrow();
-        let r = self.rings.get_mut(&ring).unwrap();
-        if op == 2 || op == 13 {
-            r.fixed.clear();
-        }
-        for (i, &d) in list.iter().enumerate() {
-            let k = offset + i as u32;
-            match d {
-                // IORING_REGISTER_FILES_SKIP: left as it is
-                -2 => {}
-                d if d < 0 => {
-                    r.fixed.remove(&k);
-                }
-                d => {
-                    r.fixed.insert(k, (Some(d as i64), files.get(&(d as i64)).and_then(|f| f.path.clone())));
-                }
+        if ring.is_none() {
+            // it matters where a file is registered (not a socket, nor an empty slot)
+            let file = |d: i32| d >= 0 && files.get(&(d as i64)).and_then(|f| f.path.clone()).is_none_or(|p| p.starts_with('/'));
+            self.stats.uring_registrations_unknown += list.iter().any(|d| file(*d)) as u64;
+            if op == 2 || op == 13 {
+                // a ring that has files takes no others until they are unregistered
+                return;
             }
+            by.extend(open);
+        }
+        by.extend(ring);
+        for r in by {
+            let r = self.rings.get_mut(&r).unwrap();
+            let Some(offset) = offset.filter(|_| op != 2 && op != 13) else {
+                r.fixed.clear();
+                continue;
+            };
+            // those past what the probe copied
+            r.drop_slots(offset as u64 + list.len() as u64, given.saturating_sub(list.len() as u64));
+            // IORING_REGISTER_FILES_SKIP: left as it is
+            for (i, _) in list.iter().enumerate().filter(|(_, d)| **d != -2) {
+                r.fixed.remove(&(offset + i as u32));
+            }
+        }
+        if let (Some(r), Some(offset)) = (ring, offset) {
+            let r = self.rings.get_mut(&r).unwrap();
+            for (i, &d) in list.iter().enumerate().filter(|(_, d)| **d >= 0) {
+                r.fixed.insert(offset + i as u32, (Some(d as i64), files.get(&(d as i64)).and_then(|f| f.path.clone())));
+            }
+        }
+    }
+
+    /// Slot `k` of `ring` is a file opened (or a socket made) into it from here on: a close of the
+    /// slot still in flight was of the file before.
+    fn placed(&mut self, ring: u64, k: u32, path: Option<String>) {
+        self.reqs.values_mut().filter(|r| r.ring == ring && r.close.is_some_and(|c| c.1 == k + 1)).for_each(|r| r.close = None);
+        if let Some(r) = self.rings.get_mut(&ring) {
+            r.fixed.insert(k, (None, path));
         }
     }
 
@@ -1720,7 +1752,7 @@ impl<W: Write> Text<W> {
             self.chains.insert(ring, (chain, h.tid, call));
         }
         let mut a = vec![format!("ring={}", self.ring_name(ring)), format!("id={id}"), format!("op={}", uring_op(opcode))];
-        let (mut open, mut close, mut asks) = (None, None, None);
+        let (mut open, mut close, mut asks, mut nameless) = (None, None, None, false);
         let skips = flags & 1 << 6 != 0;
         match opcode {
             // the reads and writes, vectored (a count of iovecs, `iovcnt`) or not
@@ -1730,9 +1762,8 @@ impl<W: Write> Text<W> {
                 let slot_path = slot.and_then(|f| f.1.clone());
                 // a pipe's or a socket's offset is 0 or -1
                 let file = u64c(at("rw", "pos")) as i64 > 0;
-                if fixed && slot.is_none() && (file || self.stats.uring_registrations_unknown > 0) {
-                    self.stats.uring_files_unknown += 1;
-                } else if !named {
+                nameless = fixed && slot.is_none();
+                if !named && !nameless {
                     *(if file { &mut self.stats.files_unnamed } else { &mut self.stats.calls_unnamed }) += 1;
                 }
                 a.push(self.uring_file(&task, ring, fixed, fd));
@@ -1799,13 +1830,32 @@ impl<W: Write> Text<W> {
             op if uring_takes_file(op) => a.push(self.uring_file(&task, ring, fixed, fd)),
             _ => {}
         }
+        // IORING_OP_ACCEPT and IORING_OP_SOCKET into a slot
+        if let Some(o) = match opcode { 13 => l["accept"]["file_slot"].as_u64(), 45 => l["socket"]["file_slot"].as_u64(), _ => None } {
+            open = Some((Some(SOCKET.into()), 0, u32_at(cmd, (o as usize).min(CMD_SIZE - 4)))).filter(|o| o.2 != 0);
+        }
+        // from its submission, for a request linked after it: a slot of the application's choice
+        if let Some((path, _, slot)) = open.as_ref().filter(|o| !matches!(o.2, 0 | u32::MAX)) {
+            self.placed(ring, slot - 1, path.clone());
+        }
+        // IORING_OP_FILES_UPDATE: its descriptors are read later, from memory the record has not
+        if opcode == 20 {
+            if let Some(r) = self.rings.get_mut(&ring) {
+                match (l["update"]["offset"].as_u64(), l["update"]["nr"].as_u64()) {
+                    // IORING_FILE_INDEX_ALLOC: slots that were empty
+                    (Some(o), Some(_)) if u32_at(cmd, o as usize) == u32::MAX => {}
+                    (Some(o), Some(n)) => r.drop_slots(u32_at(cmd, o as usize) as u64, u32_at(cmd, n as usize) as u64),
+                    _ => r.fixed.clear(),
+                }
+            }
+        }
         a.push(format!("user_data={user_data:#x}"));
         if asks.is_some() {
             a.push("sqe_flags=IOSQE_CQE_SKIP_SUCCESS".into());
         }
         self.cut()?;
         self.w.write_all(format!("{} {} aeiou_uring_sqe({}) = 0\n", h.tid, self.when(h.ts), a.join(", ")).as_bytes())?;
-        if let Some(old) = self.reqs.insert(req, Req { id, tid: h.tid, ring, opcode, user_data, skips, seq: self.stats.uring_requests, chain, hard: flags & 1 << 3 != 0, cut: false, asks, open, close }) {
+        if let Some(old) = self.reqs.insert(req, Req { id, tid: h.tid, ring, opcode, user_data, skips, seq: self.stats.uring_requests, chain, hard: flags & 1 << 3 != 0, cut: false, asks, nameless, open, close }) {
             // its completion lost, but where it asked for none (IOSQE_CQE_SKIP_SUCCESS): the
             // number is free again
             self.stats.uring_completions_lost += (matches!(old.opcode, 1..=5 | 22 | 23 | 60 | 61) && !old.skips && !old.cut) as u64;
@@ -1818,6 +1868,7 @@ impl<W: Write> Text<W> {
     /// A request that is over with no completion: what a read or a write that asked for none moved
     /// is not known (one that fails, or moves less than it asked, posts one).
     fn skipped(&mut self, r: &Req) {
+        self.stats.uring_files_unknown += (r.nameless && r.skips && !r.cut) as u64;
         if let Some(n) = r.asks.filter(|_| !r.cut) {
             self.stats.uring_skipped += 1;
             self.stats.uring_skipped_bytes += n.unwrap_or(0);
@@ -1852,12 +1903,17 @@ impl<W: Write> Text<W> {
             self.stats.uring_completions_unmatched += 1;
             return Ok(());
         };
+        let nameless = rq.nameless && res > 0;
         let (id, tid, opcode, open, close) = (rq.id, rq.tid, rq.opcode, rq.open.clone(), rq.close);
         // it failed, having asked for no completion otherwise: the rest of its chain is not done and
         // has none, but after a hard link, unless the chain was refused whole (ECANCELED)
         if rq.skips && (!rq.hard || res == -libc::ECANCELED) {
             let (chain, seq) = (rq.chain, rq.seq);
             self.reqs.values_mut().filter(|r| r.ring == ring && r.chain == chain && r.seq > seq).for_each(|r| r.cut = true);
+        }
+        if nameless {
+            self.stats.uring_files_unknown += 1;
+            self.reqs.get_mut(&req).unwrap().nameless = false;
         }
         // IORING_CQE_F_MORE: the request goes on (a multishot's)
         if cflags & 2 == 0 {
@@ -1868,18 +1924,19 @@ impl<W: Write> Text<W> {
         let mut ret = res.to_string();
         if res < 0 {
             ret = errno_text(-res);
+            if let (Some(slot), Some(r)) = (open.map(|o| o.2).filter(|s| !matches!(*s, 0 | u32::MAX)), self.rings.get_mut(&ring)) {
+                // what was there before it, or nothing
+                r.fixed.remove(&(slot - 1));
+            }
         } else if let Some((path, of, slot)) = open {
             if slot == 0 {
                 self.takes(&task, res as i64, Fd { path: path.clone(), cloexec: of & libc::O_CLOEXEC as u64 != 0, ring: None, gone: false });
                 if let Some(p) = &path {
                     ret = format!("{res}<{}>", annotation(p));
                 }
-            } else if let Some(r) = self.rings.get_mut(&ring) {
+            } else if slot == u32::MAX {
                 // IORING_FILE_INDEX_ALLOC: the slot the kernel chose is the result
-                let k = if slot == u32::MAX { res as u32 } else { slot - 1 };
-                r.fixed.insert(k, (None, path));
-                // as `takes`
-                self.reqs.values_mut().filter(|r| r.ring == ring && r.close.is_some_and(|c| c.1 == k + 1)).for_each(|r| r.close = None);
+                self.placed(ring, res as u32, path);
             }
         } else if let Some((cfd, slot)) = close {
             if slot != 0 {
@@ -3100,6 +3157,8 @@ mod tests {
             "rw": {"pos": 8, "addr": 48, "len": 56, "flags": 60},
             "open": {"dfd": 8, "file_slot": 12, "flags": 24, "mode": 32, "resolve": 40},
             "close": {"fd": 8, "file_slot": 12},
+            "accept": {"file_slot": 32},
+            "update": {"nr": 16, "offset": 20},
             "sync": {"len": 8, "off": 16, "flags": 24},
             "statx": {"dfd": 8, "mask": 12, "flags": 16},
         }})
@@ -3859,14 +3918,15 @@ mod tests {
     /// where a slot left empty or a socket (here the other ring) is no file to miss.
     #[test]
     fn files_registered_by_the_ring_s_index() {
+        let ring = || uring_call(S + 9, NR_IO_URING_REGISTER, 1, [20, 20, 0xb000, 1, 0, 0], &[]);
         let reg = |fd: i32| uring_call(S + 10, NR_IO_URING_REGISTER, 0, [0, 2 | 0x8000_0000, 0xb000, 1, 0, 0], &[(2, BYTES, &fd.to_le_bytes())]);
-        let (why, _, t) = of_rings(&[reg(7), read_of(11, 1, 1, 1, 0, 0)], 1);
+        let (why, _, t) = of_rings(&[ring(), reg(7), read_of(11, 1, 1, 1, 0, 0)], 1);
         assert!(why.is_empty() && t.contains("fd=7</w/d/a>, fixed=0</w/d/a>"), "{why} {t}");
         // the reads of a registration not known were of nothing received
-        let (why, n, _) = of_rings(&[reg(7), read_of(11, 1, 1, 1, 0, 0), read_of(12, 2, 2, 1, 0, 4096)], 2);
+        let (why, n, _) = of_rings(&[ring(), reg(7), read_of(11, 1, 1, 1, 0, 0), read_of(12, 2, 2, 1, 0, 4096), cqe(S + 13, 0xaa00, 1, 1, 10, 0), cqe(S + 14, 0xaa00, 2, 2, 10, 0)], 2);
         assert!(n == 0 && why.contains("2 io_uring request(s) on registered files") && !why.contains("socket"), "{n} {why}");
-        assert!(of_rings(&[reg(7)], 2).0.starts_with("1 registration(s)"));
-        assert_eq!((of_rings(&[reg(-1)], 2).0, of_rings(&[reg(20)], 2).0), (String::new(), String::new()));
+        assert!(of_rings(&[ring(), reg(7)], 2).0.starts_with("1 registration(s)"));
+        assert_eq!((of_rings(&[ring(), reg(-1)], 2).0, of_rings(&[ring(), reg(20)], 2).0), (String::new(), String::new()));
     }
 
     /// Reads and writes of files that asked for no completion and posted none (RC7): what they moved
@@ -3896,9 +3956,9 @@ mod tests {
         assert!(chain(HARD, 0).starts_with("2 ") && chain(HARD, -libc::ECANCELED).starts_with("1 "));
     }
 
-    /// Which ring a registered index means (RC7): the one the calling thread can have named, not the
-    /// only one ever made. A ring closed before it, or another process's, is none of its; one closed
-    /// after its index was registered (`io_uring_close_ring_fd`) still is.
+    /// Which ring a registered index means (RC7): the one the calling thread can have registered, not
+    /// the only one ever made. A ring closed before that, another process's, or one made after it is
+    /// none of its; one closed after (`io_uring_close_ring_fd`) still is.
     #[test]
     fn a_ring_s_index_is_of_the_rings_its_thread_has() {
         const INDEX: u64 = 0x8000_0000;
@@ -3910,25 +3970,77 @@ mod tests {
             assert!(why.is_empty() && t.contains("fixed=0</w/d/a>"), "{why} {t}");
         };
         // the first closed, the second's
-        known([close(10, 20).to_vec(), vec![call(12, 10, 0, 2 | INDEX), read(13, 10, 0xbb00)]].concat(), 2);
+        known([close(10, 20).to_vec(), vec![call(12, 10, 21, 20), call(13, 10, 0, 2 | INDEX), read(14, 10, 0xbb00)]].concat(), 2);
         // a second process's own, the first's still open
         let child = vec![
             other(FORK, S + 10, 10, 10, 11, 0, 0),
             enter(S + 11, 11, 11, "execve", [1, 0, 0, 0, 0, 0], &[(0, STR, b"/bin/y")]),
             exit(S + 12, 11, 11, "execve", 0, &[]),
             uring_call_of(11, S + 13, NR_IO_URING_SETUP, 3, [8, 0xa000, 0, 0, 0, 0], &[(0, BYTES, &0xcc00u64.to_le_bytes())]),
-            call(14, 11, 0, 2 | INDEX),
-            read(15, 11, 0xcc00),
+            call(14, 11, 3, 20),
+            call(15, 11, 0, 2 | INDEX),
+            read(16, 11, 0xcc00),
         ];
         known(child, 1);
         // closed once its index was registered: the thread's one ring, or one of two
         known([vec![call(10, 10, 20, 20)], close(11, 20).to_vec(), vec![call(13, 10, 0, 2 | INDEX), read(14, 10, 0xaa00)]].concat(), 1);
-        let two = |mid: Vec<Vec<u8>>| of_rings(&[vec![call(10, 10, 20, 20)], mid, close(12, 20).to_vec(), vec![call(14, 10, 0, 2 | INDEX), read(15, 10, 0xbb00)]].concat(), 2);
-        let (why, n, _) = two(vec![]);
+        // a second made after it, and open
+        let later = uring_call(S + 11, NR_IO_URING_SETUP, 30, [8, 0xa000, 0, 0, 0, 0], &[(0, BYTES, &0xdd00u64.to_le_bytes())]);
+        known([vec![call(10, 10, 20, 20), later], close(12, 20).to_vec(), vec![call(14, 10, 0, 2 | INDEX), read(15, 10, 0xaa00)]].concat(), 1);
+        // registered through the first's descriptor with both open, the first closed: either's
+        let (why, n, _) = of_rings(&[vec![call(10, 10, 20, 20)], close(12, 20).to_vec(), vec![call(14, 10, 0, 2 | INDEX), read(15, 10, 0xbb00), cqe(S + 16, 0xbb00, 1, 1, 10, 0)]].concat(), 2);
         assert!(why.starts_with("1 registration(s)") && why.contains("1 io_uring request(s) on registered files") && !why.contains("socket"), "{why}");
         assert_eq!(n, 0);
-        // its index given up first
-        assert_eq!(two(vec![call(11, 10, 20, 21)]).0, "");
+    }
+
+    /// A slot whose file the trace cannot name (RC7) is never said to be the one before: after an
+    /// `IORING_OP_FILES_UPDATE`, or an update or an unregistration of a ring not known.
+    #[test]
+    fn a_slot_changed_out_of_sight_is_of_no_known_file() {
+        const INDEX: u64 = 0x8000_0000;
+        let call = |t: u64, op: u64, fd: u64, nr: u64, blobs: &[(u8, u8, &[u8])]| uring_call(S + t, NR_IO_URING_REGISTER, 1, [fd, op, 0xb000, nr, 0, 0], blobs);
+        let two = [7i32.to_le_bytes(), 7i32.to_le_bytes()].concat();
+        let files = call(10, 2, 20, 2, &[(2, BYTES, &two)]);
+        // a read of slot 0 and one of slot 1, 10 bytes each: how many are of no known file
+        let of = |mid: Vec<Vec<u8>>, rings: usize| {
+            let r = [vec![files.clone()], mid, vec![read_of(20, 1, 1, 1, 0, 0), read_of(21, 2, 2, 1, 1, 0), cqe(S + 22, 0xaa00, 1, 1, 10, 0), cqe(S + 23, 0xaa00, 2, 2, 10, 0)]].concat();
+            let (why, _, t) = of_rings(&r, rings);
+            let n = t.lines().filter(|l| l.contains("op=IORING_OP_READ") && !l.contains("/w/d/a")).count();
+            assert_eq!(why.contains(&format!("{n} io_uring request(s) on registered files")), n > 0, "{why} {t}");
+            n
+        };
+        assert_eq!(of(vec![], 2), 0);
+        // nr 1 at offset 1; slots the kernel picks, empty before
+        let update = |off: i64| sqe(S + 11, 10, 10, 0xaa00, 9, 9, 0, -1, 20, cmd(&[(8, 0x7f00, 8), (16, 1, 4), (20, off, 4)]), None);
+        assert_eq!((of(vec![update(1)], 1), of(vec![update(-1)], 1)), (1, 0));
+        // by an index of either ring: a pipe into slot 0, slot 0 emptied, slot 1 alone, all dropped
+        let by = |op: u64, off: u32, fds: &[i32]| {
+            let list: Vec<u8> = fds.iter().flat_map(|d| d.to_le_bytes()).collect();
+            let mut head = [0u8; 16];
+            head[..4].copy_from_slice(&off.to_le_bytes());
+            let blobs: &[(u8, u8, &[u8])] = if op == 3 { &[] } else { &[(2, BYTES, &head), (3, BYTES, &list)] };
+            vec![call(11, 20, 20, 1, &[]), call(12, op | INDEX, 0, fds.len() as u64, blobs)]
+        };
+        assert_eq!((of(by(6, 0, &[21]), 2), of(by(6, 0, &[-1]), 2), of(by(6, 0, &[-2, 21]), 2), of(by(3, 0, &[]), 2)), (1, 1, 1, 2));
+        // of the one ring it can be, known: a socket's name, and none of a file's
+        assert!(of_rings(&[vec![files.clone()], by(6, 0, &[20]), vec![read_of(20, 1, 1, 1, 0, 0), cqe(S + 22, 0xaa00, 1, 1, 10, 0)]].concat(), 1).0.is_empty());
+        // descriptors past those the probe copied
+        assert_eq!(of(vec![call(12, 6, 20, 2, &[(2, BYTES, &[0; 16]), (3, BYTES, &7i32.to_le_bytes())])], 1), 1);
+    }
+
+    /// A file opened into a slot, and a socket accepted into one (RC7), is the slot's for a request
+    /// linked after it, submitted before it completed; one refused leaves the slot of no known file.
+    #[test]
+    fn a_file_opened_into_a_slot_is_its_linked_reads() {
+        let files = uring_call(S + 10, NR_IO_URING_REGISTER, 0, [20, 2, 0xb000, 1, 0, 0], &[(2, BYTES, &7i32.to_le_bytes())]);
+        let of = |first: Vec<u8>, res: i32| of_rings(&[files.clone(), first, read_of(12, 2, 2, 1, 0, 0), cqe(S + 13, 0xaa00, 1, 1, res, 0), cqe(S + 14, 0xaa00, 2, 2, 10, 0), read_of(15, 3, 3, 1, 0, 0), cqe(S + 16, 0xaa00, 3, 3, 10, 0)], 1);
+        let open = || sqe(S + 11, 10, 10, 0xaa00, 1, 1, 4, -1, 18, cmd(&[(8, -100, 4), (12, 1, 4)]), Some("/w/d/b"));
+        let (why, _, t) = of(open(), 0);
+        assert!(why.is_empty() && t.matches("fixed=0</w/d/b>").count() == 2, "{why} {t}");
+        let (why, _, t) = of(open(), -libc::ENOENT);
+        assert!(why.starts_with("1 io_uring request(s) on registered files") && !t.contains("/w/d/a>, off"), "{why} {t}");
+        let (why, n, t) = of(sqe(S + 11, 10, 10, 0xaa00, 1, 1, 4, 20, 13, cmd(&[(32, 1, 4)]), None), 0);
+        assert!(why.is_empty() && n == 0 && t.matches("fixed=0<socket:[?]>").count() == 2, "{why} {t}");
     }
 
     /// The rest of a chain after a request that asked for no completion and failed has none either
@@ -3954,13 +4066,15 @@ mod tests {
     }
 
     /// A request on a descriptor of no name (RC7): past offset 0 a file's, at 0 perhaps a pipe's.
+    /// One on a registered file of no name is unknown at any offset, where it moved bytes.
     #[test]
     fn an_io_uring_read_of_a_descriptor_of_no_name() {
         assert!(of_rings(&[read_of(10, 1, 1, 0, 9, 4096)], 1).0.starts_with("1 call(s) that only a file takes"));
-        for (flags, fd) in [(0, 9), (1, 3)] {
-            let (why, n, _) = of_rings(&[read_of(10, 1, 1, flags, fd, 0)], 1);
-            assert_eq!((why.as_str(), n), ("", 1));
-        }
+        let (why, n, _) = of_rings(&[read_of(10, 1, 1, 0, 9, 0)], 1);
+        assert_eq!((why.as_str(), n), ("", 1));
+        let fixed = |res: i32| of_rings(&[read_of(10, 1, 1, 1, 3, 0), cqe(S + 11, 0xaa00, 1, 1, res, 0)], 1);
+        assert!(fixed(10).0.starts_with("1 io_uring request(s) on registered files") && fixed(10).1 == 0);
+        assert_eq!(fixed(-libc::EBADF).0, "");
     }
 
     /// Calls that moved data on a descriptor of no name (RC7): those only a file takes make the

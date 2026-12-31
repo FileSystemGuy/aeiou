@@ -608,9 +608,14 @@ pub fn uring_layout(btf: &Btf, cfg: &mut Config) -> std::result::Result<Value, S
     cfg.fdt_fd_off = off("fdtable", "fd")?;
     cfg.file_private_off = off("file", "private_data")?;
     let how = off("io_open", "how")?;
+    // what a kernel may lack: the slots a request fills are then not known
+    let slot = |s: &str, m: &str| btf.offset(s, m).filter(|o| *o as usize + 4 <= CMD_SIZE);
     Ok(json!({
         "rw": {"pos": off("io_rw", "kiocb")? + off("kiocb", "ki_pos")?, "addr": off("io_rw", "addr")?, "len": off("io_rw", "len")?, "flags": off("io_rw", "flags")?},
         "open": {"dfd": off("io_open", "dfd")?, "file_slot": off("io_open", "file_slot")?, "flags": how + off("open_how", "flags")?, "mode": how + off("open_how", "mode")?, "resolve": how + off("open_how", "resolve")?},
+        "accept": {"file_slot": slot("io_accept", "file_slot")},
+        "socket": {"file_slot": slot("io_socket", "file_slot")},
+        "update": {"offset": slot("io_rsrc_update", "offset"), "nr": slot("io_rsrc_update", "nr_args")},
         "close": {"fd": off("io_close", "fd")?, "file_slot": off("io_close", "file_slot")?},
         "sync": {"len": off("io_sync", "len")?, "off": off("io_sync", "off")?, "flags": off("io_sync", "flags")?},
         "statx": {"dfd": off("io_statx", "dfd")?, "mask": off("io_statx", "mask")?, "flags": off("io_statx", "flags")?},
@@ -1175,9 +1180,9 @@ pub fn incomplete_because(losses: &Value, conversion: &Value) -> Vec<String> {
     let and = if v > 0 { format!(", beside {v} vectored one(s), whose lengths are not copied") } else { String::new() };
     say(s, format!("{s} io_uring read(s) or write(s) of files that asked for no completion where they succeed (IOSQE_CQE_SKIP_SUCCESS) and posted none: they asked for {} bytes{and}; what they moved is not known, and is in no number", n(conversion, "uring_skipped_bytes")));
     let r = n(conversion, "uring_registrations_unknown");
-    say(r, format!("{r} registration(s) of files with an io_uring ring the call named by its registered index, the thread having several rings, or none the trace knows: the requests on those files name none, or another"));
+    say(r, format!("{r} registration(s) of files with an io_uring ring the call named by its registered index, the thread having several rings, or none the trace knows: the requests on those files name none"));
     let f = n(conversion, "uring_files_unknown");
-    say(f, format!("{f} io_uring request(s) on registered files whose registration the trace does not have: which files is not known, and what was read or written through them is in no number"));
+    say(f, format!("{f} io_uring request(s) on registered files the trace cannot name (put in their slots by IORING_OP_FILES_UPDATE, whose descriptors are not recorded, or by a registration of a ring not known): which files is not known, and what was read or written through them is in no number"));
     let f = n(conversion, "files_unnamed");
     say(f, format!("{f} call(s) that only a file takes (lseek, pread, ...) on descriptors the trace saw no open of (received over a socket): which files is not known, and what was read or written through them is in no number"));
     let v = n(conversion, "vectored_aio_left_out");

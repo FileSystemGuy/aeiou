@@ -662,7 +662,7 @@ fn of_python(tag: &str, prog: &str, args: &[&str]) -> (Value, Value, String) {
 /// 16 reads of 64 KiB of it (`regtwo`, with a second ring made before; `regclosed`, that one closed;
 /// `regagain`, `reg` in another process while a ring is open here); `skipfail`, a linked read that
 /// fails and asked for no completion, `skipread`, eight that succeed so, or `skipnone`, a nop, an
-/// fsync, and a close that do, then `over`; `over`, 64 reads of
+/// fsync, and a close that do, then `over`; `update`, `stale`, and `cross` as they say; `over`, 64 reads of
 /// 16 KiB submitted before any completion is taken, a completion ring of 16 (`oversame`, all of
 /// one `user_data`).
 const RING: &str = r#"
@@ -687,9 +687,9 @@ sq, cq = struct.unpack_from("7I", p, 40), struct.unpack_from("7I", p, 80)
 m = mmap.mmap(ring, max(sq[6] + 4 * sqn, cq[5] + 16 * cqn), mmap.MAP_SHARED)
 e = mmap.mmap(ring, 64 * sqn, mmap.MAP_SHARED, offset=0x10000000)
 u32 = lambda o: struct.unpack_from("I", m, o)[0]
-def put(fd, flags, off, n, ud, op=22):
+def put(fd, flags, off, n, ud, op=22, at=None):
     t = u32(sq[1]); k = t & (sqn - 1)
-    e[64 * k:64 * k + 64] = struct.pack("BBHiQQIIQ24x", op, flags, 0, fd, off, ctypes.addressof(buf) if n else 0, n, 0, ud)
+    e[64 * k:64 * k + 64] = struct.pack("BBHiQQIIQ24x", op, flags, 0, fd, off, at or (ctypes.addressof(buf) if n else 0), n, 0, ud)
     struct.pack_into("I", m, sq[6] + 4 * k, k); struct.pack_into("I", m, sq[1], t + 1)
 def take():
     h = u32(cq[0]); got = []
@@ -700,6 +700,28 @@ def take():
 buf = ctypes.create_string_buffer(65536)
 f = os.open(sys.argv[1] + "/a", os.O_RDONLY)
 total = []
+if mode in ("update", "stale", "cross"):
+    # slot 0 changed out of the trace's sight: from a to b by a request; to a pipe by the ring's
+    # index, another ring open; or left, a put in the slot of a ring registered through this one
+    def index(of, via):
+        r = ctypes.create_string_buffer(struct.pack("IIQ", 0xffffffff, 0, of), 16)
+        call(427, via, 20, r, 1)
+        return struct.unpack_from("I", r, 0)[0]
+    b = os.open(sys.argv[1] + "/../b", os.O_RDWR | os.O_CREAT); os.write(b, bytes(5000))
+    call(427, ring, 2, ctypes.byref(ctypes.c_int(b if mode == "cross" else f)), 1)
+    other = call(425, 4, ctypes.create_string_buffer(120)) if mode != "update" else -1
+    if mode == "update":
+        new = ctypes.c_int(b)
+        put(-1, 0, 0, 1, 1, 20, ctypes.addressof(new)); call(426, ring, 1, 1, 1, 0, 0); assert take() == [1]
+    elif mode == "stale":
+        r, w = os.pipe(); os.write(w, bytes(5000)); new = ctypes.c_int(r)
+        u = ctypes.create_string_buffer(struct.pack("IIQ", 0, 0, ctypes.addressof(new)), 16)
+        call(427, index(ring, ring), 6 | 0x80000000, u, 1)
+    else:
+        at = index(other, ring); os.close(other)
+        call(427, at, 2 | 0x80000000, ctypes.byref(ctypes.c_int(f)), 1)
+    put(0, 1, 0, 5000, 2); call(426, ring, 1, 1, 1, 0, 0); assert take() == [5000]
+    sys.exit(0)
 if mode.startswith("reg"):
     r = ctypes.create_string_buffer(struct.pack("IIQ", 0xffffffff, 0, ring), 16)
     call(427, ring, 20, r, 1)
@@ -767,6 +789,18 @@ fn io_uring_reads_that_skip_their_completions_are_said_not_counted() {
 #[test]
 fn files_registered_by_a_ring_s_index_are_known_or_not_complete() {
     ring(&["reg", "regclosed", "regagain"], "regtwo", "registered index");
+}
+
+/// Reads of a registered slot changed out of the trace's sight: said, and never of the file the
+/// slot held before, or another ring's holds.
+#[test]
+fn reads_of_a_slot_changed_out_of_sight_are_of_no_file() {
+    let slot = "1 io_uring request(s) on registered files the trace cannot name";
+    for (mode, why) in [("update", slot), ("stale", slot), ("cross", "1 registration(s) of files")] {
+        let (rec, m, said) = of_python("slots", RING, &[mode]);
+        assert_eq!((&rec["complete"], &m["total"]["bytes_read"]), (&Value::Bool(false), &0.into()), "{mode}: {}", rec["conversion"]);
+        assert!(said.contains(why), "{mode}: {said}");
+    }
 }
 
 /// 32-bit calls (`int 0x80`, whose `read` is the 64-bit table's `close`) are not traced as
