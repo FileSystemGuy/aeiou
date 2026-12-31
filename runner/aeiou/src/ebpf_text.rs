@@ -176,7 +176,7 @@ struct Ring {
 
 /// An `io_uring` request in flight: the number its records carry, the thread that submitted it,
 /// its opcode, the application's own number for it and whether it asked for no completion
-/// (`IOSQE_CQE_SKIP_SUCCESS`), and what its completion changes (an open's path, flags, and slot; a close's).
+/// (`IOSQE_CQE_SKIP_SUCCESS`, or one before it in its chain did and failed), and what its completion changes (an open's path, flags, and slot; a close's).
 struct Req {
     id: u64,
     tid: u32,
@@ -184,6 +184,8 @@ struct Req {
     opcode: u8,
     user_data: u64,
     skips: bool,
+    /// Its chain (`IOSQE_IO_LINK`), a number of its own for a request in none.
+    chain: u64,
     open: Option<(Option<String>, u64, u32)>,
     close: Option<(i64, u32)>,
 }
@@ -631,6 +633,9 @@ struct Text<W: Write> {
     uring: Option<Value>,
     header_due: bool,
     rings: HashMap<u64, Ring>,
+    /// The chain a ring's next request goes on, with the thread and the call (its start) that
+    /// submit it: a chain ends with the call.
+    chains: HashMap<u64, (u64, u32, u64)>,
     /// The ring each thread's `io_uring_setup` under way made, and its descriptor.
     made: HashMap<u32, (i64, u64)>,
     reqs: HashMap<u64, Req>,
@@ -724,6 +729,7 @@ impl<W: Write> Text<W> {
             uring: hdr["uring"]["layout"].is_object().then(|| hdr["uring"]["layout"].clone()),
             header_due: hdr["uring"]["traced"] == json!(true) || hdr["faults"]["traced"] == json!(true) || hdr["aio"]["traced"] == json!(true) || paio.is_some(),
             rings: HashMap::new(),
+            chains: HashMap::new(),
             made: HashMap::new(),
             reqs: HashMap::new(),
             free_ids: BinaryHeap::new(),
@@ -1660,6 +1666,12 @@ impl<W: Write> Text<W> {
         let id = self.take_id();
         let task = self.uring_task(&h);
         let fixed = flags & 1 != 0;
+        // IOSQE_IO_LINK, IOSQE_IO_HARDLINK: the next request of the call is of its chain
+        let call = self.pending.get(&h.tid).map_or(0, |p| p.ts);
+        let chain = self.chains.remove(&ring).filter(|c| (c.1, c.2) == (h.tid, call)).map_or(self.stats.uring_requests, |c| c.0);
+        if flags & (1 << 2 | 1 << 3) != 0 {
+            self.chains.insert(ring, (chain, h.tid, call));
+        }
         let mut a = vec![format!("ring={}", self.ring_name(ring)), format!("id={id}"), format!("op={}", uring_op(opcode))];
         let (mut open, mut close) = (None, None);
         match opcode {
@@ -1730,7 +1742,7 @@ impl<W: Write> Text<W> {
         a.push(format!("user_data={user_data:#x}"));
         self.cut()?;
         self.w.write_all(format!("{} {} aeiou_uring_sqe({}) = 0\n", h.tid, self.when(h.ts), a.join(", ")).as_bytes())?;
-        if let Some(old) = self.reqs.insert(req, Req { id, tid: h.tid, ring, opcode, user_data, skips: flags & 1 << 6 != 0, open, close }) {
+        if let Some(old) = self.reqs.insert(req, Req { id, tid: h.tid, ring, opcode, user_data, skips: flags & 1 << 6 != 0, chain, open, close }) {
             // its completion lost, but where it asked for none (IOSQE_CQE_SKIP_SUCCESS): the
             // number is free again
             self.stats.uring_completions_lost += (matches!(old.opcode, 1..=5 | 22 | 23 | 60 | 61) && !old.skips) as u64;
@@ -1767,6 +1779,11 @@ impl<W: Write> Text<W> {
             return Ok(());
         };
         let (id, tid, opcode, open, close) = (rq.id, rq.tid, rq.opcode, rq.open.clone(), rq.close);
+        if rq.skips {
+            // it failed, having asked for no completion otherwise: the rest of its chain has none
+            let chain = rq.chain;
+            self.reqs.values_mut().filter(|r| r.ring == ring && r.chain == chain).for_each(|r| r.skips = true);
+        }
         // IORING_CQE_F_MORE: the request goes on (a multishot's)
         if cflags & 2 == 0 {
             self.reqs.remove(&req);
@@ -3772,6 +3789,28 @@ mod tests {
         assert!(why.is_empty() && t.contains("fd=7</w/d/a>, fixed=0</w/d/a>"), "{why} {t}");
         assert!(of_rings(&[reg(7)], 2).0.starts_with("1 registration(s)"));
         assert_eq!((of_rings(&[reg(-1)], 2).0, of_rings(&[reg(20)], 2).0), (String::new(), String::new()));
+    }
+
+    /// The rest of a chain after a request that asked for no completion and failed has none either
+    /// (`REQ_F_SKIP_LINK_CQES`): not lost (RC7). Any other's is.
+    #[test]
+    fn a_chain_cut_by_a_request_that_skips_its_completion_is_not_lost() {
+        const LINK: u64 = 1 << 2;
+        const SKIP: u64 = 1 << 6;
+        let of = |first: u64, failed: bool, last: u64| {
+            let mut r = vec![read_of(10, 1, 1, first, 7, 0), read_of(11, 2, 2, LINK, 7, 0), read_of(12, 3, 3, last, 7, 0), read_of(13, 4, 4, 0, 7, 0)];
+            if failed {
+                r.push(cqe(S + 14, 0xaa00, 1, 1, 0, 0));
+            }
+            // the addresses of the second, third, and fourth again
+            r.extend((2..5).map(|k| read_of(20 + k, k, 9, 0, 7, 0)));
+            of_rings(&r, 1).0
+        };
+        // the fourth is of no chain, or the chain's end
+        assert!(of(SKIP | LINK, true, 0).starts_with("1 io_uring request(s) whose completion"));
+        assert_eq!(of(SKIP | LINK, true, LINK), "");
+        assert!(of(LINK, true, 0).starts_with("3 io_uring"));
+        assert!(of(SKIP | LINK, false, 0).starts_with("3 io_uring"));
     }
 
     /// A request on a descriptor of no name (RC7): past offset 0 a file's, at 0 perhaps a pipe's.

@@ -659,7 +659,9 @@ fn of_python(tag: &str, prog: &str, args: &[&str]) -> (Value, Value, String) {
 }
 
 /// `io_uring` by its calls alone: `reg`, a file registered through the ring's registered index,
-/// 16 reads of 64 KiB of it (`regtwo`, with a second ring made before); `over`, 64 reads of
+/// 16 reads of 64 KiB of it (`regtwo`, with a second ring made before; `regclosed`, that one closed;
+/// `regagain`, `reg` in another process while a ring is open here); `skipfail`, a linked read that
+/// fails and asked for no completion, then `over`; `over`, 64 reads of
 /// 16 KiB submitted before any completion is taken, a completion ring of 16 (`oversame`, all of
 /// one `user_data`).
 const RING: &str = r#"
@@ -670,8 +672,13 @@ def call(*a):
     assert r >= 0, (a, os.strerror(ctypes.get_errno()))
     return r
 mode = sys.argv[2]
-if mode == "regtwo":
+if mode in ("regtwo", "regclosed", "regagain"):
     other = call(425, 4, ctypes.create_string_buffer(120))
+if mode == "regclosed":
+    os.close(other)
+if mode == "regagain":
+    import subprocess
+    sys.exit(subprocess.run([sys.executable, "-c", sys.orig_argv[2], sys.argv[1], "reg"]).returncode)
 p = ctypes.create_string_buffer(120)
 ring = call(425, 8, p)
 sqn, cqn = struct.unpack_from("II", p, 0)
@@ -700,6 +707,9 @@ if mode.startswith("reg"):
     for i in range(16):
         put(0, 1, 65536 * i, 65536, i); call(426, at, 1, 1, 1 | 16, 0, 0); total += take()
 else:
+    if mode == "skipfail":
+        put(f, 64 | 4, 1 << 40, 4096, 100); put(f, 0, 0, 4096, 101)
+        call(426, ring, 2, 1, 1, 0, 0); assert take() == [0]
     for i in range(64):
         put(f, 0, 16384 * i, 16384, 0 if mode == "oversame" else i + 1)
         if i % 8 == 7:
@@ -709,23 +719,26 @@ else:
 assert sum(total) == 1 << 20, total
 "#;
 
-/// `RING` in two modes: the first whole, the second not complete, for `why`.
-fn ring(whole: &str, not: &str, why: &str) {
-    let (rec, m, _) = of_python("ring", RING, &[whole]);
-    assert_eq!((m["total"]["bytes_read"].as_u64(), &rec["complete"]), (Some(1 << 20), &Value::Bool(true)), "{whole}: {} {}", rec["incomplete_because"], rec["conversion"]);
+/// `RING` in modes that are whole, then in one that is not complete, for `why`.
+fn ring(whole: &[&str], not: &str, why: &str) {
+    for mode in whole {
+        let (rec, m, _) = of_python("ring", RING, &[mode]);
+        assert_eq!((m["total"]["bytes_read"].as_u64(), &rec["complete"]), (Some(1 << 20), &Value::Bool(true)), "{mode}: {} {}", rec["incomplete_because"], rec["conversion"]);
+    }
     let (rec, _, said) = of_python("ring", RING, &[not]);
     assert_eq!(rec["complete"], false, "{not}: {}", rec["conversion"]);
-    assert!(rec["incomplete_because"].to_string().contains(why) && said.contains(why), "{not}: {} {said}", rec["incomplete_because"]);
+    let because = rec["incomplete_because"].to_string();
+    assert!(because.contains(why) && said.contains(why), "{not}: {because} {said}");
 }
 
 #[test]
 fn io_uring_completions_past_a_full_ring_are_whole_or_not_complete() {
-    ring("over", "oversame", "completion was not recorded");
+    ring(&["over", "skipfail"], "oversame", "completion was not recorded");
 }
 
 #[test]
 fn files_registered_by_a_ring_s_index_are_known_or_not_complete() {
-    ring("reg", "regtwo", "registered index");
+    ring(&["reg"], "regtwo", "registered index");
 }
 
 /// 32-bit calls (`int 0x80`, whose `read` is the 64-bit table's `close`) are not traced as

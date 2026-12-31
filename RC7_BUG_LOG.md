@@ -482,3 +482,14 @@ moves a published number is not here until the user has accepted it.
 - **Fix:** That directory is left out of the copy.
 - **Evidence:** test_contest_s_output_inside_the_io500_directory_is_not_copied_into_itself:
   shutil.Error before; built after.
+
+## 36. io_uring completions past a full completion ring were lost with no word
+
+- **Level:** S1, rare
+- **Where:** capture-ebpf main.rs (io_uring_cqe_overflow), ebpf.rs, ebpf_text.rs (cqe, sqe)
+- **Found by:** Review, strace and eBPF captures of one program compared, round 6 (ebpf)
+- **Defect:** The kernel says them at another tracepoint than io_uring_complete.
+- **Fix:** That tracepoint is traced too, the request found by its user_data; several with one
+  user_data, or a request lost, make the capture incomplete.
+- **Evidence:** io_uring_completions_past_a_full_ring_are_whole_or_not_complete: 409,600 of
+  1,048,576 bytes and complete before; all of them after.
