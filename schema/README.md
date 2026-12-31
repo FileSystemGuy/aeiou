@@ -605,7 +605,8 @@ runner's evaluation, and V16 the runner's at `aeiou run`; every other rule, V1 t
   (`DESIGN_REVIEW.md` §3.75).
 - **V24 a sub-actor positions its ops on an inherited handle** (added 2026-10-14, contract
   0.10, no committed AST affected). In a `parallel` or `loader` body (or, since 2026-12-30, RC5, a
-  `timeline`'s, whose lanes have the files the actor opened before it), a `read` or `write`
+  `timeline`'s, or its cache's `on_evict` body, whose lanes have the files the actor opened
+  before it), a `read` or `write`
   without an `offset`, and any `lseek` or `readdir` (since 2026-12-29, RC3: a directory's position
   is its listing), names a handle that body opened earlier (an `open` of
   the same handle expression, in document order, in the innermost such body). A handle the

@@ -1940,3 +1940,13 @@ A fix that moves a published number is not here until the user has accepted it.
   the rest.
 - **Evidence:** a_fork_too_wide_to_walk_is_estimated_in_little_memory (tests/limits.rs), failed
   before; the document is refused in 0.43 s and 65 MB.
+
+## 166. An eviction's lane could read at the position of the actor's file.
+
+- **Where:** runner/aeiou/src/validate.rs and schema/check.py, V24
+- **Found by:** Second reading of the round's fixes (after1): 04a6c92a's neighbour
+- **Defect:** V24 was applied to a timeline's body and not to its caches' `on_evict` bodies,
+  whose lanes have the actor's open files too.
+- **Fix:** Both checkers walk an `on_evict` body under it.
+- **Evidence:** Two cases of refusals.json, held by both checkers; the refused one passed both
+  before.

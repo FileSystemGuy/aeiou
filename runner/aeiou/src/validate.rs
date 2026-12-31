@@ -2263,7 +2263,9 @@ impl<'a> Checker<'a> {
                     let mut inner = scope.child().forked();
                     st.in_on_evict = true;
                     st.op_body = Some(("an `on_evict` body", "V35"));
+                    let outer = st.fork_opens.replace(Vec::new());
                     self.body(b, &bp, &mut inner, st);
+                    st.fork_opens = outer;
                     st.op_body = None;
                     st.in_on_evict = false;
                 }

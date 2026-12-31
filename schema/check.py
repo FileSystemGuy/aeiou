@@ -2376,7 +2376,7 @@ class Check:
         # an eviction body sees what the timeline sees where it stands, and `victim`
         for b, bp in on_evict:
             self.in_on_evict, self.op_body = True, ("an `on_evict` body", "V35")
-            self.body(b, bp, scope.child().forked())
+            self.fork_body(b, bp, scope.child().forked())
             self.in_on_evict, self.op_body = False, None
         # V24: a lane shares the descriptors the actor opened before the timeline (2026-12-30)
         self.fork_body(a["body"], p + ["body"], scope.child().forked())
