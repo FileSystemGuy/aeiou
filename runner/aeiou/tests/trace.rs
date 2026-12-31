@@ -456,6 +456,22 @@ fn a_missing_input_the_trace_renames_may_still_be_a_links() {
     assert!(e.contains("an earlier replay may have") && e.contains("leaves out made it, of symlink (1)"), "{e}");
 }
 
+/// A trace that reads what only a call it leaves out wrote is refused by the dry run and the run,
+/// before anything is issued, by the call's name and the file's (RC8).
+#[test]
+fn a_trace_that_reads_a_left_out_copy_is_refused() {
+    let d = tmpdir("unfilled");
+    let p = abstract_with(&d, r#"{"aeiou_trace":1,"lanes":1,"creates":["n"],"unfilled":[{"path":"n","call":"sendfile"},{"path":"m","call":"FICLONE"}]}
+{"lane":0,"op":"mkdir","path":"n","mode":493}
+"#, Some(1));
+    for args in [vec!["dry-run", p.to_str().unwrap()], vec!["run", p.to_str().unwrap(), "--root", d.to_str().unwrap(), "--no-drop-caches"]] {
+        let o = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou")).args(&args).args(["--replicas", "1"]).env_remove("AEIOU_CONFIG").output().unwrap();
+        let e = String::from_utf8_lossy(&o.stderr);
+        assert!(!o.status.success() && e.contains("`n`") && e.contains("sendfile") && e.contains("2 file(s)"), "{e}");
+    }
+    assert!(!d.join("n").exists());
+}
+
 /// A file of v0.10.3 that left out `mv`'s renames is to be exported again, never cleaned for
 /// (RC7); the note of a refused one, which made nothing, is another. And a directory the trace made
 /// above one it renamed there carries the hint too.

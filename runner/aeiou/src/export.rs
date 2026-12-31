@@ -339,6 +339,8 @@ pub struct Exporter {
     /// with that open, while nothing the trace shows may have put a byte there: bytes found through
     /// it were there before (`held`).
     fresh: BTreeMap<String, usize>,
+    /// The files whose bytes the trace reads where only a call no line covers wrote them, by it.
+    unfilled: BTreeMap<String, &'static str>,
     /// Of `creates`, those such an open made, and of them those opened to append, whatever name a
     /// rename gave them since: a person's log looks the same, so the header lists them apart.
     unsure: HashSet<String>,
@@ -403,6 +405,7 @@ impl Exporter {
             gone: HashSet::new(),
             moved_to: Vec::new(),
             fresh: BTreeMap::new(),
+            unfilled: BTreeMap::new(),
             unsure: HashSet::new(),
             in_doubt: BTreeMap::new(),
             rets: HashMap::new(),
@@ -762,6 +765,13 @@ impl Exporter {
             self.own.remove(&p);
             self.fresh.remove(&p);
             self.seen.insert(p);
+        }
+    }
+
+    /// The file at `path`, absolute, is read where only `call`, which no line covers, wrote it.
+    pub fn unfilled(&mut self, path: &str, call: &'static str) {
+        if let Ok(p) = self.rel(path) {
+            self.unfilled.entry(p).or_insert(call);
         }
     }
 
@@ -1168,6 +1178,9 @@ impl Exporter {
         }
         if !doubt.is_empty() {
             header["in_doubt"] = json!(doubt.iter().map(|c| c.0).collect::<Vec<_>>());
+        }
+        if !self.unfilled.is_empty() {
+            header["unfilled"] = self.unfilled.iter().map(|(p, c)| json!({"path": p, "call": c})).collect();
         }
         if !self.missing.is_empty() {
             header["missing_opens"] = json!(self.missing);

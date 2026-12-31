@@ -875,7 +875,50 @@ type NameRef = Rc<RefCell<Name>>;
 
 /// A file's size where the trace made it known (created, truncated since), kept as its writes
 /// extend it: an append's base.
-type Size = Rc<Cell<Option<i64>>>;
+type Size = Rc<Shown>;
+
+#[derive(Debug, Default)]
+struct Shown {
+    size: Cell<Option<i64>>,
+    /// The end of what the writes the trace has a line for wrote, and past it the ranges only a
+    /// copy with none did (`copied`), by its call's name: a replay's file has nothing there.
+    wrote: Cell<i64>,
+    left: RefCell<Vec<(i64, i64, &'static str)>>,
+}
+
+impl Shown {
+    fn get(&self) -> Option<i64> {
+        self.size.get()
+    }
+
+    fn set(&self, size: Option<i64>) {
+        if let Some(n) = size {
+            self.wrote.set(self.wrote.get().min(n));
+            self.cut(n, i64::MAX);
+        }
+        self.size.set(size);
+    }
+
+    fn cut(&self, from: i64, to: i64) {
+        if !self.left.borrow().is_empty() {
+            let left = self.left.take().into_iter().flat_map(|(a, b, c)| [(a, b.min(from), c), (a.max(to), b, c)]);
+            self.left.replace(left.filter(|r| r.0 < r.1).collect());
+        }
+    }
+
+    fn copied(&self, from: i64, to: i64, call: &'static str) {
+        let from = from.max(self.wrote.get());
+        if from >= to {
+            return;
+        }
+        self.cut(from, to);
+        let mut left = self.left.borrow_mut();
+        match left.last_mut() {
+            Some(r) if (r.1, r.2) == (from, call) => r.1 = to,
+            _ => left.push((from, to, call)),
+        }
+    }
+}
 
 /// An asynchronous append of `len` bytes issued: where it goes, the end of a file whose size is
 /// known, which the next one issued finds after it. `None` when the size is not known.
@@ -894,7 +937,9 @@ fn rwf_append(flags: Option<&str>) -> bool {
 /// A write of `n` bytes at `off` done: the file of a known size reaches at least its end.
 fn grown(size: &Option<Size>, off: i64, n: i64) {
     if let (Some(s), true) = (size, n > 0 && off >= 0) {
-        s.set(s.get().map(|e| e.max(off + n)));
+        s.wrote.set(s.wrote.get().max(off + n));
+        s.cut(off, off + n);
+        s.size.set(s.get().map(|e| e.max(off + n)));
     }
 }
 
@@ -1546,9 +1591,15 @@ impl Tracer {
                 if let (Some(oid), Some(ex)) = (f.borrow().oid, self.export.as_mut()) {
                     ex.changed(oid);
                 }
-                match at {
-                    Some(at) => grown(&f.borrow().size(), at, n),
-                    None => f.borrow().size().iter().for_each(|s| s.set(None)),
+                match (at, f.borrow().size()) {
+                    (Some(at), Some(s)) if at >= 0 => {
+                        // of a file not made here, what was there is not known
+                        if s.get().is_some() && self.under(f.borrow().path().as_deref()).is_some() {
+                            s.copied(at, at + n, ["copy_file_range", "splice"].into_iter().find(|c| *c == name).unwrap_or("sendfile"));
+                        }
+                        s.size.set(s.get().map(|e| e.max(at + n)));
+                    }
+                    _ => f.borrow().size().iter().for_each(|s| s.set(None)),
                 }
             }
             if given.is_none() {
@@ -1670,11 +1721,11 @@ impl Tracer {
             return n.clone();
         }
         if self.names.len() >= 1024.max(2 * self.names_kept) {
-            self.names.retain(|_, n| Rc::strong_count(n) > 1 || n.borrow().size.get().is_some() || Rc::strong_count(&n.borrow().size) > 1);
+            self.names.retain(|_, n| Rc::strong_count(n) > 1 || n.borrow().size.get().is_some() || !n.borrow().size.left.borrow().is_empty() || Rc::strong_count(&n.borrow().size) > 1);
             self.names_kept = self.names.len();
         }
         let k: Rc<str> = k.into();
-        let n = Rc::new(RefCell::new(Name { path: k.clone(), was: None, gone: false, size: Rc::new(Cell::new(None)) }));
+        let n = Rc::new(RefCell::new(Name { path: k.clone(), was: None, gone: false, size: Rc::default() }));
         self.names.insert(k, n.clone());
         n
     }
@@ -2543,7 +2594,7 @@ impl Tracer {
             let n = if ret >= 0 { ret } else { 0 };
             // a request of no length the probe saw (vectored, or a buffer the kernel picks) is its result's
             let len = if w.nbytes < 0 || (w.nbytes == 0 && n > 0) { n } else { w.nbytes };
-            self.data(w.kind, w.inst, w.tid, &w.path, w.file, w.off, len, n)?;
+            self.data(w.size.as_ref(), w.kind, w.inst, w.tid, &w.path, w.file, w.off, len, n)?;
             w.wrote(n);
             if let (Some(m), Some(ex)) = (w.member, self.export.as_mut()) {
                 ex.member_ret(m, if ret >= 0 { json!(ret) } else { json!(err.unwrap_or("EIO")) });
@@ -2628,7 +2679,7 @@ impl Tracer {
             self.note("aio_completed_in_submit", 1);
         }
         let n = ret.max(0);
-        self.data(w.kind, w.inst, w.tid, &w.path, w.file, w.off, w.nbytes, n)?;
+        self.data(w.size.as_ref(), w.kind, w.inst, w.tid, &w.path, w.file, w.off, w.nbytes, n)?;
         w.wrote(n);
         if let (Some(m), Some(ex)) = (w.member, self.export.as_mut()) {
             ex.member_ret(m, if ret >= 0 { json!(ret) } else { json!(err.unwrap_or("EIO")) });
@@ -2735,7 +2786,7 @@ impl Tracer {
             let n = ret.max(0);
             let end = w.size.as_ref().filter(|_| p.append).and_then(|s| s.get());
             let off = end.unwrap_or(w.off);
-            self.data(w.kind, w.inst, w.tid, &w.path, w.file, off, w.nbytes, n)?;
+            self.data(w.size.as_ref(), w.kind, w.inst, w.tid, &w.path, w.file, off, w.nbytes, n)?;
             if w.kind == W {
                 grown(&w.size, off, n);
             }
@@ -2756,7 +2807,7 @@ impl Tracer {
     fn assume_complete(&mut self, ws: Vec<Waiting>) -> Result<()> {
         for w in ws {
             self.note("aio_results_assumed_complete", 1);
-            self.data(w.kind, w.inst, w.tid, &w.path, w.file, w.off, w.nbytes, w.nbytes)?;
+            self.data(w.size.as_ref(), w.kind, w.inst, w.tid, &w.path, w.file, w.off, w.nbytes, w.nbytes)?;
         }
         Ok(())
     }
@@ -2788,8 +2839,19 @@ impl Tracer {
         }
     }
 
+    /// A read of `n` bytes at `off` of the file at `p`: whether a copy with no line put any there.
+    fn read_back(&mut self, size: Option<&Size>, p: &str, off: i64, n: i64) {
+        let call = size.and_then(|s| s.left.borrow().iter().find(|r| r.0 < off.saturating_add(n) && off < r.1).map(|r| r.2));
+        if let (Some(call), Some(ex)) = (call, self.export.as_mut()) {
+            ex.unfilled(p, call);
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
-    fn data(&mut self, kind: usize, inst: i64, tid: i64, p: &str, file: Option<u64>, off: i64, len: i64, n: i64) -> Result<()> {
+    fn data(&mut self, size: Option<&Size>, kind: usize, inst: i64, tid: i64, p: &str, file: Option<u64>, off: i64, len: i64, n: i64) -> Result<()> {
+        if kind == R {
+            self.read_back(size, p, off, n);
+        }
         match self.metrics.as_mut() {
             Some(m) => m.data(kind, inst, tid, p, file, off, len, n),
             None => Ok(()),
@@ -3185,7 +3247,7 @@ impl Tracer {
                     self.note("data_ops_without_offset", 1);
                 }
                 let held = f.as_ref().and_then(|f| f.borrow().file);
-                self.data(kind, inst, tid, &run_path(&f, p), held, offset, length, ret.max(0))?;
+                self.data(size.as_ref(), kind, inst, tid, &run_path(&f, p), held, offset, length, ret.max(0))?;
                 if let (Some(oid), true) = (self.oid_or_note(f.as_ref(), KINDS[kind], when)?, offset >= 0) {
                     let ex = self.export.as_mut().unwrap();
                     if base.is_some() {
@@ -3222,11 +3284,14 @@ impl Tracer {
             }
             let Some(oid) = self.oid_or_note(Some(&f), "mmap", when)? else { return Ok(()) };
             let (Some(length), Some(off)) = (int0(&a[1]), int0(&a[5])) else { return Ok(()) };
-            let size = f.borrow().size().and_then(|s| s.get());
+            let shown = f.borrow().size();
+            // the file's own end where the trace knows it: a mapping may pass it
+            let n = shown.as_ref().and_then(|s| s.get()).map_or(length, |s| (s - off).clamp(0, length));
+            if let Some(p) = self.under(fp.as_deref()) {
+                self.read_back(shown.as_ref(), &p, off, n);
+            }
             let ex = self.export.as_mut().unwrap();
             ex.note("mmap_as_read", 1);
-            // the file's own end where the trace knows it: a mapping may pass it
-            let n = size.map_or(length, |s| (s - off).clamp(0, length));
             ex.mapping(when, oid, off, length, n);
             return Ok(());
         }
@@ -3367,7 +3432,7 @@ impl Tracer {
                 if waiting.is_empty() {
                     self.aio.remove(&key);
                 }
-                self.data(w.kind, w.inst, w.tid, &w.path, w.file, w.off, w.nbytes, res.max(0))?;
+                self.data(w.size.as_ref(), w.kind, w.inst, w.tid, &w.path, w.file, w.off, w.nbytes, res.max(0))?;
                 w.wrote(res);
                 if let (Some(m), Some(ex)) = (w.member, self.export.as_mut()) {
                     ex.member_ret(m, if res >= 0 { json!(res) } else { json!(errno_name(-res)) });
@@ -3401,6 +3466,10 @@ impl Tracer {
                     if p.is_some() || size.get().is_some() {
                         size.set(a.get(1).and_then(|x| int0(x)));
                     }
+                } else if name == "ioctl" && p.is_some() && size.get().is_some() && a.get(1).is_some_and(|r| r.ends_with("FICLONE")) {
+                    // its size is the source's, which is not told
+                    size.set(None);
+                    size.copied(0, i64::MAX, "FICLONE");
                 } else if let Some(now) = size.get() {
                     let v = match name {
                         // the size a mode leaves: a hole punched, a range kept, leaves it; a range
@@ -3591,7 +3660,7 @@ impl Tracer {
                 self.note("uring_submissions_without_completion", 1);
             } else if let Some(w) = u.data {
                 self.note("uring_results_assumed_complete", 1);
-                self.data(w.kind, w.inst, w.tid, &w.path, w.file, w.off, w.nbytes, w.nbytes)?;
+                self.data(w.size.as_ref(), w.kind, w.inst, w.tid, &w.path, w.file, w.off, w.nbytes, w.nbytes)?;
             }
         }
         // requests whose results the trace does not show (reaped from the ring in user space,

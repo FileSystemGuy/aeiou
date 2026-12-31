@@ -3346,7 +3346,12 @@ back before the second.
   link; what the trace does to the link itself since (a rename of it, its removal, a stat or an access of its name) is
   left out and noted (`not_exported:rename:a symbolic link the trace made`), and a path through it is written as the one
   it led to (`Tracer::through`, 2026-12-31, RC8: `latest`, as trainers keep one, was taken for an input, and the replay
-  refused). Nothing that frees or moves a
+  refused). A copy the kernel makes (`copy_file_range`, `sendfile`, `splice`, `FICLONE`) is left out too, noted by name
+  (what a copy is to be in the trace is not decided), so its file is empty in a replay. Where the trace then reads, or
+  maps, bytes that only such a copy put in a file the trace made, the header names the file and the call
+  (`"unfilled": [{"path", "call"}]`, 2026-12-31, RC8), `export` warns, and the file is refused when it is loaded, by a dry run and a run,
+  before any op; until then a read stopped the run, and a mapped one ended at byte 0 and the run passed. A file of
+  v0.10.4 or before has no such list. Nothing that frees or moves a
   file's space is dropped: the filesystem's work of taking a file's extents apart and
   reclaiming them, deferred, is a load of its own. The runner issues both as the trace made
   them under every API (`truncate` inline under `io_uring`, which has no opcode for a path;

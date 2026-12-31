@@ -191,6 +191,15 @@ pub struct Header {
     /// The opens the trace did not show, which the exporter synthesized: `{path, lane, first}`.
     #[serde(default)]
     pub missing_opens: Vec<serde_json::Value>,
+    /// The files read where only a call the file leaves out wrote them: `{path, call}` (RC8).
+    #[serde(default)]
+    pub unfilled: Vec<serde_json::Value>,
+}
+
+/// Why a trace whose header lists `unfilled` files cannot be replayed; `None` where it lists none.
+pub fn unfilled(files: &[serde_json::Value]) -> Option<String> {
+    let first = files.first()?;
+    Some(format!("reads back what only a call no line covers wrote in {} file(s), `{}` by {} the first: a replay makes no such copy, so it would read what is not there. `aeiou-trace export --exclude` leaves such files out", files.len(), first["path"].as_str().unwrap_or(""), first["call"].as_str().unwrap_or("")))
 }
 
 impl Header {
@@ -424,6 +433,9 @@ impl TraceFile {
         }
         for p in header.creates.iter().chain(&header.in_doubt).chain(&header.moved_to) {
             check_path(name, h + 1, p, false)?;
+        }
+        if let Some(why) = unfilled(&header.unfilled) {
+            bail!("trace `{name}` {why}");
         }
         // the header's count is a hint, never trusted for an allocation
         let mut lines = Vec::with_capacity(header.lines.min(text.len() / 32));

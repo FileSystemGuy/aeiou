@@ -424,6 +424,47 @@ fn a_symbolic_link_the_trace_made_is_left_out_and_seen_through() {
     assert_eq!(l.len(), 1, "{l:?}");
 }
 
+/// What only a call the file leaves out put in a file (`sendfile`, `copy_file_range`, `FICLONE`) is
+/// not there in a replay: a trace that reads it back says so in its header and at the export
+/// (RC8: a mapped read of such a file ended at byte 0 and the run passed).
+#[test]
+fn a_read_of_what_a_left_out_copy_wrote_is_said() {
+    let open = r#"openat(AT_FDCWD</d>, "/d/b", O_RDWR|O_CREAT|O_TRUNC, 0644) = 3</d/b>"#;
+    let send = r#"sendfile(3</d/b>, 5</x/a>, NULL, 100) = 100"#;
+    let copy = r#"copy_file_range(5</x/a>, NULL, 3</d/b>, NULL, 100, 0) = 100"#;
+    let clone = r#"ioctl(3</d/b>, BTRFS_IOC_CLONE or FICLONE, 5</x/a>) = 0"#;
+    let read = r#"pread64(3</d/b>, ""..., 50, 20) = 50"#;
+    let map = r#"mmap(NULL, 100, PROT_READ, MAP_SHARED, 3</d/b>, 0) = 0x7f0000000000"#;
+    let write = |at: i64, n: i64| format!(r#"pwrite64(3</d/b>, ""..., {n}, {at}) = {n}"#);
+    let (all, half, after) = (write(0, 100), write(0, 50), write(100, 10));
+    let tail = r#"pread64(3</d/b>, ""..., 10, 100) = 10"#;
+    for (tag, calls, want) in [
+        ("sendfile read", vec![open, send, read], Some("sendfile")),
+        ("copy read", vec![open, copy, read], Some("copy_file_range")),
+        ("copy mapped", vec![open, copy, map], Some("copy_file_range")),
+        ("clone read", vec![open, clone, read], Some("FICLONE")),
+        ("clone refused", vec![open, r#"ioctl(3</d/b>, BTRFS_IOC_CLONE or FICLONE, 5</x/a>) = -1 EOPNOTSUPP (Operation not supported)"#, copy], None),
+        ("never read", vec![open, send], None),
+        ("written over", vec![open, send, &all, read], None),
+        ("written over in part", vec![open, send, &half, read], Some("sendfile")),
+        ("a hole of the copy's", vec![open, send, &after, read], Some("sendfile")),
+        ("only what a write put", vec![open, send, &after, tail], None),
+        ("cut off", vec![open, send, "ftruncate(3</d/b>, 0) = 0", &all, read], None),
+        ("made anew", vec![open, send, "close(3</d/b>) = 0", open, &all, read], None),
+        ("renamed and reopened", vec![open, send, "close(3</d/b>) = 0", r#"rename("/d/b", "/d/c") = 0"#, r#"openat(AT_FDCWD</d>, "/d/c", O_RDONLY) = 3</d/c>"#, r#"read(3</d/c>, ""..., 100) = 100"#], Some("sendfile")),
+        ("made at its length", vec![open, "ftruncate(3</d/b>, 100) = 0", send, read], Some("sendfile")),
+        ("over what a write put", vec![open, &all, send, read], None),
+        ("into what was there", vec![r#"openat(AT_FDCWD</d>, "/d/b", O_RDWR) = 3</d/b>"#, send, read], None),
+        ("a copy out", vec![open, &all, "sendfile(5</x/a>, 3</d/b>, NULL, 100) = 100", read], None),
+        ("by io_submit", vec![open, send, r#"io_submit(0x7f0000000000, 1, [{aio_data=0x1, aio_lio_opcode=IOCB_CMD_PREAD, aio_fildes=3</d/b>, aio_buf=0x1, aio_nbytes=100, aio_offset=0}]) = 1"#, r#"io_getevents(0x7f0000000000, 1, 1, [{data=0x1, obj=0x1, res=100, res2=0}], NULL) = 1"#], Some("sendfile")),
+    ] {
+        let (h, _, said) = exported_and_said(tag, &strace(&calls));
+        let path = if tag.starts_with("renamed") { "c" } else { "b" };
+        assert_eq!(h.get("unfilled").cloned(), want.map(|c| json!([{"path": path, "call": c}])), "{tag}: {h}");
+        assert_eq!(want.is_some(), said.contains("WARNING") && said.contains(&format!("`{path}`")) && want.is_some_and(|c| said.contains(c)), "{tag}: {said}");
+    }
+}
+
 const HEAD: &str = r#"{"aeiou_requests":1}"#;
 
 fn request(at: f64, method: &str, target: &str) -> String {
