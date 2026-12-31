@@ -53,6 +53,9 @@ with open(os.path.join(a.index, a.prefix + "_disk.index"), "rb") as f:
 if held != dim:                                      # the degree came out one too high for mips, and below zero for pq_disk_bytes
     sys.exit(f"params.py: {a.prefix}_disk.index holds vectors of {held} dimensions where the base's have {dim}: a build with the mips "
              "metric or with pq_disk_bytes, which diskann_build does not model (l2 with whole vectors is what it does)")
+if os.path.exists(os.path.join(a.index, a.prefix + "_disk.index_pq_pivots.bin")):     # codes as many as the dimensions pass the check above
+    sys.exit(f"params.py: {a.prefix}_disk.index_pq_pivots.bin is there: a build with pq_disk_bytes, which diskann_build does not model "
+             "(its disk index holds whole vectors)")
 sectors = 1 + -(-points // max(1, 4096 // node)) * -(-node // 4096)
 if size("_disk.index") // 4096 != sectors:
     sys.exit(f"params.py: {a.prefix}_disk.index is {size('_disk.index') // 4096} sectors where its header's "
