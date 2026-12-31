@@ -49,7 +49,8 @@ def main():
     faiss.write_index(index, os.path.join(a.out, "populated.index"))
     for f in names + [trained]:
         os.unlink(f)
-    print("%d vectors, %d lists, code_size %d" % (index.ntotal, index.nlist, index.code_size),
+    ivf = faiss.extract_index_ivf(index)      # behind the transforms of an `OPQ…,IVF…` factory
+    print("%d vectors, %d lists, code_size %d" % (index.ntotal, ivf.nlist, ivf.code_size),
           file=sys.stderr)
 
 

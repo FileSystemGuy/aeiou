@@ -16,6 +16,15 @@ def fvecs(path):
     return a.reshape(-1, d + 1)[:, 1:].copy().view("float32")
 
 
+def ivf_of(faiss, index, xq):
+    """The IVF index in `index`, which may have transforms before it (`OPQ…,IVF…,PQ…`, a FAISS IndexPreTransform), and
+    the queries as its quantizer takes them (2026-12-30: until then the kit stopped on such an index)."""
+    if hasattr(index, "chain"):
+        for i in range(index.chain.size()):
+            xq = faiss.downcast_VectorTransform(index.chain.at(i)).apply(xq)
+    return faiss.extract_index_ivf(index), xq
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("out")
@@ -32,7 +41,7 @@ def main():
     xq = fvecs(a.queries_file)[:a.queries]
     os.chdir(a.out)                      # the index by its name in OUT; it names its lists file absolutely (mkindex.py)
     index = faiss.read_index("populated.index")
-    index.nprobe = a.nprobe
+    ivf_of(faiss, index, xq[:0])[0].nprobe = a.nprobe
     for i in range(0, len(xq), a.batch):
         index.search(xq[i:i + a.batch], a.k)
 

@@ -9,7 +9,7 @@ Drops the lists file from the page cache, searches, then compares the file's res
 import argparse, ctypes, mmap, os
 import numpy as np
 
-from search import fvecs
+from search import fvecs, ivf_of
 
 PAGE = mmap.PAGESIZE
 libc = ctypes.CDLL(None, use_errno=True)
@@ -74,10 +74,11 @@ def main():
     data = os.path.join(os.path.abspath(a.out), "merged_index.ivfdata")
     os.chdir(a.out)
     index = faiss.read_index("populated.index")
-    index.nprobe = a.nprobe
-    od = faiss.downcast_InvertedLists(index.invlists)
+    ivf, asked = ivf_of(faiss, index, xq)
+    ivf.nprobe = a.nprobe
+    od = faiss.downcast_InvertedLists(ivf.invlists)
     rec = od.code_size + 8
-    _, probes = index.quantizer.search(xq, a.nprobe)
+    _, probes = ivf.quantizer.search(asked, a.nprobe)
     drop(data)
     cold = resident(data)
     r0 = nfs_reads(data)

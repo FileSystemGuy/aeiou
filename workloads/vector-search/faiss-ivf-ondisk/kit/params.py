@@ -13,7 +13,7 @@ queries of one, and its `calls` the queries over the call's (2026-12-30: until t
 import argparse, json, os, re, sys
 import numpy as np
 
-from search import fvecs
+from search import fvecs, ivf_of
 
 READ = re.compile(r" read\(\d+<[^>]*/populated\.index>.*, (\d+)\) = \d+")
 
@@ -93,9 +93,10 @@ def main():
         trace = f.readlines()
     os.chdir(a.out)
     index = faiss.read_index("populated.index")
-    od = faiss.downcast_InvertedLists(index.invlists)
+    ivf, xq = ivf_of(faiss, index, xq)
+    od = faiss.downcast_InvertedLists(ivf.invlists)
     size = np.array([od.lists.at(i).size for i in range(od.nlist)]) * (od.code_size + 8)
-    _, probes = index.quantizer.search(xq, a.nprobe)
+    _, probes = ivf.quantizer.search(xq, a.nprobe)
     print(json.dumps(params(a, size, probes, od.code_size, trace, os.path.getsize("populated.index"))))
 
 

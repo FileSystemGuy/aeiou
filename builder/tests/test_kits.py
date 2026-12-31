@@ -2163,6 +2163,26 @@ def test_faiss_kit_builds_searches_fits_and_faults_the_case_s_index(tmp_path):
     assert [c["n"] for c in _calls(calls, "omp_set_num_threads")] == [1]
 
 
+def test_faiss_kit_takes_an_index_behind_a_transform(tmp_path):
+    """The kit run whole on an `OPQ…,IVF…,PQ…` index, whose IVF fields are behind the transform: nprobe reaches the
+    search, and params.py and faults.py probe with the queries transformed (RC7)."""
+    np = pytest.importorskip("numpy")
+    rng = np.random.default_rng(1)
+    (tmp_path / "sift").mkdir()
+    for name, n in (("learn", 50), ("base", 101), ("query", 40)):
+        _fvecs(tmp_path / f"sift/sift_{name}.fvecs", rng.random((n, 8)))
+    (tmp_path / "trace.txt").write_text("")
+    kit = WL / "vector-search/faiss-ivf-ondisk/kit"
+    r, _ = _standin_run(tmp_path, kit / "mkindex.py", "sift", "out", "--factory", "OPQ4,IVF16,PQ4", cwd=tmp_path)
+    assert r.returncode == 0 and r.stderr == "101 vectors, 16 lists, code_size 4\n", r.stderr
+    r, calls = _standin_run(tmp_path, kit / "search.py", "out", "sift/sift_query.fvecs", "--queries", 3, "--nprobe", 5, cwd=tmp_path)
+    assert r.returncode == 0 and [c["nprobe"] for c in _calls(calls, "Index.search")] == [5] * 3, r.stderr
+    for script, args, n in (("params.py", ["trace.txt", "d"], 40), ("faults.py", ["--queries", 2], 2)):
+        r, calls = _standin_run(tmp_path, kit / script, "out", "sift/sift_query.fvecs", *args, "--nprobe", 5, cwd=tmp_path)
+        assert r.returncode == 0, r.stderr
+        assert [c["n"] for c in _calls(calls, "VectorTransform.apply")] == [n] == [c["n"] for c in _calls(calls, "quantizer.search")]
+
+
 def test_diskann_build_kit_converts_the_base_and_builds_as_the_case_says(tmp_path):
     """`diskann-build/kit/build.py` as its README runs it: `--fbin` writes the fvecs rows as an
     .fbin; a build of the base into INDEX_DIR (made) asks for the case's graph degree, build list

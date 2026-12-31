@@ -2,7 +2,8 @@
 in list `i mod nlist` and whose coarse quantizer probes lists `7q, 7q + 1, …` for query `q`.
 `write_index` writes the index's fields as JSON; `read_index` opens the lists file under the name
 `merge_ondisk` stored, relative to the working directory, as `OnDiskInvertedLists` does when not
-given `IO_FLAG_ONDISK_SAME_DIR`."""
+given `IO_FLAG_ONDISK_SAME_DIR`. `OPQ<m>,IVF<nlist>,PQ<m>` is that index behind one transform, which has
+none of the IVF index's fields, as the real `IndexPreTransform`."""
 import json
 import os
 
@@ -68,26 +69,72 @@ class Index:
         record("Index.search", n=len(x), k=k, nprobe=self.nprobe)
 
 
+class _Transform:
+    def apply(self, x):
+        record("VectorTransform.apply", n=len(x))
+        return x
+
+
+class _Chain:
+    def size(self):
+        return 1
+
+    def at(self, i):
+        return _Transform()
+
+
+class IndexPreTransform:
+    def __init__(self, ivf):
+        self.__dict__.update(ivf=ivf, chain=_Chain())
+
+    def __setattr__(self, name, value):                   # the real class refuses a name it has not
+        raise AttributeError(f"'IndexPreTransform' object has no attribute '{name}'")
+
+    @property
+    def ntotal(self):
+        return self.ivf.ntotal
+
+    def train(self, x):
+        self.ivf.train(x)
+
+    def add_with_ids(self, x, ids):
+        self.ivf.add_with_ids(x, ids)
+
+    def search(self, x, k):
+        self.ivf.search(x, k)
+
+
+def extract_index_ivf(index):
+    return getattr(index, "ivf", index)
+
+
+def downcast_VectorTransform(vt):
+    return vt
+
+
 def index_factory(d, description):
     record("index_factory", d=d, description=description)
-    ivf, pq = description.split(",")
-    return Index(d, int(ivf[3:]), int(pq[2:]))
+    *transform, ivf, pq = description.split(",")
+    index = Index(d, int(ivf[3:]), int(pq[2:]))
+    return IndexPreTransform(index) if transform else index
 
 
 def write_index(index, fname):
     record("write_index", path=fname)
+    transform, index = hasattr(index, "chain"), extract_index_ivf(index)
     with open(fname, "w") as f:
-        json.dump({"d": index.d, "nlist": index.nlist, "code_size": index.code_size, "counts": index.counts,
+        json.dump({"transform": transform, "d": index.d, "nlist": index.nlist, "code_size": index.code_size, "counts": index.counts,
                    "ivfdata": index.ivfdata}, f)
 
 
 def read_index(fname):
     record("read_index", path=fname, cwd=os.getcwd())
     with open(fname) as f:
-        index = Index(**json.load(f))
+        fields = json.load(f)
+    transform, index = fields.pop("transform"), Index(**fields)
     if index.ivfdata is not None:
         open(index.ivfdata, "rb").close()
-    return index
+    return IndexPreTransform(index) if transform else index
 
 
 def downcast_InvertedLists(il):

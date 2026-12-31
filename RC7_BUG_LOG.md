@@ -103,3 +103,15 @@ moves a published number is not here until the user has accepted it.
   1,828 after; a_dead_takeover_is_taken_over_not_removed fails before and passes after. A model
   of the protocol, one system call a step with a pause or a kill anywhere, finds the defect in
   the old code with three commands and nothing in the new with four.
+
+## 7. The FAISS kit stopped on an index with a transform before its IVF
+
+- **Level:** S2, rare
+- **Where:** workloads/vector-search/faiss-ivf-ondisk/kit (search.py, params.py, faults.py,
+  mkindex.py)
+- **Found by:** Review, the real application, round 6 (smallkits)
+- **Defect:** An OPQ or PCA index is an IndexPreTransform, which has no invlists or nprobe:
+  every script stopped in an AttributeError.
+- **Fix:** ivf_of takes the IVF index inside, and the queries through its transforms.
+- **Evidence:** OPQ32_64,IVF256,PQ32 and PCA32,IVF256,Flat run through the whole kit; the probed
+  lists' sizes sum to faiss's own ndis. test_faiss_kit_takes_an_index_behind_a_transform.
