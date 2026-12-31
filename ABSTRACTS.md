@@ -564,7 +564,11 @@ order: `dcp.load` sorts the state dict's keys, so `layer.10` comes before `layer
   buffer empty;
 - the item at the end of the file is the exception: a fill that reaches EOF is consumed
   whole by the read that caused it, so the zip reader's six steps back from the end (22, 42,
-  98, 561, 727, 857 bytes before it) are six short fills.
+  98, 561, 727, 857 bytes before it) are six short fills. *2026-12-30:* and so is every item
+  longer than the buffer where the buffer is no longer than that 4,096-byte search (`st_blksize` 4096: ext4, XFS,
+  tmpfs), whose fill ends at the item's own end: six whole fills, but for an item that ends within 4,096
+  bytes of the buffer, where only the steps to before the last fill are (traced with torch 2.13;
+  the abstract had them for the last item alone, and the committed script has the rule).
 
 **Abstract** (rewritten from the traces; the buffer's start is carried from item to item
 with `bst @ k-1`, §9.5).

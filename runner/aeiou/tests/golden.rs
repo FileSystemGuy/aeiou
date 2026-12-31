@@ -67,7 +67,9 @@ fn hashes_match_check_py() {
         // 2026-10-23: the job's and the model's values required (its unsettled case four-items), `buf` and `meta_buf`
         // the st_blksize of its input namespaces (contract 0.12), DESIGN_REVIEW §3.78
         // 2026-11-22: a rank's restore in a span outside a timeline, `load` (contract 0.24), no fingerprint changed
-        ("dcp_load", "de086ee6c86ab4fb28736fc140ff56b0cffa2d61b8d25e89b41e34d11515ce71"),
+        // 2026-12-30: under a buffer of 4096 or less, a fill at every step back from an item's end, not the last item's
+        // alone, no fingerprint here moved
+        ("dcp_load", "4f1b9f53356038e6556bbdbf5b2df35644e9a4f27aeab137f541c865e0879019"),
         // 2026-10-23: the job's and the GPU's values required (its unsettled case four-items), `buf` and `xfer`
         // the st_blksize of its namespace (contract 0.12), DESIGN_REVIEW §3.78
         // 2026-11-22: a rank's shard file in a span outside a timeline, `shard` (contract 0.24), no fingerprint changed

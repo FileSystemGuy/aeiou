@@ -3061,6 +3061,29 @@ def test_the_prefill_is_the_prompts_whatever_the_step(tmp_path):
 
 
 @pytest.mark.skipif(not RUNNER_BIN.exists(), reason="runner binary not built")
+def test_dcp_load_steps_back_through_each_item_s_end_under_a_4096_byte_buffer(tmp_path):
+    """The reads and seeks on the shard file are those of `torch.distributed.checkpoint.load` (torch 2.13, traced
+    2026-12-30 on ext4), items just above the buffer among them: a fill of 4096 at an item's last 4096 bytes ends at its
+    end, and each later step of the zip reader is a fill of its own, which the abstract had for the file's last item
+    alone (60 reads for 89). A larger buffer plans what it did."""
+    a = ([4096] * 3 + [1 << 20] * 2 + [16 << 20] + [32 << 20] * 2 + [64 << 20], [6, 3, 8, 0, 1, 4, 7, 2, 5])
+    b = ([3000, 8000, 60000, 64000, 200000, 300000, 1040000, 1047000, 1048000, 4 << 20, 8 << 20, 16 << 20], [9, 10, 4, 7, 8, 6, 5, 3, 2, 1, 0, 11])
+    c = ([16, 100, 2304, 2600, 2800, 3000, 3392, 3400, 3600, 4096, 4096, 4200, 5000, 6000, 6500, 7000, 7488, 7500, 8192, 9000, 12000],
+         [3, 4, 14, 15, 16, 17, 18, 19, 20, 1, 0, 2, 5, 10, 6, 7, 8, 9, 11, 12, 13])
+    for (sizes, order), want in ((a, {4096: (89, 338), 8192: (45, 296), 1 << 20: (44, 293)}), (b, {4096: (140, 477), 8192: (73, 409), 1 << 20: (37, 365)}),
+                                 (c, {4096: (149, 723), 8192: (53, 633), 1 << 20: (12, 563)})):
+        off = [0]
+        for n in sizes:
+            off.append(off[-1] + 704 + n + 873 - n % 64)
+        for buf, (reads, seeks) in want.items():
+            r = _dry("checkpointing/dcp-load/dcp_load.ast.json", tmp_path, {"items": len(sizes), "item_bytes": sizes, "item_off": off[:-1], "read_order": order,
+                     "shard_readers": 1, "meta_bytes": 1000, "restore_step": 1, "buf": buf}, "--gpu", "0")
+            assert r.returncode == 0, r.stderr
+            ops = re.findall(r"\b(read|lseek) \S*distcp", r.stdout)
+            assert (ops.count("read"), ops.count("lseek")) == (reads, seeks), (sizes[0], buf)
+
+
+@pytest.mark.skipif(not RUNNER_BIN.exists(), reason="runner binary not built")
 def test_faiss_lists_longer_than_256_kib_are_read_whole_in_a_slot_that_holds_them(tmp_path):
     """The slot was 256 KiB whatever the index, so an index of longer lists was made and read cut to it."""
     values = {"threads": 1, "calls": 3, "batch": 1, "nprobe": 2, "list_pop": {"zipf": {"s": 0.2}}, "distance": 0, "lists": 8,

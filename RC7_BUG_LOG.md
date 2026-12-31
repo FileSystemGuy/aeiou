@@ -556,3 +556,17 @@ moves a published number is not here until the user has accepted it.
   binary before credit 5,000 bytes to the wrong file, complete; none, and not complete, after.
   While a request that changes a slot is in flight only its own chain is told what is there:
   a_slot_with_an_open_in_flight_is_its_chain_s_alone.
+
+## 42. dcp_load read each item's end in one fill under a 4 KiB buffer
+
+- **Level:** S1, common
+- **Where:** workloads/checkpointing/dcp-load/dcp_load.py
+- **Found by:** Review, the real application, round 6 (smallkits)
+- **Defect:** With st_blksize 4096 (ext4, XFS, tmpfs) the zip reader's fill at an item's last
+  4,096 bytes ends at its end, so each later step back is a fill; the abstract had them for the
+  file's last item only, 60 reads for 89.
+- **Fix:** The steps back are fills for every item longer than a buffer of 4,096 or less; an
+  item that ends within 4,096 bytes of the buffer goes on from the buffer's end.
+- **Evidence:** The same seeks and reads in the same order as torch 2.13 at 4096 for four
+  checkpoints; no op moved at 5000 bytes to 4 MiB.
+  test_dcp_load_steps_back_through_each_item_s_end_under_a_4096_byte_buffer.

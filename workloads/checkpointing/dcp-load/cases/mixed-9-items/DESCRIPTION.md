@@ -7,7 +7,7 @@ application's I/O is the README's [Fidelity](README.md#fidelity) section, writte
 
 ## In brief
 
-DCP load: every rank reads .metadata, then the items of its shard file (fan-in `shard_readers`). In the catalog it is `checkpointing/dcp-load`: application `torch-dcp`, format `dcp`, phase training, domain ai. An example case (`mixed-9-items`: model-state data), its parameters holding at 2 replicas. Traced: a capture is within the tolerances. It reads the objects of `ckpt`, each 73.0 MiB. It reads the objects of `ckpt_meta`, each 3.9 KiB. Each of the 2 `gpu` actors (one per GPU): in phase `restore`, on an object of `ckpt_meta`, open, fstat, ioctl TCGETS, lseek; once: read 1 MiB; on an object of `ckpt_meta`, close; on an object of `ckpt`, open, fstat, ioctl TCGETS, lseek; 9 times: when `not head_in`, lseek; lseek; when `not head_in`, lseek; twice: lseek; when `not head_in`, read 1 MiB; twice: lseek; when `not end_in`, when `o + n > be`, lseek; lseek 4 times, read 1 MiB; when `far`, lseek; lseek; when `far`, read 1 MiB; when `last`, 6 times: lseek, read 1 MiB; 8 times: lseek; when `far or last`, lseek; lseek; when `far or last`, read 1 MiB; 5 times: lseek; when `far or last`, lseek; lseek; when `far or last`, read 1 MiB; 3 times: lseek; when `far and hdr + item_bytes[t] > buf`, read `hdr + item_bytes[t] − buf`, otherwise 21 times: lseek; on an object of `ckpt`, close; a barrier with every GPU. Measured by dry run at 2 replicas (626 ops: 548 lseek, 62 read, 4 close, 4 fstat, 4 ioctl, 4 open; 174.0 MiB read, nothing written): read runs: medium (16 MiB); read requests: medium (14 MiB); share of bytes read: read-only (100%); metadata ops per data op: low (0.194); reads its own writes: no; share of bytes read that are re-reads: some (16.1%); share of accessed bytes on the most accessed 1% of bytes: uniform (4.2%).
+DCP load: every rank reads .metadata, then the items of its shard file (fan-in `shard_readers`). In the catalog it is `checkpointing/dcp-load`: application `torch-dcp`, format `dcp`, phase training, domain ai. An example case (`mixed-9-items`: model-state data), its parameters holding at 2 replicas. Traced: a capture is within the tolerances. It reads the objects of `ckpt`, each 73.0 MiB. It reads the objects of `ckpt_meta`, each 3.9 KiB. Each of the 2 `gpu` actors (one per GPU): in phase `restore`, on an object of `ckpt_meta`, open, fstat, ioctl TCGETS, lseek; once: read 1 MiB; on an object of `ckpt_meta`, close; on an object of `ckpt`, open, fstat, ioctl TCGETS, lseek; 9 times: when `not head_in`, lseek; lseek; when `not head_in`, lseek; twice: lseek; when `not head_in`, read 1 MiB; twice: lseek; when `not end_in`, when `o + n > be`, lseek; lseek 4 times, read 1 MiB; when `far and not near`, lseek; lseek; when `far`, read 1 MiB; when `last or tight`, 6 times: when `last or not near or n − tail_back[b] < buf`, lseek, read 1 MiB; 8 times: lseek; when `far or last`, lseek; lseek; when `far or last`, read 1 MiB; 5 times: lseek; when `far or last`, lseek; lseek; when `far or last`, read 1 MiB; 3 times: lseek; when `far and rest > 0`, read `(if tight and rest ≤ buf then buf else rest)`, otherwise 21 times: lseek; on an object of `ckpt`, close; a barrier with every GPU. Measured by dry run at 2 replicas (626 ops: 548 lseek, 62 read, 4 close, 4 fstat, 4 ioctl, 4 open; 174.0 MiB read, nothing written): read runs: medium (16 MiB); read requests: medium (14 MiB); share of bytes read: read-only (100%); metadata ops per data op: low (0.194); reads its own writes: no; share of bytes read that are re-reads: some (16.1%); share of accessed bytes on the most accessed 1% of bytes: uniform (4.2%).
 
 ## The account
 
@@ -67,7 +67,10 @@ The API the traced application used: `posix` sync (none declared); a run under a
       - `end_in` = `o + n < be`.
       - `far` = `n > buf`.
       - `last` = `o + n = item_off[items − 1] + hdr + item_bytes[items − 1] + trailer − (item_bytes[items − 1] mod 64)`.
-      - `bst` = `(if not end_in and far and hdr + item_bytes[t] > buf then -1 else (if head_in and end_in then pb else o))`.
+      - `tight` = false (`far and buf ≤ eocd_scan`).
+      - `near` = `tight and n − eocd_scan < buf`.
+      - `rest` = `hdr + item_bytes[t] − buf`.
+      - `bst` = `(if not end_in and far and rest > 0 then (if tight and rest ≤ buf then o + buf else -1) else (if head_in and end_in then pb else o))`.
       - If `not head_in`:
         - `lseek` `c` to `o` from the start.
       - `lseek` `c` to 0 from the current position.
@@ -87,15 +90,16 @@ The API the traced application used: `posix` sync (none declared); a run under a
         - `lseek` `c` to `o` from the start.
         - `lseek` `c` to 0 from the current position.
         - `read` `c`: 1 MiB (`buf`) at the file position.
-        - If `far`:
+        - If `far and not near`:
           - `lseek` `c` to `o + n − eocd_scan` from the start.
         - `lseek` `c` to 0 from the current position.
         - If `far`:
           - `read` `c`: 1 MiB (`buf`) at the file position.
-        - If `last`:
+        - If `last or tight`:
           - 6 times (`len(tail_back)`), `b` = 0 to 5:
-            - `lseek` `c` to `o + n − tail_back[b]` from the start.
-            - `read` `c`: 1 MiB (`buf`) at the file position.
+            - If `last or not near or n − tail_back[b] < buf`:
+              - `lseek` `c` to `o + n − tail_back[b]` from the start.
+              - `read` `c`: 1 MiB (`buf`) at the file position.
         - 8 times, `tell8` = 0 to 7:
           - `lseek` `c` to 0 from the current position.
         - If `far or last`:
@@ -112,8 +116,8 @@ The API the traced application used: `posix` sync (none declared); a run under a
           - `read` `c`: 1 MiB (`buf`) at the file position.
         - 3 times, `tell3` = 0 to 2:
           - `lseek` `c` to 0 from the current position.
-        - If `far and hdr + item_bytes[t] > buf`:
-          - `read` `c`: `hdr + item_bytes[t] − buf` at the file position.
+        - If `far and rest > 0`:
+          - `read` `c`: `(if tight and rest ≤ buf then buf else rest)` at the file position.
       - Otherwise:
         - 21 times, `tell21` = 0 to 20:
           - `lseek` `c` to 0 from the current position.

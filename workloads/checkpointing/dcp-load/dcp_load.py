@@ -81,7 +81,13 @@ with w.actor("gpu", count=P.gpus) as gpu:   # every rank its own shard, as DCP s
                 end_in = gpu.let("end_in", o + n < be)                                  # the whole item is in the buffer
                 far = gpu.let("far", n > P.buf)                                         # no fill at the item holds its end record
                 last = gpu.let("last", o + n == FSIZE)
-                gpu.let("bst", when(~end_in & far & (P.hdr + P.item_bytes[t] > P.buf), -1, when(head_in & end_in, pb, o)))
+                # a buffer no longer than the search for the end record (4096: ext4, XFS, tmpfs; traced 2026-12-30): the fill
+                # there ends at the item's own end, and each later step back is a fill, as at EOF; `near`, the item ends
+                # within that search of the buffer, which goes on from the buffer's end with no seek
+                tight = gpu.let("tight", far & (P.buf <= P.eocd_scan))
+                near = gpu.let("near", tight & (n - P.eocd_scan < P.buf))
+                rest = gpu.let("rest", P.hdr + P.item_bytes[t] - P.buf)                 # of the storage, past the buffer
+                gpu.let("bst", when(~end_in & far & (rest > 0), when(tight & (rest <= P.buf), o + P.buf, -1), when(head_in & end_in, pb, o)))
                 with gpu.when(~head_in):
                     gpu.lseek(c, o, "SET")
                 gpu.lseek(c, 0, "CUR")
@@ -101,14 +107,15 @@ with w.actor("gpu", count=P.gpus) as gpu:   # every rank its own shard, as DCP s
                     gpu.lseek(c, o, "SET")
                     gpu.lseek(c, 0, "CUR")
                     gpu.read(c, P.buf)                                                  # the magic again
-                    with gpu.when(far):
+                    with gpu.when(far & ~near):
                         gpu.lseek(c, o + n - P.eocd_scan, "SET")
                     gpu.lseek(c, 0, "CUR")
                     with gpu.when(far):
                         gpu.read(c, P.buf)                                              # end record and central directory, and what follows the item
-                    with gpu.when(last), gpu.loop("b", P.tail_back.len) as b:           # at EOF each step back is a fill
-                        gpu.lseek(c, o + n - P.tail_back[b], "SET")
-                        gpu.read(c, P.buf)
+                    with gpu.when(last | tight), gpu.loop("b", P.tail_back.len) as b:   # at EOF each step back is a fill
+                        with gpu.when(last | ~near | (n - P.tail_back[b] < P.buf)):     # (and in `near`, one before the last fill)
+                            gpu.lseek(c, o + n - P.tail_back[b], "SET")
+                            gpu.read(c, P.buf)
                     with gpu.loop("tell8", 8):
                         gpu.lseek(c, 0, "CUR")
                     with gpu.when(far | last):
@@ -125,8 +132,8 @@ with w.actor("gpu", count=P.gpus) as gpu:   # every rank its own shard, as DCP s
                         gpu.read(c, P.buf)                                              # data.pkl, and the storage's first part
                     with gpu.loop("tell3", 3):
                         gpu.lseek(c, 0, "CUR")
-                    with gpu.when(far & (P.hdr + P.item_bytes[t] > P.buf)):
-                        gpu.read(c, P.hdr + P.item_bytes[t] - P.buf)                    # the rest of the storage: one read past the buffer
+                    with gpu.when(far & (rest > 0)):
+                        gpu.read(c, when(tight & (rest <= P.buf), P.buf, rest))         # the rest of the storage: one read past the buffer, or a fill
                 with gpu.otherwise(), gpu.loop("tell21", 21):                                # every seek lands in the buffer: only the tells
                     gpu.lseek(c, 0, "CUR")
             gpu.close(c)

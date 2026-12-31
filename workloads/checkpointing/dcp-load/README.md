@@ -30,7 +30,7 @@ their names (`read_order`: `layer10` before `layer2`), not the order they lie in
   costs no read; an item longer than the buffer costs five fills (at its start, at its start
   again after a seek to its end, 4 KiB before its end, at its second record, at its start once
   more) and one direct read of the rest of its storage; the item at the end of the file six
-  short fills more.
+  short fills more, and at a `buf` of 4,096 or less every item longer than it up to six whole ones.
 - So 82 % to 94 % of the calls are `lseek` (the cases' shapes), the reads are `buf`-sized fills and one large read
   per large item, the offsets go back and forth within each item and jump with the name
   order, and some bytes are read twice (`reread` 16 % to 22 % in the cases' shapes).
@@ -75,7 +75,10 @@ is a function of the parameters, the replicas, and the storage-reported `buf` an
 on every host count and backend; the seed changes nothing (`golden.rs`,
 `seed_changes_drawn_workloads_only`; every case's `shape.json` `stable`, nothing `moving`). A
 storage that reports another `st_blksize` is given other ops, as the application would be:
-`mixed-9-items` is 626 ops at 1 MiB and 690 at `--st-blksize 4096` (dry run, 2026-12-03).
+`mixed-9-items` is 626 ops at 1 MiB and ~~690~~ 810 at `--st-blksize 4096` (dry run, 2026-12-30:
+until then the plan at 4096, ext4's, XFS's, and tmpfs's, lacked two of every five reads the load issues there; it is
+now held to real loads of torch 2.13 by its reads and seeks,
+`builder/tests/test_kits.py`, `test_dcp_load_steps_back_through_each_item_s_end_under_a_4096_byte_buffer`).
 
 **Comparability.** Operation-level: every system under test is given the same ops, and results
 compare by the fingerprint and the lock's workload id, which covers the `st_blksize` rule while
@@ -90,6 +93,9 @@ is what a `dcp_save` run wrote, checked by its namespace manifest.
   `hdr`, `trailer`, `rec2`, `eocd_scan`, and `tail_back` are torch 2.14's archive layout and its
   zip reader's; another version changes the numbers. A small last item has its records 44
   bytes nearer its ends than `rec2` and `tail_back` say (the 88 bytes above).
+- An item up to about 860 bytes longer than a `buf` above 4,096 is planned with up to five reads too few, and one
+  whose storage ends within one `buf` of the first with a short read where the load fills the buffer (up
+  to four calls an item too many; compared at 8 KiB to 4 MiB, 2026-12-30).
 - State every rank holds alike (an optimizer's `step`s and `param_groups`, a model under DDP) is
   saved once, in one rank's file, and every rank's load reads it there. The abstract's ranks read
   their own file only, so those reads are left out: `kit/params.py` says on stderr how many items

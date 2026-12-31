@@ -804,6 +804,84 @@
                           },
                           {
                             "let": {
+                              "name": "tight",
+                              "value": {
+                                "and": [
+                                  {
+                                    "ref": "far"
+                                  },
+                                  {
+                                    "le": [
+                                      {
+                                        "param": "buf"
+                                      },
+                                      {
+                                        "param": "eocd_scan"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            }
+                          },
+                          {
+                            "let": {
+                              "name": "near",
+                              "value": {
+                                "and": [
+                                  {
+                                    "ref": "tight"
+                                  },
+                                  {
+                                    "lt": [
+                                      {
+                                        "sub": [
+                                          {
+                                            "ref": "n"
+                                          },
+                                          {
+                                            "param": "eocd_scan"
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "param": "buf"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            }
+                          },
+                          {
+                            "let": {
+                              "name": "rest",
+                              "value": {
+                                "sub": [
+                                  {
+                                    "add": [
+                                      {
+                                        "param": "hdr"
+                                      },
+                                      {
+                                        "elem": {
+                                          "array": "item_bytes",
+                                          "index": {
+                                            "ref": "t"
+                                          }
+                                        }
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "param": "buf"
+                                  }
+                                ]
+                              }
+                            }
+                          },
+                          {
+                            "let": {
                               "name": "bst",
                               "value": {
                                 "cond": {
@@ -824,28 +902,45 @@
                                       {
                                         "gt": [
                                           {
-                                            "add": [
+                                            "ref": "rest"
+                                          },
+                                          0
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  "then": {
+                                    "cond": {
+                                      "if": {
+                                        "and": [
+                                          {
+                                            "ref": "tight"
+                                          },
+                                          {
+                                            "le": [
                                               {
-                                                "param": "hdr"
+                                                "ref": "rest"
                                               },
                                               {
-                                                "elem": {
-                                                  "array": "item_bytes",
-                                                  "index": {
-                                                    "ref": "t"
-                                                  }
-                                                }
+                                                "param": "buf"
                                               }
                                             ]
+                                          }
+                                        ]
+                                      },
+                                      "then": {
+                                        "add": [
+                                          {
+                                            "ref": "o"
                                           },
                                           {
                                             "param": "buf"
                                           }
                                         ]
-                                      }
-                                    ]
+                                      },
+                                      "else": -1
+                                    }
                                   },
-                                  "then": -1,
                                   "else": {
                                     "cond": {
                                       "if": {
@@ -1080,7 +1175,16 @@
                                 {
                                   "cond": {
                                     "if": {
-                                      "ref": "far"
+                                      "and": [
+                                        {
+                                          "ref": "far"
+                                        },
+                                        {
+                                          "not": {
+                                            "ref": "near"
+                                          }
+                                        }
+                                      ]
                                     },
                                     "then": [
                                       {
@@ -1142,7 +1246,14 @@
                                 {
                                   "cond": {
                                     "if": {
-                                      "ref": "last"
+                                      "or": [
+                                        {
+                                          "ref": "last"
+                                        },
+                                        {
+                                          "ref": "tight"
+                                        }
+                                      ]
                                     },
                                     "then": [
                                       {
@@ -1153,43 +1264,87 @@
                                           },
                                           "body": [
                                             {
-                                              "lseek": {
-                                                "file": {
-                                                  "ref": "c"
-                                                },
-                                                "offset": {
-                                                  "sub": [
+                                              "cond": {
+                                                "if": {
+                                                  "or": [
                                                     {
-                                                      "add": [
+                                                      "or": [
                                                         {
-                                                          "ref": "o"
+                                                          "ref": "last"
                                                         },
                                                         {
-                                                          "ref": "n"
+                                                          "not": {
+                                                            "ref": "near"
+                                                          }
                                                         }
                                                       ]
                                                     },
                                                     {
-                                                      "elem": {
-                                                        "array": "tail_back",
-                                                        "index": {
-                                                          "index": "b"
+                                                      "lt": [
+                                                        {
+                                                          "sub": [
+                                                            {
+                                                              "ref": "n"
+                                                            },
+                                                            {
+                                                              "elem": {
+                                                                "array": "tail_back",
+                                                                "index": {
+                                                                  "index": "b"
+                                                                }
+                                                              }
+                                                            }
+                                                          ]
+                                                        },
+                                                        {
+                                                          "param": "buf"
                                                         }
-                                                      }
+                                                      ]
                                                     }
                                                   ]
                                                 },
-                                                "whence": "SET"
-                                              }
-                                            },
-                                            {
-                                              "read": {
-                                                "file": {
-                                                  "ref": "c"
-                                                },
-                                                "len": {
-                                                  "param": "buf"
-                                                }
+                                                "then": [
+                                                  {
+                                                    "lseek": {
+                                                      "file": {
+                                                        "ref": "c"
+                                                      },
+                                                      "offset": {
+                                                        "sub": [
+                                                          {
+                                                            "add": [
+                                                              {
+                                                                "ref": "o"
+                                                              },
+                                                              {
+                                                                "ref": "n"
+                                                              }
+                                                            ]
+                                                          },
+                                                          {
+                                                            "elem": {
+                                                              "array": "tail_back",
+                                                              "index": {
+                                                                "index": "b"
+                                                              }
+                                                            }
+                                                          }
+                                                        ]
+                                                      },
+                                                      "whence": "SET"
+                                                    }
+                                                  },
+                                                  {
+                                                    "read": {
+                                                      "file": {
+                                                        "ref": "c"
+                                                      },
+                                                      "len": {
+                                                        "param": "buf"
+                                                      }
+                                                    }
+                                                  }
+                                                ]
                                               }
                                             }
                                           ]
@@ -1390,23 +1545,9 @@
                                         {
                                           "gt": [
                                             {
-                                              "add": [
-                                                {
-                                                  "param": "hdr"
-                                                },
-                                                {
-                                                  "elem": {
-                                                    "array": "item_bytes",
-                                                    "index": {
-                                                      "ref": "t"
-                                                    }
-                                                  }
-                                                }
-                                              ]
+                                              "ref": "rest"
                                             },
-                                            {
-                                              "param": "buf"
-                                            }
+                                            0
                                           ]
                                         }
                                       ]
@@ -1418,26 +1559,31 @@
                                             "ref": "c"
                                           },
                                           "len": {
-                                            "sub": [
-                                              {
-                                                "add": [
+                                            "cond": {
+                                              "if": {
+                                                "and": [
                                                   {
-                                                    "param": "hdr"
+                                                    "ref": "tight"
                                                   },
                                                   {
-                                                    "elem": {
-                                                      "array": "item_bytes",
-                                                      "index": {
-                                                        "ref": "t"
+                                                    "le": [
+                                                      {
+                                                        "ref": "rest"
+                                                      },
+                                                      {
+                                                        "param": "buf"
                                                       }
-                                                    }
+                                                    ]
                                                   }
                                                 ]
                                               },
-                                              {
+                                              "then": {
                                                 "param": "buf"
+                                              },
+                                              "else": {
+                                                "ref": "rest"
                                               }
-                                            ]
+                                            }
                                           }
                                         }
                                       }
@@ -1493,11 +1639,11 @@
   "provenance": {
     "generator": {
       "script": "dcp_load.py",
-      "sha256": "8f6d39c52a96199bd77cac53d301f8568dce1d43584194a2bfea6fa13b869433",
-      "builder_version": "0.6.0",
-      "git": "1c893cd61b9d-dirty"
+      "sha256": "5d5b8386583a2574e3ae487c641b3e900cdebdf0f5aafe6e260eccc9c32218ba",
+      "builder_version": "0.10.3",
+      "git": "9b7c6d4bb4ce-dirty"
     },
     "python": "3.12.13",
-    "ast_sha256": "de086ee6c86ab4fb28736fc140ff56b0cffa2d61b8d25e89b41e34d11515ce71"
+    "ast_sha256": "4f1b9f53356038e6556bbdbf5b2df35644e9a4f27aeab137f541c865e0879019"
   }
 }
