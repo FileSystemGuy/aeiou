@@ -165,13 +165,19 @@ struct Fd {
     gone: bool,
 }
 
+/// A registered file: the descriptor it was registered from (none for a file opened into its
+/// slot), its path, and the request that opened it there (`Req::seq`; 0 for none).
+type Slot = (Option<i64>, Option<String>, u64);
+
 /// An `io_uring` ring (`io_uring_setup`'s, by its `io_ring_ctx`'s address): its descriptor,
-/// and its registered files by index, each the descriptor it was registered from (none for
-/// a file opened into its slot) and its path.
+/// and its registered files by index.
 #[derive(Debug, Default)]
 struct Ring {
     fd: Option<i64>,
-    fixed: HashMap<u32, (Option<i64>, Option<String>)>,
+    fixed: HashMap<u32, Slot>,
+    /// Its files may have been unregistered, by an index that several rings could have: a ring not
+    /// known that registers files after it may be this one.
+    emptied: bool,
     /// The threads that may have registered its descriptor (`IORING_REGISTER_RING_FDS`, made while
     /// they had it open): theirs by its index even once the descriptor is closed.
     by: HashSet<u32>,
@@ -207,6 +213,8 @@ struct Req {
     /// A read or a write of a registered file the trace cannot name.
     nameless: bool,
     open: Option<(Option<String>, u64, u32)>,
+    /// What the slot it opens into held before it: there still if it fails.
+    was: Option<Slot>,
     close: Option<(i64, u32)>,
 }
 /// A libaio request in flight (`aios`, by the kernel's request): the number its records carry
@@ -1659,6 +1667,8 @@ impl<W: Write> Text<W> {
         // the descriptors given, as the probe finds their count (`put_files`)
         let given = match op {
             3 => 0,
+            // IORING_RSRC_REGISTER_SPARSE: empty slots, and no array
+            13 if blob(blobs, 2).is_some_and(|b| b.len() >= 8 && u32_at(b, 4) & 1 != 0) => 0,
             13 => blob(blobs, 2).filter(|b| b.len() >= 4).map_or(0, |b| u32_at(b, 0) as u64),
             14 => blob(blobs, 2).filter(|b| b.len() >= 28).map_or(0, |b| u32_at(b, 24) as u64),
             _ => args[3] as u32 as u64,
@@ -1669,15 +1679,23 @@ impl<W: Write> Text<W> {
             // it matters where a file is registered (not a socket, nor an empty slot)
             let file = |d: i32| d >= 0 && files.get(&(d as i64)).and_then(|f| f.path.clone()).is_none_or(|p| p.starts_with('/'));
             self.stats.uring_registrations_unknown += list.iter().any(|d| file(*d)) as u64;
-            if op == 2 || op == 13 {
-                // a ring that has files takes no others until they are unregistered
+            by.extend(open);
+            if op == 3 {
+                // it has nothing to read until it registers files again, and the others keep theirs
+                by.iter().for_each(|r| self.rings.get_mut(r).unwrap().emptied = true);
                 return;
             }
-            by.extend(open);
+            if op == 2 || op == 13 {
+                // a ring that has files takes no others until they are unregistered
+                by.retain(|r| self.rings[r].emptied);
+            }
         }
         by.extend(ring);
         for r in by {
             let r = self.rings.get_mut(&r).unwrap();
+            if ring.is_some() && matches!(op, 2 | 3 | 13) {
+                r.emptied = false;
+            }
             let Some(offset) = offset.filter(|_| op != 2 && op != 13) else {
                 r.fixed.clear();
                 continue;
@@ -1692,17 +1710,27 @@ impl<W: Write> Text<W> {
         if let (Some(r), Some(offset)) = (ring, offset) {
             let r = self.rings.get_mut(&r).unwrap();
             for (i, &d) in list.iter().enumerate().filter(|(_, d)| **d >= 0) {
-                r.fixed.insert(offset + i as u32, (Some(d as i64), files.get(&(d as i64)).and_then(|f| f.path.clone())));
+                r.fixed.insert(offset + i as u32, (Some(d as i64), files.get(&(d as i64)).and_then(|f| f.path.clone()), 0));
             }
         }
     }
 
     /// Slot `k` of `ring` is a file opened (or a socket made) into it from here on: a close of the
-    /// slot still in flight was of the file before.
-    fn placed(&mut self, ring: u64, k: u32, path: Option<String>) {
+    /// slot still in flight was of the file before. What the slot held.
+    fn placed(&mut self, ring: u64, k: u32, path: Option<String>, seq: u64) -> Option<Slot> {
         self.reqs.values_mut().filter(|r| r.ring == ring && r.close.is_some_and(|c| c.1 == k + 1)).for_each(|r| r.close = None);
-        if let Some(r) = self.rings.get_mut(&ring) {
-            r.fixed.insert(k, (None, path));
+        self.rings.get_mut(&ring)?.fixed.insert(k, (None, path, seq))
+    }
+
+    /// The request `seq` opened nothing into slot `k`: it holds what it `was`, unless something else
+    /// was put there since.
+    fn unplaced(&mut self, ring: u64, k: u32, seq: u64, was: Option<Slot>) {
+        // one after it that fails too leaves the slot of no known file
+        self.reqs.values_mut().filter(|r| r.ring == ring && r.was.as_ref().is_some_and(|w| w.2 == seq)).for_each(|r| r.was = None);
+        let Some(r) = self.rings.get_mut(&ring).filter(|r| r.fixed.get(&k).is_some_and(|s| s.2 == seq)) else { return };
+        match was {
+            Some(w) => drop(r.fixed.insert(k, w)),
+            None => drop(r.fixed.remove(&k)),
         }
     }
 
@@ -1726,8 +1754,8 @@ impl<W: Write> Text<W> {
         let f = self.rings.get(&ring).and_then(|r| r.fixed.get(&(fd as u32))).cloned();
         let ann = |p: &Option<String>| p.as_ref().map_or(String::new(), |p| format!("<{}>", annotation(p)));
         match f {
-            Some((Some(d), p)) => format!("fd={d}{}, fixed={fd}{}", ann(&p), ann(&p)),
-            Some((None, p)) => format!("fixed={fd}{}", ann(&p)),
+            Some((Some(d), p, _)) => format!("fd={d}{}, fixed={fd}{}", ann(&p), ann(&p)),
+            Some((None, p, _)) => format!("fixed={fd}{}", ann(&p)),
             None => {
                 self.stats.descriptors_unresolved += 1;
                 format!("fixed={fd}")
@@ -1830,13 +1858,22 @@ impl<W: Write> Text<W> {
             op if uring_takes_file(op) => a.push(self.uring_file(&task, ring, fixed, fd)),
             _ => {}
         }
-        // IORING_OP_ACCEPT and IORING_OP_SOCKET into a slot
+        // IORING_OP_ACCEPT and IORING_OP_SOCKET, to a descriptor or into a slot
         if let Some(o) = match opcode { 13 => l["accept"]["file_slot"].as_u64(), 45 => l["socket"]["file_slot"].as_u64(), _ => None } {
-            open = Some((Some(SOCKET.into()), 0, u32_at(cmd, (o as usize).min(CMD_SIZE - 4)))).filter(|o| o.2 != 0);
+            open = Some((Some(SOCKET.into()), 0, u32_at(cmd, (o as usize).min(CMD_SIZE - 4))));
         }
         // from its submission, for a request linked after it: a slot of the application's choice
+        let mut was = None;
         if let Some((path, _, slot)) = open.as_ref().filter(|o| !matches!(o.2, 0 | u32::MAX)) {
-            self.placed(ring, slot - 1, path.clone());
+            was = self.placed(ring, slot - 1, path.clone(), self.stats.uring_requests);
+        }
+        // IORING_OP_MSG_RING's IORING_MSG_SEND_FD: a file of this ring's into a slot of another's
+        if let (40, Some(c), Some(d)) = (opcode, l["msg"]["cmd"].as_u64(), l["msg"]["slot"].as_u64()) {
+            let slot = u32_at(cmd, d as usize);
+            if u32_at(cmd, c as usize) == 1 && !matches!(slot, 0 | u32::MAX) {
+                let to = task.files.borrow().get(&(fd as i64)).and_then(|f| f.ring).filter(|_| !fixed);
+                self.rings.iter_mut().filter(|(k, _)| to.is_none_or(|t| t == **k)).for_each(|(_, r)| r.drop_slots(slot as u64 - 1, 1));
+            }
         }
         // IORING_OP_FILES_UPDATE: its descriptors are read later, from memory the record has not
         if opcode == 20 {
@@ -1855,7 +1892,7 @@ impl<W: Write> Text<W> {
         }
         self.cut()?;
         self.w.write_all(format!("{} {} aeiou_uring_sqe({}) = 0\n", h.tid, self.when(h.ts), a.join(", ")).as_bytes())?;
-        if let Some(old) = self.reqs.insert(req, Req { id, tid: h.tid, ring, opcode, user_data, skips, seq: self.stats.uring_requests, chain, hard: flags & 1 << 3 != 0, cut: false, asks, nameless, open, close }) {
+        if let Some(old) = self.reqs.insert(req, Req { id, tid: h.tid, ring, opcode, user_data, skips, seq: self.stats.uring_requests, chain, hard: flags & 1 << 3 != 0, cut: false, asks, nameless, open, was, close }) {
             // its completion lost, but where it asked for none (IOSQE_CQE_SKIP_SUCCESS): the
             // number is free again
             self.stats.uring_completions_lost += (matches!(old.opcode, 1..=5 | 22 | 23 | 60 | 61) && !old.skips && !old.cut) as u64;
@@ -1904,12 +1941,22 @@ impl<W: Write> Text<W> {
             return Ok(());
         };
         let nameless = rq.nameless && res > 0;
+        let (seq, was) = (rq.seq, rq.was.clone());
         let (id, tid, opcode, open, close) = (rq.id, rq.tid, rq.opcode, rq.open.clone(), rq.close);
         // it failed, having asked for no completion otherwise: the rest of its chain is not done and
         // has none, but after a hard link, unless the chain was refused whole (ECANCELED)
         if rq.skips && (!rq.hard || res == -libc::ECANCELED) {
             let (chain, seq) = (rq.chain, rq.seq);
-            self.reqs.values_mut().filter(|r| r.ring == ring && r.chain == chain && r.seq > seq).for_each(|r| r.cut = true);
+            let mut opens = Vec::new();
+            for r in self.reqs.values_mut().filter(|r| r.ring == ring && r.chain == chain && r.seq > seq && !r.cut) {
+                r.cut = true;
+                opens.extend(r.open.take().filter(|o| !matches!(o.2, 0 | u32::MAX)).map(|o| (r.seq, o.2 - 1, r.was.take())));
+            }
+            // the last first, each leaving what the one before it put there
+            opens.sort_unstable_by_key(|o| Reverse(o.0));
+            for (seq, k, was) in opens {
+                self.unplaced(ring, k, seq, was);
+            }
         }
         if nameless {
             self.stats.uring_files_unknown += 1;
@@ -1924,9 +1971,8 @@ impl<W: Write> Text<W> {
         let mut ret = res.to_string();
         if res < 0 {
             ret = errno_text(-res);
-            if let (Some(slot), Some(r)) = (open.map(|o| o.2).filter(|s| !matches!(*s, 0 | u32::MAX)), self.rings.get_mut(&ring)) {
-                // what was there before it, or nothing
-                r.fixed.remove(&(slot - 1));
+            if let Some(slot) = open.map(|o| o.2).filter(|s| !matches!(*s, 0 | u32::MAX)) {
+                self.unplaced(ring, slot - 1, seq, was);
             }
         } else if let Some((path, of, slot)) = open {
             if slot == 0 {
@@ -1936,7 +1982,7 @@ impl<W: Write> Text<W> {
                 }
             } else if slot == u32::MAX {
                 // IORING_FILE_INDEX_ALLOC: the slot the kernel chose is the result
-                self.placed(ring, res as u32, path);
+                self.placed(ring, res as u32, path, seq);
             }
         } else if let Some((cfd, slot)) = close {
             if slot != 0 {
@@ -2314,7 +2360,7 @@ impl<W: Write> Text<W> {
                 }
             }
         }
-        for (_, p) in self.rings.values_mut().flat_map(|r| r.fixed.values_mut()) {
+        for (_, p, _) in self.rings.values_mut().flat_map(|r| r.fixed.values_mut()).chain(self.reqs.values_mut().filter_map(|r| r.was.as_mut())) {
             if let Some(n) = p.as_deref().and_then(&new) {
                 *p = Some(n);
             }
@@ -3158,6 +3204,7 @@ mod tests {
             "open": {"dfd": 8, "file_slot": 12, "flags": 24, "mode": 32, "resolve": 40},
             "close": {"fd": 8, "file_slot": 12},
             "accept": {"file_slot": 32},
+            "msg": {"cmd": 44, "slot": 52},
             "update": {"nr": 16, "offset": 20},
             "sync": {"len": 8, "off": 16, "flags": 24},
             "statx": {"dfd": 8, "mask": 12, "flags": 16},
@@ -4021,7 +4068,19 @@ mod tests {
             let blobs: &[(u8, u8, &[u8])] = if op == 3 { &[] } else { &[(2, BYTES, &head), (3, BYTES, &list)] };
             vec![call(11, 20, 20, 1, &[]), call(12, op | INDEX, 0, fds.len() as u64, blobs)]
         };
-        assert_eq!((of(by(6, 0, &[21]), 2), of(by(6, 0, &[-1]), 2), of(by(6, 0, &[-2, 21]), 2), of(by(3, 0, &[]), 2)), (1, 1, 1, 2));
+        assert_eq!((of(by(6, 0, &[21]), 2), of(by(6, 0, &[-1]), 2), of(by(6, 0, &[-2, 21]), 2)), (1, 1, 1));
+        // files unregistered so: the others' names stay, until a ring not known registers a socket
+        let gone = || by(3, 0, &[]);
+        let sockets = || call(14, 2 | INDEX, 0, 2, &[(2, BYTES, &[20u8, 0, 0, 0, 20, 0, 0, 0])]);
+        assert_eq!((of(gone(), 2), of([gone(), vec![sockets()]].concat(), 2)), (0, 2));
+        // but not one whose files were registered again by its descriptor
+        assert_eq!(of([gone(), vec![call(13, 2, 20, 2, &[(2, BYTES, &two)]), sockets()]].concat(), 2), 0);
+        // IORING_RSRC_REGISTER_SPARSE: 16 empty slots, and no array to copy
+        let sparse = |flags: u8| of_rings(&[call(12, 13, 20, 32, &[(2, BYTES, &[&[16u8, 0, 0, 0, flags][..], &[0; 27]].concat())])], 1).0;
+        assert!(sparse(1).is_empty() && sparse(0).starts_with("16 element(s)"), "{}", sparse(1));
+        // a file another ring passes into slot 1 (IORING_MSG_SEND_FD); a message; a slot the kernel picks
+        let msg = |kind: i64, slot: i64| sqe(S + 11, 10, 10, 0xbb00, 9, 9, 0, 20, 40, cmd(&[(44, kind, 4), (52, slot, 4)]), None);
+        assert_eq!((of(vec![msg(1, 2)], 2), of(vec![msg(0, 2)], 2), of(vec![msg(1, -1)], 2)), (1, 0, 0));
         // of the one ring it can be, known: a socket's name, and none of a file's
         assert!(of_rings(&[vec![files.clone()], by(6, 0, &[20]), vec![read_of(20, 1, 1, 1, 0, 0), cqe(S + 22, 0xaa00, 1, 1, 10, 0)]].concat(), 1).0.is_empty());
         // descriptors past those the probe copied
@@ -4029,7 +4088,8 @@ mod tests {
     }
 
     /// A file opened into a slot, and a socket accepted into one (RC7), is the slot's for a request
-    /// linked after it, submitted before it completed; one refused leaves the slot of no known file.
+    /// linked after it, submitted before it completed; one refused, or cut with its chain,
+    /// leaves the slot the file it had.
     #[test]
     fn a_file_opened_into_a_slot_is_its_linked_reads() {
         let files = uring_call(S + 10, NR_IO_URING_REGISTER, 0, [20, 2, 0xb000, 1, 0, 0], &[(2, BYTES, &7i32.to_le_bytes())]);
@@ -4038,9 +4098,24 @@ mod tests {
         let (why, _, t) = of(open(), 0);
         assert!(why.is_empty() && t.matches("fixed=0</w/d/b>").count() == 2, "{why} {t}");
         let (why, _, t) = of(open(), -libc::ENOENT);
-        assert!(why.starts_with("1 io_uring request(s) on registered files") && !t.contains("/w/d/a>, off"), "{why} {t}");
+        assert!(why.is_empty() && t.lines().last().unwrap().contains("cqe") && t.lines().rev().nth(1).unwrap().contains("fixed=0</w/d/a>"), "{why} {t}");
+        // two opens into the slot after a read that fails and skips its completion: neither done
+        let open_of = |t: u64, req: u64, link: u64, p: &str| sqe(S + t, 10, 10, 0xaa00, req, 1, link, -1, 18, cmd(&[(8, -100, 4), (12, 1, 4)]), Some(p));
+        let cut = |res: Option<i32>| {
+            let fail = res.map_or(cqe(S + 14, 0xaa00, 5, 1, -5, 0), |r| cqe(S + 14, 0xaa00, 6, 1, r, 0));
+            let after = [read_of(15, 3, 3, 1, 0, 0), cqe(S + 16, 0xaa00, 3, 3, 10, 0)];
+            let chain = [files.clone(), read_of(11, 5, 1, 1 << 6 | 4, 7, 0), open_of(12, 6, 4, "/w/d/b"), open_of(13, 7, 0, "/w/d/c"), fail];
+            of_rings(&[&chain[..], &after[..]].concat(), 1)
+        };
+        let (why, _, t) = cut(None);
+        assert!(why.is_empty() && t.lines().rev().nth(1).unwrap().contains("fixed=0</w/d/a>"), "{why} {t}");
+        // the first alone refused: the second's stands
+        assert!(cut(Some(-2)).2.lines().rev().nth(1).unwrap().contains("fixed=0</w/d/c>"), "{}", cut(Some(-2)).2);
         let (why, n, t) = of(sqe(S + 11, 10, 10, 0xaa00, 1, 1, 4, 20, 13, cmd(&[(32, 1, 4)]), None), 0);
         assert!(why.is_empty() && n == 0 && t.matches("fixed=0<socket:[?]>").count() == 2, "{why} {t}");
+        // one accepted to a descriptor is nobody else's
+        let (why, n, t) = of_rings(&[sqe(S + 11, 10, 10, 0xaa00, 1, 1, 0, 20, 13, cmd(&[(32, 0, 4)]), None), cqe(S + 12, 0xaa00, 1, 1, 9, 0), read_of(13, 2, 2, 0, 9, 0), cqe(S + 14, 0xaa00, 2, 2, 10, 0)], 1);
+        assert!(why.is_empty() && n == 0 && t.contains("fd=9<socket:[?]>"), "{why} {n} {t}");
     }
 
     /// The rest of a chain after a request that asked for no completion and failed has none either

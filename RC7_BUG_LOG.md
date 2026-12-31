@@ -516,3 +516,27 @@ moves a published number is not here until the user has accepted it.
   capture is not complete.
 - **Evidence:** files_registered_by_a_ring_s_index_are_known_or_not_complete: 0 of 1,048,576
   bytes and complete before; all of them after.
+
+## 39. Reads of a file received over a socket were left out with no word
+
+- **Level:** S1, rare
+- **Where:** ebpf_text.rs (moves_data, sqe, iocbs), capture.rs, aeiou_trace.rs (note_unnamed)
+- **Found by:** Review, strace and eBPF captures of one program compared, round 6 (ebpf)
+- **Defect:** A call on a descriptor the trace saw no open of was counted in the conversion
+  alone.
+- **Fix:** One only a file takes makes the capture incomplete; a plain read or write is noted by
+  the capture, metrics, and digest; a map is counted in capture.json. pidfd_getfd's descriptor
+  is treated the same.
+- **Evidence:** reads_of_a_received_descriptor_are_said: complete true and no note before; not
+  complete, and noted, after; a pipe's and shared memory's stay complete.
+
+## 40. A capture of a program with a sparse table of registered files was always incomplete
+
+- **Level:** S2, rare
+- **Where:** ebpf_text.rs (register)
+- **Found by:** Adversarial review of round 6's fixes, part three (ebpf)
+- **Defect:** IORING_RSRC_REGISTER_SPARSE gives a count and no array, and the converter took the
+  count for elements not copied.
+- **Fix:** Its count is 0.
+- **Evidence:** a_slot_changed_out_of_sight_is_of_no_known_file, and the reviewer's chain and
+  alloc: 16 elements not copied, incomplete, before; complete and whole after.

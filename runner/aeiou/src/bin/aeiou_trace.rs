@@ -664,7 +664,7 @@ fn metrics(a: MetricsArgs) -> Result<()> {
     note_incomplete(&mut doc["notes"], &short);
     note_unnamed(&mut doc["notes"], &trace, input.set.as_ref());
     if let Some(n) = doc["notes"]["calls_on_unnamed_descriptors"].as_u64() {
-        aeiou::eprintln_or_drop!("aeiou-trace metrics: WARNING: {}", aeiou::ebpf::unnamed_calls(n));
+        aeiou::eprintln_or_drop!("aeiou-trace metrics: {}", aeiou::ebpf::unnamed_calls(n));
     }
     let held = doc["notes"]["descriptors_without_open"].as_u64().unwrap_or(0);
     if let Some(roots) = doc["notes"][strace::ROOTS_UNMET].as_str() {

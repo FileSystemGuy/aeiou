@@ -616,6 +616,7 @@ pub fn uring_layout(btf: &Btf, cfg: &mut Config) -> std::result::Result<Value, S
         "accept": {"file_slot": slot("io_accept", "file_slot")},
         "socket": {"file_slot": slot("io_socket", "file_slot")},
         "update": {"offset": slot("io_rsrc_update", "offset"), "nr": slot("io_rsrc_update", "nr_args")},
+        "msg": {"cmd": slot("io_msg", "cmd"), "slot": slot("io_msg", "dst_fd")},
         "close": {"fd": off("io_close", "fd")?, "file_slot": off("io_close", "file_slot")?},
         "sync": {"len": off("io_sync", "len")?, "off": off("io_sync", "off")?, "flags": off("io_sync", "flags")?},
         "statx": {"dfd": off("io_statx", "dfd")?, "mask": off("io_statx", "mask")?, "flags": off("io_statx", "flags")?},
@@ -746,7 +747,7 @@ fn uring_programs(c: &Config) -> Vec<&'static str> {
 
 /// What a capture and `metrics` say of `Stats`' `calls_unnamed`.
 pub fn unnamed_calls(n: u64) -> String {
-    format!("{n} read(s) or write(s) on descriptors the trace saw no open of (received over a socket): a pipe's count nowhere, a file's should and do not; --source strace names them")
+    format!("note: {n} read(s) or write(s) on descriptors one process passed to another are not counted. Python's multiprocessing passes its pipes so, and nothing is missing then; if the application itself passes open files between processes, theirs are missing: capture with --source strace to see which.")
 }
 
 /// The tracepoint a program attaches to.
@@ -1182,7 +1183,7 @@ pub fn incomplete_because(losses: &Value, conversion: &Value) -> Vec<String> {
     let r = n(conversion, "uring_registrations_unknown");
     say(r, format!("{r} registration(s) of files with an io_uring ring the call named by its registered index, the thread having several rings, or none the trace knows: the requests on those files name none"));
     let f = n(conversion, "uring_files_unknown");
-    say(f, format!("{f} io_uring request(s) on registered files the trace cannot name (put in their slots by IORING_OP_FILES_UPDATE, whose descriptors are not recorded, or by a registration of a ring not known): which files is not known, and what was read or written through them is in no number"));
+    say(f, format!("{f} io_uring request(s) on registered files the trace cannot name (put in their slots by IORING_OP_FILES_UPDATE or IORING_OP_MSG_RING, whose descriptors are not recorded, or by a registration of a ring not known): which files is not known, and what was read or written through them is in no number"));
     let f = n(conversion, "files_unnamed");
     say(f, format!("{f} call(s) that only a file takes (lseek, pread, ...) on descriptors the trace saw no open of (received over a socket): which files is not known, and what was read or written through them is in no number"));
     let v = n(conversion, "vectored_aio_left_out");

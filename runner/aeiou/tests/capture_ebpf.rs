@@ -828,7 +828,7 @@ assert f >= 0 and sys32(3, f, at + 8192, 5000) == 5000
 }
 
 /// Descriptors received over a socket: a file read at an offset makes the capture incomplete; a
-/// pipe's are noted, with a warning; maps of shared memory, a DataLoader's batches, say nothing.
+/// pipe's are noted; maps of shared memory, a DataLoader's batches, say nothing.
 #[test]
 fn reads_of_a_received_descriptor_are_said() {
     let prog = r#"
@@ -853,7 +853,7 @@ assert os.wait()[1] == 0
 "#;
     let (rec, m, said) = of_python("scm", prog, &["file"]);
     assert_eq!((&rec["complete"], &rec["conversion"]["files_unnamed"], &rec["conversion"]["calls_unnamed"]), (&Value::Bool(false), &1.into(), &1.into()), "{}", rec["conversion"]);
-    assert!(said.contains("WARNING: 1 read(s) or write(s) on descriptors the trace saw no open of (received over a socket)"), "{said}");
+    assert!(said.contains("aeiou-trace metrics: note: 1 read(s) or write(s) on descriptors one process passed to another"), "{said}");
     assert_eq!(m["notes"]["calls_on_unnamed_descriptors"], 1, "{}", m["notes"]);
     let (rec, m, said) = of_python("scm", prog, &["shared"]);
     assert_eq!((&rec["complete"], &rec["conversion"]["files_unnamed"]), (&Value::Bool(true), &0.into()), "{}", rec["incomplete_because"]);
