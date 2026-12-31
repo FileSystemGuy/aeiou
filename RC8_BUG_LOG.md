@@ -70,3 +70,15 @@ not here until the user has accepted it.
   named, is refused.
 - **Evidence:** test_two_servers_merge_reads_the_padded_ids_of_a_container: no call before, the
   unpadded trace's counts after; a real capture in a pid namespace gives its 10 calls.
+
+## 6. heldout.py judge divided by zero where the reference loads nothing from G3
+
+- **Level:** S2, rare
+- **Where:** kit/heldout.py (judge, report)
+- **Found by:** Review, round 7 (kv)
+- **Defect:** The ratio to a reference of no loads, or to a bootstrap draw of none, ended the
+  judging in a traceback.
+- **Fix:** A side is ok against none only when it has none too, and the verdict says so in
+  words; no interval where a draw is 0.
+- **Evidence:** test_heldout_judge_of_a_reference_that_loads_nothing: ZeroDivisionError before;
+  after, ok for a side of no loads and OUTSIDE for one of a single load, under either band.

@@ -1173,6 +1173,39 @@ def test_heldout_judge_bootstraps_the_number_it_judges(monkeypatch):
     assert c["rel"] == -0.5 and c["boot"] == pytest.approx([-0.5, -0.5])
 
 
+def test_heldout_judge_of_a_reference_that_loads_nothing(monkeypatch, tmp_path):
+    """A reference with no load from G3 divided by zero (RC8): only a side that has none either is ok, whatever the band,
+    and the verdict says so in words; where some of the reference's draws have none there is no interval."""
+    ho = _kit(monkeypatch, "heldout")
+    rows = lambda per_seed: [dict(form="x", seed=s, window=[300, 900], g3_loads=sum(v), prompt_chunks=10 * len(v), new_chunks=5 * len(v),
+                                  g3_stores=len(v), per=[[i, x, 10, 5, 1, 300 + i] for i, x in enumerate(v)]) for s, v in enumerate(per_seed, 1)]
+    none, one = rows([[0] * 5] * 8), rows([[0] * 5] * 7 + [[0] * 4 + [1]])
+    for band in ({"sd": 2}, {"pct": 7}):
+        for per in ({}, {"per": "prompt_chunks"}):
+            tol = {"aeiou_point_tolerances": 1, "case": "x", "claim": "c", "limit": "l", "seeds": 8,
+                   "links": [{"name": "a on b", "a": "a", "b": "b", "counts": {"g3_loads": dict(per, band=band)},
+                              "per_request": {"loads": {"w1_rel": 0.1, "ks_d": 0.5}}}]}
+            v = ho.judge(tol, dict(a=none, b=none), boots=20)
+            lk, text = v["links"][0], ho.report(v)
+            assert v["ok"] and lk["counts"]["g3_loads"]["boot"] is None and lk["per_request"]["loads"]["w1_rel"] == 0
+            assert text.count("b loads nothing from G3, and a loads nothing: ok") == 2 and "nan" not in text
+            v = ho.judge(tol, dict(a=one, b=none), boots=20)
+            lk, text = v["links"][0], ho.report(v)
+            assert not v["ok"] and not lk["counts"]["g3_loads"]["ok"] and not lk["per_request"]["loads"]["ok"]
+            assert text.count("b loads nothing from G3, and a does: OUTSIDE") == 2 and "nan" not in text
+            c = ho.judge(tol, dict(a=one, b=one), boots=20)["links"][0]["counts"]["g3_loads"]      # a reference that seldom loads
+            assert c["ok"] and c["boot"] is None and "a draw of the reference has none" in c["note"]
+    f = {}
+    for n, rs in (("a", none), ("b", none), ("t", None)):
+        f[n] = tmp_path / n
+        f[n].write_text(json.dumps(tol) if rs is None else "".join(json.dumps(r) + "\n" for r in rs))
+    r = _heldout("judge", f["t"], "--side", "a=%s" % f["a"], "--side", "b=%s" % f["b"], "--boots", 20, "-o", tmp_path / "v")
+    assert r.returncode == 0 and "loads nothing from G3" in r.stdout, r.stderr
+    f["a"].write_text("".join(json.dumps(r) + "\n" for r in one))
+    r = _heldout("judge", f["t"], "--side", "a=%s" % f["a"], "--side", "b=%s" % f["b"], "--boots", 20, "-o", tmp_path / "v")
+    assert r.returncode == 1 and "a on b (a against b): OUTSIDE" in r.stdout, r.stderr
+
+
 def test_heldout_judge_holds_each_link_to_its_bands(monkeypatch, tmp_path):
     """`heldout.judge` (brief item 74, step 3): the tolerance file's links, each side's rows at its
     seeds; a count judged by its mean per seed, by the demand it names, against two standard

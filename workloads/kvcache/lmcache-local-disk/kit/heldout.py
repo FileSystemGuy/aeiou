@@ -990,6 +990,13 @@ def _series(row, field):
     return x
 
 
+def none_of(link, m, has):
+    """The verdict's words on a reference that has none of `m`; `has`, whether the side judged by it has any."""
+    verb = {'loads': 'loads', 'stores': 'stores'}.get(m.removeprefix('g3_'))
+    none = '%s nothing%s' % (verb, ' from G3' if verb == 'loads' else ' in G3') if verb else 'has no %s' % m
+    return '%s %s, and %s %s' % (link['b'], none, link['a'], 'does' if has else '%s nothing' % verb if verb else 'has none')
+
+
 def judge(tol, sides, boots=1000):
     """The tolerance file `tol` (`aeiou_point_tolerances: 1`) over each side's rows (`point --detail`'s
     or `abstract_row`'s, one a seed). A link compares side `a` with its reference `b`: a count by its
@@ -999,7 +1006,10 @@ def judge(tol, sides, boots=1000):
     interval over sessions, of that same number. A per-request distribution (`loads`, `stores`), pooled over the seeds,
     within `w1_rel` (the Wasserstein distance over the reference's mean) and `ks_d` (the KS statistic;
     p is reported, too eager at these sample sizes to judge by). Reported, not judged: the Hurst
-    exponent of each side's chunk loads and stores a second in the window. A side holding a seed twice is
+    exponent of each side's chunk loads and stores a second in the window. A reference that has none of a number (it
+    loads nothing from G3) has no ratio to judge by: the side is ok when it has none either and OUTSIDE when it has any,
+    whatever the band, and the verdict's `note` says so; a reference some of whose bootstrap draws have none has no
+    interval. A side holding a seed twice is
     refused, and so are the two of a link whose windows differ in length, or whose seeds do when both hold the
     abstract's sessions (`point --match`, `abstract_row`) (2026-12-30)."""
     for name, rows in sides.items():
@@ -1026,11 +1036,13 @@ def judge(tol, sides, boots=1000):
             va = [r[m] / r[den] if den else r[m] for r in A]
             vb = [r[m] / r[den] if den else r[m] for r in B]
             ma, mb, sd = statistics.mean(va), statistics.mean(vb), statistics.stdev(vb)
-            rel = (ma - mb) / mb if mb else math.nan
+            rel = (ma - mb) / mb if mb else None
             band = spec['band']
-            ok = abs(ma - mb) <= band['sd'] * sd if 'sd' in band else abs(rel) <= band['pct'] / 100
+            ok = not ma if not mb else abs(ma - mb) <= band['sd'] * sd if 'sd' in band else abs(rel) <= band['pct'] / 100
             c = dict(a=ma, b=mb, sd_b=sd, rel=rel, two_se=2 * math.sqrt(statistics.variance(va) / len(va) + statistics.variance(vb) / len(vb)),
                      band=band, ok=ok, boot=None)
+            if not mb:
+                c['note'] = none_of(L, m, ma)
             f = PER_FIELD[m] if m in PER_FIELD else None
             if f is not None and all(x[f] is not None for r in A + B for x in r['per']):
                 def pairs(rows):
@@ -1044,8 +1056,11 @@ def judge(tol, sides, boots=1000):
                     # its sessions (until 2026-12-30: a side of more, smaller sessions read low)
                     return [(u, v if den else len(rows) / len(acc)) for u, v in acc.values()]
                 ba, bb = _boot(pairs(A), boots, rng), _boot(pairs(B), boots, rng)
-                rr = sorted(x / y - 1 for x, y in zip(ba, rng.sample(bb, len(bb))))
-                c['boot'] = [rr[int(0.025 * (boots - 1))], rr[int(0.975 * (boots - 1))]]
+                if 0 not in bb:
+                    rr = sorted(x / y - 1 for x, y in zip(ba, rng.sample(bb, len(bb))))
+                    c['boot'] = [rr[int(0.025 * (boots - 1))], rr[int(0.975 * (boots - 1))]]
+                elif mb:
+                    c['note'] = 'no bootstrap interval: a draw of the reference has none'
             lk['counts'][m] = c
             lk['ok'] &= ok
         for m, spec in L.get('per_request', {}).items():
@@ -1057,8 +1072,11 @@ def judge(tol, sides, boots=1000):
             d = w1(xa, xb)
             mb = statistics.mean(xb)
             D, p = ks(xa, xb)
-            ok = d / mb <= spec['w1_rel'] and D <= spec['ks_d']
-            lk['per_request'][m] = dict(w1=d, w1_rel=d / mb, ks_d=D, ks_p=p, spec=spec, ok=ok)
+            rel = d / mb if mb else None if d else 0.0
+            ok = rel is not None and rel <= spec['w1_rel'] and D <= spec['ks_d']
+            lk['per_request'][m] = dict(w1=d, w1_rel=rel, ks_d=D, ks_p=p, spec=spec, ok=ok)
+            if not mb:
+                lk['per_request'][m]['note'] = none_of(L, m, d)
             lk['ok'] &= ok
         out['links'].append(lk)
         out['ok'] &= lk['ok']
@@ -1080,12 +1098,18 @@ def report(v):
     for lk in v['links']:
         lines.append('%s (%s against %s): %s' % (lk['name'], lk['a'], lk['b'], 'ok' if lk['ok'] else 'OUTSIDE'))
         for m, c in lk['counts'].items():
+            if not c['b']:
+                lines.append('  %-16s %.6g against 0: %s: %s' % (m, c['a'], c['note'], 'ok' if c['ok'] else 'OUTSIDE'))
+                continue
             band = '%g sd' % c['band']['sd'] if 'sd' in c['band'] else '%g %%' % c['band']['pct']
-            boot = '' if c['boot'] is None else ', bootstrap [%+.1f %%, %+.1f %%]' % (100 * c['boot'][0], 100 * c['boot'][1])
+            boot = ', ' + c['note'] if 'note' in c else '' if c['boot'] is None else ', bootstrap [%+.1f %%, %+.1f %%]' % (100 * c['boot'][0], 100 * c['boot'][1])
             lines.append('  %-16s %.6g against %.6g (sd %.3g): %+.1f %% +- %.1f %%%s; band %s: %s' % (
                 m, c['a'], c['b'], c['sd_b'], 100 * c['rel'], 100 * c['two_se'] / c['b'] if c['b'] else math.nan, boot, band,
                 'ok' if c['ok'] else 'OUTSIDE'))
         for m, c in lk['per_request'].items():
+            if 'note' in c:
+                lines.append('  %-16s W1 %.4g: %s: %s' % (m + ' a request', c['w1'], c['note'], 'ok' if c['ok'] else 'OUTSIDE'))
+                continue
             lines.append('  %-16s W1 %.4g (%.1f %% of the mean, at most %g %%), KS D %.4f (at most %g, p %.2g): %s' % (
                 m + ' a request', c['w1'], 100 * c['w1_rel'], 100 * c['spec']['w1_rel'], c['ks_d'], c['spec']['ks_d'], c['ks_p'],
                 'ok' if c['ok'] else 'OUTSIDE'))
