@@ -1599,6 +1599,9 @@ fn a_failing_datagen_host_fails_the_others_with_its_reason() {
         // rank 2 may write no file past 1 KiB
         let mut c = Command::new("bash");
         c.args(["-c", if rank == 2 { "trap '' XFSZ; ulimit -f 1; exec \"$@\"" } else { "exec \"$@\"" }, "sh", env!("CARGO_BIN_EXE_aeiou")]);
+        if rank == 2 {
+            c.env("LLVM_PROFILE_FILE", crate::common::NO_PROFILE);      // cut at 1 KiB, it would lose `dev.sh cov` every other
+        }
         c.arg("datagen").arg(crate::common::file_per_sample_as_it_was()).arg("--root").arg(&*root);
         c.args(["--param", "samples=4000", "--param", "files_per_directory=50", "--writers", "2"]);
         c.args(["--ranks", "3", "--rank", &rank.to_string(), "--coordinator", &format!("127.0.0.1:{port}")]);
