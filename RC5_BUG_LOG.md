@@ -2045,3 +2045,10 @@ A fix that moves a published number is not here until the user has accepted it.
   after. The verdict's 24 rows were made again and the old code gave the committed means and
   intervals digit for digit. Intervals quoted for earlier fits were not made again, and
   DESIGN_REVIEW.md says so
+
+## Note of 2026-12-30 on entries 12 to 16
+
+Their "last section" was one of the fixer's own notes, left out of this log. It said: every
+committed shape but agentx-scout-b200's was measured again with the fixed runner by what
+`aeiou-catalog check` compares, 37 shape.json files, 39 runs, and 0 differ. agentx-scout-b200 was
+then measured by the full catalog check before the push (20 mechanisms, 38 cases: ok): unmoved.
