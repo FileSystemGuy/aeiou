@@ -2805,6 +2805,12 @@ numbers; the order is this note's.
     late 0.00 %, its time to first token p99 3.20 s for 2.98; the 10 ms would not have caught that one
     either (p99 197 us, only the maximum, 152 ms, shows it). The user queued this item on the
     sentence struck here, so whether it can wait is theirs to decide again.
+    **Decided by the user and built 2026-12-30: the number, reported and never judged.** Each
+    measured group of a KV run gives the host's time in its waits for the file workers (the text's
+    second line under the group, `waited` in the JSON; `runner/REFERENCE.md` §12): the lateness of
+    every op, the making of a write's bytes in it, on the worker lane that ended the wait, what
+    was queued ahead included, from the request's submission on. No constraint reads it, and
+    `late_p99_s` stays 0 for these cases. Still open: a limit, once there are B200 numbers.
     To do, if taken up: count the lateness of the worker ops a request waits for, what they queued
     behind included, in the group's; then decide whether it, and the making of the bytes
     (`DESIGN_REVIEW.md`, the note of 2026-12-29 on the lateness limit), may make a run invalid,

@@ -747,6 +747,8 @@ pub struct Stats {
     /// item 72 (7) step 5, `exec.rs`); concatenated over actors and hosts.
     #[serde(default)]
     pub spans: BTreeMap<String, Vec<(i64, i64, i64, i64)>>,
+    /// The host's time in the judged spans' waits for worker lanes (`exec::Stats::waited`), ns.
+    pub waited: BTreeMap<String, Vec<i64>>,
     #[serde(default)]
     pub lane_lag: Vec<i64>,
     /// The lanes of timelines of run order that issued ops: no lag is measured of them.
@@ -894,6 +896,9 @@ impl Stats {
         for (k, v) in &x.spans {
             self.spans.entry(k.to_string()).or_default().extend_from_slice(v);
         }
+        for (k, v) in &x.waited {
+            self.waited.entry(k.to_string()).or_default().extend_from_slice(v);
+        }
         self.lane_lag.extend_from_slice(&x.body_lag);
         self.unlagged_lanes += x.unlagged;
         self.evictions.extend_from_slice(&x.evictions);
@@ -970,6 +975,9 @@ impl Stats {
         self.steps.merge(&o.steps);
         for (k, v) in &o.spans {
             self.spans.entry(k.clone()).or_default().extend_from_slice(v);
+        }
+        for (k, v) in &o.waited {
+            self.waited.entry(k.clone()).or_default().extend_from_slice(v);
         }
         self.lane_lag.extend_from_slice(&o.lane_lag);
         self.unlagged_lanes += o.unlagged_lanes;
@@ -4478,6 +4486,9 @@ fn write_timeline(out: &mut impl Write, s: &Stats) -> std::io::Result<()> {
             let bound = if b.is_finite() { format!("   p99 bound (95 %) {}", t(b as i64)) } else { String::new() };
             let added = bound + &added;
             writeln!(out, "  {:<10} {:>9} {:>9} {:>9} {:>9} {:>9}   window p99 {} of {} window(s)   n={}{added}", name, t(m.sum), t(m.p50), t(m.p90), t(m.p99), t(m.max), t(m.window_p99), m.windows.len(), m.count)?;
+            if let Some((n, sum, p50, p99, max)) = s.waited.get(name).and_then(|w| crate::exec::summarize_waited(w)) {
+                writeln!(out, "  {:<10} the host's time in its waits for file workers, reported and not judged: p50 {} p99 {} max {}   {:.2}% of D   n={n}", "", t(p50), t(p99), t(max), 100.0 * sum as f64 / m.sum.max(1) as f64)?;
+            }
         }
     }
     // the walk's tallies are taken as it ends: of a run that stopped, or of the hosts whose part

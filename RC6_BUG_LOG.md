@@ -66,3 +66,23 @@ published number is not here until the user has accepted it.
 - **Evidence:** writers::another_actors_writes_between_a_loops_barriers_are_not_taken_as_made
   failed (3 MiB planned at each turn, no word) and passes; 13 of 13 there. 36 shipped cases
   dry-run before and after, all but Scout and chat-64-slots: the same, no warning.
+
+## 5. A KV run's report showed nothing of a host that stood still
+
+- **Level:** S1, common
+- **Where:** runner/aeiou/src/exec.rs (Exec::waits, Stats::waited), run.rs, report.rs,
+  runner/REFERENCE.md
+- **Found by:** Round 5's review of the run code: agentx-tiered-g4 at toy size with aeiou
+  stopped 0.15 s of every 0.3
+- **Defect:** A measured group's lateness is that of its own lane's ops, and a KV request waits
+  for ops on the file workers' lanes, so its budget, late_p99_s <= 0.2, reads 0 and cannot fail;
+  the 10 ms limit is not applied to a timeline with a window, though brief item 102 said that it
+  was.
+- **Fix:** By the user's decision a number and not a limit: each group's report gives the host's
+  time in its waits for the file workers, that of the worker lane that ended each wait, from the
+  submission on, the queue ahead included. The brief is corrected.
+- **Evidence:** The new unit test (a clock of its own: 30 ns of a D of 110). The toy run, plain
+  and stopped half of the time: p50 4.7 ms and 19.7, p99 20.5 and 183.0, 0.65 % and 5.62 % of
+  the time to first token, where the old number says 0.00 % of both. An independent reading then
+  found that what was late before a submission could be counted (37 for 30, up to 0.9 % of the
+  sum in a fuzz); mended before the push, with a test of its own.

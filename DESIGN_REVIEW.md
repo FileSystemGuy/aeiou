@@ -19724,3 +19724,18 @@ the run started from it was invalid ("unlink `kv/102` answered absent: it surely
   `agentx-tiered-g4`, have `history_s`, `history_full_s`, and `history_cache_s` 0, so an empty state at time zero. The
   manifest's `aeiou_state` is 2; a state an earlier aeiou made for several instances with a history
   is refused by `aeiou run` and made again by `aeiou datagen`.
+
+**The host's time in a request's waits, reported (decided by the user 2026-12-30, built the same
+day; brief item 102).** A measured group's lateness is that of its own lane's ops, and a KV request
+waits for ops on the file workers' lanes, so its budget reads 0; the 10 ms limit is not applied to a
+timeline with a `window`. The user: report it, for KV workloads too; not a limit yet.
+- **What is counted:** of each wait for bodies submitted with `join`, the host's lateness on every op
+  of the worker lane whose body ended last, from the submission to that body's end. A lane does one
+  op at a time, so this is time on the clock and never more than the wait, and what was queued ahead
+  of the body is in it. Summing over all the workers was rejected: they run beside one another, and
+  the sum can pass D.
+- **What is not:** what the host had already cost that lane's queue before the submission, and a host
+  that stands still inside an op, which is in that op's latency. The number is a lower bound.
+- **Where:** beside `late_share`, not in it: the cases' `late_p99_s <= 0.2` makes a run invalid, and
+  a number that began to count more would fail runs the user has not decided to fail. It has no
+  `result.` name, so no constraint can read it, and the contract does not change.

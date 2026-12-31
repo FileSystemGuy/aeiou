@@ -3088,7 +3088,7 @@ take_summary {per_instance, instances, takes, stall_ns, compute_ns, stall_mean_n
               steps [{from, to, takes, stall_mean_ns, stall_p99_ns, stall_max_ns, busy}]},
 timeline {window_s, groups {measure (every one the abstract declares; with a count of 0 its percentiles, max, and late_share null): {count, sum_ns, p50_ns, p90_ns, p99_ns, p99_c95_ns | null, max_ns, window_p99_ns,
           windows [{window, start_s, count, p99_ns}], late_sum_ns, late_share,
-          added {p50_ns, p90_ns, p99_ns, max_ns} | null}}, lag {lanes, p50_ns | null, p99_ns | null, max_ns | null, run_order_lanes},
+          waited {count, sum_ns, share, p50_ns, p99_ns, max_ns} | null, added {p50_ns, p90_ns, p99_ns, max_ns} | null}}, lag {lanes, p50_ns | null, p99_ns | null, max_ns | null, run_order_lanes},
           staging {workers: {capacity_bytes, peak_bytes, drops, first_drop {at_ns, held_bytes} | null,
                              backlog_peak_writes, backlog_peak_bytes}},
           evictions {batches, duration {p50_ns, p99_ns, max_ns}, overage {batches, max_ns, sum_ns}},
@@ -3132,7 +3132,13 @@ instances [{template, actor, elapsed_ns, takes, stall_ns, compute_ns, take_recor
   beside its D: `p90_ns`; `p99_c95_ns`, the 95 % upper bound of its p99 (`case::bound_of`), null
   under 299 instances; `late_sum_ns` and `late_share`, the host's lateness (to each op's
   latency's start, the making of its bytes in it) summed and its share of
-  D summed; and `added`, what each instance took past its D on its lane's demand clock (the
+  D summed; `waited` (2026-12-30, brief item 102), the host's time in its waits for bodies it
+  submitted with `join`, which `late_*` leaves out, those ops being on a worker's lane: of each
+  wait the host's lateness, counted the same way, on every op of the worker lane whose body ended
+  last, the ops it queued behind included, from its submission to its end, summed over the
+  instance's waits (never above D), over the instances that waited, `share` their sum's of D
+  summed; what the host cost a queue before the submission is not in it. It is reported, no
+  constraint reads it, and it judges nothing; null where none waited; and `added`, what each instance took past its D on its lane's demand clock (the
   demand parts of its `compute`s), the latency the storage and the run's order added, null
   outside a timeline. `recompute` sums the recompute parts of the `compute`s planned at or after
   time zero, and counts those that had one. `caches` gives each cache's fill (`{used, entries,

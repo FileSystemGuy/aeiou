@@ -220,9 +220,11 @@ fn timeline(s: &Stats) -> Option<Value> {
             let bound = crate::case::bound_of(&d, 99, 95);
             // with nothing judged there is a count and no percentile
             let some = |x: i64| (m.count > 0).then_some(x);
+            let waited = s.waited.get(name).and_then(|w| crate::exec::summarize_waited(w)).map(|(n, sum, p50, p99, max)| json!({"count": n, "sum_ns": sum,
+                "share": sum as f64 / m.sum.max(1) as f64, "p50_ns": p50, "p99_ns": p99, "max_ns": max}));
             let added = m.added_max.map(|x| json!({"p50_ns": m.added_p50, "p90_ns": m.added_p90, "p99_ns": m.added_p99, "max_ns": x}));
             (name.clone(), json!({"count": m.count, "sum_ns": m.sum, "p50_ns": some(m.p50), "p90_ns": some(m.p90), "p99_ns": some(m.p99), "p99_c95_ns": bound.is_finite().then_some(bound as i64),
-                "max_ns": some(m.max), "window_p99_ns": some(m.window_p99), "windows": windows, "late_sum_ns": m.late_sum, "late_share": (m.count > 0).then_some(m.late_share), "added": added}))
+                "max_ns": some(m.max), "window_p99_ns": some(m.window_p99), "windows": windows, "late_sum_ns": m.late_sum, "late_share": (m.count > 0).then_some(m.late_share), "waited": waited, "added": added}))
         })
         .collect();
     let mut l = s.lane_lag.clone();

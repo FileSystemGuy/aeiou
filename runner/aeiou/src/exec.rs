@@ -62,8 +62,9 @@ enum Item {
     /// (contract 0.36); `demand` its D on the demand clock, -1 outside a timeline.
     SpanEnd { plan: i64, demand: i64 },
     /// A worker lane: the body lane `parent` submitted with `join` in its span `span` ends here
-    /// (contract 0.26); that span counts it done at the lane's previous completion.
-    Joined { parent: usize, span: u64 },
+    /// (contract 0.26); that span counts it done at the lane's previous completion. `gate` is the
+    /// body's submission's.
+    Joined { parent: usize, span: u64, gate: Option<usize> },
 }
 
 impl Item {
@@ -87,6 +88,9 @@ struct OpenSpan {
     staging: Option<usize>,
     judged: bool,
     late: i64,
+    /// The host's time in its waits for bodies it submitted with `join` (`Exec::waits`), once it
+    /// has waited for one.
+    waited: Option<i64>,
     /// A keyed measured group's key and close (contract 0.39).
     key: Option<(i64, bool)>,
 }
@@ -120,8 +124,8 @@ struct Lane {
     spans: Vec<OpenSpan>,
     /// A keyed measured group's instances so far, one instance (contract 0.39), by measure and
     /// key: the first's planned start, its launch, and whether it is judged, and the lateness
-    /// summed over the instances ended.
-    keyed: HashMap<(Arc<str>, i64), (i64, i64, bool, i64)>,
+    /// and the host's time in their waits summed over the instances ended.
+    keyed: HashMap<(Arc<str>, i64), (i64, i64, bool, i64, Option<i64>)>,
     /// It has issued an op.
     issued: bool,
     /// The stagings of the spans pushed to it and not ended, and the bodies the innermost has
@@ -133,8 +137,12 @@ struct Lane {
     span_joins: Vec<(u64, usize)>,
     spans_pushed: u64,
     /// For each span with such bodies ended and not yet waited for: its number, how many have
-    /// ended, and the latest completion among them.
-    bodies_ended: Vec<(u64, usize, i64)>,
+    /// ended, the latest completion among them, and the host's time in the wait for that one.
+    bodies_ended: Vec<(u64, usize, i64, i64)>,
+    /// A worker lane: the host's lateness on its ops so far, summed, and the submissions with
+    /// `join` made while its op in flight was not yet done, each its gate and time (`Exec::waits`).
+    host: i64,
+    made_during: Vec<(usize, i64)>,
     /// A worker lane: the staging the reads of the body at its head draw on, its span's.
     load_staging: Option<usize>,
     /// A worker lane: the gates of the submissions whose bodies have not begun to arrive, in
@@ -214,6 +222,11 @@ pub struct Stats {
     /// Each judged span's (planned start, D, the host's lateness summed over its lane's ops, D
     /// on the demand clock) by name, ns, in the order they ended.
     pub spans: BTreeMap<Arc<str>, Vec<(i64, i64, i64, i64)>>,
+    /// For each judged span that waited for bodies it submitted with `join`, by name: the host's
+    /// time in those waits, ns, summed (brief item 102). Of a wait it is the host's lateness, as a
+    /// group's own ops' is counted, on every op of the worker lane whose body ended last, what the
+    /// body queued behind included, from its submission to its end. Reported, never judged.
+    pub waited: BTreeMap<Arc<str>, Vec<i64>>,
     /// The final L of each lane of the timeline's body that issued an op (a session's; worker
     /// and eviction lanes' L is reported, never carried, so not here).
     pub body_lag: Vec<i64>,
@@ -428,6 +441,10 @@ pub struct Exec {
     batch_of: HashMap<u64, usize>,
     last_batch: HashMap<usize, usize>,
     gate_batch: HashMap<usize, usize>,
+    /// By the gate of a submission with `join`: its worker lane, and, once made, that lane's
+    /// `Lane::host` at that instant, so what the lane has more at the body's end is the host's
+    /// time in the wait for it.
+    waits: HashMap<usize, (usize, i64)>,
     series: Option<SeriesAcc>,
     /// The computes pushed that the clock had not reached when last looked (lane, planned start,
     /// ns), and how many are held before the next look (`unreached`).
@@ -438,7 +455,7 @@ pub struct Exec {
 
 impl Exec {
     pub fn new() -> Self {
-        Exec { lanes: Vec::new(), outstanding: HashSet::new(), next_seq: 0, fed: false, flight: HashMap::new(), ready: HashMap::new(), staged: HashMap::new(), gate_writes: HashMap::new(), waiters: HashMap::new(), gates: Vec::new(), timers: BinaryHeap::new(), dirty: Vec::new(), ended: Vec::new(), ceiling_ns: None, watching: false, pushed_to: 0, open_win: HashMap::new(), win_d: BTreeMap::new(), live: 0, queue_lanes: Vec::new(), batches: HashMap::new(), batch_n: 0, batch_of: HashMap::new(), last_batch: HashMap::new(), gate_batch: HashMap::new(), series: None, computes: Vec::new(), computes_keep: 1024, stats: Stats::default() }
+        Exec { lanes: Vec::new(), outstanding: HashSet::new(), next_seq: 0, fed: false, flight: HashMap::new(), ready: HashMap::new(), staged: HashMap::new(), gate_writes: HashMap::new(), waiters: HashMap::new(), gates: Vec::new(), timers: BinaryHeap::new(), dirty: Vec::new(), ended: Vec::new(), ceiling_ns: None, watching: false, pushed_to: 0, open_win: HashMap::new(), win_d: BTreeMap::new(), live: 0, queue_lanes: Vec::new(), batches: HashMap::new(), batch_n: 0, batch_of: HashMap::new(), last_batch: HashMap::new(), gate_batch: HashMap::new(), waits: HashMap::new(), series: None, computes: Vec::new(), computes_keep: 1024, stats: Stats::default() }
     }
 
     fn lane(&mut self, l: usize) -> &mut Lane {
@@ -591,6 +608,9 @@ impl Exec {
                     *id
                 });
                 self.queue(worker);
+                if span.is_some() {
+                    self.waits.insert(g, (worker, 0));
+                }
                 let w = self.lane(worker);
                 w.workers = Some(workers);
                 w.gates_pending.push_back(Item::Gate { gate: g, plan, fresh: false, workers: Some(workers), loads, join: span });
@@ -601,9 +621,9 @@ impl Exec {
                 self.open_body(worker);
                 let w = self.lane(worker);
                 w.body_open = false;
-                w.body_gate = None;
+                let gate = w.body_gate.take().map(|g| g.0);
                 if let (Some(parent), Some(span)) = (parent, w.body_join.take()) {
-                    w.q.push_back(Item::Joined { parent, span });
+                    w.q.push_back(Item::Joined { parent, span, gate });
                 }
                 self.dirty.push(worker);
             }
@@ -822,6 +842,12 @@ impl Exec {
                     self.gates[gate].0 = Some(fire);
                     let started = self.gates[gate].1.clone();
                     self.dirty.extend(started);
+                    if let Some((w, host)) = self.waits.get_mut(&gate) {
+                        let w = &mut self.lanes[*w];
+                        *host = w.host;
+                        // its op in flight, or one due before now and handed over after this
+                        w.made_during.push((gate, fire));
+                    }
                     if let Some((w, writes)) = self.gate_writes.remove(&gate) {
                         self.stage(w, &writes, Some(fire));
                     }
@@ -870,18 +896,22 @@ impl Exec {
                         self.wake_at(l, fire);
                         return;
                     }
-                    lane.bodies_ended.swap_remove(i);
+                    let (.., host) = lane.bodies_ended.swap_remove(i);
+                    for s in &mut lane.spans {
+                        *s.waited.get_or_insert(0) += host;
+                    }
                     lane.q.pop_front();
                     lane.lag(self.fed, fire - plan);
                     lane.last = lane.last.max(fire);
                 }
-                Item::Joined { parent, span } => {
+                Item::Joined { parent, span, gate } => {
                     let (parent, span, last) = (*parent, *span, lane.last);
+                    let host = gate.and_then(|g| self.waits.remove(&g)).map_or(0, |(_, at)| lane.host - at);
                     lane.q.pop_front();
                     let p = &mut self.lanes[parent];
                     match p.bodies_ended.iter_mut().find(|b| b.0 == span) {
-                        Some(b) => *b = (span, b.1 + 1, b.2.max(last)),
-                        None => p.bodies_ended.push((span, 1, last)),
+                        Some(b) => *b = (span, b.1 + 1, b.2.max(last), if last > b.2 { host } else { b.3 }),
+                        None => p.bodies_ended.push((span, 1, last, host)),
                     }
                     self.dirty.push(parent);
                 }
@@ -890,9 +920,9 @@ impl Exec {
                     let launch = (plan + if lane.queue { 0 } else { lane.l }).max(lane.last);
                     let Some(Item::SpanBegin { name, staging, plan, judged, key }) = lane.q.pop_front() else { unreachable!() };
                     if let Some((k, _)) = key {
-                        lane.keyed.entry((name.clone(), k)).or_insert((plan, launch, judged, 0));
+                        lane.keyed.entry((name.clone(), k)).or_insert((plan, launch, judged, 0, None));
                     }
-                    lane.spans.push(OpenSpan { name, plan, launch, staging, judged, late: 0, key });
+                    lane.spans.push(OpenSpan { name, plan, launch, staging, judged, late: 0, waited: None, key });
                 }
                 Item::SpanEnd { plan: end, demand } => {
                     let demand = *demand;
@@ -901,7 +931,7 @@ impl Exec {
                     // launch would be
                     let end = (*end + if lane.queue { 0 } else { lane.l }).max(lane.last);
                     lane.q.pop_front();
-                    let OpenSpan { name, plan, launch, judged, late, key, .. } = lane.spans.pop().expect("a span's end follows its begin");
+                    let OpenSpan { name, plan, launch, judged, late, waited, key, .. } = lane.spans.pop().expect("a span's end follows its begin");
                     let w = plan.div_euclid(WINDOW_NS);
                     if let Some(n) = self.open_win.get_mut(&w) {
                         *n -= 1;
@@ -909,16 +939,18 @@ impl Exec {
                     // a keyed group's instances are one (contract 0.39): from the first's launch to
                     // the end of the one that closes it, their lateness summed; never watched by
                     // window, its windows having closed before it may
-                    let (plan, launch, judged, late) = match key {
-                        None => (plan, launch, judged, late),
+                    let (plan, launch, judged, late, waited) = match key {
+                        None => (plan, launch, judged, late, waited),
                         Some((k, close)) => {
                             let acc = lane.keyed.get_mut(&(name.clone(), k)).expect("a keyed group's first instance began it");
                             acc.3 += late;
+                            if let Some(x) = waited {
+                                *acc.4.get_or_insert(0) += x;
+                            }
                             if !close {
                                 continue;
                             }
-                            let (p0, l0, j0, sum) = lane.keyed.remove(&(name.clone(), k)).unwrap();
-                            (p0, l0, j0, sum)
+                            lane.keyed.remove(&(name.clone(), k)).unwrap()
                         }
                     };
                     let d = end.max(launch) - launch;
@@ -927,6 +959,9 @@ impl Exec {
                     }
                     if self.watching && key.is_none() {
                         self.win_d.entry((w, name.clone())).or_default().push(d);
+                    }
+                    if let Some(x) = waited {
+                        self.stats.waited.entry(name.clone()).or_default().push(x.min(d));
                     }
                     self.stats.spans.entry(name).or_default().push((plan, d, late, demand));
                 }
@@ -961,9 +996,17 @@ impl Exec {
         self.outstanding.remove(&seq);
         let late = self.ready.remove(&seq).map_or(0, |ready| (issued - ready).max(0));
         if let Some(&(l, ..)) = self.flight.get(&seq) {
-            for s in &mut self.lanes[l].spans {
+            let lane = &mut self.lanes[l];
+            for s in &mut lane.spans {
                 s.late += late;
             }
+            // of a submission made while this op was late, only what came after it
+            for (gate, t) in lane.made_during.drain(..) {
+                if let Some(w) = self.waits.get_mut(&gate) {
+                    w.1 = lane.host + (t - (issued - late)).clamp(0, late);
+                }
+            }
+            lane.host += late;
         }
         if let Some(acc) = &mut self.series {
             if let Some((plan, kind, bytes, creates)) = acc.info.remove(&seq) {
@@ -1386,6 +1429,14 @@ pub struct Simulated {
     pub completed: i64,
 }
 
+/// The host's time in the waits of a group's instances (`Stats::waited`), ns: how many waited, the
+/// sum, and the nearest-rank p50 and p99 and the largest. `None` where none waited.
+pub fn summarize_waited(w: &[i64]) -> Option<(usize, i64, i64, i64, i64)> {
+    let mut w = w.to_vec();
+    w.sort_unstable();
+    w.last().map(|&max| (w.len(), w.iter().sum(), quantile(&w, 0.5), quantile(&w, 0.99), max))
+}
+
 /// Run `plan` through an executor on a simulated clock: each op completes `latency(record,
 /// issued)` ns after it is issued; the planner is pulled `horizon` ns of planned time ahead
 /// of the clock. Returns the ops in the order issued, and the executor's stats.
@@ -1637,6 +1688,64 @@ mod tests {
         let g = &ex.stats.spans["store"];
         assert_eq!(g.len(), 100);
         assert!(g.iter().all(|&(_, d, late, _)| (d, late) == (100_001_000, 90_001_000)), "D less the lateness is the call's 10 ms: {g:?}");
+    }
+
+    /// The host's time in a request's wait for its workers (brief item 102): the lateness on the
+    /// lane whose body ended last, from the submission to the body's end, another body's op ahead
+    /// of it in the queue included, what was late before the submission not, and in no number that
+    /// judges the run (`late` stays the lane's own ops', here none).
+    #[test]
+    fn the_hosts_time_in_a_wait_for_workers_is_counted_beside_the_lateness() {
+        let mut ex = Exec::new();
+        let submit = |worker, join, plan| Planned::Submit { parent: 0, worker, workers: 0, name: "w".into(), staging: 1 << 20, join, plan };
+        let end = |worker, plan| Planned::BodyEnd { parent: Some(0), worker, plan };
+        // lane 1: a store nobody waits for, late from 0 to 60; the request at 40 waits behind it
+        ex.push(submit(1, false, 0));
+        ex.push(rec(0, 1, 0, OpKind::Write, &[]));
+        ex.push(end(1, 0));
+        ex.push(Planned::SpanBegin { lane: 0, name: "ttft".into(), staging: None, plan: 40, judged: true, key: None });
+        ex.push(submit(1, true, 40));
+        ex.push(rec(1, 1, 40, OpKind::Read, &[]));
+        ex.push(end(1, 40));
+        // lane 2: a body that ends first, its lateness no part of the wait
+        ex.push(submit(2, true, 40));
+        ex.push(rec(2, 2, 40, OpKind::Read, &[]));
+        ex.push(end(2, 40));
+        ex.push(Planned::SpanEnd { lane: 0, plan: 40, demand: -1 });
+        assert_eq!(ex.poll(0).iter().map(|r| r.seq).collect::<Vec<_>>(), [0]);
+        assert_eq!(ex.poll(40).iter().map(|r| r.seq).collect::<Vec<_>>(), [2]);
+        ex.complete(2, 55, 58);
+        ex.poll(58);
+        ex.complete(0, 60, 100);
+        assert_eq!(ex.poll(107).iter().map(|r| r.seq).collect::<Vec<_>>(), [1]);
+        ex.complete(1, 110, 150);
+        ex.poll(150);
+        // D 40 to 150: the store's bytes from 40 to 60 and the read's 100 to 110 are the host's
+        assert_eq!(ex.stats.spans["ttft"], [(40, 110, 0, -1)]);
+        assert_eq!(ex.stats.waited["ttft"], [30]);
+        assert!(ex.waits.is_empty() && ex.idle());
+    }
+
+    /// A driver that wakes late finds a worker's op due at 206 and a submission behind it made at
+    /// 213: the op's lateness before the submission is no part of the wait (RC6: 37 was counted).
+    #[test]
+    fn what_was_late_before_a_submission_is_not_in_its_wait_whichever_the_driver_reached_first() {
+        let mut ex = Exec::new();
+        let submit = |join, plan| Planned::Submit { parent: 0, worker: 1, workers: 0, name: "w".into(), staging: 1 << 20, join, plan };
+        ex.push(submit(false, 206));
+        ex.push(rec(0, 1, 206, OpKind::Write, &[]));
+        ex.push(Planned::BodyEnd { parent: Some(0), worker: 1, plan: 206 });
+        ex.push(Planned::SpanBegin { lane: 0, name: "ttft".into(), staging: None, plan: 213, judged: true, key: None });
+        ex.push(submit(true, 213));
+        ex.push(rec(1, 1, 213, OpKind::Read, &[]));
+        ex.push(Planned::BodyEnd { parent: Some(0), worker: 1, plan: 213 });
+        ex.push(Planned::SpanEnd { lane: 0, plan: 213, demand: -1 });
+        for (seq, at, issued, done) in [(0, 243, 243, 250), (1, 250, 250, 260)] {
+            assert_eq!(ex.poll(at).iter().map(|r| r.seq).collect::<Vec<_>>(), [seq]);
+            ex.complete(seq, issued, done);
+        }
+        ex.poll(260);
+        assert_eq!(ex.stats.waited["ttft"], [30]);
     }
 
     /// A lane's end is said once, after its last op completed; a lane with no end (a worker
