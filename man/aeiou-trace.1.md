@@ -282,7 +282,8 @@ no data (for a stat, an fsync, an advice, or a copy in the kernel) is no save an
 where the others' data goes one way. A
 *metadata* site is a template that moves no data, opened twice or more or of two items or
 more (empty files made, statted, and removed; directories walked): its items; its *life*,
-each lane's order of stages (each kind of call but `close`, `open > stat > unlink`), the
+each lane's order of stages (each kind of call but `close`, `open > stat > unlink`; calls begun
+at one time in the order of the trace's lines), the
 lanes' distinct orders joined by `;`, with the stages over all lanes shown as *phases*
 (`then` where one began after every one before it ended, `with` where it overlaps one), the
 run's and never judged; the items each lane made, shown; how long an item lived, from its

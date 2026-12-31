@@ -161,3 +161,16 @@ not here until the user has accepted it.
   PF_SIGNALED), which holds to its end.
 - **Evidence:** a_core_is_never_taken_for_messages: a core of 462,848 bytes taken for messages
   before, none after; 2,169 real captures, none wrong.
+
+## 13. Calls begun in one microsecond were ordered by their names
+
+- **Level:** S2, common
+- **Where:** runner/aeiou/src/digest.rs Template::count, metadata_of, Digester::data
+- **Found by:** The finder of area trace, round 7
+- **Defect:** A life's stages were sorted by time and then name, and eBPF stamps tie: cat was
+  open > fadvise > fstat. A write and then a read in one open and one microsecond was a read
+  first.
+- **Fix:** Each time is kept with its call's place in the trace; a read begun with its open's
+  write counts as after it.
+- **Evidence:** digest::tests::stages_begun_at_one_time_keep_the_traces_order failed before and
+  passes; the eBPF captures cp-e and git-e now give those calls in the order they were made.

@@ -614,8 +614,10 @@ struct Template {
     over: Vec<(u32, (usize, u32))>,
     space: Space,
     /// Each lane's op kinds on its paths: (lane, name, count, first, last), for a `metadata`
-    /// site's life (G21).
-    life: Vec<(i64, String, u64, i64, i64)>,
+    /// site's life (G21), each time with its call's place among the template's: calls begun at one
+    /// time are in the trace's order (RC8).
+    life: Vec<(i64, String, u64, (i64, u64), (i64, u64))>,
+    called: u64,
     /// Where in it a lane's op kind (its place in `ops`) is.
     life_at: HashMap<(i64, usize), usize>,
     /// Each path's first call: (when, lane), by path id.
@@ -746,7 +748,8 @@ impl Template {
         self.ops[k].1 += 1;
         #[cfg(test)]
         tests::LOOKED.with(|c| c.set(c.get() + 1));
-        let next = self.life.len();
+        self.called += 1;
+        let (next, t) = (self.life.len(), (t, self.called));
         let at = *self.life_at.entry((lane, k)).or_insert(next);
         if at == next {
             self.life.push((lane, op.to_string(), 1, t, t));
@@ -1323,6 +1326,7 @@ impl Digester {
                     untracked: HashSet::default(),
                     life: Vec::new(),
                     life_at: HashMap::default(),
+                    called: 0,
                     born: Vec::new(),
                 });
                 self.templates.insert(key, id);
@@ -1462,7 +1466,8 @@ impl Digester {
             }
         };
         if u.bytes[kind] == 0 && n > 0 {
-            u.began[kind] = t;
+            // after the other kind's, where both began at one time (RC8)
+            u.began[kind] = if u.bytes[1 - kind] > 0 { t.max(u.began[1 - kind] + 1) } else { t };
             if kind == 1 {
                 let w = self.wrote.entry((u.tpl, u.path)).or_default();
                 w.0 = (u.tpl, u.touch);
@@ -2990,8 +2995,8 @@ fn bulk_of(tp: &Template, part: &Part) -> Value {
 /// items each lane made (shown, the run's split); and how long an item lived, from its first
 /// call to its removal.
 fn metadata_of(tp: &Template) -> Value {
-    let mut lanes: BTreeMap<i64, Vec<(i64, &str)>> = BTreeMap::new();
-    let mut all: BTreeMap<&str, (u64, i64, i64)> = BTreeMap::new();
+    let mut lanes: BTreeMap<i64, Vec<((i64, u64), &str)>> = BTreeMap::new();
+    let mut all: BTreeMap<&str, (u64, (i64, u64), (i64, u64))> = BTreeMap::new();
     for (lane, k, n, first, last) in tp.life.iter().filter(|(_, k, ..)| k != "close") {
         lanes.entry(*lane).or_default().push((*first, k.as_str()));
         let a = all.entry(k.as_str()).or_insert((0, *first, *last));
@@ -3009,9 +3014,9 @@ fn metadata_of(tp: &Template) -> Value {
     }
     lives.sort();
     let verdict = lives.join("; ");
-    let mut stages: Vec<(&str, u64, i64, i64)> = all.iter().map(|(k, &(n, f, l))| (*k, n, f, l)).collect();
-    stages.sort_by_key(|&(k, _, f, _)| (f, k));
-    let (mut phases, mut end) = (String::new(), i64::MIN);
+    let mut stages: Vec<(&str, u64, (i64, u64), (i64, u64))> = all.iter().map(|(k, &(n, f, l))| (*k, n, f, l)).collect();
+    stages.sort_by_key(|&(_, _, f, _)| f);
+    let (mut phases, mut end) = (String::new(), (i64::MIN, 0));
     for (k, _, first, last) in &stages {
         if !phases.is_empty() {
             phases += if *first > end { " then " } else { " with " };
@@ -3030,7 +3035,7 @@ fn metadata_of(tp: &Template) -> Value {
     json!({
         "items": tp.paths.len(),
         "life": {"verdict": verdict, "settles": "decided", "lives": lives.len(), "phases": phases,
-                 "stages": stages.iter().map(|(k, n, first, last)| json!({"op": k, "count": n, "first_ns": first, "last_ns": last})).collect::<Vec<_>>()},
+                 "stages": stages.iter().map(|(k, n, first, last)| json!({"op": k, "count": n, "first_ns": first.0, "last_ns": last.0})).collect::<Vec<_>>()},
         "items_a_lane": by_lane.values().collect::<Vec<_>>(),
         "lifetime": {"removed": tp.removes.len(), "ns": hist(&lived)},
     })
@@ -4837,6 +4842,40 @@ mod tests {
         let mut calls = vec![];
         (0..32u32).for_each(|i| file_written(&mut calls, 11 + i % 4, 1.0 + f64::from(i), &format!("part-{}/shard-{i}.npy", i / 16), 0.001));
         assert_eq!(of(calls).0["count"], 32);
+    }
+
+    /// RC8: two kinds of call begun in one microsecond, as an eBPF capture's stamps often are, were
+    /// ordered by their names: `cat`'s open, fstat, fadvise read as `open > fadvise > fstat`.
+    #[test]
+    fn stages_begun_at_one_time_keep_the_traces_order() {
+        let life = |calls: &[(f64, u32, String)]| doc_of_text(&traced(&[], FORK, calls.to_vec()))["sites"][0]["life"].clone();
+        let mut calls = vec![];
+        for i in 1..3u32 {
+            let (f, t) = (format!("3</d/f{i}>"), f64::from(i));
+            calls.push((t, 9, format!("openat(AT_FDCWD</d>, \"/d/f{i}\", O_RDONLY) = {f}")));
+            calls.push((t + 14e-6, 9, format!("fstat({f}, 0x7ffd) = 0")));
+            calls.push((t + 14e-6, 9, format!("fadvise64({f}, 0, 0, POSIX_FADV_SEQUENTIAL) = 0")));
+            calls.push((t + 2e-4, 9, format!("close({f}) = 0")));
+        }
+        let l = life(&calls);
+        assert_eq!((&l["verdict"], &l["phases"]), (&json!("open > fstat > fadvise"), &json!("open with fstat with fadvise")), "{l}");
+        assert_eq!(l["stages"].as_array().unwrap().iter().map(|s| s["op"].as_str().unwrap()).collect::<Vec<_>>(), ["open", "fstat", "fadvise"]);
+        // one after the other in one microsecond: `then`, as at any other time
+        let l = life(&[(1.0, 9, "newfstatat(AT_FDCWD</d>, \"/d/a1\", {st_mode=S_IFREG|0644, st_size=0}, 0) = 0".into()),
+            (1.0, 9, "newfstatat(AT_FDCWD</d>, \"/d/a2\", {st_mode=S_IFREG|0644, st_size=0}, 0) = 0".into()),
+            (1.0, 9, "access(\"/d/a1\", F_OK) = 0".into()), (1.0, 9, "access(\"/d/a2\", F_OK) = 0".into())]);
+        assert_eq!((&l["verdict"], &l["phases"]), (&json!("stat > access"), &json!("stat then access")), "{l}");
+        // a key written and read in one open and one microsecond is read after its write
+        let mut calls = vec![];
+        for i in 0..10u32 {
+            let (f, t) = (format!("3</d/kv/{i:04}.bin>"), f64::from(i));
+            calls.push((t, 9, format!("openat(AT_FDCWD</d>, \"/d/kv/{i:04}.bin\", O_RDWR|O_CREAT, 0644) = {f}")));
+            calls.push((t + 1e-3, 9, format!("pwrite64({f}, \"\"..., 100, 0) = 100")));
+            calls.push((t + 1e-3, 9, format!("pread64({f}, \"\"..., 100, 0) = 100")));
+            calls.push((t + 2e-3, 9, format!("close({f}) = 0")));
+        }
+        let s = doc_of_text(&traced(&[], FORK, calls))["sites"][0].take();
+        assert_eq!((&s["origin"]["verdict"], &s["lag"]["verdict"]), (&json!("traced"), &json!("write_then_read")), "{s}");
     }
 
     /// An open that failed is a call on its path and opened nothing (RC2, 2026-12-29): counted

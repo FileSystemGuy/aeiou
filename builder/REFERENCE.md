@@ -1222,7 +1222,8 @@ where other files of the deleted file's burst were written between it and its de
 the refuting evidence (a rewrite, a read after the first write) or undecided with what
 `supports` a checkpoint; `size`), or `metadata` (*since 2026-12-17, register G21:* a
 template that moves no data, opened twice or more or of two items or more: `metadata_of`, its
-items, `life` judged as each lane's order of stages with the overlap over all lanes shown as
+items, `life` judged as each lane's order of stages (since 2026-12-31, RC8, those begun at one
+time in the lines' order, not by name) with the overlap over all lanes shown as
 `phases`, `items_a_lane` shown, `lifetime`, one fact, `items`), or `within` (one open read at eight or more offsets in
 more than one run, and *since 2026-12-17, register G20,* every open of a set that only reads
 so, however many, apart from the set's other opens (`reads_apart`), pooled over its opens: `within_of` gives reuse, span, sequential runs, `skew` against a uniform
