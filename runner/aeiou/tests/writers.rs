@@ -711,3 +711,26 @@ fn a_read_is_planned_as_it_is_found_or_the_plan_says_it_is_not_sure() {
     assert!(shared > cases / if wide { 10 } else { 4 } && said * if wide { 2 } else { 20 } < right && open * if wide { 3 } else { 20 } < right, "{right} {shared} {said} {open}");
     }
 }
+
+/// Barriers passed as often as a loop runs are not counted, so whether another actor's write in
+/// such a loop is made by now is not known: the plan says so (RC6: it took the writes of every
+/// turn as made, 9 MiB read where the run found 6, and said nothing).
+#[test]
+fn another_actors_writes_between_a_loops_barriers_are_not_taken_as_made() {
+    let object = |name: &str| json!({"let": {"name": name, "value": {"object": {"namespace": "o", "fields": {"k": 0}}}}});
+    let open = |name: &str| json!({"open": {"file": {"ref": name}, "flags": ["RDWR", "CREAT"]}});
+    let wait = json!({"barrier": {"scope": "global"}});
+    let mut d = doc(json!([]));
+    d["actors"] = json!({
+        "writer": {"count": 1, "body": [object("f"), open("f"), {"loop": {"index": "e", "to": 3, "body": [
+            {"write": {"file": {"ref": "f"}, "len": 1048576, "offset": {"mul": [{"index": "e"}, 1048576]}}}, wait, wait]}},
+            {"close": {"file": {"ref": "f"}}}]},
+        "checker": {"count": 1, "body": [object("g"), open("g"), {"loop": {"index": "d", "to": 3, "body": [
+            wait, {"write": {"file": {"ref": "g"}, "len": 4096, "offset": 0}},
+            {"read": {"file": {"ref": "g"}, "len": 4194304, "offset": 0}}, wait]}},
+            {"close": {"file": {"ref": "g"}}}]}});
+    let m = model(&d, 1);
+    let read = run_actor(m, "checker", 0, 1, Reads::default()).unwrap();
+    assert_eq!(read.0.len(), 3);
+    assert!(!m.writers.unsure().is_empty(), "planned {:?} with no word", read.0);
+}

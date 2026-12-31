@@ -329,8 +329,8 @@ impl<'a> Writers<'a> {
     /// `alike`: every instance does as `r` does.
     fn others<'w, 'v>(&'w self, x: Walks<'w, 'a>, same: Same, value: &dyn Fn(&str) -> Option<&'v Field>, alike: bool, r: &Reader<'_, 'a>) -> Vec<(Walks<'w, 'a>, Same, bool)> {
         let s = x.s;
-        // no barrier between it and the reader
-        let beside = s.passed.is_some() && s.passed == r.now.at.barriers;
+        // no barrier shown between it and the reader: those a loop passes are not counted
+        let beside = s.passed.is_none() || r.now.at.barriers.is_none() || s.passed == r.now.at.barriers;
         if s.actor != r.actor {
             let by_now = s.stands.barriers.zip(r.now.at.barriers).is_none_or(|(w, r)| w <= r);
             return if by_now { vec![(x, same, beside)] } else { vec![] };
