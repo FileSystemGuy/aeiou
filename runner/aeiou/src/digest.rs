@@ -629,6 +629,8 @@ struct Template {
     /// Its written files renamed over a file the trace had written or sized: the path here, and the
     /// name it took, by template and path id.
     over: Vec<(u32, (usize, u32))>,
+    /// The templates whose files a rename gave names here, and whether the trace wrote one.
+    from: BTreeMap<usize, bool>,
     space: Space,
     /// Each lane's op kinds on its paths: (lane, name, count, first, last), for a `metadata`
     /// site's life (G21), each time with its call's place among the template's: calls begun at one
@@ -1343,6 +1345,7 @@ impl Digester {
                     removes: Vec::new(),
                     gone: Vec::new(),
                     over: Vec::new(),
+                    from: BTreeMap::new(),
                     space: Space::default(),
                     written: HashMap::default(),
                     untracked: HashSet::default(),
@@ -1395,6 +1398,9 @@ impl Digester {
         }
         if written {
             sp.written.insert(p2);
+        }
+        if t2 != tpl {
+            *self.by_id[t2].from.entry(tpl).or_insert(false) |= is.is_some();
         }
         if replaced {
             if written {
@@ -3764,7 +3770,14 @@ impl Analysis {
         for (tid, ps) in self.parts.iter().enumerate() {
             for p in ps {
                 let tp = &self.d.by_id[tid];
-                sites.push(site_of(tp, p, facts.get(&(tid, p.phase, p.kind)).unwrap_or(&empty), o.candidates, o.epochs, &mut notes));
+                let mut s = site_of(tp, p, facts.get(&(tid, p.phase, p.kind)).unwrap_or(&empty), o.candidates, o.epochs, &mut notes);
+                if s["note"].is_string() && !tp.from.is_empty() {
+                    // written here, or brought here, under another name (RC8): no writer elsewhere
+                    let names = |wrote: bool| tp.from.iter().filter(|(_, w)| **w == wrote).map(|(&t, _)| self.names[t].as_str()).collect::<Vec<_>>().join(", ");
+                    let of = |what: &str, names: String| if names.is_empty() { String::new() } else { format!(", {what} {names} and renamed to these") };
+                    s["note"] = json!(format!("names with a hex field, read{}{}: a keyed store that writes under another name first fits it as well", of("written as", names(true)), of("there as", names(false))));
+                }
+                sites.push(s);
             }
         }
         // a site is its template, phase, and kind: one phase may hold a set and a `within` (G20)
@@ -5013,6 +5026,35 @@ mod tests {
         assert!(doc_of_text(&quick)["notes"].get("times_not_told").is_none());
         let quick: String = lines.iter().map(|l| format!("9 10:00:01.000000 {l}\n")).collect();
         assert!(doc_of_text(&quick)["notes"].get("times_not_told").is_none());
+    }
+
+    /// RC8: a keyed store that writes a temporary name and renames it to the key's was noted as
+    /// `read and never written`, its writer elsewhere, where the trace holds the writes.
+    #[test]
+    fn a_set_renamed_into_place_is_not_never_written() {
+        let of = |place: &dyn Fn(usize) -> Vec<String>| {
+            let mut calls: Vec<(u32, String)> = (0..12).flat_map(place).map(|c| (100, c)).collect();
+            for i in 0..12 {
+                let f = format!("kv/{:016x}.kv", 0x9e37_79b9_7f4a_7c15u64.wrapping_mul(i as u64 + 1));
+                calls.push((100, format!("openat(AT_FDCWD</d>, \"/d/{f}\", O_RDONLY) = 3</d/{f}>")));
+                calls.push((100, format!("read(3</d/{f}>, \"\"..., 4096) = 4096")));
+                calls.push((100, format!("close(3</d/{f}>) = 0")));
+            }
+            let s = sites_of_calls(&calls).into_iter().find(|s| s["kind"] == "set").unwrap();
+            s["note"].as_str().unwrap().to_string()
+        };
+        let name = |i: usize| format!("kv/{:016x}.kv", 0x9e37_79b9_7f4a_7c15u64.wrapping_mul(i as u64 + 1));
+        let elsewhere = of(&|_| vec![]);
+        assert!(elsewhere.contains("read and never written") && elsewhere.contains("written elsewhere"), "{elsewhere}");
+        let here = of(&|i| {
+            let f = name(i);
+            vec![open_w(&format!("{f}.tmp"), 3, ""), format!("write(3</d/{f}.tmp>, \"\"..., 4096) = 4096"), format!("close(3</d/{f}.tmp>) = 0"), format!("rename(\"/d/{f}.tmp\", \"/d/{f}\") = 0")]
+        });
+        assert!(here.contains("kv/{a:x16}.kv.tmp") || here.contains(".kv.tmp"), "{here}");
+        assert!(!here.contains("never written") && !here.contains("elsewhere"), "{here}");
+        // renamed there from a name the trace did not write: from where, and no claim of who wrote it
+        let moved = of(&|i| vec![format!("rename(\"/d/in/{i}.part\", \"/d/{}\") = 0", name(i))]);
+        assert!(moved.contains("in/{a}.part") && !moved.contains("never written"), "{moved}");
     }
 
     /// An open that failed is a call on its path and opened nothing (RC2, 2026-12-29): counted

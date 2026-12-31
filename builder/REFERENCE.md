@@ -1190,7 +1190,8 @@ template only read or only written, since 2026-12-30 (RC6), those that moved dat
 an empty file (`moving`), an fsync by another open its file's writer's):
 one site of its kind, or, where the template is two phases, two with `phase` `write` and
 `read`. A `set` (opened twice or more, read: the verdicts above; read-only names with a hex
-field noted that a store written elsewhere fits too); `keyed` (writes and reads
+field noted that a store written elsewhere fits too, or, since 2026-12-31 (RC8), where the trace
+renamed files to those names, `Template::from`, under which names it wrote them); `keyed` (writes and reads
 interleaving, a read before a later write or an open both read and written; a hex field
 only supports it, `hex_name`: `keyed_of` counts keys, writes, reads after a write and
 before any (by when the bytes moved, so an open that reads its key and then writes it read it
