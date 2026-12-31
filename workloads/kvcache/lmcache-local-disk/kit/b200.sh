@@ -260,7 +260,7 @@ start() { # MODE DIR TRACED
     if [ "$3" = 1 ]; then
         roots="--root $G3"
         [ "$mode" = g4 ] && roots="$roots --root $G4"
-        hub=${HF_HOME:-$HOME/.cache/huggingface}/hub
+        hub=${HF_HUB_CACHE:-${HF_HOME:-$HOME/.cache/huggingface}/hub}
         [ -d "$hub" ] && roots="$roots --root $hub"
         [ -d "$MODEL" ] && roots="$roots --root $MODEL"
         # shellcheck disable=SC2086
@@ -750,10 +750,10 @@ checks() {
     why=$(bound 900 "$PY" -c 'import vllm, lmcache, aeiou' 2>&1); imports=$?
     [ $imports = 0 ] || fail "$PY cannot import vllm, lmcache, and aeiou (the release's wheel): $(echo "$why" | tail -1)"
     command -v vllm > /dev/null && command -v lmcache > /dev/null || fail "vllm and lmcache are not on PATH (activate their environment)"
-    hf=${HF_HOME:-$HOME/.cache/huggingface}
+    hf=${HF_HOME:-$HOME/.cache/huggingface}; hub=${HF_HUB_CACHE:-$hf/hub}    # the models' place, a link or a disk of its own at times
     # HF_HOME may be on a shared file system
-    [ -d "$MODEL" ] || bound 60 sh -c 'ls -d "$1"/*' ls "$hf/hub/models--$(echo "$MODEL" | sed 's,/,--,g')/snapshots" > /dev/null 2>&1; held=$?
-    if [ $held = 124 ]; then fail "Hugging Face's cache, $hf, does not answer: set HF_HOME to one that does"
+    [ -d "$MODEL" ] || bound 60 sh -c 'ls -d "$1"/*' ls "$hub/models--$(echo "$MODEL" | sed 's,/,--,g')/snapshots" > /dev/null 2>&1; held=$?
+    if [ $held = 124 ]; then fail "Hugging Face's cache, $hub, does not answer: set HF_HOME to one that does"
     elif [ $held != 0 ]; then
         token=${HF_TOKEN:-$(cat "$hf/token" 2>/dev/null)}   # given to curl on its standard input: no command line shows it
         code=$({ [ -z "$token" ] || printf 'header = "Authorization: Bearer %s"\n' "$token"; } |
@@ -761,8 +761,14 @@ checks() {
         case "$code" in
             200) ;;
             401|403|404) fail "Hugging Face answers $code for $MODEL: set HF_TOKEN to a token with access to it, or HF_HOME to a cache that holds it" ;;
-            *) say "check: warning: $MODEL is not in $hf, and Hugging Face was not reached ($code)" ;;
+            *) say "check: warning: $MODEL is not in $hub, and Hugging Face was not reached ($code)" ;;
         esac
+        at=$hub; while ! is_dir "$at" && [ "$at" != / ]; do at=$(dirname "$at"); done    # where vLLM will put it
+        room=$(free_gb "$at")
+        if ! bound 60 test -w "$at"; then fail "$MODEL is to be fetched into $hub, and $at cannot be written: set HF_HOME to a cache that can"
+        elif case "$MODEL" in */Llama-4-Scout-17B-16E-Instruct-FP8-dynamic) [ "$room" -lt 110 ] ;; *) false ;; esac; then
+            fail "$MODEL, about 110 GB, is to be fetched into $hub, which has $room GB free: set HF_HOME to a cache with the room"
+        fi
     fi
     # the load's own parser on the flags it will be given, or it would refuse them with the engine loaded
     if [ $imports != 124 ] && bound 900 "$PY" -c 'import aeiou' 2>/dev/null; then

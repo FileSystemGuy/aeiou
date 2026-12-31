@@ -24,3 +24,16 @@ published number is not here until the user has accepted it.
 - **Evidence:** The new test failed for both tiers (exit 0, or no word of G4_DIR) and passes;
   the squash is stood for by a directory of mode 555, not tried on a real export. test_b200.py
   passes whole.
+
+## 2. The B200 kit's check never asked whether HF_HOME can take the model it is to fetch
+
+- **Level:** S2, rare
+- **Where:** workloads/kvcache/lmcache-local-disk/kit/b200.sh (checks), B200.md
+- **Found by:** The same walk
+- **Defect:** A model not held is fetched by the first engine start, about 110 GB; a full or
+  read-only HF_HOME passed the check and every engine phase failed.
+- **Fix:** The check fails when the nearest directory there is cannot be written, or, for the
+  kit's model, has under 110 GB free; B200.md states the room. The models' place is HF_HUB_CACHE
+  where that is set, else HF_HOME's hub, a link followed.
+- **Evidence:** The new test failed (exit 0) and passes for no room, no right to write, and a
+  model already held.

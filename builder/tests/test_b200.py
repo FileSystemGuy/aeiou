@@ -687,9 +687,9 @@ exit "${FAKE_AEIOU_RC:-0}"
 
 
 FAKE_DF = r'''#!/bin/sh
-# df, the free space `df -P -B1000000000 DIR` asks for: $FAKE_FREE_GB (GB of 10^9), or $FAKE_FREE_G3, _G4 under those
+# df, the free space `df -P -B1000000000 DIR` asks for: $FAKE_FREE_GB (GB of 10^9), or $FAKE_FREE_G3, _G4, _HF under those
 [ "$1 $2" = "-P -B1000000000" ] || exec /usr/bin/df "$@"
-case "$3" in */g3*) FAKE_FREE_GB=${FAKE_FREE_G3:-$FAKE_FREE_GB} ;; */g4*) FAKE_FREE_GB=${FAKE_FREE_G4:-$FAKE_FREE_GB} ;; esac
+case "$(readlink -f "$3")" in */g3*) FAKE_FREE_GB=${FAKE_FREE_G3:-$FAKE_FREE_GB} ;; */g4*) FAKE_FREE_GB=${FAKE_FREE_G4:-$FAKE_FREE_GB} ;; */out*) ;; *) FAKE_FREE_GB=$FAKE_FREE_HF ;; esac
 echo "Filesystem 1000000000-blocks Used Available Capacity Mounted on"
 echo "/dev/fake 99999 1 ${FAKE_FREE_GB:-20000} 1% /"
 '''
@@ -1147,7 +1147,7 @@ def test_a_run_ended_for_hanging_leaves_the_run_across_nodes_to_go_on(node):
     assert list((tmp / "out" / "suite").glob("aeiou-b200-run2-*/report.json")), log
 
 
-@pytest.mark.parametrize("tool, when, says", [("py", "*", "cannot import vllm, lmcache, and aeiou"), ("ls", "*/snapshots*", "hf, does not answer: set HF_HOME")])
+@pytest.mark.parametrize("tool, when, says", [("py", "*", "cannot import vllm, lmcache, and aeiou"), ("ls", "*/snapshots*", "hf/hub, does not answer: set HF_HOME")])
 def test_the_check_waits_once_for_an_environment_or_a_cache_that_hangs(node, tool, when, says):
     """The first import had an end, and the next, of the same environment, had none; nor had the look into HF_HOME."""
     tmp, env = node
@@ -1884,7 +1884,6 @@ def test_a_tier_that_cannot_be_emptied_fails_the_phases_that_use_it_and_no_other
     assert r.returncode == 0 and (tmp / "out" / "floor-g4-1" / "DONE").exists(), r.stderr
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root writes whatever the mode")
 @pytest.mark.parametrize("tier, name", [("g3", "G3_DIR"), ("g4", "G4_DIR")])
 def test_a_tier_root_may_not_write_in_is_named_by_the_check(node, tier, name):
     """An NFS export makes root nobody (root_squash) by default: the check passed, and floor-g4 failed hours later."""
@@ -1897,6 +1896,32 @@ def test_a_tier_root_may_not_write_in_is_named_by_the_check(node, tier, name):
     assert r.returncode == 1 and "cannot make a directory in " + name in r.stderr, r.stderr
     assert ("root_squash" in r.stderr) == (tier == "g4")
     assert _sh(env, "check").returncode == 0 and not list((tmp / tier).glob("*probe*"))
+
+
+def test_a_cache_with_no_room_for_the_model_is_named_by_the_check(node):
+    """The model is fetched by the first engine start: a full or read-only HF_HOME passed the check, and every phase failed."""
+    tmp, env = node
+    hub = tmp / "disk"
+    hub.mkdir()
+    env["HF_HOME"] = str(hub / "hf")
+    r = _sh(dict(env, FAKE_FREE_HF="50"), "check")
+    assert r.returncode == 1 and "50 GB free" in r.stderr and "HF_HOME" in r.stderr, r.stderr
+    hub.chmod(0o555)
+    r = _sh(env, "check")
+    hub.chmod(0o755)
+    assert r.returncode == 1 and "HF_HOME" in r.stderr and "written" in r.stderr, r.stderr
+    assert _sh(env, "check").returncode == 0
+    (hub / "hf" / "hub" / "models--RedHatAI--Llama-4-Scout-17B-16E-Instruct-FP8-dynamic" / "snapshots" / "a").mkdir(parents=True)
+    assert _sh(dict(env, FAKE_FREE_HF="50"), "check").returncode == 0           # held already
+    # Hugging Face's other setting names the models' place alone, and `hub` may be a link to a disk with the room
+    small = dict(env, FAKE_FREE_HF="50", HF_HOME=str(tmp / "small"))
+    assert _sh(dict(small, HF_HUB_CACHE=str(hub / "hf" / "hub")), "check").returncode == 0
+    assert _sh(small, "check").returncode == 1
+    (tmp / "small").mkdir()
+    (tmp / "small" / "hub").symlink_to(tmp / "out")                              # df's stand-in gives `out` room
+    (tmp / "out").mkdir(exist_ok=True)
+    r = _sh(small, "check")
+    assert r.returncode == 0, r.stderr
 
 
 def test_a_g1_that_vllm_s_log_did_not_give_is_in_the_status(node):
