@@ -1154,14 +1154,14 @@ def test_a_run_ended_for_hanging_leaves_the_run_across_nodes_to_go_on(node):
     assert list((tmp / "out" / "suite").glob("aeiou-b200-run2-*/report.json")), log
 
 
-@pytest.mark.parametrize("tool, when, says", [("py", "*", "cannot import vllm, lmcache, and aeiou"), ("ls", "*/snapshots*", "hf/hub, does not answer: set HF_HOME")])
+@pytest.mark.parametrize("tool, when, says", [("py", "*", "cannot import vllm, lmcache, and aeiou"), ("cat", "refs/main", "hf/hub, does not answer: set HF_HOME")])
 def test_the_check_waits_once_for_an_environment_or_a_cache_that_hangs(node, tool, when, says):
     """The first import had an end, and the next, of the same environment, had none; nor had the look into HF_HOME."""
     tmp, env = node
     p = tmp / "path" / tool
     p.write_text('#!/bin/sh\ncase "$*" in %s) exec sleep 40 ;; esac\nexec /usr/bin/%s "$@"\n' % (when, tool))
     p.chmod(0o755)
-    (tmp / "hf" / "hub").mkdir(parents=True)
+    (tmp / "hf" / "hub" / "models--RedHatAI--Llama-4-Scout-17B-16E-Instruct-FP8-dynamic").mkdir(parents=True)
     env.update({"PY": str(p)} if tool == "py" else {"HF_HOME": str(tmp / "hf")})
     t0 = time.monotonic()
     r = _sh(dict(env, HANG_S="3"), "check")
@@ -1536,7 +1536,7 @@ def test_a_model_the_node_may_not_read_is_found_by_the_check(node):
     assert "hf_Secret2" not in (tmp / "path" / "curl.args").read_text() + r.stderr
     r = _sh(dict(env, FAKE_HF="000"), "check")
     assert r.returncode == 0 and "warning" in r.stderr and "not reached" in r.stderr
-    (tmp / "hf" / "hub" / "models--RedHatAI--Llama-4-Scout-17B-16E-Instruct-FP8-dynamic" / "snapshots" / "abc").mkdir(parents=True)
+    _model(tmp / "hf" / "hub")
     r = _sh(dict(env, FAKE_HF="401"), "check")          # already there: not asked for
     assert r.returncode == 0, r.stderr
 
@@ -1918,7 +1918,7 @@ def test_a_cache_with_no_room_for_the_model_is_named_by_the_check(node):
     hub.chmod(0o755)
     assert r.returncode == 1 and "HF_HOME" in r.stderr and "written" in r.stderr, r.stderr
     assert _sh(env, "check").returncode == 0
-    (hub / "hf" / "hub" / "models--RedHatAI--Llama-4-Scout-17B-16E-Instruct-FP8-dynamic" / "snapshots" / "a").mkdir(parents=True)
+    _model(hub / "hf" / "hub")
     assert _sh(dict(env, FAKE_FREE_HF="50"), "check").returncode == 0           # held already
     # Hugging Face's other setting names the models' place alone, and `hub` may be a link to a disk with the room
     small = dict(env, FAKE_FREE_HF="50", HF_HOME=str(tmp / "small"))
@@ -2073,3 +2073,48 @@ def test_only_what_the_script_made_is_packed_or_changed(node):
     (traces,) = (out / "pack").glob("b200-traces-*.tar.*")
     assert "other" not in subprocess.run(["tar", "tf", str(traces)], capture_output=True, text=True).stdout
     assert _sh(env, "status").returncode == 0
+
+
+def _model(hub, files=("model-00001-of-00002.safetensors", "model-00002-of-00002.safetensors"), commit="abc", index=True):
+    """The kit's model in Hugging Face's cache at `hub` as huggingface_hub lays it out, two weight files, those of `files` whole."""
+    repo = hub / "models--RedHatAI--Llama-4-Scout-17B-16E-Instruct-FP8-dynamic"
+    snap = repo / "snapshots" / commit
+    for d in (snap, repo / "blobs", repo / "refs"):
+        d.mkdir(parents=True, exist_ok=True)
+    (repo / "refs" / "main").write_text(commit)
+    names = ["model-0000%d-of-00002.safetensors" % i for i in (1, 2)]
+    texts = {"config.json": "{}", **({"model.safetensors.index.json": json.dumps({"metadata": {}, "weight_map": {"layer.%d.weight" % i: n for i, n in enumerate(names)}})} if index else {})}
+    for f in [*texts, *names]:
+        blob = repo / "blobs" / (commit + f)
+        if f in texts or f in files:
+            blob.write_text(texts.get(f, "w"))
+            if not (snap / f).is_symlink():
+                (snap / f).symlink_to(os.path.relpath(blob, snap))
+        else:
+            (repo / "blobs" / (commit + f + ".incomplete")).write_text("")
+
+
+def test_a_model_whose_download_was_cut_short_is_not_held(node):
+    """`hf download` ended by a full disk leaves a snapshot with the files done so far: the check took it for the model,
+    and asked for neither the room nor the right to fetch the rest."""
+    tmp, env = node
+    env.update(HF_HOME=str(tmp / "hf"), FAKE_FREE_HF="50", FAKE_HF="401", CORPUS="0")
+    one = ("model-00001-of-00002.safetensors",)
+    for kw in (dict(files=one), dict(files=one, index=False)):
+        _model(tmp / "hf" / "hub", **kw)
+        r = _sh(env, "check")
+        assert r.returncode == 1 and "50 GB free" in r.stderr and "answers 401" in r.stderr, (kw, r.stderr)
+        shutil.rmtree(tmp / "hf")
+    _model(tmp / "hf" / "hub")
+    assert _sh(env, "check").returncode == 0
+    _model(tmp / "hf" / "hub", files=one, commit="def")                      # a newer one begun, refs/main its own
+    assert _sh(env, "check").returncode == 1
+    (tmp / "scout").mkdir()                                                  # a plain directory is the person's own
+    assert _sh(dict(env, MODEL=str(tmp / "scout")), "check").returncode == 0
+    repo = tmp / "one" / "hub" / "models--a--b" / "snapshots" / "x"          # a small model: one file, no index
+    repo.mkdir(parents=True)
+    (repo / "config.json").write_text("{}")
+    small = dict(env, MODEL="a/b", HF_HOME=str(tmp / "one"))
+    assert _sh(small, "check").returncode == 1
+    (repo / "model.safetensors").write_text("w")
+    assert _sh(small, "check").returncode == 0

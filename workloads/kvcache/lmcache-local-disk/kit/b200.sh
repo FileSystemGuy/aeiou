@@ -740,6 +740,30 @@ pack_traces() {
     rm -f "$part" "$part.bad"; say "packing the traces failed: is OUT full? They are whole in $OUT/*/cap"; return 1
 }
 
+# whether DIR, a model's in Hugging Face's cache, holds its weights whole. huggingface_hub writes a file as
+# blobs/ETAG.incomplete and puts its name in snapshots/COMMIT/ only once it is whole, so a snapshot of a download cut short
+# is there and lacks files: every one the weights' index names must be, or, with no index, weights that are not one of
+# several (`-of-`). The snapshot is refs/main's, when that is there. 124 when the file system does not answer
+model_held() { # DIR
+    bound 60 sh -c 'cd "$1" 2>/dev/null || exit 1
+        main=$(cat refs/main 2>/dev/null)
+        for s in snapshots/${main:-*}; do
+            [ -e "$s/config.json" ] || continue
+            for i in "$s/model.safetensors.index.json" "$s/pytorch_model.bin.index.json"; do
+                [ -e "$i" ] || continue
+                files=$(grep -oE "\"[^\"]+\.(safetensors|bin)\"" "$i" | tr -d "\"" | sort -u)
+                [ -n "$files" ] || continue
+                for f in $files; do [ -e "$s/$f" ] || continue 2; done
+                exit 0
+            done
+            [ ! -e "$s/model.safetensors.index.json" ] && [ ! -e "$s/pytorch_model.bin.index.json" ] || continue
+            for f in "$s"/*.safetensors "$s"/*.bin "$s"/*.pt; do
+                case "$f" in *-of-*) ;; *) [ ! -e "$f" ] || exit 0 ;; esac
+            done
+        done
+        exit 1' sh "$1"
+}
+
 # the checks that start nothing, every problem named; before every phase
 checks() {
     bad=0
@@ -780,7 +804,7 @@ checks() {
     command -v vllm > /dev/null && command -v lmcache > /dev/null || fail "vllm and lmcache are not on PATH (activate their environment)"
     hf=${HF_HOME:-$HOME/.cache/huggingface}; hub=${HF_HUB_CACHE:-$hf/hub}    # the models' place, a link or a disk of its own at times
     # HF_HOME may be on a shared file system
-    [ -d "$MODEL" ] || bound 60 sh -c 'ls -d "$1"/*' ls "$hub/models--$(echo "$MODEL" | sed 's,/,--,g')/snapshots" > /dev/null 2>&1; held=$?
+    [ -d "$MODEL" ] || model_held "$hub/models--$(echo "$MODEL" | sed 's,/,--,g')"; held=$?
     if [ $held = 124 ]; then fail "Hugging Face's cache, $hub, does not answer: set HF_HOME to one that does"
     elif [ $held != 0 ]; then
         token=${HF_TOKEN:-$(cat "$hf/token" 2>/dev/null)}   # given to curl on its standard input: no command line shows it
@@ -789,7 +813,7 @@ checks() {
         case "$code" in
             200) ;;
             401|403|404) fail "Hugging Face answers $code for $MODEL: set HF_TOKEN to a token with access to it, or HF_HOME to a cache that holds it" ;;
-            *) say "check: warning: $MODEL is not in $hub, and Hugging Face was not reached ($code)" ;;
+            *) say "check: warning: $MODEL is not whole in $hub, and Hugging Face was not reached ($code)" ;;
         esac
         at=$hub; while ! is_dir "$at" && [ "$at" != / ]; do at=$(dirname "$at"); done    # where vLLM will put it
         room=$(free_gb "$at")
