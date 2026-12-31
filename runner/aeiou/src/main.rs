@@ -2657,7 +2657,7 @@ fn sut_roots(ast: &aeiou::ast::Ast, opts: &RunOpts) -> Result<Vec<(String, Optio
 /// instances write and checks the roots that are its alone (a state's, made so); rank 0 checks the
 /// rest, which every host shares, over them all.
 #[allow(clippy::too_many_arguments)]
-fn space_gate(a: &RunOptions, ast: &aeiou::ast::Ast, model: &aeiou::eval::Model<'_>, opts: &RunOpts, stop: &AtomicBool, tcp: Option<&Tcp>, server: Option<&Server>, out: &mut impl Write, doc: &mut aeiou::report::Doc) -> Result<()> {
+fn space_gate(a: &RunOptions, ast: &aeiou::ast::Ast, model: &aeiou::eval::Model<'_>, opts: &RunOpts, stop: &AtomicBool, tcp: Option<&Tcp>, rounds: &aeiou::datagen::Rounds<'_>, out: &mut impl Write, doc: &mut aeiou::report::Doc) -> Result<()> {
     use aeiou::space::{self, Root};
     let roots = space::roots(ast)?;
     if roots.is_empty() {
@@ -2677,13 +2677,10 @@ fn space_gate(a: &RunOptions, ast: &aeiou::ast::Ast, model: &aeiou::eval::Model<
         out.flush()?;
         space::needs(model, &rels, a.ranks, a.rank, a.rank_rotate, stop, &|| t0.elapsed() >= space::WALK).map_err(why)?
     };
-    // every host sends and rank 0 gathers whatever each was told to ignore: one round, always
-    if let Some(t) = tcp {
-        t.done(&serde_json::to_value(&mine)?)?;
-    }
+    // whatever each was told to ignore: one round, always
     let mut hosts = vec![mine.clone()];
-    if let Some(s) = server {
-        for (_, d) in s.gathered()?.into_iter().filter(|(rank, _)| *rank != a.rank) {
+    if tcp.is_some() {
+        for (_, d) in aeiou::state::Talk::round(rounds, serde_json::to_value(&mine)?)?.into_iter().filter(|(rank, _)| *rank != a.rank) {
             hosts.push(serde_json::from_value(d).context("what a host said it writes")?);
         }
     }
@@ -2824,7 +2821,14 @@ fn run_connected(
         }
     }
     // after the roots are emptied, so what --clean-namespaces freed counts as free
-    space_gate(a, &loaded.ast, model, &opts, &aborted, tcp, server, out, doc)?;
+    let hosts = tcp.map(|tcp| aeiou::datagen::Hosts { tcp, server });
+    let rounds = aeiou::datagen::Rounds::new(hosts.as_ref());
+    space_gate(a, &loaded.ast, model, &opts, &aborted, tcp, &rounds, out, doc)?;
+    // the directories rank 0 has made, looked for by every host: one whose storage is another's
+    // would write its share there, and the run be called valid (RC6)
+    if !run::output_roots(&loaded.ast)?.is_empty() {
+        aeiou::state::one_place(&run::shared_outputs(loaded, model, &opts)?, a.ranks, a.rank, &rounds, &Default::default())?;
+    }
     out.flush()?;
 
     // the cold start: after the checks and the namespace preparation, before the gate, so

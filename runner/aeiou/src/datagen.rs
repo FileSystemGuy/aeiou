@@ -203,9 +203,15 @@ pub struct Hosts<'a> {
 /// The rounds in which the hosts make a state together (`state::Talk`): each host's document goes
 /// to rank 0 as a `Done`, and rank 0 gives every host all of them. The last `Done`, each host's part
 /// of the datagen, comes after them.
-struct Rounds<'a> {
+pub struct Rounds<'a> {
     hosts: Option<&'a Hosts<'a>>,
     n: AtomicU64,
+}
+
+impl<'a> Rounds<'a> {
+    pub fn new(hosts: Option<&'a Hosts<'a>>) -> Self {
+        Rounds { hosts, n: AtomicU64::new(0) }
+    }
 }
 
 impl crate::state::Talk for Rounds<'_> {
@@ -2067,7 +2073,7 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
     let halt = crate::object::stop_flag();
     // the state: its roots looked at, and this host's share of it planned, by every host together
     let place = crate::state::Place { root: &opts.root, endpoints: &opts.endpoints, writers: opts.writers, compress: opts.compress };
-    let (talk, watch) = (Rounds { hosts, n: AtomicU64::new(0) }, crate::state::Watch { halt: halt.clone(), ..Default::default() });
+    let (talk, watch) = (Rounds::new(hosts), crate::state::Watch { halt: halt.clone(), ..Default::default() });
     let planned = match &opts.state {
         Some(st) => crate::state::plan(loaded, cfg, model, &place, ranks, rank, st.rotate, &talk, &watch, log)?,
         None => None,

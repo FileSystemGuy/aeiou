@@ -3834,11 +3834,40 @@ fn foreign_manifest(name: &str, p: &std::path::Path, runs: &mut Vec<PathBuf>) ->
 }
 
 /// The output namespace roots of `ast`, one of each.
-fn output_roots(ast: &Ast) -> Result<BTreeSet<String>> {
+pub fn output_roots(ast: &Ast) -> Result<BTreeSet<String>> {
     let mut out = BTreeSet::new();
     for (name, n) in &ast.namespaces {
         if !n.input.unwrap_or(false) && n.state != Some(true) {
             out.insert(payload::namespace_root(ast, name)?);
+        }
+    }
+    Ok(out)
+}
+
+/// The directories of the output namespaces that must be one place on every host of a run
+/// (`state::one_place`), by the names there: of rank 0, which makes them, every one, and of another
+/// host those that an actor it runs names. One in an object store is not a directory, and a state's
+/// may be a host's own (`state.rs`).
+pub fn shared_outputs(loaded: &crate::Loaded, model: &Model<'_>, opts: &RunOpts) -> Result<Vec<(String, PathBuf)>> {
+    fn names(v: &serde_json::Value, ns: &str) -> bool {
+        match v {
+            serde_json::Value::Object(o) => o.get("namespace").and_then(|n| n.as_str()) == Some(ns) || o.values().any(|x| names(x, ns)),
+            serde_json::Value::Array(a) => a.iter().any(|x| names(x, ns)),
+            _ => false,
+        }
+    }
+    let here = |c: i64| gpu_range(c, opts.ranks, opts.rank, opts.rank_rotate);
+    let mine: Vec<&serde_json::Value> = actor_counts(model)?.into_iter().filter(|(_, c)| here(*c).0 < here(*c).1).map(|(a, _)| &loaded.doc["actors"][a]).collect();
+    let mut out = Vec::new();
+    for rel in output_roots(&loaded.ast)?.into_iter().filter(|r| opts.object(r).is_none()) {
+        let mut there = Vec::new();
+        for name in loaded.ast.namespaces.keys() {
+            if payload::namespace_root(&loaded.ast, name)? == rel {
+                there.push(name.as_str());
+            }
+        }
+        if opts.rank == 0 || mine.iter().any(|a| there.iter().any(|n| names(a, n))) {
+            out.push((format!("namespace(s) {}", there.join(", ")), opts.at(&rel)));
         }
     }
     Ok(out)
@@ -3943,8 +3972,9 @@ fn leftovers(dir: &std::path::Path, real: &std::path::Path, kept: &[PathBuf], ou
         let entry = entry.with_context(|| format!("{}", dir.display()))?;
         let (p, t) = (entry.path(), entry.file_type().with_context(|| format!("{}", dir.display()))?);
         let at = if t.is_symlink() { resolved(&p) } else { real.join(entry.file_name()) };
-        // another host's st_blksize probe, there for an instant (V13 keeps generated names off it)
-        if kept.iter().any(|d| d.starts_with(&at) || at.starts_with(d)) || outputs.iter().any(|d| at.starts_with(d)) || entry.file_name().to_string_lossy().starts_with(BLKSIZE_PROBE_PREFIX) || entry.file_name().to_string_lossy().starts_with(NAMESPACE_STARTED) {
+        // another host's st_blksize probe, there for an instant (V13 keeps generated names off it),
+        // or `state::one_place`'s that a run killed in that instant left
+        if kept.iter().any(|d| d.starts_with(&at) || at.starts_with(d)) || outputs.iter().any(|d| at.starts_with(d)) || entry.file_name().to_string_lossy().starts_with(BLKSIZE_PROBE_PREFIX) || entry.file_name().to_string_lossy().starts_with(crate::state::PROBE) || entry.file_name().to_string_lossy().starts_with(NAMESPACE_STARTED) {
             continue;
         }
         if outputs.iter().any(|d| d.starts_with(&at)) {

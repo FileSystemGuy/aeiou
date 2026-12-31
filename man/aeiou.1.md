@@ -1217,7 +1217,11 @@ sends one verdict to every host. A
 failure on any host stops the run on all of them, naming the originating rank. Rank 0 says
 which hosts the others wait for once a wait to connect, to start, or to end has lasted 10 s, and now and
 then after; it ends no such wait but the first, at 120 s. Only rank 0
-empties namespace roots: `--root` is the storage under test, shared by every host.
+empties namespace roots: `--root` is the storage under test, shared by every host. So before the gate every host
+looks, under its own path, for an empty file that rank 0 puts for that moment in the directory of each output namespace. A host
+that runs an instance which uses the namespace and does not find it in 10 s has other storage there (a mount
+missing), and the run is refused on every host, naming the host and the path. A namespace declared `state` may be a host's own, and
+one in an object store is not looked at.
 
 ## ENVIRONMENT
 

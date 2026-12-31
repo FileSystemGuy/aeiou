@@ -961,8 +961,9 @@ fn above(dir: &Path, up: usize) -> PathBuf {
 
 /// Refuse, on every host alike, a root that is not one directory to them all: each would write its
 /// share where the others' is not, under one manifest that says the dataset is whole (RC5: a mount
-/// missing on one host). Rank 0 leaves a probe there, or, making nothing, in the nearest directory
-/// above that exists, for the instant the others look. `roots` by what names each in the refusal.
+/// missing on one host; RC6: a run's output too). Rank 0 leaves a probe there, or, making nothing, in the nearest directory
+/// above that exists, while the others look. `roots` by what names each in the refusal: rank 0's
+/// are all of them, another host's those it asks about.
 pub fn one_place(roots: &[(String, PathBuf)], ranks: i64, rank: i64, talk: &dyn Talk, watch: &Watch) -> Result<()> {
     if ranks <= 1 {
         return Ok(());
@@ -985,19 +986,37 @@ pub fn one_place(roots: &[(String, PathBuf)], ranks: i64, rank: i64, talk: &dyn 
     let Some(docs) = round(talk, watch, ranks, json!({"left": left}))? else { return Ok(()) };
     let left = &docs[&0]["left"];
     let name = left["name"].as_str().unwrap_or_default();
+    let begun = std::time::Instant::now();
+    let there = |dir: PathBuf| loop {
+        if dir.join(name).exists() {
+            return true;
+        }
+        if begun.elapsed() >= LOOKS || watch.halt.load(Ordering::Relaxed) {
+            return false;
+        }
+        // an NFS client may hold that a directory rank 0 has just made is not there: one opened is
+        // asked of the server again, and what was known of its names with it
+        for d in dir.ancestors().collect::<Vec<_>>().into_iter().rev() {
+            let _ = std::fs::File::open(d);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    };
     let missed: Vec<String> = roots
         .iter()
-        .filter(|(r, d)| !left["up"][r.as_str()].as_u64().is_some_and(|u| above(d, u as usize).join(name).exists()))
+        .filter(|(r, d)| !left["up"][r.as_str()].as_u64().is_some_and(|u| there(above(d, u as usize))))
         .map(|(r, d)| format!("{r}: {} on rank {rank} ({}) is not the directory rank 0 has there", d.display(), crate::run::hostname()))
         .collect();
     let Some(docs) = round(talk, watch, ranks, json!({"missed": missed}))? else { return Ok(()) };
     probes.looked();
     let missed: Vec<&str> = docs.values().flat_map(|d| d["missed"].as_array().into_iter().flatten()).filter_map(|m| m.as_str()).collect();
     if !missed.is_empty() {
-        bail!("{}: the hosts write one corpus together, so each needs the same storage at its root (a mount missing there?)", missed.join("; "));
+        bail!("{}: the hosts work on one storage together, so each needs it at that path (a mount missing there?)", missed.join("; "));
     }
     Ok(())
 }
+
+/// How long a host looks for rank 0's probe before it says that it is not there.
+const LOOKS: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The probe's prefix (`.aeiou`, so no workload's name, V13).
 pub const PROBE: &str = ".aeiou-state-probe-";

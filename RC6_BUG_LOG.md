@@ -162,3 +162,19 @@ published number is not here until the user has accepted it.
   test_launch.py::test_a_rank_that_never_ends_is_named_and_a_third_signal_ends_the_launch (INT
   and TERM) fails with the old launcher; the whole file also passes with the launcher under bash
   --posix.
+
+## 11. A run whose output root was not one place on every host was called valid
+
+- **Level:** S1, rare
+- **Where:** runner/aeiou/src/main.rs run_connected; run.rs shared_outputs; state.rs one_place
+- **Found by:** Round 5's review of several hosts: a mount missing on one of two hosts,
+  dcp-save, v0.10.2.
+- **Defect:** Rank 0 alone looked at the output namespaces' roots; the other host wrote its
+  share to its own disk, with the right fingerprint, a rate of two storages, and a manifest of
+  files that are not there.
+- **Fix:** Datagen's check of one place covers them, before the gate, on the hosts whose
+  instances use them. It looks for 10 s, opening the directories above again for an NFS client's
+  old listing, before it refuses; datagen's check does so too now.
+- **Evidence:** hosts::a_run_whose_hosts_write_to_unlike_places_is_refused, which fails with the
+  old binary. The reviewer's scenario: both ranks exit 1, naming the host and path, no file
+  written.

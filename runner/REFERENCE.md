@@ -2049,7 +2049,10 @@ building it is `DESIGN_REVIEW.md` §3.25.
   as `hosts`.
 - **Startup order.** Each host checks its datasets, connects, and checks its input
   namespaces; rank 0 alone prepares the output namespace roots (`--root` is the storage under
-  test, shared by every host, so only one host may empty anything); every host then sends
+  test, shared by every host, so only one host may empty anything); the space it needs is added up; every host looks in
+  those roots for the probe rank 0 leaves for that moment (`state::one_place`, datagen's check, `run::shared_outputs`: a host whose
+  instances name none of a root's namespaces is not asked, a state's root and an object store's are not looked at; 2026-12-30, RC6:
+  a host whose mount was missing wrote its share to its own disk, and the run was valid); every host then sends
   `Ready`, and the server answers `Start` with a common `t0` once all have. A host that fails
   a startup check after connecting tells the others; one that fails before connecting leaves
   them to the connect window. Rank 0, once it listens, does not (2026-12-29, RC2): refused before

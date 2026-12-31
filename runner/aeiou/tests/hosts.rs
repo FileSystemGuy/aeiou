@@ -479,3 +479,69 @@ fn unequal_barriers_are_warned_of_whatever_the_timing() {
         assert!(text.contains("WARNING: barrier `global` was released 3 time(s) without instances that had finished"), "{ranks} hosts: {text}");
     }
 }
+
+/// Every instance writes a file of its own under `out/`.
+const WRITES: &str = r#"{"ast": "0.36", "name": "writes", "params": {}, "namespaces": {"o": {"pattern": "out/{i}", "fields": {"i": "int"}, "size": 4096, "seed": 1}}, "actors": {"a": {"count": {"param": "replicas"}, "body": [
+  {"let": {"name": "f", "value": {"object": {"namespace": "o", "fields": {"i": {"actor": "id"}}}}}},
+  {"open": {"file": {"ref": "f"}, "flags": ["WRONLY", "CREAT"]}}, {"write": {"file": {"ref": "f"}, "len": 4096}}, {"close": {"file": {"ref": "f"}}}]}}}"#;
+
+fn files(d: &Path) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(d).map(|r| r.map(|e| e.unwrap().file_name().into_string().unwrap()).collect()).unwrap_or_default();
+    v.sort();
+    v
+}
+
+/// A run whose output is not one place on every host that writes there is refused on every host, by
+/// the host and its path, before anything is written (RC6: each wrote its share to its own
+/// storage, and the run was valid, its rate of two storages). One place under another path is one,
+/// also when a host sees it late; and a host that runs no instance needs none.
+#[test]
+fn a_run_whose_hosts_write_to_unlike_places_is_refused() {
+    let dir = crate::common::tmpdir("hosts", "places");
+    let ast = dir.join("writes.ast.json");
+    std::fs::write(&ast, WRITES).unwrap();
+    // what rank 0's root holds first, the hosts' roots, and further arguments
+    let run = |roots: [&Path; 2], more: &[&str]| -> Vec<(Option<i32>, String)> {
+        let port = free_port();
+        let args = [&["--no-drop-caches"], more].concat();
+        let mut hosts: Vec<Child> = (0..2).map(|r| start("run", &ast, roots[r as usize], &args, r, 2, port)).collect();
+        let outs: Vec<_> = hosts.iter_mut().map(|c| until(c.stdout.take().unwrap(), "")).collect();
+        let ends = hosts.iter_mut().map(|c| ended(c, Duration::from_secs(60))).collect();
+        outs.into_iter().for_each(|o| drop(o.join().unwrap()));
+        ends
+    };
+    let (one, other) = (dir.join("one"), dir.join("other"));
+    std::fs::create_dir_all(&one).unwrap();
+    let refused = |ends: &[(Option<i32>, String)]| {
+        for (rank, (code, err)) in ends.iter().enumerate() {
+            assert!(*code == Some(1) && err.contains(&format!("namespace(s) o: {} on rank 1 (", other.join("out").display())) && err.contains("is not the directory rank 0 has there"), "rank {rank}: {code:?} {err}");
+        }
+    };
+    let passed = |ends: &[(Option<i32>, String)]| assert!(ends.iter().all(|e| e.0 == Some(0)), "{ends:?}");
+    // the other host's mount is missing: no such directory, and then an empty one below its mount point
+    refused(&run([&one, &other], &["--replicas", "2"]));
+    assert!(files(&one.join("out")).is_empty() && files(&other).is_empty(), "{:?} {:?}", files(&one.join("out")), files(&other));
+    // the same place by another path, one that is there only after a while
+    let link = dir.join("link");
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            std::thread::sleep(Duration::from_secs(3));
+            std::os::unix::fs::symlink(&one, &link).unwrap();
+        });
+        passed(&run([&one, &link], &["--replicas", "2"]));
+    });
+    let whole = [".aeiou-namespace.json", "0", "1"];
+    assert_eq!(files(&one.join("out")), whole);
+    std::fs::create_dir_all(other.join("out")).unwrap();
+    refused(&run([&one, &other], &["--replicas", "2", "--clean-namespaces"]));
+    assert!(files(&one.join("out")).is_empty() && files(&other.join("out")).is_empty());
+    // the host without the mount runs none of the instances, until the ranks are rotated
+    passed(&run([&one, &other], &["--replicas", "1", "--clean-namespaces"]));
+    assert_eq!(files(&one.join("out")), [".aeiou-namespace.json", "0"]);
+    refused(&run([&one, &other], &["--replicas", "1", "--clean-namespaces", "--rank-rotate", "1"]));
+    // what a run killed as its hosts looked has left is no file of anyone's
+    std::fs::remove_dir_all(one.join("out")).unwrap();
+    std::fs::create_dir(one.join("out")).unwrap();
+    std::fs::write(one.join("out/.aeiou-state-probe-0123456789abcdef"), b"").unwrap();
+    passed(&run([&one, &one], &["--replicas", "2"]));
+}

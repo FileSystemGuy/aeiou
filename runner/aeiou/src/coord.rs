@@ -777,7 +777,8 @@ impl Tcp {
     pub fn judge_wait(&self, mut keep: impl FnMut(Vec<Change>)) -> Result<Option<Value>> {
         loop {
             let (pieces, end) = self.st.wait_event(|e| {
-                let end = e.judge.clone().map(Some).or_else(|| e.result.as_ref().map(|_| None));
+                // (the last round before the gate came by the same message)
+                let end = e.judge.clone().filter(|v| v["round"].is_null()).map(Some).or_else(|| e.result.as_ref().map(|_| None));
                 (end.is_some() || !e.changes.is_empty()).then(|| (std::mem::take(&mut e.changes), end))
             })?;
             pieces.into_iter().for_each(&mut keep);
