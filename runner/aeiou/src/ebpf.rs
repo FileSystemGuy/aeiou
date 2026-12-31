@@ -1061,6 +1061,8 @@ fn read_loop(mut rb: aya::maps::RingBuf<aya::maps::MapData>, mut f: Records, sto
             r.peak_records_per_s = r.peak_records_per_s.max((w_records as f64 / s) as u64);
             r.peak_bytes_per_s = r.peak_bytes_per_s.max((w_bytes as f64 / s) as u64);
             (window, w_records, w_bytes) = (Instant::now(), 0, 0);
+            // a capture killed outright has all but its last second
+            f.flush();
         }
         if stopping && !got {
             break;

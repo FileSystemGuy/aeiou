@@ -615,6 +615,33 @@ fn a_killed_capture_is_converted_as_far_as_it_went() {
     assert!(o.status.success(), "{}", text(&o));
 }
 
+/// Records reach `syscalls.bin` once a second, not 8 MiB at a time (RC7: a slow application's
+/// capture, killed, kept its header alone).
+#[test]
+fn a_killed_capture_of_a_slow_program_keeps_all_but_its_last_second() {
+    let exe = privileged();
+    let t = tmp("ebpf-killed-slow");
+    let root = t.join("data");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("a"), vec![7u8; 4096]).unwrap();
+    let (out, ready) = (t.join("cap"), t.join("ready"));
+    let job = format!("import os, time\nf = os.open({:?}, os.O_RDONLY)\nfor i in range(100): os.pread(f, 10, i)\nopen({:?}, 'w').close()\ntime.sleep(4)", s(&root.join("a")), s(&ready));
+    let mut child = Command::new(&exe).arg("capture").args(WAIVE).args(["--source", "ebpf", "--root", s(&root), "-o", s(&out), "--", "python3", "-c", &job]).stderr(std::process::Stdio::null()).spawn().unwrap();
+    for _ in 0..3000 {
+        if ready.exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(ready.exists());
+    std::thread::sleep(std::time::Duration::from_millis(2000));
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let o = Command::new(bin()).args(["capture", "--convert", s(&out)]).output().unwrap();
+    assert!(o.status.success(), "{}", text(&o));
+    assert_eq!(metrics(&out, &root)["total"]["bytes_read"], 1000);
+}
+
 #[test]
 fn without_privilege_the_source_check_says_why_and_auto_takes_strace() {
     let t = tmp("unpriv");

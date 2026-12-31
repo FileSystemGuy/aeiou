@@ -451,3 +451,13 @@ moves a published number is not here until the user has accepted it.
   (two racing renames of one name, a stated limit). The reviewer's 39 programs and 5 more, three
   replays each: 8e93d9f3's export loses nothing by --clean-namespaces but a file opened with
   O_CREAT alone that no call shows (stated).
+
+## 33. An eBPF capture killed outright lost its last 8 MiB of records, a slow program's all of them
+
+- **Level:** S1, rare
+- **Where:** ebpf.rs (read_loop)
+- **Found by:** Review, strace and eBPF captures of one program compared, round 6 (ebpf)
+- **Defect:** The reader wrote syscalls.bin when 8 MiB were buffered or at the end.
+- **Fix:** It writes what it holds once a second; CAPTURE.md says what is still lost.
+- **Evidence:** a_killed_capture_of_a_slow_program_keeps_all_but_its_last_second: no call in the
+  converted trace before; all 100 reads after.
