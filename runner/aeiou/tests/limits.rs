@@ -109,6 +109,32 @@ fn a_loader_in_a_loop_is_counted_once() {
     assert_eq!((need.open_files, need.contexts), (2 * 3, 2 * (1 + 3)));
 }
 
+/// The threads a fork's budget did not reach are counted, not copied (RC5: 65,536 lanes of 65,536
+/// each were as many copies, 2.6 GB asked for at once, where the run is refused in a line), and
+/// what they hold joins what a wider and a narrower fork before them held, place by place.
+#[test]
+fn a_fork_too_wide_to_walk_is_estimated_in_little_memory() {
+    use serde_json::{json, Value};
+    let object = |k: i64| json!({"object": {"namespace": "o", "fields": {"k": k}}});
+    let fork = |index: &str, width: i64, body: Value| json!({"parallel": {"index": index, "width": width, "body": body}});
+    let write = |k: i64, len: i64| json!([{"open": {"file": object(k), "flags": ["RDWR", "CREAT"]}}, {"write": {"file": object(k), "len": len, "offset": 0}}, {"close": {"file": object(k)}}]);
+    let need = |body: Value| {
+        let doc = json!({"ast": "0.36", "name": "wide", "namespaces": {"o": {"pattern": "o/{k}", "fields": {"k": "int"}, "size": "as_written", "seed": 1}}, "actors": {"a": {"body": body}}}).to_string();
+        let loaded: &'static aeiou::Loaded = Box::leak(Box::new(aeiou::load_str(&doc).unwrap()));
+        let cfg: &'static Config = Box::leak(Box::new(config(1, 0, &[])));
+        let params: &'static Params = Box::leak(Box::new(Params::new(&loaded.ast, cfg).unwrap()));
+        let model: &'static Model<'static> = Box::leak(Box::new(build_model(&loaded.ast, cfg, params).unwrap()));
+        limits::estimate(model, &RunOpts { buffer_bytes: 1 << 20, ..opts(&PathBuf::from("/nonexistent"), BackendKind::Sync) }).unwrap()
+    };
+    let peak = || std::fs::read_to_string("/proc/self/status").unwrap().lines().find_map(|l| l.strip_prefix("VmHWM:")).unwrap().trim().trim_end_matches(" kB").parse::<u64>().unwrap();
+    let before = peak();
+    // 4,096 lanes of 4,096 each, every one a write of a MiB; two forks of all walked before them
+    let n = need(json!([fork("p", 5, write(1, 3 << 20)), fork("q", 9, write(2, 4096)), fork("r", 4096, json!([fork("s", 4096, write(3, 4096))]))]));
+    assert!(n.truncated);
+    assert_eq!(n.thread_buffers, (4096 * 4096 + 5 * 2) << 20, "{n:?}");
+    assert!(peak() - before < 200 << 10, "{} KiB more", peak() - before);
+}
+
 /// Every thread's buffer rings are estimated as the run holds them (RC5: a `parallel` of 400 took
 /// 6.3 GiB, and neither a line nor the check knew of it): here one fork of 24 threads, whose pool
 /// a later one of 9 uses again, two of whose threads fork in turn, and 6 threads that only stat.

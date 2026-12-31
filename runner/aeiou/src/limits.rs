@@ -39,8 +39,12 @@ const INSTANCES: u64 = 16;
 struct Held {
     read: u64,
     write: u64,
-    pools: Vec<Vec<Held>>,
+    pools: Vec<Threads>,
 }
+
+/// The threads of one pool in their order, each `Held` with how many in a row hold the same: a
+/// fork of 65,536 whose first few were walked is not 65,536 of them (2026-12-30, RC5).
+type Threads = Vec<(u64, Held)>;
 
 impl Held {
     /// An op needs `read` bytes of the one ring and `write` of the other: a ring is taken at its
@@ -59,21 +63,37 @@ impl Held {
     }
 
     /// The pool of forks at `depth` has run sub-actors that held `subs`.
-    fn pool(&mut self, depth: usize, subs: Vec<Held>) {
+    fn pool(&mut self, depth: usize, subs: Threads) {
         if self.pools.len() <= depth {
             self.pools.resize_with(depth + 1, Vec::new);
         }
         let pool = &mut self.pools[depth];
-        for (k, o) in subs.into_iter().enumerate() {
-            match pool.get_mut(k) {
-                Some(t) => t.join(o, 0),
-                None => pool.push(o),
+        let mut k = 0;
+        'subs: for (mut n, o) in subs {
+            // the threads of these places so far, the last run of them cut where these end
+            while n > 0 && k < pool.len() {
+                if pool[k].0 > n {
+                    let after = (pool[k].0 - n, pool[k].1.clone());
+                    pool[k].0 = n;
+                    pool.insert(k + 1, after);
+                }
+                n -= pool[k].0;
+                k += 1;
+                if n == 0 {
+                    pool[k - 1].1.join(o, 0);
+                    continue 'subs;
+                }
+                pool[k - 1].1.join(o.clone(), 0);
+            }
+            if n > 0 {
+                pool.push((n, o));
+                k += 1;
             }
         }
     }
 
     fn bytes(&self) -> u64 {
-        self.pools.iter().flatten().fold(self.read + self.write, |n, t| n.saturating_add(t.bytes()))
+        self.pools.iter().flatten().fold(self.read + self.write, |n, (of, t)| n.saturating_add(of.saturating_mul(t.bytes())))
     }
 }
 
@@ -240,10 +260,13 @@ impl<'e> Walk<'e> {
                             at_once(format!("parallel `{index}`: width"), width)?;
                             let (sum, buffers) = self.subs(&snap, (0..width.max(0)).collect(), width.max(0) as u64)?;
                             // sub-actor 0 holds what this thread does, the others a pool's threads
-                            let mut buffers = buffers.into_iter();
-                            if let Some(first) = buffers.next() {
+                            let mut buffers = buffers;
+                            if let Some((n, first)) = buffers.first_mut() {
+                                *n -= 1;
+                                let first = first.clone();
+                                buffers.retain(|(n, _)| *n > 0);
                                 rings.join(first, 1);
-                                rings.pool(0, buffers.collect());
+                                rings.pool(0, buffers);
                             }
                             peak.files = peak.files.max(own + beside.files + sum.files);
                             peak.parts = peak.parts.max(held + beside.parts + sum.parts);
@@ -340,8 +363,8 @@ impl<'e> Walk<'e> {
     }
 
     /// The sum over the sub-actors at `indices`, scaled to `width` when the budget ends first, and
-    /// what the thread of each holds, the last one walked standing for those not.
-    fn subs<'m, 'a: 'm>(&mut self, snap: &Snapshot<'m, 'a>, indices: Vec<i64>, width: u64) -> Result<(Peak, Vec<Held>)> {
+    /// what the thread of each holds, the last one walked whole standing for those not.
+    fn subs<'m, 'a: 'm>(&mut self, snap: &Snapshot<'m, 'a>, indices: Vec<i64>, width: u64) -> Result<(Peak, Threads)> {
         let mut sum = Peak::default();
         let mut held = Vec::new();
         let mut walked = 0u64;
@@ -360,7 +383,7 @@ impl<'e> Walk<'e> {
             sum.threads += p.threads;
             sum.parts += p.parts;
             sum.rings = sum.rings.saturating_add(p.rings);
-            held.push(h);
+            held.push((1, h));
             walked += 1;
         }
         if walked > 0 && walked < width {
@@ -368,8 +391,13 @@ impl<'e> Walk<'e> {
             sum.threads = (sum.threads * width).div_ceil(walked);
             sum.parts = (sum.parts * width).div_ceil(walked);
             sum.rings = sum.rings.saturating_mul(width) / walked;
-            if let Some(last) = held.last().cloned() {
-                held.resize(width as usize, last);
+            // the budget may have ended before the last one walked wrote: then the one before it
+            if held.len() > 1 && held[held.len() - 2].1.bytes() > held[held.len() - 1].1.bytes() {
+                held.pop();
+            }
+            let of = width - held.len() as u64;
+            if let Some(last) = held.last_mut() {
+                last.0 += of;
             }
         }
         Ok((sum, held))

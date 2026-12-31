@@ -1928,3 +1928,15 @@ A fix that moves a published number is not here until the user has accepted it.
   a sibling's, and its close ended that descriptor before the sibling's read.
 - **Fix:** The walk records which context forked each lane; the nearest one's open is taken.
 - **Evidence:** emit::a_lane_names_the_open_it_inherited_not_a_sibling_s, failed before.
+
+## 165. The estimate of the threads' buffers copied a lane for every lane it had not walked.
+
+- **Where:** runner/aeiou/src/limits.rs, `Held::pool`, `Walk::subs`
+- **Found by:** Second reading of the round's fixes (after1): 7a611dc3 on a wide nested fork
+- **Defect:** 65,536 lanes of 65,536 aborted at 7.9 GB on an allocation of 2.6 GB; v0.10.1
+  refuses the run in a line. And a lane the budget cut before its write stood for the rest, as
+  if they held nothing.
+- **Fix:** A pool is runs of threads that hold the same; the last lane walked whole stands for
+  the rest.
+- **Evidence:** a_fork_too_wide_to_walk_is_estimated_in_little_memory (tests/limits.rs), failed
+  before; the document is refused in 0.43 s and 65 MB.
