@@ -131,6 +131,7 @@ bound() { # SECONDS COMMAND...
 }
 cut() { trap "" TERM INT HUP QUIT; [ -z "$HUNG" ] || end_all "$HUNG"; exit 143; }    # ended by a signal, with what is at work
 is_dir() { bound 60 env test -d "$1"; }                      # DIR: there, and its file system answers
+takes() { bound 60 mkdir "$1/aeiou-b200-probe$$" 2>/dev/null && bound 60 rmdir "$1/aeiou-b200-probe$$"; }     # DIR: root may make a directory in it
 die() { say "error: $*"; exit 1; }
 fail() { say "check: $*"; bad=1; }
 
@@ -791,6 +792,11 @@ check() {
         say "check: warning: G3_DIR and G4_DIR are on one file system: floor-g4-${SEEDS%% *} would take one disk for both, and needs the room of both on it"
     fi
     # G3's room while a floor is to come, G4's while floor-g4 is: what only a done phase needs stops no other
+    if [ $tiers = 1 ]; then
+        takes "$G3_DIR" || fail "root cannot make a directory in G3_DIR ($G3_DIR)"
+        [ -f "$OUT/floor-g4-${SEEDS%% *}/DONE" ] || takes "$G4_DIR" ||
+            fail "root cannot make a directory in G4_DIR ($G4_DIR): an NFS export makes root nobody unless it says no_root_squash (its default is root_squash): export it so, or give a directory the user nobody may write in"
+    fi
     next=; for f in $(floors); do [ -f "$OUT/$f/DONE" ] || case "$f" in floor-g4-*) next=$f; break ;; *) next=${next:-$f} ;; esac; done
     if [ -n "$next" ] && [ $tiers = 1 ]; then
         why=$(TRACE_GB=0; lacks "$next"); [ -z "$why" ] || fail "$why"

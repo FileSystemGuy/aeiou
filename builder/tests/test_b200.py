@@ -1884,6 +1884,21 @@ def test_a_tier_that_cannot_be_emptied_fails_the_phases_that_use_it_and_no_other
     assert r.returncode == 0 and (tmp / "out" / "floor-g4-1" / "DONE").exists(), r.stderr
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes whatever the mode")
+@pytest.mark.parametrize("tier, name", [("g3", "G3_DIR"), ("g4", "G4_DIR")])
+def test_a_tier_root_may_not_write_in_is_named_by_the_check(node, tier, name):
+    """An NFS export makes root nobody (root_squash) by default: the check passed, and floor-g4 failed hours later."""
+    tmp, env = node
+    (tmp / tier).chmod(0o555)
+    try:
+        r = _sh(env, "check")
+    finally:
+        (tmp / tier).chmod(0o755)
+    assert r.returncode == 1 and "cannot make a directory in " + name in r.stderr, r.stderr
+    assert ("root_squash" in r.stderr) == (tier == "g4")
+    assert _sh(env, "check").returncode == 0 and not list((tmp / tier).glob("*probe*"))
+
+
 def test_a_g1_that_vllm_s_log_did_not_give_is_in_the_status(node):
     """G1's real size is one of the things a floor is for; without it the phase was done, with a line in its own log."""
     tmp, env = node
