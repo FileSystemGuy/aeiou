@@ -685,7 +685,14 @@ struct Target {
 struct Own<'a> {
     end: i64,
     cut: Option<Arc<(Stands, Vec<(&'a str, i64)>)>>,
+    /// The walk took the name away (an unlink, a rename of it): it has written nothing there
+    /// since, and `cut` is when.
+    gone: bool,
 }
+
+/// The names taken away of which a walk remembers when, for a file it makes there again: few, for
+/// every fork copies them.
+const GONE: usize = 32;
 
 /// What a sub-actor starts from: the parent's position (frames, with the fork's frame last),
 /// its visible bindings, open files, as-written sums, and the sub-actor body. Cloned once per
@@ -1550,6 +1557,8 @@ pub struct Vm<'m, 'a> {
     fields: Option<Fields<'a>>,
     open: HashMap<Arc<str>, FileState>,
     written: HashMap<Arc<str>, Own<'a>>,
+    /// How many of `written` were marked `gone` since those were last let go.
+    gone: usize,
     phases: Vec<Arc<str>>,
     indices_buf: Vec<i64>,
     /// The sub-actor body of a resumed VM.
@@ -1667,6 +1676,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             fields: None,
             open: HashMap::default(),
             written: HashMap::default(),
+            gone: 0,
             phases: Vec::new(),
             indices_buf: Vec::new(),
             unit_lens: HashMap::default(),
@@ -1731,6 +1741,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             depth,
             fields: None,
             open: snap.open,
+            gone: snap.written.values().filter(|w| w.gone).count(),
             written: snap.written,
             phases: snap.phases,
             indices_buf: Vec::new(),
@@ -1799,6 +1810,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
         self.fields = None;
         self.open.clone_from(&snap.open);
         self.written.clone_from(&snap.written);
+        self.gone = self.written.values().filter(|w| w.gone).count();
         self.phases.clone_from(&snap.phases);
         self.indices_buf.clear();
         self.unit_lens.clear();
@@ -4963,13 +4975,37 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
 
     /// The end of this walk's own furthest write to an `as_written` object.
     fn own(&self, path: &str) -> Option<i64> {
-        self.written.get(path).map(|w| w.end)
+        self.written.get(path).filter(|w| !w.gone).map(|w| w.end)
     }
 
     /// The object's size is `end` from this statement on, whatever wrote it.
     fn set_written(&mut self, path: &Arc<str>, end: i64, node: &Node) {
         let cut = Some(Arc::new((self.model.writers.at(node), self.around())));
-        self.written.insert(path.clone(), Own { end, cut });
+        self.written.insert(path.clone(), Own { end, cut, gone: false });
+    }
+
+    /// The object's name is taken away here: what other walks wrote to it by now is of no file
+    /// made there again. Remembered only where one did, and of so many names (`GONE`).
+    fn take_away(&mut self, o: Option<&Named>, path: &Arc<str>, node: &Node) {
+        let at = self.model.writers.at(node);
+        let others = o.filter(|o| self.model.writers.shared(o.ns)).is_some_and(|o| {
+            // (what an earlier cut hides is hidden by this one too)
+            self.written.get(path).is_some_and(|w| w.cut.is_some()) || {
+                let size = self.judged_size(o, path, 0, at);
+                size.unsure || size.end != Some(0)
+            }
+        });
+        if !others {
+            self.written.remove(path);
+            return;
+        }
+        if self.gone >= GONE {
+            self.written.retain(|_, w| !w.gone);
+            self.gone = 0;
+        }
+        self.gone += 1;
+        self.set_written(path, 0, node);
+        self.written.get_mut(path).unwrap().gone = true;
     }
 
     /// The loops and lanes around this statement, at their values.
@@ -4990,13 +5026,17 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
     /// what other walks wrote is in it (`Writers::size`); `None` where it is not known.
     fn size_now(&self, o: Option<&Named>, path: &str, own: i64, at: Stands) -> Option<i64> {
         let Some(o) = o else { return Some(own) };
-        let around = self.around();
-        let cut = self.written.get(path).and_then(|w| w.cut.as_deref()).map(|(at, around)| Moment { at: *at, around });
-        let size = self.model.writers.size(o, own, &Reader { actor: self.template, me: self.actor, now: Moment { at, around: &around }, cut });
+        let size = self.judged_size(o, path, own, at);
         if size.unsure {
             self.model.writers.note(o.ns, path);
         }
         size.end
+    }
+
+    fn judged_size(&self, o: &Named, path: &str, own: i64, at: Stands) -> crate::writers::Size {
+        let around = self.around();
+        let cut = self.written.get(path).and_then(|w| w.cut.as_deref()).map(|(at, around)| Moment { at: *at, around });
+        self.model.writers.size(o, own, &Reader { actor: self.template, me: self.actor, now: Moment { at, around: &around }, cut })
     }
 
     /// Bytes written to an `as_written` object, its size; checked, never wrapped (RC1 review).
@@ -5004,15 +5044,22 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
     /// furthest write (a rewrite adds nothing, a write past the end leaves a hole, one of no
     /// bytes leaves the size, wherever it is).
     fn add_written(&mut self, path: Arc<str>, off: i64, len: i64) {
-        let n = &mut self.written.entry(path).or_insert(Own { end: 0, cut: None }).end;
+        let n = self.written_to(path);
         if len > 0 {
             *n = (*n).max(off + len);
         }
     }
 
+    /// The end of this walk's own writes to an object, for one more: 0 of a file not written yet.
+    fn written_to(&mut self, path: Arc<str>) -> &mut i64 {
+        let own = self.written.entry(path).or_insert(Own { end: 0, cut: None, gone: false });
+        own.gone = false;
+        &mut own.end
+    }
+
     /// A `fallocate` of `[off, off + len)` with `mode` on an as_written object.
     fn fallocate_written(&mut self, path: Arc<str>, off: i64, len: i64, mode: u64) -> ER<()> {
-        let n = &mut self.written.entry(path).or_insert(Own { end: 0, cut: None }).end;
+        let n = self.written_to(path);
         match fallocated(*n, off, len, mode) {
             Some(v) => *n = v,
             None => return other(format!("fallocate: the size, {n} and {off} + {len} bytes, passes 2^63-1")),
@@ -5239,7 +5286,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
             }
             Node::Unlink(f) => {
                 let t = self.target(&f.file)?;
-                self.written.remove(&t.path);
+                self.take_away(t.as_written.as_ref(), &t.path, node);
                 self.emit(OpKind::Unlink, t, None, 0, 0, 0, 0, &f.expect, false)
             }
             Node::Truncate { file, len, expect } => {
@@ -5293,9 +5340,9 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 let b = self.target(to)?;
                 if let Some(n) = self.own(&a.path) {
                     let n = self.size_now(a.as_written.as_ref(), &a.path, n, self.model.writers.at(node)).unwrap_or(n);
-                    self.written.remove(&a.path);
                     self.set_written(&b.path, n, node);
                 }
+                self.take_away(a.as_written.as_ref(), &a.path, node);
                 self.emit(OpKind::Rename, a, Some(b.path), 0, 0, 0, 0, expect, false)
             }
             Node::Readdir { dir, expect, .. } => {

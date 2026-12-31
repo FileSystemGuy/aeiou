@@ -1905,3 +1905,17 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Evidence:** Nine of eleven new test cases failed before (the table of counts, and a floor
   with 2 of 7,000 failed, exit 1 for 3); all pass after, a floor whose engine ended or whose
   metrics failed still FAILED.
+
+## 163. A file made again under a name taken away was planned to hold what a lane wrote to the last.
+
+- **Where:** runner/aeiou/src/vm.rs, `Vm::take_away`; writers.rs, `shared`
+- **Found by:** Second reading of the round's fixes (after1): the code against REFERENCE.md §2's
+  removal
+- **Defect:** An unlink or rename forgot the walk's own writes but not when, so a lane's writes
+  to the removed file counted in the new one: a read planned to return 100 bytes of a file of
+  10, no warning, and the run stopped there.
+- **Fix:** The walk remembers when it took the name away, where another walk had written to it
+  (at most 32 names).
+- **Evidence:** writers::a_file_made_again_holds_nothing_a_lane_wrote_to_the_one_before and the
+  drawn documents, widened (names made again, writes of no bytes, fallocate, APPEND), failed
+  before; the run of the document stopped before and completes now.

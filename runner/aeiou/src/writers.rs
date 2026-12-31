@@ -147,6 +147,8 @@ pub struct Writers<'a> {
     /// A namespace's opens with `TRUNC` and its removals.
     cuts: Vec<Vec<Site<'a>>>,
     shortened: Vec<bool>,
+    /// Whether another walk than a file's own may write one of the namespace's.
+    shared: Vec<bool>,
     /// Whether each writes to the same end whichever instance issues it, all told.
     alike: Vec<Vec<bool>>,
     /// The namespaces a file of which is opened to append: no position but its end.
@@ -192,13 +194,15 @@ pub fn of<'a>(model: &Model<'a>) -> Writers<'a> {
         out
     };
     let (out, cuts) = (sorted(sites), sorted(cuts));
+    let another = |s: &Site<'_>| s.apart || s.indices().any(|i| i.1) || s.common && counts.get(s.actor).is_none_or(|n| *n > 1);
+    let several = |sites: &mut dyn Iterator<Item = &Site<'a>>| sites.map(|s| s.actor).collect::<std::collections::BTreeSet<_>>().len() > 1;
     let shortened = out.iter().zip(&cuts).map(|(sites, cuts)| {
-        let actors: std::collections::BTreeSet<&str> = sites.iter().chain(cuts).map(|s| s.actor).collect();
-        sites.iter().filter(|s| s.extent.is_none() && s.at == At::Stated && s.from.is_empty()).chain(cuts)
-            .any(|s| actors.len() > 1 || s.apart || s.indices().any(|i| i.1) || s.common && counts.get(s.actor).is_none_or(|n| *n > 1))
+        let several = several(&mut sites.iter().chain(cuts));
+        sites.iter().filter(|s| s.extent.is_none() && s.at == At::Stated && s.from.is_empty()).chain(cuts).any(|s| several || another(s))
     }).collect();
+    let shared = out.iter().zip(&cuts).map(|(sites, cuts)| several(&mut sites.iter().chain(cuts)) || sites.iter().any(another)).collect();
     let fields = model.namespaces.iter().map(|ns| ns.fields.keys().map(|f| f.as_str()).collect()).collect();
-    Writers { fields, sites: out, cuts, shortened, alike: by_ns, appended, places, lets, counts, params: Some(model.params), unsure: Default::default() }
+    Writers { fields, sites: out, cuts, shortened, shared, alike: by_ns, appended, places, lets, counts, params: Some(model.params), unsure: Default::default() }
 }
 
 /// Whether every instance that issues `s` writes to one end.
@@ -359,6 +363,11 @@ impl<'a> Writers<'a> {
     /// inside its own writes is asked for its size.
     pub fn shortened(&self, ns: usize) -> bool {
         self.shortened.get(ns).is_some_and(|s| *s)
+    }
+
+    /// Whether another walk may write an object this one names, in namespace `ns`.
+    pub fn shared(&self, ns: usize) -> bool {
+        self.shared.get(ns).is_some_and(|s| *s)
     }
 
     /// Say of the object `path` that its size was asked for and is not sure.
