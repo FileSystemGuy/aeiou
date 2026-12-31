@@ -69,7 +69,7 @@ What it could not trace, it says: the capture ends with a box, `capture.json` ha
 false, and `metrics` and `digest` warn. Besides lost events, that is a 32-bit program under the
 command (its calls are not traced; use `--source strace`), files read or written at offsets
 through descriptors received over a socket (which files is not known), and files registered with
-one of several `io_uring` rings by the ring's registered index. Plain reads, writes, and maps of
+an `io_uring` ring by the ring's registered index in a process with several rings open. Plain reads, writes, and maps of
 received descriptors, most often pipes and shared memory, are only noted: `metrics` warns of
 them, since a file's are in none of its numbers.
 

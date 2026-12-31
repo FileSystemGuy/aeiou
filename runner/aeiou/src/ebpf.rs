@@ -1171,7 +1171,7 @@ pub fn incomplete_because(losses: &Value, conversion: &Value) -> Vec<String> {
     let c = n(conversion, "uring_completions_lost");
     say(c, format!("{c} io_uring request(s) whose completion was not recorded, or not told from another's: their results are not known"));
     let r = n(conversion, "uring_registrations_unknown");
-    say(r, format!("{r} registration(s) of files with an io_uring ring the call named by its registered index, one of several rings: the requests on those files name none, or another"));
+    say(r, format!("{r} registration(s) of files with an io_uring ring the call named by its registered index, the thread having several rings, or none the trace knows: the requests on those files name none, or another"));
     let f = n(conversion, "uring_files_unknown");
     say(f, format!("{f} io_uring request(s) on registered files whose registration the trace does not have: which files is not known, and what was read or written through them is in no number"));
     let f = n(conversion, "files_unnamed");

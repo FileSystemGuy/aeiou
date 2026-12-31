@@ -738,7 +738,7 @@ fn io_uring_completions_past_a_full_ring_are_whole_or_not_complete() {
 
 #[test]
 fn files_registered_by_a_ring_s_index_are_known_or_not_complete() {
-    ring(&["reg"], "regtwo", "registered index");
+    ring(&["reg", "regclosed", "regagain"], "regtwo", "registered index");
 }
 
 /// 32-bit calls (`int 0x80`, whose `read` is the 64-bit table's `close`) are not traced as

@@ -172,6 +172,9 @@ struct Fd {
 struct Ring {
     fd: Option<i64>,
     fixed: HashMap<u32, (Option<i64>, Option<String>)>,
+    /// The threads that registered its descriptor (`IORING_REGISTER_RING_FDS`, liburing's on the
+    /// ring itself): theirs by its index even once the descriptor is closed.
+    by: HashSet<u32>,
 }
 
 /// An `io_uring` request in flight: the number its records carry, the thread that submitted it,
@@ -416,7 +419,8 @@ pub struct Stats {
     /// Reads, writes, and syncs whose completion was not recorded (the kernel gave the request's
     /// address to another), or was told by a `user_data` several in flight had.
     pub uring_completions_lost: u64,
-    /// Registrations of files with a ring named by its registered index, one of several rings.
+    /// Registrations of files with a ring named by its registered index, the calling thread having
+    /// several rings (or none known).
     pub uring_registrations_unknown: u64,
     /// Requests that moved data on a registered file the trace has no registration of.
     pub uring_files_unknown: u64,
@@ -892,7 +896,7 @@ impl<W: Write> Text<W> {
                 if nr == NR_IO_URING_SETUP {
                     if let Some(b) = blob(&blobs, 0).filter(|b| b.len() == 8) {
                         let ring = u64_at(b, 0);
-                        self.rings.insert(ring, Ring { fd: Some(ret), fixed: HashMap::new() });
+                        self.rings.insert(ring, Ring { fd: Some(ret), ..Ring::default() });
                         // before the call's own exit or after it, both probes being on it
                         let task = self.uring_task(&h);
                         task.files.borrow_mut().entry(ret).or_insert(Fd { path: Some(ANON_INODE.into()), cloexec: true, ring: None, gone: false }).ring = Some(ring);
@@ -900,7 +904,7 @@ impl<W: Write> Text<W> {
                     }
                 } else if nr == NR_IO_URING_REGISTER {
                     let task = self.uring_task(&h);
-                    self.register(&task, &args, &blobs);
+                    self.register(h.tid, &task, &args, &blobs);
                 }
                 Ok(())
             }
@@ -1577,11 +1581,21 @@ impl<W: Write> Text<W> {
     // ---- io_uring (DESIGN_REVIEW.md §3.98)
 
     /// The ring an `io_uring_register` names, and the files it registers, updates, or drops.
-    fn register(&mut self, task: &Task, args: &[u64; 6], blobs: &[(u8, u8, Vec<u8>)]) {
+    fn register(&mut self, tid: u32, task: &Task, args: &[u64; 6], blobs: &[(u8, u8, Vec<u8>)]) {
         let (fd, op) = (args[0] as i32 as i64, args[1] & 0x7fff_ffff);
-        if args[1] & 0x8000_0000 != 0 && self.rings.len() != 1 {
-            // the ring named by its registered index: which of several is not known here, and
-            // matters where a file is registered (not a socket, nor an empty slot)
+        let by_index = args[1] & 0x8000_0000 != 0;
+        // the rings an index of this thread can mean: those open in its table, and those it
+        // registered and closed
+        let mut can: Vec<u64> = Vec::new();
+        if by_index {
+            can.extend(task.files.borrow().values().filter_map(|f| f.ring).filter(|r| self.rings.contains_key(r)));
+            can.extend(self.rings.iter().filter(|(_, r)| r.by.contains(&tid)).map(|(k, _)| *k));
+            can.sort_unstable();
+            can.dedup();
+        }
+        if by_index && can.len() != 1 {
+            // which is not known, and matters where a file is registered (not a socket, nor an
+            // empty slot)
             let file = |d: i32| d >= 0 && task.files.borrow().get(&(d as i64)).and_then(|f| f.path.clone()).is_none_or(|p| p.starts_with('/'));
             let list = blob(blobs, if op == 2 { 2 } else { 3 }).filter(|_| matches!(op, 2 | 6 | 13 | 14));
             if list.is_some_and(|b| b.chunks_exact(4).any(|c| file(i32::from_le_bytes(c.try_into().unwrap())))) {
@@ -1589,13 +1603,18 @@ impl<W: Write> Text<W> {
             }
             return;
         }
-        let only = if args[1] & 0x8000_0000 != 0 { self.rings.keys().next().copied() } else { None };
-        let Some(ring) = only.or_else(|| task.files.borrow().get(&fd).and_then(|f| f.ring).filter(|r| self.rings.contains_key(r))) else { return };
+        let Some(ring) = can.pop().or_else(|| task.files.borrow().get(&fd).and_then(|f| f.ring).filter(|r| self.rings.contains_key(r))) else { return };
         let fds = |arg: u8| -> Vec<i32> { blob(blobs, arg).map(|b| b.chunks_exact(4).map(|c| i32::from_le_bytes(c.try_into().unwrap())).collect()).unwrap_or_default() };
         let (offset, list) = match op {
             2 => (Some(0), fds(2)),
             3 => {
                 self.rings.get_mut(&ring).unwrap().fixed.clear();
+                return;
+            }
+            // IORING_REGISTER_RING_FDS, IORING_UNREGISTER_RING_FDS
+            20 | 21 => {
+                let by = &mut self.rings.get_mut(&ring).unwrap().by;
+                if op == 20 { by.insert(tid) } else { by.remove(&tid) };
                 return;
             }
             6 | 14 => (blob(blobs, 2).filter(|b| b.len() >= 4).map(|b| u32_at(b, 0)), fds(3)),
@@ -3798,6 +3817,41 @@ mod tests {
         assert!(n == 0 && why.contains("2 io_uring request(s) on registered files") && !why.contains("socket"), "{n} {why}");
         assert!(of_rings(&[reg(7)], 2).0.starts_with("1 registration(s)"));
         assert_eq!((of_rings(&[reg(-1)], 2).0, of_rings(&[reg(20)], 2).0), (String::new(), String::new()));
+    }
+
+    /// Which ring a registered index means (RC7): the one the calling thread can have named, not the
+    /// only one ever made. A ring closed before it, or another process's, is none of its; one closed
+    /// after its index was registered (`io_uring_close_ring_fd`) still is.
+    #[test]
+    fn a_ring_s_index_is_of_the_rings_its_thread_has() {
+        const INDEX: u64 = 0x8000_0000;
+        let call = |t: u64, pid: u32, fd: u64, op: u64| uring_call_of(pid, S + t, NR_IO_URING_REGISTER, 0, [fd, op, 0xb000, 1, 0, 0], if op & 0xff == 2 { &[(2, BYTES, &[7, 0, 0, 0])] } else { &[] });
+        let close = |t: u64, fd: u64| [enter(S + t, 10, 10, "close", [fd, 0, 0, 0, 0, 0], &[]), exit(S + t + 1, 10, 10, "close", 0, &[])];
+        let read = |t: u64, pid: u32, ring: u64| sqe(S + t, pid, pid, ring, 1, 1, 1, 0, 22, cmd(&[(8, 4096, 8), (56, 10, 4)]), None);
+        let known = |recs: Vec<Vec<u8>>, rings: usize| {
+            let (why, _, t) = of_rings(&recs, rings);
+            assert!(why.is_empty() && t.contains("fixed=0</w/d/a>"), "{why} {t}");
+        };
+        // the first closed, the second's
+        known([close(10, 20).to_vec(), vec![call(12, 10, 0, 2 | INDEX), read(13, 10, 0xbb00)]].concat(), 2);
+        // a second process's own, the first's still open
+        let child = vec![
+            other(FORK, S + 10, 10, 10, 11, 0, 0),
+            enter(S + 11, 11, 11, "execve", [1, 0, 0, 0, 0, 0], &[(0, STR, b"/bin/y")]),
+            exit(S + 12, 11, 11, "execve", 0, &[]),
+            uring_call_of(11, S + 13, NR_IO_URING_SETUP, 3, [8, 0xa000, 0, 0, 0, 0], &[(0, BYTES, &0xcc00u64.to_le_bytes())]),
+            call(14, 11, 0, 2 | INDEX),
+            read(15, 11, 0xcc00),
+        ];
+        known(child, 1);
+        // closed once its index was registered: the thread's one ring, or one of two
+        known([vec![call(10, 10, 20, 20)], close(11, 20).to_vec(), vec![call(13, 10, 0, 2 | INDEX), read(14, 10, 0xaa00)]].concat(), 1);
+        let two = |mid: Vec<Vec<u8>>| of_rings(&[vec![call(10, 10, 20, 20)], mid, close(12, 20).to_vec(), vec![call(14, 10, 0, 2 | INDEX), read(15, 10, 0xbb00)]].concat(), 2);
+        let (why, n, _) = two(vec![]);
+        assert!(why.starts_with("1 registration(s)") && why.contains("1 io_uring request(s) on registered files") && !why.contains("socket"), "{why}");
+        assert_eq!(n, 0);
+        // its index given up first
+        assert_eq!(two(vec![call(11, 10, 20, 21)]).0, "");
     }
 
     /// The rest of a chain after a request that asked for no completion and failed has none either
