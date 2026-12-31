@@ -9,6 +9,7 @@
 //! and `replicas`, on any number of hosts.
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::ast::{any_node, each_child, ActorAttr, Expr, ExprLike, ExprNode, FallocFlag, Handle, Literal, Node, OpenFlag, PValue, Repeat, Whence};
@@ -160,6 +161,11 @@ pub struct Writers<'a> {
     params: Option<&'a Params>,
     /// Of each namespace, the first path whose size was asked for and is not sure.
     unsure: Mutex<BTreeMap<usize, String>>,
+    /// Of each `read`, by its place: the first path it was planned whole of though the writes
+    /// shown end before that, the byte it is planned to, and theirs.
+    past: Mutex<BTreeMap<usize, (String, i64, i64)>>,
+    /// All of it has been told (`unsure`): the run's own walk need not ask again, at every read.
+    pub told: AtomicBool,
 }
 
 /// The writes of a model's document (`build_model`, the rest of the model made).
@@ -202,7 +208,7 @@ pub fn of<'a>(model: &Model<'a>) -> Writers<'a> {
     }).collect();
     let shared = out.iter().zip(&cuts).map(|(sites, cuts)| several(&mut sites.iter().chain(cuts)) || sites.iter().any(another)).collect();
     let fields = model.namespaces.iter().map(|ns| ns.fields.keys().map(|f| f.as_str()).collect()).collect();
-    Writers { fields, sites: out, cuts, shortened, shared, alike: by_ns, appended, places, lets, counts, params: Some(model.params), unsure: Default::default() }
+    Writers { fields, sites: out, cuts, shortened, shared, alike: by_ns, appended, places, lets, counts, params: Some(model.params), unsure: Default::default(), past: Default::default(), told: Default::default() }
 }
 
 /// Whether every instance that issues `s` writes to one end.
@@ -379,10 +385,23 @@ impl<'a> Writers<'a> {
         }
     }
 
-    /// What to tell the person of the objects so noted, one a namespace.
+    /// Say of the read at `at` that it is planned whole, to byte `to` of the object `path`, which
+    /// its walk wrote nothing to, and that the writes the document shows end at `end`, before it.
+    pub fn note_past(&self, at: Place, path: &str, to: i64, end: i64) {
+        let mut p = self.past.lock().unwrap_or_else(|e| e.into_inner());
+        let this = (path, to, end);
+        if p.get(&at.at).is_none_or(|(path, to, end)| this < (path.as_str(), *to, *end)) {
+            p.insert(at.at, (path.to_string(), to, end));
+        }
+    }
+
+    /// What to tell the person of the objects so noted, one a namespace, and of the reads, one each.
     pub fn unsure(&self) -> Vec<String> {
+        self.told.store(true, Ordering::Relaxed);
         let say = |path: &String| format!("WARNING: the size of `{path}` (as_written, V4) is not sure: the abstract does not show where every other instance's or lane's write to it ends, or that it is made by then; a read there that finds more or fewer bytes than planned stops the run. Read it once the lanes that write it have ended, set its size with an `ftruncate`, or name the file by the index that tells its writers apart");
-        self.unsure.lock().unwrap_or_else(|e| e.into_inner()).values().map(say).collect()
+        let past = |(path, to, end): &(String, i64, i64)| format!("WARNING: a read of `{path}` (as_written, V4) is planned to return all it asks for, to byte {to}, but the writes of it the abstract shows end at byte {end}: another instance or lane wrote it, and the plan does not take its size for a reader that wrote nothing to it itself; a run stops at a read that finds fewer bytes than planned. State the length its writers give it");
+        let unsure = self.unsure.lock().unwrap_or_else(|e| e.into_inner());
+        unsure.values().map(say).chain(self.past.lock().unwrap_or_else(|e| e.into_inner()).values().map(past)).collect()
     }
 
     /// The place of the statement `n` in the document.

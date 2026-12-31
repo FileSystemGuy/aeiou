@@ -886,6 +886,14 @@ each is a recorded decision and the golden tests pin them.
   and are not known (an append, a truncation, a position that differs), a read that states its
   length returns what it asks for, and the other three are refused, with the path. It is the
   document's answer, the same on any number of hosts.
+  All this is for a walk that has written or truncated the object itself, by this position and since
+  it last removed it (a lane has what its parent did before the fork). To any other the size is not
+  known, whoever wrote the file: a read that states its length is planned to return all it asks for
+  (V4: a reader states the length), and `size`, `until_eof`, and `lseek` from `END` are refused.
+  Where the document shows the end of what others wrote, and such a read asks for more, the same
+  two commands (not `aeiou run --ignore-space`) print `WARNING: a read of … is planned to return all
+  it asks for`, once a `read` of the document, and the run stops there (2026-12-31, RC7: nothing was
+  said). Where it does not show that end, nothing is printed.
 - **A divisor named by a parameter** (contract 0.10, `DESIGN_REVIEW.md` §3.75). In `{id div
   files_per_directory:05}` the name is bound to the parameter's value when the model is built
   (`eval::bind_pattern`), so names, `dirs`, datagen's runs, and `--subset`'s rounding see the
@@ -2983,7 +2991,7 @@ space: namespace `out`: 730.06 MiB to write, 15.51 GiB free (every write counted
   90 %; an object root is stated and not checked. `--ignore-space` walks and checks nothing and says so
   (`space: IGNORED:`); given on some hosts only, their instances are not counted in the others' sum.
 - **Met during the run.** A write the storage takes part of fails as `a short write, N of M bytes
-  taken` (a short read as `a short read, N of M bytes`, 2026-12-30: the corpus, or the storage; one of more than the
+  taken` (a short read as `a short read, N of M bytes`, 2026-12-30: the storage, or a file that was never as long as the plan takes it to be, which the run cannot tell apart, §2; one of more than the
   plan has as `a read of N bytes where M were planned`, the same day, RC5), and a failure that is a short
   write, `ENOSPC`, or `EDQUOT` begins with what is free under each root the run writes to: `the
   file system is full` below 64 MiB, else a quota or a file-size limit.

@@ -5152,6 +5152,16 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                         None if matches!(repeat, Some(Repeat::UntilEof(_))) => return others_write("until_eof on", &t.path),
                         n => n,
                     },
+                    // planned whole, as V4 has it (the reader states the length), and said where the
+                    // writes shown end before that (RC7: it was planned without a word)
+                    (Some(o), None) if !matches!(repeat, Some(Repeat::UntilEof(_))) && !self.model.writers.told.load(std::sync::atomic::Ordering::Relaxed) => {
+                        let at = self.model.writers.at(node);
+                        let (to, there) = (off.saturating_add(len.saturating_mul(count)), self.judged_size(o, &t.path, 0, at));
+                        if let Some(end) = there.end.filter(|end| !there.unsure && *end > 0 && to > *end && to > off) {
+                            self.model.writers.note_past(at, &t.path, to, end);
+                        }
+                        None
+                    }
                     _ => size,
                 };
                 if repeat.is_none() {

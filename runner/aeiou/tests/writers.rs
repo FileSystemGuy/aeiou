@@ -734,3 +734,122 @@ fn another_actors_writes_between_a_loops_barriers_are_not_taken_as_made() {
     assert_eq!(read.0.len(), 3);
     assert!(!m.writers.unsure().is_empty(), "planned {:?} with no word", read.0);
 }
+
+/// A read of a file another instance or a lane wrote, which the reader wrote nothing to: planned
+/// to return all it asks for (V4: it states its length), and said, once a read of the document,
+/// where the writes shown end before that (RC7: the dry run said nothing, and the run stopped).
+#[test]
+fn a_read_past_the_end_others_gave_a_file_is_said_where_the_reader_wrote_nothing() {
+    let (f, g) = (json!({"ref": "f"}), json!({"ref": "g"}));
+    let wait = json!({"barrier": {"scope": "global"}});
+    let write = |len: Value, at: Value| json!([object(json!(7)), {"open": {"file": f, "flags": ["WRONLY", "CREAT"]}}, {"write": {"file": f, "len": len, "offset": at}}, {"close": {"file": f}}]);
+    let rank0 = |len: Value| json!({"cond": {"if": {"eq": [{"actor": "id"}, 0]}, "then": write(len, json!(0))}});
+    let lanes = json!({"parallel": {"index": "p", "width": 2, "body": write(json!(2500), json!({"mul": [{"index": "p"}, 2500]}))}});
+    let read = |v: Value| {
+        let mut r = v;
+        r["file"] = g.clone();
+        vec![json!({"let": {"name": "g", "value": {"object": {"namespace": "o", "fields": {"k": 7}}}}}), json!({"open": {"file": g, "flags": ["RDONLY"]}}), json!({"read": r}), json!({"close": {"file": g}})]
+    };
+    let said = |first: Vec<Value>, reads: Vec<Value>| {
+        let m = model(&doc(json!([first, reads].concat())), 2);
+        // instance 1 writes nothing of rank 0's file; both read
+        let got = run_actor(m, "a", 1, 2, Reads::default()).unwrap().0;
+        (got, m.writers.unsure())
+    };
+    for first in [vec![rank0(json!(5000)), wait.clone()], vec![lanes]] {
+        for (r, planned) in [
+            (json!({"len": 65536}), vec![(0, 65536)]),
+            (json!({"len": 65536, "offset": 4096}), vec![(4096, 65536)]),
+            (json!({"len": 4096, "repeat": 2}), vec![(0, 4096), (4096, 4096)]),
+        ] {
+            let (got, said) = said(first.clone(), read(r.clone()));
+            assert_eq!(got, planned, "the plan is as it was: {r}");
+            assert!(said.len() == 1 && said[0].starts_with("WARNING: ") && said[0].contains("`o/7`") && said[0].contains("end at byte 5000") && said[0].contains("tate the length"), "{r}: {said:?}");
+        }
+        // within the end, or of nothing
+        for r in [json!({"len": 5000}), json!({"len": 1000, "offset": 4000}), json!({"len": 2500, "repeat": 2}), json!({"len": 0, "offset": 9000}), json!({"len": 9000, "repeat": 0})] {
+            assert_eq!(said(first.clone(), read(r.clone())).1, Vec::<String>::new(), "{r}");
+        }
+        // one read of the document in a loop is one line, two are two
+        let one = read(json!({"len": 65536}));
+        let two = [&one[..3], &one[2..]].concat();
+        for (body, lines) in [(one, 1), (two, 2)] {
+            assert_eq!(said(first.clone(), vec![json!({"loop": {"index": "i", "to": 3, "body": body}})]).1.len(), lines);
+        }
+    }
+    // an end the document does not show is not claimed
+    let drawn = json!({"draw": {"uniform": {"lo": 1, "hi": 5000}}});
+    assert_eq!(said(vec![rank0(drawn), wait], read(json!({"len": 65536}))).1, Vec::<String>::new());
+}
+
+/// The run cannot tell a file the storage cut from one that was never so long: its stop says both,
+/// the storage first, and speaks of no dataset, nor of what to change in the abstract.
+fn stopped_short(out: &str, read: &str) {
+    let line = out.lines().find(|l| l.contains("a short read")).unwrap_or_else(|| panic!("{out}"));
+    assert!(line.contains(&format!("a short read, {read} bytes: the storage answered short, or")) && line.contains("never as long as the plan"), "{line}");
+    assert!(!["dataset", "corpus", "namespace", "tate the length"].iter().any(|w| line.contains(w)), "{line}");
+}
+
+/// Files a hook cuts between their writes and their reads, as a storage that loses bytes would: the
+/// abstract is right, and nothing says that it is not. Two namespaces of one seed whose names begin
+/// alike, the one read of a declared size; a reader that wrote the file; one that did not, and
+/// states exactly its writer's length.
+#[test]
+fn a_file_the_storage_cut_is_not_laid_to_the_abstract() {
+    let file = |ns: &str, k: Value| json!({"object": {"namespace": ns, "fields": {"d": "t", "k": k}}});
+    let id = json!({"actor": "id"});
+    let make = |f: &Value| json!([{"open": {"file": f, "flags": ["WRONLY", "CREAT"], "mode": 420}}, {"write": {"file": f, "len": 5000}}, {"close": {"file": f}}]);
+    let list = |v: Value| v.as_array().unwrap().clone();
+    let (sized, own, one) = (file("b", id.clone()), file("a", id.clone()), file("a", json!(0)));
+    let first = |f: &Value| vec![json!({"cond": {"if": {"eq": [id, 0]}, "then": make(f)}})];
+    for (what, f, written, cut) in [("declared", &sized, list(make(&sized)), "b"), ("its own", &own, list(make(&own)), "a"), ("its writer's length", &one, first(&one), "a")] {
+        let d = crate::common::tmpdir("writers", "cut");
+        let root = d.join("root");
+        std::fs::create_dir(&root).unwrap();
+        let wait = json!({"barrier": {"scope": "global"}});
+        let after = json!([wait, {"hook": {"name": "sync", "scope": "run"}}, wait, {"open": {"file": f, "flags": ["RDONLY"]}}, {"read": {"file": f, "len": 5000}}, {"close": {"file": f}}]);
+        // (each namespace is written by someone, so that both are of the document)
+        let other = if cut == "a" { file("b", json!(9)) } else { file("a", json!(9)) };
+        let (fields, body) = (json!({"d": "str", "k": "int"}), [written, first(&other), list(after)].concat());
+        let ast = json!({"ast": "0.41", "name": "w",
+            "namespaces": {"a": {"pattern": "{d}a{k}", "fields": fields, "size": "as_written", "seed": 3}, "b": {"pattern": "{d}b{k}", "fields": fields, "size": 5000, "seed": 3}},
+            "actors": {"a": {"count": {"param": "replicas"}, "body": body}}});
+        let path = d.join("w.ast.json");
+        std::fs::write(&path, ast.to_string()).unwrap();
+        let dry = Command::new(env!("CARGO_BIN_EXE_aeiou")).arg("dry-run").arg(&path).args(["--replicas", "2"]).env_remove("AEIOU_CONFIG").output().unwrap();
+        let dry = String::from_utf8_lossy(&dry.stdout).into_owned() + &String::from_utf8_lossy(&dry.stderr);
+        assert!(dry.contains("fingerprint") && !dry.contains("WARNING"), "{what}: {dry}");
+        let hook = format!("sync=truncate -s 1000 {}", root.join(format!("t{cut}0")).display());
+        let o = Command::new(env!("CARGO_BIN_EXE_aeiou")).arg("run").arg(&path).args(["--replicas", "2", "--hook", &hook, "--root"]).arg(&root).env_remove("AEIOU_CONFIG").output().unwrap();
+        let out = String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr);
+        assert_eq!(o.status.code(), Some(1), "{what}: {out}");
+        assert!(!out.contains("WARNING: a read"), "{what}: {out}");
+        stopped_short(&out, "1000 of 5000");
+    }
+}
+
+/// The same through the program: the dry run says it once, and the run before its gate.
+#[test]
+fn a_run_says_before_its_gate_that_it_will_stop_at_such_a_read() {
+    let d = crate::common::tmpdir("writers", "stated");
+    let (f, g) = (json!({"ref": "f"}), json!({"ref": "g"}));
+    let ast = doc(json!([
+        {"cond": {"if": {"eq": [{"actor": "id"}, 0]}, "then": [object(json!(7)), {"open": {"file": f, "flags": ["WRONLY", "CREAT"], "mode": 420}}, {"write": {"file": f, "len": 5000}}, {"close": {"file": f}}]}},
+        {"barrier": {"scope": "global"}},
+        {"let": {"name": "g", "value": {"object": {"namespace": "o", "fields": {"k": 7}}}}},
+        {"open": {"file": g, "flags": ["RDONLY"]}}, {"read": {"file": g, "len": 65536}}, {"close": {"file": g}}]));
+    let path = d.join("w.ast.json");
+    std::fs::write(&path, ast.to_string()).unwrap();
+    let root = d.join("root");
+    std::fs::create_dir(&root).unwrap();
+    let aeiou = |args: &[&str]| {
+        let o = Command::new(env!("CARGO_BIN_EXE_aeiou")).args(args).arg(&path).args(["--replicas", "2"]).env_remove("AEIOU_CONFIG").output().unwrap();
+        (o.status.code(), String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr))
+    };
+    let warned = |out: &str| out.matches("the writes of it the abstract shows end at byte 5000").count();
+    let (code, out) = aeiou(&["dry-run"]);
+    assert_eq!((code, warned(&out)), (Some(0), 1), "{out}");
+    let (code, out) = aeiou(&["run", "--root", root.to_str().unwrap()]);
+    assert_eq!((code, warned(&out)), (Some(1), 1), "{out}");
+    stopped_short(&out, "5000 of 65536");
+}
