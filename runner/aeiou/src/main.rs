@@ -1740,6 +1740,9 @@ fn read_at_root(at: &str, flag: &str, n: Option<i64>, cfg: &Config) -> Result<se
     let mut m = datagen::resume_manifest(at)?;
     let (mut resize, mut settle): (Option<aeiou::payload::Manifest>, Option<aeiou::payload::Manifest>) = (None, None);
     use aeiou::payload::{STATE_COMPLETE, STATE_GROWING, STATE_SHRINKING, STATE_WRITING};
+    if m.state != STATE_COMPLETE {
+        datagen::check_root_unclaimed(at, &format!("{flag}{} {at}", n.map(|n| format!(" {n}")).unwrap_or_default()))?;
+    }
     match n {
         None => {
             let what = &flag[2..];

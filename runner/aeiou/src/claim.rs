@@ -269,6 +269,12 @@ pub fn in_use(at: &At, name: &str) -> Result<Option<String>> {
     Ok(at.read(name)?.and_then(|s| refusal(at, name, &s.raw)).map(|(_, why)| why))
 }
 
+/// `in_use`, an owner this host cannot see passed over when `over` says so, as `take` does.
+pub fn in_use_but(at: &At, name: &str, over: &dyn Fn(&Value) -> bool) -> Result<Option<String>> {
+    let Some(seen) = at.read(name)? else { return Ok(None) };
+    Ok(refusal(at, name, &seen.raw).filter(|(life, _)| *life == Life::Live || !over(&owner_of(&seen.raw))).map(|(_, why)| why))
+}
+
 /// What a claim given up leaves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Leave {

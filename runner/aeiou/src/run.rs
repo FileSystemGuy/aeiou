@@ -3189,6 +3189,8 @@ fn dataset_manifest(loaded: &crate::Loaded, name: &str, root: &(impl Place + ?Si
         e.context(format!("dataset `{name}` at {}{first}", dir.display()))
     })?;
     if m.state != payload::STATE_COMPLETE {
+        let at = root.object(&rel).map_or_else(|| At::Dir(dir.clone()), |(store, rest)| At::Key(store, rest.trim_matches('/').to_string()));
+        crate::datagen::check_unclaimed(&at, &format!("dataset `{name}` at {}: the manifest says `{}`", dir.display(), m.state))?;
         let left = m.progress["unfinished"].as_array().map(|r| r.iter().map(|x| x[1].as_i64().unwrap_or(0) - x[0].as_i64().unwrap_or(0)).sum::<i64>());
         bail!(
             "dataset `{name}` at {}: the manifest says `{}`{}: a datagen did not finish it; finish it with `aeiou datagen --resume {}`",

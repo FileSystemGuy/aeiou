@@ -602,6 +602,47 @@ fn a_datagen_killed_at_its_start_is_no_obstacle() {
     assert_eq!(aeiou::payload::Manifest::read(&at).unwrap().state, "complete");
 }
 
+/// While a datagen is at work on a corpus, every other command there says whose it is (RC5: they said
+/// that a datagen did not finish it, and to resume it or remove it).
+#[test]
+fn a_corpus_being_written_is_not_called_unfinished() {
+    let d = crate::common::tmpdir("cov_c3", "beingwritten");
+    let ast = d.join("w.ast.json");
+    std::fs::write(&ast, doc(&[whole("d", 20)])).unwrap();
+    let root = d.join("root");
+    let (ast, dir, at) = (ast.to_str().unwrap(), root.to_str().unwrap(), root.join("d"));
+    let aeiou = |args: &[&str]| {
+        let o = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou")).args(args).env_remove("AEIOU_CONFIG").output().unwrap();
+        (o.status.success(), String::from_utf8_lossy(&o.stderr).into_owned())
+    };
+    assert!(aeiou(&["datagen", ast, "--root", dir]).0);
+    let mut m = aeiou::payload::Manifest::read(&at).unwrap();
+    m.state = "writing".into();
+    m.progress = serde_json::json!({"unfinished": [[10, 20]], "files_written": 10, "bytes_written": 1000, "updated": 1000.0, "progress_secs": 30.0, "claimed": 20, "claimed_to": 20});
+    m.write(&at).unwrap();
+    // this process stands for the datagen at work
+    let claim = at.join(aeiou::claim::CLAIM);
+    std::fs::write(&claim, serde_json::json!({"owner": aeiou::claim::owner("x", "aeiou datagen")}).to_string()).unwrap();
+    let to = at.to_str().unwrap();
+    let all: [&[&str]; 5] = [&["datagen", ast, "--root", dir], &["datagen", "--resume", to], &["datagen", "--settle", to], &["datagen", "--grow", "30", to], &["run", ast, "--root", dir, "--replicas", "1", "--no-drop-caches"]];
+    for args in all {
+        let (ok, e) = aeiou(args);
+        assert!(!ok && e.contains("in use by `aeiou datagen` on ") && !e.contains("did not finish") && !e.contains("remove it first") && !e.contains("--resume` "), "{args:?}: {e}");
+    }
+    // one on another host: at work while its manifest moves, dead once that has not for two windows
+    let mut far = aeiou::claim::owner("x", "aeiou datagen");
+    (far["host"], far["boot_id"], far["machine_id"], far["at"]) = ("far".into(), "b".into(), "m".into(), 999.0.into());
+    std::fs::write(&claim, serde_json::json!({"owner": far}).to_string()).unwrap();
+    let (ok, e) = aeiou(&["datagen", ast, "--root", dir]);
+    assert!(!ok && e.contains("did not finish"), "{e}");
+    m.progress["updated"] = aeiou::datagen::now_f64().into();
+    m.write(&at).unwrap();
+    for args in all {
+        let (ok, e) = aeiou(args);
+        assert!(!ok && e.contains("in use by `aeiou datagen` on far, ") && !e.contains("did not finish") && !e.contains("remove it first"), "{args:?}: {e}");
+    }
+}
+
 /// `--settle` is offered only where it has something to keep: never of an array, one file, which it
 /// refuses (RC5 review: the message of a datagen that failed, and that of the next, named it).
 #[test]
@@ -662,7 +703,7 @@ fn a_corpus_being_resumed_is_not_taken_up_again() {
     let second: Vec<(bool, String)> = ["--resume", "--settle"].iter().map(|op| aeiou(&[op, at.to_str().unwrap()]).output().unwrap()).map(|o| (o.status.success(), String::from_utf8_lossy(&o.stderr).into_owned())).collect();
     assert_eq!(unsafe { libc::kill(pid, libc::SIGCONT) }, 0);
     let o = first.wait_with_output().unwrap();
-    assert!(second.iter().all(|(ok, e)| !ok && e.contains("so it may still be writing")), "{second:?}");
+    assert!(second.iter().all(|(ok, e)| !ok && e.contains("in use by `aeiou datagen` on ")), "{second:?}");
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let end = aeiou::payload::Manifest::read(&at).unwrap();
     assert_eq!((end.state.as_str(), end.provenance["files_written"].as_i64()), ("complete", Some(6000)));

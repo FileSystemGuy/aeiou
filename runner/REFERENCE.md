@@ -1923,7 +1923,8 @@ Brief item 88, stage A1 (`DESIGN_REVIEW.md` §3.100, "Contract 0.41 proposed" an
   or `AWS_CONDITIONAL_PUT=disabled`) refuses a second command by the `GET`, but not one begun in the same instant. The hosts of one datagen are one owner under one token, the fill's id: rank 0
   claims what they share, each host a root of its own. A second command is refused and changes
   nothing: `in use by `aeiou datagen` on HOST, pid N, begun 12 s ago: let it end, or stop it, and run
-  this again`. *A dead one* never locks a root: a claim whose process is gone from the same host (its
+  this again`. A `datagen`, a `--resume`, `--settle`, `--grow`, or `--shrink`, and a `run` that meet a corpus
+  half written say the same while its datagen lives, or may, not that it did not finish. *A dead one* never locks a root: a claim whose process is gone from the same host (its
   number another's by the start time, or the host started again) is taken over without a word; where
   that cannot be seen, from another host or another container, the refusal gives the one command
   that gives the claim up, `truncate -s 0 'ROOT/.aeiou-claim'` (an empty claim is nobody's), and the

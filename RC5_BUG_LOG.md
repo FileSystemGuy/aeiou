@@ -1848,3 +1848,19 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** Each has one; no second import after a hung one; a cache that does not answer is
   named.
 - **Evidence:** Both cases failed before (51 s for two with hangs of 12 s), pass after.
+
+## 159. A corpus another datagen was writing was said to be unfinished, to resume or remove
+
+- **Where:** runner/aeiou/src/claim.rs (in_use_but), datagen.rs (check_unclaimed,
+  dead_by_manifest), run.rs (dataset_manifest), main.rs (read_at_root)
+- **Found by:** Second reading of the claim: five commands begun beside a live `aeiou datagen`
+- **Defect:** With a datagen at work at a root, a second datagen, `--grow`, and `aeiou run` read
+  its `writing` manifest before its claim and said that a datagen did not finish the corpus:
+  resume it, or remove it first. Followed, that deletes the corpus under the live datagen.
+- **Fix:** Those commands, `--resume` and `--settle` too, ask the claim first and name who is at
+  work. An owner on a host this one cannot see counts as at work until its manifest has not
+  moved for two windows, the rule the claim itself has. REFERENCE.md says so.
+- **Evidence:** cov_c3::a_corpus_being_written_is_not_called_unfinished: with the check disabled
+  the first command answered 'holds a corpus a datagen did not finish ... or remove it first';
+  passes with it. The far-host half checked by hand with the binary before and after.
+  a_corpus_being_resumed_is_not_taken_up_again now expects the claim's words.

@@ -286,6 +286,32 @@ pub fn resume_manifest(root: &str) -> Result<Manifest> {
     }
 }
 
+/// Whether the datagen that is `owner` is dead by the manifest `m` it wrote: begun before `m` was last
+/// updated, and `m` past its live check (`check_not_live`).
+fn dead_by_manifest(m: &Manifest, owner: &Value) -> bool {
+    m.progress["updated"].as_f64().zip(owner["at"].as_f64()).is_some_and(|(noted, begun)| begun <= noted) && check_not_live(m, "").is_ok()
+}
+
+/// Refuse the dataset root `at`, as `what` names it, while a datagen is at work on it, or may be: what
+/// follows from its manifest, to finish or to remove the corpus, is for one that ended.
+pub fn check_unclaimed(at: &At, what: &str) -> Result<()> {
+    let over = |o: &Value| match at {
+        At::Dir(d) => Manifest::read(d),
+        At::Key(s, rest) => Manifest::read_object(s, rest),
+    }
+    .is_ok_and(|m| dead_by_manifest(&m, o));
+    match claim::in_use_but(at, CLAIM, &over).with_context(|| what.to_string())? {
+        Some(why) => bail!("{what}: {why}"),
+        None => Ok(()),
+    }
+}
+
+/// `check_unclaimed` of `root`, a directory or `s3://BUCKET[/PREFIX]`.
+pub fn check_root_unclaimed(root: &str, what: &str) -> Result<()> {
+    let at = if crate::object::is_uri(root) { At::Key(std::sync::Arc::new(crate::object::Store::open(root)?), String::new()) } else { At::Dir(root.into()) };
+    check_unclaimed(&at, what)
+}
+
 /// The abstract a resume runs (`DESIGN_REVIEW.md` §3.70): the manifest's resolved dataset, the
 /// only one, under the name and abstract it was written for, placed at `root` (a name declared
 /// `protocol: s3` when `root` is a bucket), with an actor that does nothing. Its datasets
@@ -1565,7 +1591,7 @@ fn claim_root(p: &Plan<'_, '_>, token: &str, was: Option<&Manifest>) -> Result<C
         Some((store, rest)) => At::Key(store.clone(), rest.trim_matches('/').to_string()),
         None => At::Dir(p.root.clone()),
     };
-    let over = |o: &Value| was.is_some_and(|m| m.progress["updated"].as_f64().zip(o["at"].as_f64()).is_some_and(|(noted, begun)| begun <= noted) && check_not_live(m, "").is_ok());
+    let over = |o: &Value| was.is_some_and(|m| dead_by_manifest(m, o));
     let shown = at.show_root();
     let c = claim::take(at.clone(), CLAIM, claim::owner(token, "aeiou datagen"), json!({}), &over).with_context(|| format!("dataset `{}`: {shown}", p.name))?;
     // (one that began and ended since this one found the root empty)
@@ -2067,6 +2093,9 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
             let busy = store.non_empty_except(rest, if rank == 0 { CLAIM } else { ".aeiou-" })?;
             if busy {
                 let shown = store.show(rest);
+                if rank == 0 {
+                    check_unclaimed(&At::Key(store.clone(), rest.trim_matches('/').to_string()), &format!("dataset `{name}`: {shown}"))?;
+                }
                 unfinished_corpus(name, &shown, Manifest::read_object(store, rest).ok(), &payload::resolved_dataset(&loaded.doc, name, cfg)?)?;
                 bail!("dataset `{name}`: {shown} is not empty; datasets are read-only, remove it first");
             }
@@ -2081,6 +2110,9 @@ pub fn datagen(loaded: &crate::Loaded, cfg: &Config, params: &Params, model: &Mo
             entries.retain(|e| !e.file_name().to_string_lossy().starts_with(CLAIM));
             // rank 0's probe, there for an instant (`one_place`), or one a killed datagen left
             entries.retain(|e| !e.file_name().to_string_lossy().starts_with(crate::state::PROBE));
+            if rank == 0 && !entries.is_empty() {
+                check_unclaimed(&At::Dir(root.clone()), &format!("dataset `{name}`: {}", root.display()))?;
+            }
             // what a datagen killed as it wrote its manifest left: removed below, once it is too
             // old to be another's in hand
             let ages: Vec<_> = entries.iter().filter_map(|e| Some((e.path(), payload::temporary_age(&e.path())?))).collect();
