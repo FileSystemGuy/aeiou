@@ -215,7 +215,10 @@ def patch_io500(src, dst, make="make"):
         return dst / "io500"
     if dst.exists():
         shutil.rmtree(dst)
-    shutil.copytree(src, dst, symlinks=True)
+    # an output directory inside the IO500 one is not copied into itself
+    into = dst.resolve()
+    shutil.copytree(src, dst, symlinks=True,
+                    ignore=lambda d, _: [into.name] if pathlib.Path(d).resolve() == into.parent else [])
     for rel, line in VERIFY.items():
         p = dst / rel
         p.write_text(p.read_text().replace(line, ""))

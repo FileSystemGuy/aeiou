@@ -3340,6 +3340,20 @@ def test_contest_builds_io500_without_its_verification_once(tmp_path, monkeypatc
         c.patch_io500(src, tmp_path / "nv2", "false")
 
 
+def test_contest_s_output_inside_the_io500_directory_is_not_copied_into_itself(tmp_path, monkeypatch):
+    c = _contest()
+    src = tmp_path / "io500"
+    make = _fake_io500(src)
+    (tmp_path / "bin").write_text("#!/bin/sh\n")
+    (tmp_path / "link").symlink_to(src)
+    monkeypatch.setenv("FAKE_IO500", str(tmp_path / "bin"))
+    out = tmp_path / "link" / "contest"
+    out.mkdir()
+    exe = c.patch_io500(src, out / "io500-unverified", str(make))
+    assert exe.is_file() and (src / "contest/io500-unverified/src").is_dir()
+    assert not (src / "contest/io500-unverified/contest/io500-unverified").exists()
+
+
 # A fake IO500: writes the result files IO500 would (each phase's score, the counts helper's lines), its
 # data directory made and removed. A fake launcher drops its own arguments and runs the rest.
 FAKE_IO500 = r'''#!/usr/bin/env python3

@@ -472,3 +472,13 @@ moves a published number is not here until the user has accepted it.
   it; the capture is not complete and says why.
 - **Evidence:** a_32_bit_program_s_calls_are_said_not_traced: complete true before; false, with
   2 calls counted, after.
+
+## 35. contest.py with its output inside the IO500 directory copied the copy into itself
+
+- **Level:** S2, rare
+- **Where:** io500/kit/contest.py (patch_io500)
+- **Found by:** Review, a stand-in IO500, round 6 (ebpf)
+- **Defect:** Copytree went down into the directory it was making until the path was too long.
+- **Fix:** That directory is left out of the copy.
+- **Evidence:** test_contest_s_output_inside_the_io500_directory_is_not_copied_into_itself:
+  shutil.Error before; built after.
