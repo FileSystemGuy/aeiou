@@ -177441,9 +177441,9 @@
   "provenance": {
     "generator": {
       "script": "lmcache_local_disk_tiered.py",
-      "sha256": "07a8d381cf42b1b7f06684171506103653b1c1dba6eb4584e41ed63ba194970e",
-      "builder_version": "0.10.0",
-      "git": "cfacd550a6af-dirty"
+      "sha256": "38ccbe6b296257ada52c846a0d32e33fee1c5101a2fbe932966c2d936647b30b",
+      "builder_version": "0.10.4",
+      "git": "c858a028a0a7"
     },
     "python": "3.12.13",
     "ast_sha256": "8ababad04137b71a80b1200d2fbf8f2749428374c5551810a36ee7bfd502a893"

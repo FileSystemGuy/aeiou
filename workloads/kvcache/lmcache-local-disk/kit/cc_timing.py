@@ -9,7 +9,7 @@ but not which of them a human made, and these transcripts mark it.
 PATH is a transcript (`*.jsonl`) or a directory searched for them, Claude Code's
 `~/.claude/projects` when none is given. What it reads of each line: its type, timestamp, and
 whether it is a sub-agent's; a message's id and stop reason, the types of its blocks, a tool call's
-id and name, a tool result's id; a human input's `promptSource` and `turnOrigin`; a turn's
+id and name, a tool result's id; a human input's `promptSource` and `turnOrigin`, and whether it is a compaction's summary; a turn's
 `durationMs`. It never reads the text of a message, a tool's input, or a tool's output.
 
 What it writes: counts, and for each quantity its number, quantiles, and a histogram in quarter

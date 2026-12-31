@@ -692,7 +692,7 @@ python kit/cc_timing.py DIR_OR_FILE... -o cc.timing.json
 ```
 
 It reads a line's type and timestamp, a tool call's name and id, and the input's `promptSource`
-and `turnOrigin`; never the text of a message, a command, or a tool's output. It writes counts and,
+and `turnOrigin`, and whether it is a compaction's summary; never the text of a message, a command, or a tool's output. It writes counts and,
 for think time, each tool's time, a question the agent asked you, model requests per turn, a
 turn's length, and a model request's length, their quantiles and histograms in quarter decades of
 seconds; an MCP server's tools are counted as `mcp`. No path, date, or session id. Read the file,
