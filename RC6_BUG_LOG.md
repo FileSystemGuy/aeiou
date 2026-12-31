@@ -426,3 +426,18 @@ published number is not here until the user has accepted it.
 - **Evidence:** A new test of a 1,536-dimension index fails on the old kit with
   ZeroDivisionError and passes; entry 29's test at a node cache of 2,000 fails where that site
   alone reads one sector. No abstract, lock, or plan moves.
+
+## 31. hops.py stopped on every index DiskANN built in one shard
+
+- **Level:** S2, common
+- **Where:** workloads/vector-search/diskann-search/kit/hops.py (main)
+- **Found by:** The adversarial review of entry 30
+- **Defect:** DiskANN removes the medoids file after a build in one shard, any whose memory
+  budget holds the whole graph, and the kit always opened it: no trace of a search of such an
+  index could be read or fitted. The traced example was built in 13 shards.
+- **Fix:** Without the file the one medoid is the index header's, as DiskANN's loader takes it
+  (pq_flash_index.cpp at 0.7.0). That loader then reads the medoid once itself, which is counted
+  as load and not as a query. An index with its centroids file and no medoids file has lost one,
+  and is refused.
+- **Evidence:** A new test, the index without the file, fails on the old kit with
+  FileNotFoundError and passes. No abstract, lock, or plan moves.

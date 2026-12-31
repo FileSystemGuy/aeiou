@@ -36,7 +36,12 @@ def main():
     with open(disk, "rb") as f:
         hdr = f.read(4096)
     npts, ndims, medoid, max_node_len, per_sector = struct.unpack_from("<QQQQQ", hdr, 8)
-    med = np.fromfile(os.path.join(a.index, a.prefix + "_disk.index_medoids.bin"), dtype="uint32")[2:]
+    # a build in one shard removes its medoids file, and the search starts at the header's
+    of = os.path.join(a.index, a.prefix + "_disk.index_medoids.bin")
+    one_shard = not os.path.exists(of)
+    if one_shard and os.path.exists(os.path.join(a.index, a.prefix + "_disk.index_centroids.bin")):
+        sys.exit(f"hops.py: {of} is missing, and the centroids file beside it is not: a build in one shard has neither, so copy the index's files again")
+    med = [medoid] if one_shard else np.fromfile(of, dtype="uint32")[2:]
     # a node bigger than a sector starts one of its own: the header then says 0 nodes to a sector
     med_off = {(int(m) // per_sector if per_sector else int(m) * -(-max_node_len // 4096)) * 4096 + 4096 for m in med}
     sectors = os.path.getsize(disk) // 4096
@@ -44,7 +49,7 @@ def main():
     offs = collections.defaultdict(list)              # tid -> [[offsets], ...]
     sizes = collections.Counter()
     bulk = []
-    marked, new = False, False
+    marked, new, first_tid = False, False, None
     for line in open(a.trace, errors="replace"):
         m = SUBMIT.match(line)
         if not m:
@@ -61,6 +66,7 @@ def main():
         sizes.update(b for b, _ in io)
         if (new if marked else n == 1 and io[0][1] in med_off) or not q[tid]:
             new = False
+            first_tid = first_tid or tid
             q[tid].append([]); offs[tid].append([])
         q[tid][-1].append(n); offs[tid][-1].extend(o for _, o in io)
     if marked:                                        # what precedes the first mark is the load
@@ -69,6 +75,13 @@ def main():
         loadinfo = {"submits": sum(len(v) for v in load.values()), "requests": sum(sum(v) for v in load.values())}
     else:
         loadinfo = None
+        # with no centroids file the loader reads the medoid once itself: a first query of one round is that read
+        if one_shard and first_tid and q[first_tid][0] == [1] and offs[first_tid][0][0] in med_off:
+            loadinfo = {"submits": 1, "requests": 1}
+            for d in (q, offs):
+                del d[first_tid][0]
+                if not d[first_tid]:                      # the loader's thread, which searched nothing
+                    del d[first_tid]
     if a.tail:
         q = {t: v[-a.tail:] for t, v in q.items()}; offs = {t: v[-a.tail:] for t, v in offs.items()}
     queries = [x for v in q.values() for x in v]

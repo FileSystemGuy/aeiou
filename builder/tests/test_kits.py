@@ -176,6 +176,30 @@ def test_hops_reads_an_index_whose_nodes_take_several_sectors(tmp_path):
     assert p["entry"]["hotset"]["fraction"] == 1.5 / 2001 and p["near"]["hotset"]["fraction"] == 3.5 / 2001
 
 
+def test_hops_reads_an_index_built_in_one_shard(tmp_path, index):
+    """DiskANN removes the medoids file of such a build, and starts at the medoid its header names: node 7 here.
+    Its loader reads that medoid once itself, on a thread that then searches or does not: no query."""
+    pytest.importorskip("numpy")
+    (index / "ann_disk.index_medoids.bin").unlink()
+    trace = tmp_path / "trace.txt"
+    queries = "".join(_submit(1 + i / 1000, r, True) for i, r in enumerate([[2], [10, 11], [20, 21], [2], [10, 12], [30, 31]]))
+    load = _submit(0.5, [2], True)
+    for text, loads in ((queries, None), (load + queries, 1), (load.replace("100 ", "99 ", 1) + queries, 1)):
+        trace.write_text(text)
+        r = _hops(trace, index)
+        assert r.returncode == 0, r.stderr
+        rep = json.loads(r.stdout)
+        assert (rep["medoids"], rep["threads"], rep["queries"], rep["rounds_per_query"]) == (1, 1, 2, {"3": 2})
+        assert rep["before_first_query"] == (loads and {"submits": 1, "requests": 1})
+        p = values_of(json.loads(_hops(trace, index, "--params", "doc").stdout))
+        assert p["entry"]["hotset"]["fraction"] == 0.5 / 201 and p["hops"]["empirical"] == {"values": [1], "weights": [2]}
+        assert (p["threads"], p["queries"], p["node_cache"]) == (1, 2, 0)
+    # a build in shards keeps both files: one without the other was lost
+    (index / "ann_disk.index_centroids.bin").write_bytes(bytes(8))
+    r = _hops(trace, index)
+    assert r.returncode == 1 and "is missing, and the centroids file beside it is not" in r.stderr, r.stderr
+
+
 def _split(line, k):
     """`line`, a call of a trace, as `strace -f` prints it when another thread's call comes between its start and its
     end: a read's buffer and length are known at its end, a write's at its start."""

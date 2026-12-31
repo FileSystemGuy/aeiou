@@ -83,3 +83,12 @@ or rare. One that is fixed is struck through, with its commit.
 ## From the review of the DiskANN fix
 - S4 rare: `diskann_search` picks a sector uniformly over the index, its header's among them, which a real
   search never reads (0 of 109,860 reads at a million points).
+- S3 rare: `hops.py`'s report counts a node of several sectors by its first: `share_of_reads_on_top_1pct_sectors`
+  is too high for one (0.091 for 0.059 at 1,536 dimensions), and `distinct_sectors` counts nodes. The fitted
+  parameters use neither.
+- S3 rare: `hops.py --params` on a trace that starts or ends inside a query can print a hop count of -1, which
+  the runner takes as none; and a multi-shard index that lost both its medoids and centroids files is fitted
+  as one shard.
+- S3 rare: `hops.py` drops the first query of each thread of a trace with query marks, no node cache, and an
+  index built in several shards, taking it for the load. The README traces such a search without marks.
+- S4 rare: `hops.py` on a trace with no query ends in a `TypeError`, not in words.
