@@ -794,7 +794,7 @@ assert f >= 0 and sys32(3, f, at + 8192, 5000) == 5000
 }
 
 /// Descriptors received over a socket: a file read at an offset makes the capture incomplete; a
-/// pipe's and shared memory's, which a pool of processes passes, are noted alone.
+/// pipe's are noted, with a warning; maps of shared memory, a DataLoader's batches, say nothing.
 #[test]
 fn reads_of_a_received_descriptor_are_said() {
     let prog = r#"
@@ -802,7 +802,7 @@ import mmap, os, socket, sys
 a, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
 r, w = os.pipe(); os.write(w, b"hello")
 f = os.open(sys.argv[1] + "/a", os.O_RDONLY)
-if sys.argv[2] != "file":
+if sys.argv[2] == "shared":
     f = os.memfd_create("m")
     os.write(f, b"z" * 4096)
 if os.fork() == 0:
@@ -811,18 +811,20 @@ if os.fork() == 0:
         assert len(os.pread(fds[0], 1000, 0)) == 1000
     else:
         assert mmap.mmap(fds[0], 4096)[0] == 122
-    assert os.read(fds[1], 100) == b"hello"
+    if sys.argv[2] == "file":
+        assert os.read(fds[1], 100) == b"hello"
     os._exit(0)
 socket.send_fds(a, [b"x"], [f, r])
 assert os.wait()[1] == 0
 "#;
     let (rec, m, said) = of_python("scm", prog, &["file"]);
     assert_eq!((&rec["complete"], &rec["conversion"]["files_unnamed"], &rec["conversion"]["calls_unnamed"]), (&Value::Bool(false), &1.into(), &1.into()), "{}", rec["conversion"]);
-    assert!(said.contains("received over a socket") && m["notes"]["calls_on_unnamed_descriptors"] == 1, "{said} {}", m["notes"]);
+    assert!(said.contains("WARNING: 1 read(s) or write(s) on descriptors the trace saw no open of (received over a socket)"), "{said}");
+    assert_eq!(m["notes"]["calls_on_unnamed_descriptors"], 1, "{}", m["notes"]);
     let (rec, m, said) = of_python("scm", prog, &["shared"]);
     assert_eq!((&rec["complete"], &rec["conversion"]["files_unnamed"]), (&Value::Bool(true), &0.into()), "{}", rec["incomplete_because"]);
-    assert_eq!(m["notes"]["calls_on_unnamed_descriptors"], 2, "{}", m["notes"]);
-    assert!(said.contains("WARNING: 2 read(s), write(s), or map(s) on descriptors"), "metrics says it on stderr too: {said}");
+    assert_eq!((&rec["conversion"]["calls_unnamed"], &rec["conversion"]["maps_unnamed"]), (&0.into(), &1.into()), "{}", rec["conversion"]);
+    assert!(said.is_empty() && m["notes"].get("calls_on_unnamed_descriptors").is_none(), "{said} {}", m["notes"]);
 }
 
 #[test]

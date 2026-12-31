@@ -438,9 +438,11 @@ pub struct Stats {
     /// Requests that moved data on a registered file the trace has no registration of.
     pub uring_files_unknown: u64,
     /// Calls that moved data on a descriptor the trace has no name for, most often one received
-    /// over a socket: those only a file takes, and those a pipe, a socket, or shared memory does.
+    /// over a socket: those only a file takes, and those a pipe or a socket does.
     pub files_unnamed: u64,
     pub calls_unnamed: u64,
+    /// Maps of such a descriptor: shared memory, most often (a DataLoader's batches).
+    pub maps_unnamed: u64,
     /// Faults on mappings: in all, those that read the disk, the records they were written as,
     /// those on no mapping of a file the trace showed (the program's own, mapped at its `exec`),
     /// those that failed (`SIGBUS`, `SIGSEGV`), and attempts retried and summed with their retry.
@@ -479,7 +481,7 @@ pub struct Stats {
 
 impl Stats {
     pub fn json(&self) -> Value {
-        json!({
+        let mut v = json!({
             "records": self.records,
             "calls": self.calls,
             "paths_not_copied": self.paths_not_copied,
@@ -521,7 +523,10 @@ impl Stats {
             "posix_aio_in_flight_at_end": self.posix_aio_in_flight_at_end,
             "posix_aio_libraries_not_traced": self.posix_aio_libraries_not_traced,
             "error": self.error,
-        })
+        });
+        // json! takes no more keys at once
+        v["maps_unnamed"] = json!(self.maps_unnamed);
+        v
     }
 }
 
@@ -1135,6 +1140,7 @@ impl<W: Write> Text<W> {
         if ret > 0 || ret == 0 && c.name == "lseek" {
             match p.unnamed {
                 Some(true) => self.stats.files_unnamed += 1,
+                Some(false) if c.name == "mmap" => self.stats.maps_unnamed += 1,
                 Some(false) => self.stats.calls_unnamed += 1,
                 None => {}
             }
@@ -3980,7 +3986,7 @@ mod tests {
         }
         assert_eq!((of("preadv2", [8, 0, 1, 0, 0, 0], 10), of("preadv2", [8, 0, 1, OWN, OWN, 0], 10)), ((1, 0), (0, 1)));
         assert_eq!((of("sendfile", [1, 8, 0, 10, 0, 0], 10), of("sendfile", [8, 7, 0, 10, 0, 0], 10)), ((1, 0), (0, 0)));
-        assert_eq!(of("mmap", [0, 4096, 1, 1, 8, 0], 0x7000_0000), (0, 1));
+        assert_eq!(of("mmap", [0, 4096, 1, 1, 8, 0], 0x7000_0000), (0, 0), "counted apart (maps_unnamed)");
         // refused (a pipe has no offset), at the end, anonymous, or named
         assert_eq!(of("lseek", [8, 0, 1, 0, 0, 0], -29), (0, 0));
         assert_eq!(of("read", [8, 0, 10, 0, 0, 0], 0), (0, 0));

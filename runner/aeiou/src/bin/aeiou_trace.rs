@@ -466,7 +466,7 @@ fn note_incomplete(notes: &mut Value, why: &Option<String>) {
 }
 
 /// The calls that moved data on descriptors an eBPF capture has no name for (`Stats`'s
-/// `calls_unnamed`): a pipe's or shared memory's are in no number anyway, a file's should be, and
+/// `calls_unnamed`): a pipe's or a socket's are in no number anyway, a file's should be, and
 /// the trace does not say which they are, so the document does.
 fn note_unnamed(notes: &mut Value, trace: &str, set: Option<&capset::Set>) {
     let of = |t: &std::path::Path| -> Option<u64> {

@@ -127,7 +127,7 @@ pub const NOT_SEEN_PAIO: [&str; 2] = [
 pub const NOT_SEEN_EBPF: [&str; 4] = [
     "the lengths of vectored AIO requests (IOCB_CMD_PREADV, IOCB_CMD_PWRITEV): their iovec arrays are not copied, the requests are left out of trace.txt and counted (conversion.vectored_aio_left_out)",
     "execve's arguments and environment: not copied (the path is), so no secret in them reaches the trace",
-    "the files of the descriptors a recvmsg receives (SCM_RIGHTS), whose calls show no path (the calls that moved data on them: conversion.files_unnamed and calls_unnamed), and which pipe or socket a descriptor is, whose calls show its kind alone",
+    "the files of the descriptors a recvmsg receives (SCM_RIGHTS), whose calls show no path (the calls that moved data on them: conversion.files_unnamed, calls_unnamed, and maps_unnamed), and which pipe or socket a descriptor is, whose calls show its kind alone",
     "the paths of descriptors as the kernel named them: they are resolved from the recorded opens, their symbolic links as they are when the capture is converted (an open through a link changed since keeps the link's name, counted, conversion.links_changed_since_opened; one through a link removed since keeps it uncounted)",
 ];
 

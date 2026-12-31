@@ -71,9 +71,10 @@ command (its calls are not traced; use `--source strace`), files read or written
 through descriptors received over a socket (which files is not known), and files registered with
 an `io_uring` ring by the ring's registered index in a process with several rings open, and
 `io_uring` reads and writes that asked for no completion where they succeed
-(`IOSQE_CQE_SKIP_SUCCESS`). Plain reads, writes, and maps of
-received descriptors, most often pipes and shared memory, are only noted: `metrics` warns of
-them, since a file's are in none of its numbers.
+(`IOSQE_CQE_SKIP_SUCCESS`). Plain reads and writes of
+received descriptors, most often pipes, are only noted: `metrics` warns of them, since a file's
+are in none of its numbers. Maps of them, most often shared memory, are counted in
+`capture.json` alone (`conversion.maps_unnamed`).
 
 And it sees reads and writes through a mapping (`mmap`), which strace cannot: each page fault
 on a mapped file, where the application first touched a page, written as runs of faults.
