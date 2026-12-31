@@ -2205,7 +2205,7 @@ def test_the_rest_of_a_model_needs_the_room_of_the_rest(node):
     _model(tmp / "hf" / "hub", files=("model-00001-of-00002.safetensors",))
     blobs = tmp / "hf" / "hub" / "models--RedHatAI--Llama-4-Scout-17B-16E-Instruct-FP8-dynamic" / "blobs"
     os.truncate(blobs / "abcmodel-00001-of-00002.safetensors", 70 * 10**9)
-    for free, rc, says in (("41", 0, None), ("39", 1, "39 GB free and 70 GB of it")):
+    for free, rc, says in (("46", 0, None), ("44", 1, "44 GB free and 70 GB of it")):
         r = _sh(dict(env, FAKE_FREE_HF=free), "check")
         assert r.returncode == rc and (says or "check: passed") in r.stderr and "begun" not in r.stderr, r.stderr
     os.truncate(blobs / "abcmodel-00002-of-00002.safetensors.incomplete", 30 * 10**9)    # gone on with by some versions
@@ -2296,6 +2296,22 @@ def test_an_interrupt_before_the_phase_s_process_is_noted_ends_it_too(node, shel
     log = (tmp / "out" / "b200.log").read_text()
     assert not _left(tmp) and p.returncode == 143 and log.count("interrupted: stopping") == 1, (_left(tmp), p.returncode, log)
     assert not list((tmp / "out").glob("*.pid"))
+
+
+def test_a_file_whose_name_is_no_text_is_packed(node):
+    """grep in the caller's UTF-8 took the list of files for binary there, and left the file out."""
+    tmp, env = node
+    phase = tmp / "out" / "compute"
+    phase.mkdir(parents=True)
+    (phase / "phase.log").write_text("x\n")
+    odd = os.fsencode(phase) + b"/caf\xe9.log"
+    with open(odd, "w") as f:
+        f.write("kept\n")
+    r = _sh(dict(env, LC_ALL="C.UTF-8"), "pack")
+    assert r.returncode == 0, r.stderr
+    tar, = [p for p in (tmp / "out" / "pack").glob("*results*") if "sha" not in p.name]
+    names = subprocess.run(["tar", "--quoting-style=literal", "-tf", tar], capture_output=True, check=True).stdout
+    assert b"/caf\xe9.log" in names, names
 
 
 def test_a_file_that_goes_while_it_is_packed_is_named_and_the_rest_is_packed(node):

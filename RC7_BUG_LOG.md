@@ -311,3 +311,20 @@ moves a published number is not here until the user has accepted it.
   which is sent; status lists the phases alone.)
 - **Evidence:** test_only_what_the_script_made_is_packed_or_changed, failing before and passing
   after; a phase's files are all there.
+
+## 23. b200.sh's check took a download of the model cut short for the model
+
+- **Level:** S2, rare
+- **Where:** kit/b200.sh (model_held, fetched, checks), B200.md
+- **Found by:** Review, a stand-in node, round 6 (b200kit)
+- **Defect:** Any directory under snapshots/ counted as the model held, so neither the room nor
+  the right to fetch the rest was asked for.
+- **Fix:** Held means every file the weights' index names, or as many as their own names say, is
+  in the snapshot, where huggingface_hub names a file only once it is whole. (Mended after its
+  review: the snapshot is that of --revision, and what the cache holds already is taken off the
+  110 GB.) The room asked for is 115 GB, the weights being 114.6 (110 before).
+- **Evidence:** test_a_model_whose_download_was_cut_short_is_not_held: the check passed before,
+  exit 1 with both reasons after. A plain directory still passes.
+  test_the_rest_of_a_model_needs_the_room_of_the_rest,
+  test_the_snapshot_that_vllm_is_told_to_read_is_the_one_looked_at, and
+  test_weights_without_an_index_are_held_as_their_names_say failed on the first fix.

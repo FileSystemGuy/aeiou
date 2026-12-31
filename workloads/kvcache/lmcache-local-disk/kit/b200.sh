@@ -707,7 +707,7 @@ unfollowed() { ( cd "$OUT" && for n in *; do
 done ) }
 # and of those, less the raw traces and the corpus, what the results tarball takes
 small() { # PATH...
-    files "$@" | grep -zvE '/cap/(trace\.txt|syscalls\.bin|requests\.bin)$|/traces\.jsonl$|/trace\.jsonl[^/]*$'
+    files "$@" | LC_ALL=C grep -zvE '/cap/(trace\.txt|syscalls\.bin|requests\.bin)$|/traces\.jsonl$|/trace\.jsonl[^/]*$'
 }
 
 # HF_TOKEN's value taken out of every log and result that is packed, were a tool to print it; never on a command line. A
@@ -893,10 +893,10 @@ checks() {
             read -r have begun <<EOF
 $(fetched "$repo")
 EOF
-            if [ $((room + have + begun)) -lt 110 ]; then
-                fail "$MODEL, about 110 GB, is to be fetched into $hub, which has $room GB free and $have GB of it: set HF_HOME to a cache with the room"
-            elif [ $((room + have)) -lt 110 ]; then
-                say "check: warning: $hub has $room GB free, and of $MODEL's about 110 GB $have GB whole and $begun GB begun: room enough only if its download goes on with those"
+            if [ $((room + have + begun)) -lt 115 ]; then
+                fail "$MODEL, about 115 GB, is to be fetched into $hub, which has $room GB free and $have GB of it: set HF_HOME to a cache with the room"
+            elif [ $((room + have)) -lt 115 ]; then
+                say "check: warning: $hub has $room GB free, and of $MODEL's about 115 GB $have GB whole and $begun GB begun: room enough only if its download goes on with those"
             fi ;;
         esac; fi
     fi
