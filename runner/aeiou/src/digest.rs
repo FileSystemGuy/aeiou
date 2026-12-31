@@ -458,7 +458,8 @@ fn split_tmp<'p>(path: &'p str, fans: &Fans) -> Option<(String, Vec<(bool, &'p s
 
 /// What the paths of a trace, all read before the digest reads its calls, say of directories named
 /// for the first digits of the hash of what is in them (RC7): `3f/3f9a...`, the hash whole below
-/// them, or git's `3f/9a...`, the rest of an MD5's, a SHA-1's, or a SHA-256's 32, 40, or 64 digits.
+/// them, or git's `3f/9a...`, two digits and the other 38 of a SHA-1. Nothing else a path holds shows
+/// it: numbered and dated directories hold UUIDs and MD5s as well.
 #[derive(Default)]
 pub(crate) struct FansSeen(HashMap<String, FanSeen>);
 
@@ -469,6 +470,8 @@ struct FanSeen {
     first: String,
     /// A second directory was seen, as one alone shows nothing.
     second: bool,
+    /// One's name held a letter: where all are digits they are numbers.
+    letter: bool,
     /// The paths whose directories are their hash's, and the others there with a hash below a
     /// directory of such a name: in a directory named for anything else, `be`, one hash in 256
     /// begins with its digits.
@@ -494,7 +497,7 @@ impl FansSeen {
             let shown = (1..=4).take_while(|n| short(i + n - 1)).filter(|n| {
                 let digits: String = comps[i..i + n].iter().map(|&(a, z)| &path[a..z]).collect();
                 let end = comps[i + n - 1].1;
-                hashes.iter().any(|&(at, h)| at > end && (h.starts_with(&digits) || at == end + 1 && matches!(digits.len() + h.len(), 32 | 40 | 64) && path.as_bytes().get(at + h.len()).is_none_or(|c| matches!(c, b'.' | b'/'))))
+                hashes.iter().any(|&(at, h)| at > end && (h.starts_with(&digits) || at == end + 1 && *n == 1 && (digits.len(), h.len()) == (2, 38) && path.as_bytes().get(at + h.len()).is_none_or(|c| matches!(c, b'.' | b'/'))))
             }).last();
             let widths: Vec<usize> = comps[i..i + shown.unwrap_or(0)].iter().map(|(a, z)| z - a).collect();
             let fan = self.0.entry(split(&path[..comps[i].0]).0).or_default();
@@ -507,6 +510,7 @@ impl FansSeen {
                     fan.first = name.to_string();
                 }
                 fan.second |= fan.first != name;
+                fan.letter |= name.bytes().any(|c| c.is_ascii_alphabetic());
                 fan.shown += 1;
             } else {
                 fan.others += 1;
@@ -516,7 +520,7 @@ impl FansSeen {
     }
 
     pub(crate) fn fans(self) -> Fans {
-        self.0.into_iter().filter(|(_, f)| f.second && f.shown * 8 >= f.others).map(|(k, f)| (k, f.widths)).collect()
+        self.0.into_iter().filter(|(_, f)| f.second && f.letter && f.shown * 8 >= f.others).map(|(k, f)| (k, f.widths)).collect()
     }
 }
 
@@ -5055,16 +5059,26 @@ mod tests {
         let locale = |l: &str| of(&|h| format!("{l}/{h}"), &k);
         // a hash in 256 begins with its directory's letters by chance
         let words: Vec<String> = ["be", "ad", "cafe"].iter().flat_map(|l| locale(l).into_iter().chain([format!("{l}/{l}{}", "0123456789abcdef0123"), format!("{l}/notes.txt")])).collect();
+        let (mut y, mut z) = (7u64, 9u64);
+        let mut uuid = || [8, 4, 4, 4, 12].map(|n| hex(&mut z, n)).join("-");
+        let shards: Vec<String> = (0..300).map(|i| format!("train/{:04}/{}.jpg", i % 50, uuid())).collect();
+        let dated = |name: &mut dyn FnMut() -> String| (0..280).map(|i| format!("2026/{:02}/{:02}/{}", 11 + i % 2, 1 + i % 28, name())).collect::<Vec<_>>();
         for (what, names, want) in [
             ("the hash whole", plain.clone(), vec!["{a:x2}/{b:x64}.kv"]),
             ("its directories made first", made, vec!["{a:x2}", "{a:x2}/{b:x64}.kv"]),
             ("the rest of it", git, vec!["o/info/packs", "o/pack/pack-{a}.idx", "o/{a:x2}/{b:x38}"]),
             ("two levels", of(&|h| format!("s/{}/{}/{h}/data", &h[..2], &h[2..4]), &k), vec!["s/{a:x2}/{b:x2}/{c:x64}/data"]),
-            ("two levels, the rest", of(&|h| format!("{}/{}/{}", &h[..2], &h[2..4], &h[4..]), &sha1), vec!["{a:x2}/{b:x2}/{c:x36}"]),
             ("uppercase", of(&|h| format!("{0}/{1}", &h[..3], h).to_uppercase(), &k), vec!["{a:x3}/{b:x64}"]),
             ("other files beside them", tmp, vec!["{a:x2}/kv_{b:x64}", "{a:x2}/w-{b}.part"]),
             ("words", words, vec!["ad/notes.txt", "ad/{a:x}", "be/notes.txt", "be/{a:x}", "cafe/notes.txt", "cafe/{a:x}"]),
             ("one directory", locale(&"ab"[..]).iter().take(3).map(|p| p.replacen("ab/", "ab/ab", 1)).collect(), vec!["ab/{a:x66}"]),
+            // numbered and dated directories, whatever the length of the names below them
+            ("shards of UUIDs", shards.clone(), vec!["train/{a:04}/{b:x36}.jpg"]),
+            ("shards of UUIDs, unpadded", (0..2000).map(|i| format!("train/{i}/{}.jpg", uuid())).collect(), vec!["train/{a}/{b:x36}.jpg"]),
+            ("days of MD5s", dated(&mut || hex(&mut y, 32)), vec!["{a:04}/{b:02}/{c:02}/{d:x32}"]),
+            ("days of ObjectIds", dated(&mut || hex(&mut y, 24)), vec!["{a:04}/{b:02}/{c:02}/{d:x24}"]),
+            ("days of UUIDs", dated(&mut || uuid()).iter().map(|p| p[5..].to_string()).collect(), vec!["{a:02}/{b:02}/{c:x36}"]),
+            ("shards of 38 digits", (0..50).map(|i| format!("{i:02}/{}", &sha1[i][2..])).collect(), vec!["{a:02}/{b:x38}"]),
             ("numbers", (0..40).map(|i| format!("{i:02}/{:020}", i * 7)).collect(), vec!["{a:02}/{b:020}"]),
         ] {
             // in this order and the other
@@ -5074,6 +5088,10 @@ mod tests {
                 assert_eq!(got, want, "{what}");
             }
         }
+        // one shard's readers against fifty's
+        let reads = |names: &[String]| doc_of_calls(&names.iter().flat_map(|p| [(1, format!("openat(AT_FDCWD</d>, \"/d/{p}\", O_RDONLY) = 3</d/{p}>")), (1, format!("close(3</d/{p}>) = 0"))]).collect::<Vec<_>>());
+        let one: Vec<String> = shards.iter().filter(|p| p.starts_with("train/0007/")).cloned().collect();
+        assert_eq!(reads(&one)["templates"][0]["template"], reads(&shards)["templates"][0]["template"]);
         // one site; and of the exported file as of the strace
         let calls: Vec<(u32, String)> = plain.iter().chain(&plain).flat_map(|p| [(1, format!("openat(AT_FDCWD</d>, \"/d/{p}\", O_RDONLY) = 3</d/{p}>")), (1, format!("read(3</d/{p}>, \"\"..., 4096) = 4096")), (1, format!("close(3</d/{p}>) = 0"))]).collect();
         let d = doc_of_calls(&calls);

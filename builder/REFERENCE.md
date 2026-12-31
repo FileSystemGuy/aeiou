@@ -1106,11 +1106,13 @@ or digits, confirmed the same way, though not by two names of lowercase letters 
 words (`.tmpfolder`, `.tmpbackup`); and (RC7) a directory named for the first digits of the hash
 below it, `{a:x2}/{b:x64}.kv`, or two such levels, `{a:x2}/{b:x2}/{c:x64}`: a name of two to four hex
 digits of one case, with a hash later in the path that begins with them (`3f/3f9a…`), or, as git's
-objects, the rest of one right below (`3f/9a…`, 32, 40, or 64 digits in all). Every path of the
-trace is read for these before the first call is (`FansSeen`): two directories must show it, and at
-least one path in nine of those there with a hash, since a hash in 256 begins with the letters of
+objects, two digits and the other 38 right below (`3f/9a…`). Every path of the
+trace is read for these before the first call is (`FansSeen`): two directories must show it, one of
+them with a letter in its name, and at least one path in nine of those there with a hash, since a hash in 256 begins with the letters of
 the `be/` or `ad/` it happens to be in; every name of that length there is then the field, with or
-without a hash below it. `mktemp`'s
+without a hash below it. Not told, and a template for each shape of name as before: directories of
+one digit, those named for a hash's last digits (nginx's cache), the rest of a hash in any other
+split (`3f/9a/…`), and hash directories below others' (`3f/3f9a…/7c/7cd1…`), told at the first, the second a template for each shape of the first's name. `mktemp`'s
 `tmp.XXXXXXXXXX` and `mkstemp`'s suffix are of any letters and cannot be told from a word, and
 stay a template a name), with each field's value count and range, the
 op mix, bytes, request sizes, and per open how it moved through its file (`whole`,

@@ -352,3 +352,16 @@ moves a published number is not here until the user has accepted it.
   it would pass its own lane's lines.
 - **Evidence:** a_call_that_made_a_path_is_written_before_those_refused_for_it; raced mkdirs on
   two nodes, 4 of 4 replays exit 1 before and 0 after; a DCP save exits 0.
+
+## 26. Files spread over directories by their hash were a template a directory
+
+- **Level:** S1, common
+- **Where:** runner/aeiou/src/digest.rs `FansSeen`, `fan_marks`; export.rs `Ahead`
+- **Found by:** Round 6 finder (trace), finding 3
+- **Defect:** A directory of two hex digits was read as digits and letters, so `ab/<sha256>.kv`
+  made 44 sites and two runs of one program were 56 differences apart.
+- **Fix:** Such names are a hex field where the paths of the trace, all read in the pass before
+  the digest's, show them to be the first digits of the hashes below.
+- **Evidence:** a_directory_of_a_hashs_first_digits_is_a_field (10 layouts, both orders);
+  kv2a/kv2b 3 templates each, accepted with 0 differences; a real git repository reads
+  .git/objects/{a:x2}/{b:x38}.
