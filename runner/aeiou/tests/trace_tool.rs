@@ -742,6 +742,34 @@ fn node_capture(dir: &Path, trace: &str) {
     std::fs::write(dir.join("capture.json"), rec.to_string()).unwrap();
 }
 
+/// RC8: a trace of whole seconds, and an export of it, digested with a warning; one of
+/// microseconds, all its calls within a second, without.
+#[test]
+fn a_trace_of_whole_seconds_is_warned_of_by_digest() {
+    let d = tmp("whole-seconds");
+    let fine = saves_through("/mnt/real");
+    let whole: String = fine
+        .lines()
+        .map(|l| {
+            let (head, call) = l.split_once(' ').and_then(|(_, r)| r.split_once(' ')).unwrap();
+            format!("7 10:00:0{} {call}\n", if head > "1700000000.030000" { 1 } else { 0 })
+        })
+        .collect();
+    let (a, b, x) = (d.join("fine.txt"), d.join("whole.txt"), d.join("whole.jsonl"));
+    std::fs::write(&a, &fine).unwrap();
+    std::fs::write(&b, &whole).unwrap();
+    let o = tool(&["export", s(&b), "--root", "/mnt/real", "-o", s(&x)]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o).1);
+    let warns = |t: &Path| {
+        let o = tool(&["digest", s(t), "--root", "/mnt/real", "--no-questions"]);
+        assert_eq!(o.status.code(), Some(0), "{}", text(&o).1);
+        let doc: Value = serde_json::from_str(&text(&o).0).unwrap();
+        let v = doc["sites"].as_array().unwrap().iter().find(|s| s["kind"] == "bulk_write").unwrap()["saves"]["verdict"].clone();
+        (text(&o).1.contains("aeiou-trace digest: WARNING: the trace's times are whole seconds (strace -t)"), v == "undecided")
+    };
+    assert_eq!((warns(&a), warns(&b), warns(&x)), ((false, false), (true, true), (true, true)));
+}
+
 /// A checkpoint of two shards a save under `/mnt/real`, its calls by path under `named`: each
 /// shard written under a temporary name and renamed, the save before removed; and one read of a
 /// neighbor of the root, `/mnt/real2`, and one through `/data2`, no spelling of it.

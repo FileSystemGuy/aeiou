@@ -1231,9 +1231,13 @@ spread's top-tenth share, ~~0.1 (1 + 1.75 / sqrt(reads per offset))~~ since 2026
 that of the offsets there are, from the counts a uniform spread gives them, `skewed` where it
 gives such a share less than 5 % of the time and `uniform` where a spread whose hottest tenth
 takes half of the reads would look so less than 5 % of the time, and the two verdicts no
-trace decides, `memory` and `dependency`). `facts_of` names each part's facts
+trace decides, `memory` and `dependency`). A trace with no times, or whole seconds
+(`times_not_told`, from the header's notes `lines_without_timestamps` and, of an strace's own
+stamps, `lines_with_whole_seconds`; since 2026-12-31, RC8), is read with each call at its
+line's number, so every order, `early`'s quarter included, is the lines', and a bulk write's
+`saves` (its `count` null) and a `retention` with deletions are undecided. `facts_of` names each part's facts
 (`candidates` and `passes`; `keys` and `requests`; `values:<field>` per int field not
-constant, `passes`, `keep`, and `writers` for one writing lane; none for a restore; `size`
+constant, `passes`, `keep`, and `writers` for one writer; none for a restore; `size`
 and `requests`), `fact_check` holds each to the part, `questions_of` a site's questions
 (`QUESTIONS_OF`), `verdict_of` the verdict a question is about, `candidates_of` a
 question's candidates, `site_name` a site as `0` or `0/write`, and `site_line` the one line

@@ -75,7 +75,10 @@ uses either (paths, `-y`'s, and arrays are printed whole). A trace that prints t
 noted (`execve_arguments_printed`, `buffer_contents_printed`, counted by call, with
 `trace_may_hold_secrets` saying not to send it), and `metrics` and `digest` warn on standard
 error once their output is written; the trace's digest holds none of it. `-ttt -T` are needed
-only for `--chain-gap-us` and for `export`'s timings. A trace with clock times (`-t`, `-tt`) may
+for `--chain-gap-us`, for `export`'s timings, and for what `digest` makes of times (`-tt` serves it
+too): without times, or with whole seconds (`-t`), it warns on standard error and in its notes
+(`times_not_told`), takes every order from the lines, and leaves a bulk write's saves and what it
+keeps of them undecided and lags and lifetimes out. A trace with clock times (`-t`, `-tt`) may
 run past midnight: a time more than twelve hours before the latest is the next day's.
 The command names `-Y` puts behind process numbers are read past.
 

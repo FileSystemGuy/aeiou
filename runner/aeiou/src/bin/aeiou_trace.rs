@@ -915,6 +915,9 @@ fn digest_cmd(a: DigestArgs) -> Result<()> {
     let mut an = digest::analyze(&opener, &first, a.root.as_deref(), &a.exclude, cwd.as_deref(), &mo).map_err(|e| anyhow!("{trace}: {e:#}"))?;
     aeiou::eprint_or_drop!("{}", strace::linked("aeiou-trace digest", &an.header["notes"]));
     aeiou::eprint_or_drop!("{}", incomplete_of("aeiou-trace digest", &an.header));
+    if let Some(why) = digest::times_not_told(&an.header) {
+        aeiou::eprintln_or_drop!("aeiou-trace digest: WARNING: {why}");
+    }
     let sha = input.sha256()?;
     let captured = match &input.set {
         Some(set) => Some((set.source.clone(), json!(set.waived()))),

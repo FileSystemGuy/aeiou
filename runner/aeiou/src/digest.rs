@@ -115,6 +115,23 @@ impl Written {
 const SIMULTANEOUS: f64 = 0.25; // a save's lanes start together when their first opens fall within this share of its length
 pub const UNKNOWN: &str = "unknown";
 
+/// What settles a verdict made of times, where the trace has none.
+const NEEDS_TIMES: &str = "a trace with each call's time in microseconds (strace -ttt -T, as aeiou-trace capture takes it)";
+
+/// Why a trace's times say nothing (RC8), from its header's notes, or None: it has none, or whole
+/// seconds, which its stamps' own text tells (`WHOLE_SECONDS`), never how soon its calls came.
+pub fn times_not_told(header: &Value) -> Option<String> {
+    let n = |k: &str| header["notes"][k].as_u64().unwrap_or(0);
+    let what = if n(export::WHOLE_SECONDS) > 0 {
+        "the trace's times are whole seconds (strace -t)"
+    } else if 2 * n(export::NO_TIMES) > header["lines"].as_u64().unwrap_or(0) {
+        "the trace has no times"
+    } else {
+        return None;
+    };
+    Some(format!("{what}: orders are its lines', and what is made of times (a bulk write's saves, what it keeps of them, lags, lifetimes) is undecided or left out; -ttt settles it"))
+}
+
 fn ln_refute() -> f64 {
     (1.0 / P_REFUTE).ln()
 }
@@ -627,6 +644,8 @@ struct Template {
     written: HashMap<u32, Written>,
     /// Paths whose written bytes broke into more than `MAX_WRITTEN_RANGES` ranges.
     untracked: HashSet<u32>,
+    /// `Digester::untimed`.
+    untimed: bool,
 }
 
 /// What a template's calls did to the space its files hold (`DESIGN_REVIEW.md` §3.92): a
@@ -1198,6 +1217,9 @@ struct Digester {
     group_ids: HashMap<Vec<u16>, u32>,
     keys: Vec<String>,
     key_ids: HashMap<String, u32>,
+    /// The trace's times are not told (`times_not_told`): a call's `t` is its second, where there is
+    /// one, and its line's number in nanoseconds, so that every order is the lines'.
+    untimed: bool,
     /// The call being read: (when, lane), a new path's first call.
     now: (i64, i64),
 }
@@ -1327,6 +1349,7 @@ impl Digester {
                     life: Vec::new(),
                     life_at: HashMap::default(),
                     called: 0,
+                    untimed: false,
                     born: Vec::new(),
                 });
                 self.templates.insert(key, id);
@@ -1736,6 +1759,7 @@ impl Digester {
 
     fn lanes_out(&self) -> Vec<Value> {
         let mut out = Vec::new();
+        let none = LogHist::default();
         for (lane, l) in &self.lanes {
             // in the trace's order (a lane's slots are taken as its calls come), never by the
             // stamps: a wall clock stepped during the capture would reorder them
@@ -1751,9 +1775,9 @@ impl Digester {
                         "ops": p.ops,
                         "bytes_read": p.bytes[0],
                         "bytes_written": p.bytes[1],
-                        "think": hist(&p.think),
-                        "first": p.first,
-                        "last": p.last,
+                        "think": hist(if self.untimed { &none } else { &p.think }),
+                        "first": told(p.first, self.untimed),
+                        "last": told(p.last, self.untimed),
                     })
                 })
                 .collect();
@@ -1768,6 +1792,11 @@ impl Digester {
 }
 
 // ---------------------------------------------------------------- the verdicts
+
+/// A time as the trace told it: without the line's number an untimed one has.
+fn told(t: i64, untimed: bool) -> i64 {
+    if untimed { t - t.rem_euclid(1_000_000_000) } else { t }
+}
 
 /// Greedy passes: a pass ends at the first path it already holds.
 fn epochs_of(paths: &[u32]) -> Vec<Vec<u32>> {
@@ -2589,7 +2618,7 @@ fn site_of(tp: &Template, part: &Part, facts: &BTreeMap<String, i64>, candidates
         }
         "keyed" => {
             s["hex_name"] = json!(hex_name);
-            for (k, v) in keyed_of(&touches).as_object().unwrap() {
+            for (k, v) in keyed_of(&touches, tp.untimed).as_object().unwrap() {
                 s[k] = v.clone();
             }
             s["size"] = size_of(&touches);
@@ -2639,7 +2668,7 @@ fn site_of(tp: &Template, part: &Part, facts: &BTreeMap<String, i64>, candidates
 }
 
 /// Keys, hits, and the lag from a key's write to each later read.
-fn keyed_of(touches: &[&Touch]) -> Value {
+fn keyed_of(touches: &[&Touch], untimed: bool) -> Value {
     let mut last_write: HashMap<u32, usize> = HashMap::default(); // path -> its latest write's touch
     let mut seen_read: HashMap<u32, u64> = HashMap::default();
     let mut written: HashMap<u32, u64> = HashMap::default();
@@ -2662,7 +2691,9 @@ fn keyed_of(touches: &[&Touch]) -> Value {
             reads += 1;
             if let Some(&w) = last_write.get(&p) {
                 after += 1;
-                add(&mut lag_ns, u.first - touches[w].first);
+                if !untimed {
+                    add(&mut lag_ns, u.first - touches[w].first);
+                }
                 add(&mut lag_touches, i as i64 - w as i64);
             } else {
                 before += 1;
@@ -2886,7 +2917,12 @@ fn by_other_names(retention: &mut Value, notes: &Value) {
 /// checkpoint, which the trace refutes (a rewrite, a read after the first write) but never decides.
 fn bulk_of(tp: &Template, part: &Part) -> Value {
     let touches = part.touches(tp);
-    let saves = saves_of(tp, &touches);
+    let saves = if tp.untimed {
+        // how many there were is not known: one that holds them all, never told of
+        vec![Save { first: i64::MIN, last: i64::MAX, lanes: vec![(0, 0)], processes: vec![0], paths: vec![] }]
+    } else {
+        saves_of(tp, &touches)
+    };
     let mut per_path: HashMap<u32, u64> = HashMap::default();
     for p in part.paths(tp) {
         *per_path.entry(p).or_insert(0) += 1;
@@ -2906,7 +2942,7 @@ fn bulk_of(tp: &Template, part: &Part) -> Value {
             } else {
                 let name = o["name"].as_str().unwrap().to_string();
                 o.insert("verdict".into(), json!("undecided"));
-                o.insert("settles".into(), json!(format!("a second save: a field keeping its one value over the saves is the same in every save's name; how many values it takes at scale is the fact values:{name}")));
+                o.insert("settles".into(), if tp.untimed { json!(NEEDS_TIMES) } else { json!(format!("a second save: a field keeping its one value over the saves is the same in every save's name; how many values it takes at scale is the fact values:{name}")) });
             }
             Value::Object(o)
         })
@@ -2926,6 +2962,9 @@ fn bulk_of(tp: &Template, part: &Part) -> Value {
     };
     let (mut lanes, mut spread, mut length, mut interval) = (LogHist::default(), LogHist::default(), LogHist::default(), LogHist::default());
     for (i, sv) in saves.iter().enumerate() {
+        if tp.untimed {
+            break;
+        }
         lanes.add(sv.lanes.len() as u64, 1);
         add(&mut spread, sv.spread());
         add(&mut length, sv.last - sv.first);
@@ -2940,6 +2979,8 @@ fn bulk_of(tp: &Template, part: &Part) -> Value {
     let mut retention = retention_of(tp, &saves, &touches);
     if retention["deleted"] == 0 && !over.is_empty() {
         retention = json!({"verdict": "keeps", "n": 1, "deleted": over.len(), "unsafe": 0});
+    } else if tp.untimed && retention["deleted"] != 0 {
+        retention = json!({"verdict": "undecided", "consistent": ["keeps", "unsafe"], "deleted": retention["deleted"], "unsafe": 0, "settles": NEEDS_TIMES});
     }
     let synced = touches.iter().filter(|t| t.synced).count();
     let mut rewrite = json!({"verdict": if rewritten > 0 { "overwrite" } else { "new_names" }, "rewritten_paths": rewritten});
@@ -2963,7 +3004,7 @@ fn bulk_of(tp: &Template, part: &Part) -> Value {
     }
     if verdict == "simultaneous" {
         supports.push("every save starts on all its lanes together".into());
-    } else if verdict == "one_writer" {
+    } else if verdict == "one_writer" && !tp.untimed {
         let lane = if saves.iter().all(|s| s.lanes[0].0 == saves[0].lanes[0].0) { "lane" } else { "process, a thread of it a save" };
         supports.push(format!("one writing {lane}, as plain DDP's rank 0"));
     }
@@ -2981,9 +3022,14 @@ fn bulk_of(tp: &Template, part: &Part) -> Value {
     } else {
         json!({"verdict": "undecided", "consistent": ["checkpoint", "output"], "refuted": {}, "supports": supports, "settles": LABEL_SETTLES})
     };
+    let mut found = json!({"verdict": verdict, "count": saves.len(), "lanes": hist(&lanes), "start_spread_ns": hist(&spread),
+                           "duration_ns": hist(&length), "interval_ns": hist(&interval)});
+    if tp.untimed {
+        (found["verdict"], found["count"], found["settles"]) = (json!("undecided"), Value::Null, json!(NEEDS_TIMES));
+        found["consistent"] = json!(["one_writer", "simultaneous", "staggered", "mixed"]);
+    }
     json!({"fields": fields, "rewrite": rewrite, "sync": {"fsync_share": synced as f64 / touches.len() as f64, "opens": touches.len()},
-           "saves": {"verdict": verdict, "count": saves.len(), "lanes": hist(&lanes), "start_spread_ns": hist(&spread),
-                     "duration_ns": hist(&length), "interval_ns": hist(&interval)},
+           "saves": found,
            "retention": retention, "label": label})
 }
 
@@ -3029,13 +3075,13 @@ fn metadata_of(tp: &Template) -> Value {
         *by_lane.entry(lane).or_insert(0) += 1;
     }
     let mut lived = LogHist::default();
-    for &(t, p) in &tp.removes {
+    for &(t, p) in tp.removes.iter().filter(|_| !tp.untimed) {
         lived.add((t - tp.born[p as usize].0).max(0) as u64, 1);
     }
     json!({
         "items": tp.paths.len(),
         "life": {"verdict": verdict, "settles": "decided", "lives": lives.len(), "phases": phases,
-                 "stages": stages.iter().map(|(k, n, first, last)| json!({"op": k, "count": n, "first_ns": first.0, "last_ns": last.0})).collect::<Vec<_>>()},
+                 "stages": stages.iter().map(|(k, n, first, last)| json!({"op": k, "count": n, "first_ns": told(first.0, tp.untimed), "last_ns": told(last.0, tp.untimed)})).collect::<Vec<_>>()},
         "items_a_lane": by_lane.values().collect::<Vec<_>>(),
         "lifetime": {"removed": tp.removes.len(), "ns": hist(&lived)},
     })
@@ -3220,7 +3266,7 @@ impl Reader {
             return Ok(());
         }
         if self.header.is_some() {
-            let ev: Ev = match serde_json::from_str(line) {
+            let mut ev: Ev = match serde_json::from_str(line) {
                 Ok(ev) => ev,
                 Err(e) => match serde_json::from_str::<Value>(line) {
                     Err(e) => bail!("line {no}: {e}"),
@@ -3229,6 +3275,9 @@ impl Reader {
                 },
             };
             ev.path.iter().chain(&ev.to).try_for_each(|p| crate::trace::no_nul(p)).with_context(|| format!("line {no}"))?;
+            if self.d.untimed {
+                (ev.t, ev.dur) = (ev.t + no as i64, 0);
+            }
             self.d.event(&ev);
             // the metrics read the line as the runner does; a line it refuses is counted, not read
             match serde_json::from_str::<Line>(line) {
@@ -3244,6 +3293,7 @@ impl Reader {
         if doc.get("aeiou_trace").and_then(Value::as_u64) != Some(TRACE_FORMAT) {
             bail!("not an aeiou_trace: {TRACE_FORMAT} file");
         }
+        self.d.untimed = times_not_told(&doc).is_some();
         self.header = Some(doc);
         Ok(())
     }
@@ -3537,6 +3587,8 @@ pub fn analyze(open: &Opener, first: &str, root: Option<&str>, exclude: &[String
             metrics
         }
     };
+    let untimed = d.untimed;
+    d.by_id.iter_mut().for_each(|t| t.untimed = untimed);
     let (start, end) = d.span.unwrap_or((0, 0));
     let early = start + (end - start).div_euclid(4);
     let mut parts: Vec<Vec<Part>> = d.by_id.iter().map(|t| parts_of(t, early)).collect();
@@ -3613,6 +3665,9 @@ impl Analysis {
         }
         for (k, v) in &self.d.notes {
             notes.insert(k.clone(), json!(v));
+        }
+        if let Some(why) = times_not_told(&self.header) {
+            notes.insert("times_not_told".into(), json!(why));
         }
         for b in application.get("blind_spots").and_then(Value::as_array).into_iter().flatten() {
             notes.insert(format!("blind_spot_{}", py(&b["kind"])), b["note"].clone());
@@ -3822,7 +3877,7 @@ pub fn site_line(s: &Value) -> String {
         "bulk_write" => format!(
             "bulk write: {} files in {} save(s), {} rewritten, fsync on {}",
             s["distinct"],
-            s["saves"]["count"],
+            s["saves"]["count"].as_u64().map_or("an unknown number of".into(), |n| n.to_string()),
             s["rewrite"]["rewritten_paths"],
             pct(s["sync"]["fsync_share"].as_f64().unwrap_or(0.0), 0)
         ),
@@ -3888,7 +3943,10 @@ fn kind_lines(s: &Value) -> Vec<String> {
         }
         "bulk_write" => {
             let sv = &s["saves"];
-            let mut line = format!("    saves: {}, {} save(s)", py(&sv["verdict"]), sv["count"]);
+            let mut line = match sv["count"].as_u64() {
+                Some(n) => format!("    saves: {}, {n} save(s)", py(&sv["verdict"])),
+                None => verdict_line("saves", sv),
+            };
             if sv["interval_ns"]["n"].as_u64().unwrap_or(0) > 0 {
                 line += &format!(", interval p50 {}", ns_text(p50(&sv["interval_ns"]) as f64));
             }
@@ -4876,6 +4934,85 @@ mod tests {
         }
         let s = doc_of_text(&traced(&[], FORK, calls))["sites"][0].take();
         assert_eq!((&s["origin"]["verdict"], &s["lag"]["verdict"]), (&json!("traced"), &json!("write_then_read")), "{s}");
+    }
+
+    /// RC8: a trace with no times, or whole seconds (`strace -t`), was judged as if every call
+    /// were at once: one save for eight, keys read before they were written, a life in the
+    /// alphabet's order, with nothing said. What times make is undecided, orders are the lines'.
+    #[test]
+    fn a_trace_without_times_says_so_and_keeps_the_lines_order() {
+        // eight saves a minute apart, two kept
+        let mut calls = vec![];
+        for s in 0..8u32 {
+            let t = 1.0 + 60.0 * f64::from(s);
+            (0..4).for_each(|r| file_written(&mut calls, 9, t + f64::from(r) * 0.0015, &format!("ckpt/s{s}/r{r}.pt"), 0.001));
+            if s >= 2 {
+                calls.extend((0..4).map(|r| (t + 1.0, 9, format!("unlink(\"/d/ckpt/s{}/r{r}.pt\") = 0", s - 2))));
+            }
+        }
+        let full = traced(&[], FORK, calls);
+        // the same trace as `strace -ttt`, `-t`, and neither print it, `-T` or not
+        let with = |stamp: &dyn Fn(f64) -> String, dur: bool| -> String {
+            full.lines()
+                .map(|l| {
+                    let mut p = l.splitn(3, ' ');
+                    let (pid, t, call) = (p.next().unwrap(), p.next().unwrap().parse::<f64>().unwrap(), p.next().unwrap());
+                    let call = if dur { call } else { call.rsplit_once(" <").unwrap().0 };
+                    format!("{pid} {}{call}\n", stamp(t))
+                })
+                .collect()
+        };
+        let clock = |t: f64| { let s = t as u64 % 86_400; format!("{:02}:{:02}:{:02} ", s / 3600, s / 60 % 60, s % 60) };
+        let good = doc_of_text(&full);
+        assert_eq!((&good["sites"][0]["saves"]["count"], &good["sites"][0]["retention"]["n"]), (&json!(8), &json!(2)));
+        assert!(good["notes"].get("times_not_told").is_none(), "{}", good["notes"]);
+        for text in [with(&clock, true), with(&clock, false), with(&|_| String::new(), false), with(&|_| String::new(), true)] {
+            let doc = doc_of_text(&text);
+            let s = &doc["sites"][0];
+            for k in ["saves", "retention"] {
+                assert_eq!(s[k]["verdict"], "undecided", "{}", s[k]);
+                assert!(s[k]["settles"].as_str().unwrap().contains("-ttt"), "{}", s[k]);
+            }
+            assert_eq!((&s["saves"]["count"], &s["saves"]["interval_ns"]["n"]), (&Value::Null, &json!(0)));
+            assert!(doc["notes"]["times_not_told"].as_str().unwrap().contains("-ttt"), "{}", doc["notes"]);
+            assert!(render(&doc).contains("saves: undecided; settles: "), "{}", render(&doc));
+            // the owner's facts are not refused for what was not seen
+            let a = |fact: &str| json!({"template": "ckpt/s{a}/r{b}.pt", "fact": fact, "value": 2});
+            assert_eq!(doc_of_text_answered(&text, &[a("keep"), a("passes")])["rejected"], json!([]));
+            // nothing deleted needs no time
+            let none: String = text.lines().filter(|l| !l.contains("unlink")).map(|l| format!("{l}\n")).collect();
+            assert_eq!(doc_of_text(&none)["sites"][0]["retention"]["verdict"], "kept");
+        }
+
+        // orders are the lines': a life, and a write before its read
+        let mut lines = vec![];
+        for i in 0..4 {
+            lines.push(format!("mkdir(\"/d/m{i}\", 0777) = 0"));
+            lines.push(format!("newfstatat(AT_FDCWD</d>, \"/d/m{i}\", {{st_mode=S_IFDIR|0755, st_size=0}}, 0) = 0"));
+            lines.push(format!("access(\"/d/m{i}\", F_OK) = 0"));
+        }
+        for i in 0..8 {
+            lines.push(open_w(&format!("kv/{i:04}.bin"), 3, ""));
+            lines.push(format!("write(3</d/kv/{i:04}.bin>, \"\"..., 4096) = 4096"));
+            lines.push(format!("close(3</d/kv/{i:04}.bin>) = 0"));
+            lines.push(format!("openat(AT_FDCWD</d>, \"/d/kv/{i:04}.bin\", O_RDONLY) = 3</d/kv/{i:04}.bin>"));
+            lines.push(format!("read(3</d/kv/{i:04}.bin>, \"\"..., 4096) = 4096"));
+            lines.push(format!("close(3</d/kv/{i:04}.bin>) = 0"));
+        }
+        for stamp in ["", "10:00:01 "] {
+            let doc = doc_of_text(&lines.iter().map(|l| format!("9 {stamp}{l}\n")).collect::<String>());
+            let (m, k) = (&doc["sites"][0], &doc["sites"][1]);
+            assert_eq!(m["life"]["verdict"], "mkdir > stat > access", "{m}");
+            assert_eq!((&k["kind"], &k["origin"]["verdict"], &k["access"]["read_after_write"]), (&json!("keyed"), &json!("traced"), &json!(8)), "{k}");
+            assert_eq!(k["lag"]["ns"]["n"], 0, "no lag is known: {k}");
+            assert_eq!(k["lag"]["touches"]["n"], 8);
+        }
+
+        // a program done within a second, or within a microsecond, is not one of whole seconds
+        let quick: String = lines.iter().map(|l| format!("9 1700000000.000000 {l} <0.000001>\n")).collect();
+        assert!(doc_of_text(&quick)["notes"].get("times_not_told").is_none());
+        let quick: String = lines.iter().map(|l| format!("9 10:00:01.000000 {l}\n")).collect();
+        assert!(doc_of_text(&quick)["notes"].get("times_not_told").is_none());
     }
 
     /// An open that failed is a call on its path and opened nothing (RC2, 2026-12-29): counted

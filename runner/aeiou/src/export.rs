@@ -230,6 +230,11 @@ type Moved = (Option<f64>, Event);
 /// those by `.2`.
 type Place = (usize, u8, usize);
 
+/// The note of an strace's lines stamped to the second (`-t`), and of an export's with no stamp:
+/// where a trace is of them, what its calls' times say is not known (`digest::times_not_told`).
+pub const WHOLE_SECONDS: &str = "lines_with_whole_seconds";
+pub const NO_TIMES: &str = "lines_without_timestamps";
+
 /// The opens named again after a close line, by id, each with how many ops name it: what tells a
 /// reader of the lines which was an open's last (`digest.rs`).
 pub type Late = HashMap<i64, u64>;
@@ -507,7 +512,7 @@ impl Exporter {
         e.lane = self.lane(tid);
         match issued {
             None => {
-                self.note("lines_without_timestamps", 1);
+                self.note(NO_TIMES, 1);
                 e.dur = 0;
             }
             Some(iss) => {

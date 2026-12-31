@@ -2117,6 +2117,9 @@ impl Tracer {
         let mut ts = None;
         if let Some(t) = ts_text {
             let mut v = seconds(t);
+            if let Some(ex) = self.export.as_mut().filter(|_| !t.contains('.')) {
+                ex.note(crate::export::WHOLE_SECONDS, 1);
+            }
             if t.contains(':') {
                 v = self.on_its_day(v);
             } else if v < 1e6 {
