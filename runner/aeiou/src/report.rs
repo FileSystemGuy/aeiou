@@ -184,6 +184,7 @@ fn stats(s: &Stats, secs: f64) -> Map<String, Value> {
     m.insert("puts".into(), json!(s.puts));
     m.insert("expected_errors".into(), json!(s.expected_errors));
     m.insert("unreproduced_errors".into(), json!(s.unreproduced_errors));
+    m.insert("mapped_short".into(), json!({"reads": s.mapped_short.0, "bytes": s.mapped_short.1}));
     m.insert("threads".into(), json!(s.threads));
     if let Some(t) = timeline(s) {
         m.insert("timeline".into(), t);

@@ -1540,6 +1540,11 @@ fn a_mapped_read_past_the_files_end_replays() {
 "#;
     for (posix, code, out, _d) in runs("mapped", lines, |r| std::fs::write(r.join("in"), vec![7u8; 10000]).unwrap(), &[]) {
         assert_eq!(code, Some(0), "{posix}: {out}");
+        // the second mapping is past the end, and the first ends in the file's last page
+        assert!(out.contains("1 mapped read(s) ended short of what the trace read") && out.contains("4.00 KiB"), "{posix}: {out}");
+    }
+    for (posix, code, out, _d) in runs("mapped-whole", lines, |r| std::fs::write(r.join("in"), vec![7u8; 16000]).unwrap(), &[]) {
+        assert!(code == Some(0) && !out.contains("mapped read(s)"), "{posix}: {out}");
     }
 }
 

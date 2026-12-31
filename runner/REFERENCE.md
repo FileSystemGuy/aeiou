@@ -3101,7 +3101,7 @@ ops, bytes_read, bytes_written, rates {ops_per_s, read_bytes_per_s, written_byte
 by_kind {open: n, …}, phases {name: {ops, bytes_read, bytes_written, io_ns, cpu_user_ns, cpu_sys_ns}},
 latency {kind: {count, sum_ns, mean_ns, p50_ns, p90_ns, p99_ns, p999_ns, max_ns, buckets [[lower_ns, count], …]}},
 compute_ns, steps {compute, delay: hist, slowest_delays [{delay_ns, template, instance, step}]},
-io_ns, fill {bytes, ns, each {…a histogram of a write's…}}, barriers, barrier_wait_ns, takes, puts, expected_errors, unreproduced_errors {"op ERRNO": n}, threads, threads_peak,
+io_ns, fill {bytes, ns, each {…a histogram of a write's…}}, barriers, barrier_wait_ns, takes, puts, expected_errors, unreproduced_errors {"op ERRNO": n}, mapped_short {reads, bytes}, threads, threads_peak,
 departure_releases {scope: n}, warnings [every WARNING of this report's text],
 counters {…§4…, coord_cpu_ns}, barrier_release {…a latency histogram…} | null, io_uring, libaio, mmap (null unless that backend ran), cold [{host, dropped, sampled, residency [{dataset, namespace, trace, files, of | null, pages, resident, untold}]}],
 object {retries, retries_by_cause {cause: n}} (null without an object endpoint; §16, 2026-10-15),
@@ -3332,7 +3332,8 @@ back before the second.
   range, marked `"mapped":true` (`mmap_as_read`; the faults inside it are not in an `strace`).
   A mapping may pass its file's end (one rounded to pages, a reservation), so its `ret` stops
   at the size where the trace knows it, the root check holds no input to it, and the run takes
-  the bytes there are (2026-12-30: it was held to the whole range). Calls the schema has
+  the bytes there are (2026-12-30: it was held to the whole range); one whose file ends a page or more before
+  what the trace read is counted (`mapped_short`) and warned of after the run (2026-12-31, RC8: it was silent). Calls the schema has
   no op for are dropped and counted by name. ~~A `truncate(2)` by path was one of them~~
   (until 2026-11-02, `DESIGN_REVIEW.md` §3.92): it is a `truncate` line with its `path` and
   `len`, and a `fallocate` carries its `mode` by flag name (`"mode":["KEEP_SIZE","PUNCH_HOLE"]`,

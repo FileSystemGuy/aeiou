@@ -730,6 +730,10 @@ pub struct Stats {
     /// errno (`mkdir EEXIST`): the system under test differs from the traced one.
     #[serde(default)]
     pub unreproduced_errors: BTreeMap<String, u64>,
+    /// A trace's mapped reads whose file ended a page or more before what the trace read, and
+    /// the bytes they lacked.
+    #[serde(default)]
+    pub mapped_short: (u64, u64),
     pub compute_ns: u64,
     pub barriers: u64,
     pub barrier_wait_ns: u64,
@@ -944,6 +948,8 @@ impl Stats {
         for (k, v) in &o.unreproduced_errors {
             *self.unreproduced_errors.entry(k.clone()).or_insert(0) += v;
         }
+        self.mapped_short.0 += o.mapped_short.0;
+        self.mapped_short.1 += o.mapped_short.1;
         self.compute_ns += o.compute_ns;
         self.barriers += o.barriers;
         self.barrier_wait_ns += o.barrier_wait_ns;
@@ -2019,6 +2025,11 @@ impl ActorState {
         }
         match r {
             Ok(n) if mapped && (0..op.bytes).contains(&n) && n != crate::uring::rw_len(op.bytes) => {
+                // a mapping is of whole pages: one that ends in its file's last lacks nothing
+                if (op.offset + n).unsigned_abs().next_multiple_of(4096) < (op.offset + op.bytes).unsigned_abs() {
+                    self.st.mapped_short.0 += 1;
+                    self.st.mapped_short.1 += (op.bytes - n) as u64;
+                }
                 self.record(op, ctx, ns, n as u64);
                 Ok(())
             }
@@ -4167,6 +4178,10 @@ fn doubts(r: &Report) -> Vec<String> {
     if !gone.is_empty() {
         let each: Vec<String> = gone.iter().map(|(k, v)| format!("{k} {v}")).collect();
         out.push(format!("{} call(s) the trace shows failing succeeded in this run: {}; the system under test differs from the traced one", gone.values().sum::<u64>(), each.join(", ")));
+    }
+    let (n, bytes) = r.stats.mapped_short;
+    if n > 0 {
+        out.push(format!("{n} mapped read(s) ended short of what the trace read, by {} together: the files under --root are shorter than the traced ones, or the trace mapped past their end", crate::dryrun::human_bytes(bytes)));
     }
     for (scope, n) in &r.departure_releases {
         out.push(format!("barrier `{scope}` was released {n} time(s) without instances that had finished: not every instance hit it the same number of times"));
