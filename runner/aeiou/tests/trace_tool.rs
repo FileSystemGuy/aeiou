@@ -778,7 +778,8 @@ fn saves_through(named: &str) -> String {
 /// A root reached through a symbolic link is one directory of two names: strace prints a
 /// descriptor's resolved and a call's as the application wrote it, and under either half the
 /// calls were dropped with no word (RC6). A capture's record says where the root led, and every
-/// tool counts both; a bare trace is warned of.
+/// tool counts both; of a bare trace the name the kernel never uses is refused, since what it
+/// counts is half the calls, and the other is warned of.
 #[test]
 fn a_root_reached_through_a_link_is_counted_under_both_its_names() {
     let d = tmp("linked-root");
@@ -831,11 +832,22 @@ fn a_root_reached_through_a_link_is_counted_under_both_its_names() {
         // no record: what is left out is said
         let bare = d.join("bare.txt");
         std::fs::write(&bare, saves_through("/data")).unwrap();
-        let (_, err) = run(cmd, &bare, "/data");
-        assert!(err.contains("WARNING: through a symbolic link, 8 open(s) by a name under --root led outside it"), "{err}");
+        let o = tool(&[cmd, s(&bare), "--root", "/data", "-o", s(&d.join("no.json"))]);
+        assert!(o.status.code() == Some(1) && text(&o).1.contains("a symbolic link leads every open by a name under --root /data out of it (8 open(s) led out, as /data/s_0/r0.pt.tmp to /mnt/real/s_0/r0.pt.tmp)"), "{}", text(&o).1);
         let (_, err) = run(cmd, &bare, "/mnt/real");
         assert!(err.contains("8 open(s) by a name outside --root led under it"), "{err}");
     }
+    // a directory of links to files elsewhere under other names, a Hugging Face snapshot, is itself
+    // the root, and every other call in it is counted, with a warning
+    let hub = d.join("hub.txt");
+    let mut t = String::from("1 100.000001 execve(\"/bin/a\", [\"a\"], 0x7ffd /* 1 var */) = 0 <0.000100>\n");
+    for i in 0..5 {
+        t += &format!("1 100.0{i}0001 stat(\"/hf/rev/f{i}\", {{st_mode=S_IFREG|0644, st_size=4096, ...}}) = 0 <0.000010>\n");
+    }
+    t += "1 100.100001 openat(AT_FDCWD</w>, \"/hf/rev/f0\", O_RDONLY) = 3</hf/blobs/ab12> <0.000010>\n1 100.110001 read(3</hf/blobs/ab12>, \"\"..., 4096) = 4096 <0.000010>\n1 100.120001 close(3</hf/blobs/ab12>) = 0 <0.000010>\n";
+    std::fs::write(&hub, t).unwrap();
+    let (got, err) = run("metrics", &hub, "/hf/rev");
+    assert!(got["total"]["counts"]["stat"] == 5 && err.contains("1 open(s) by a name under --root led outside it"), "{got} {err}");
     // a set reads each node's trace by its own record
     let of = |dir: &Path, root: &str| {
         let sha = sha256_of(&dir.join("trace.txt"));
@@ -845,6 +857,56 @@ fn a_root_reached_through_a_link_is_counted_under_both_its_names() {
     let one = d.join("one");
     node_capture(&one, &saves_through("/mnt/real"));
     assert_eq!(of(&cap, "/data"), of(&one, "/mnt/real"));
+    // two nodes whose `/data` leads to a directory of each its own
+    let far = d.join("far");
+    node_capture(&far, &saves_through("/data").replace("/mnt/real/", "/mnt/disk/"));
+    let mut rec: Value = serde_json::from_str(&std::fs::read_to_string(far.join("capture.json")).unwrap()).unwrap();
+    rec["roots"] = json!([{"path": "/data", "resolved": "/mnt/disk"}]);
+    std::fs::write(far.join("capture.json"), rec.to_string()).unwrap();
+    let node = |rank: u32, dir: &Path| json!({"rank": rank, "host": "a", "directory": s(dir), "source": "strace", "trace_sha256": sha256_of(&dir.join("trace.txt"))});
+    let alone = of(&one, "/mnt/real");
+    std::fs::write(cap.join("capture-set.json"), json!({"aeiou_capture_set": 1, "ranks": 2, "status": "complete", "nodes": [node(0, &cap), node(1, &far)]}).to_string()).unwrap();
+    let both = run("metrics", &cap, "/data").0["total"].clone();
+    for k in ["ops", "bytes_written"] {
+        assert_eq!(both[k].as_u64(), alone[k].as_u64().map(|n| 2 * n), "{k}");
+    }
+}
+
+/// The names of a linked root an application makes itself: relative to a working directory above
+/// the link's end, as `cd /home/u; run data` where `/home` is a link; with `..`; and by `$PWD`,
+/// where the root was given relative. All are the root's, by either name of it (RC6: they were
+/// left out, and the digest called a checkpoint pruned `kept`).
+#[test]
+fn a_linked_root_is_counted_by_the_relative_names_of_it() {
+    let d = tmp("linked-relative");
+    let straight = d.join("straight");
+    node_capture(&straight, &saves_through("/mnt/real"));
+    for (k, (named, cwd, rec, root)) in [
+        ("home/u/data", "/mnt", json!({"roots": [{"path": "/x/home/u/data", "resolved": "/mnt/home/u/data"}]}), "/x/home/u/data"),
+        ("../home/u/data", "/mnt/tmp", json!({"roots": [{"path": "/x/home/u/data", "resolved": "/mnt/home/u/data"}]}), "/mnt/home/u/data"),
+        ("/x/home/u/data", "/mnt/home/u", json!({"roots": [{"path": "data", "resolved": "/mnt/home/u/data"}], "pwd": "/x/home/u"}), "/x/home/u/data"),
+        ("/x/home/u/data", "/mnt/home/u", json!({"roots": [{"path": "data", "resolved": "/mnt/home/u/data"}], "pwd": "/x/home/u"}), "/mnt/home/u/data"),
+        ("data", "/mnt/home/u", json!({"roots": [{"path": "data", "resolved": "/mnt/home/u/data"}], "pwd": "/x/home/u"}), "/x/home/u/data"),
+    ].into_iter().enumerate() {
+        let real = rec["roots"][0]["resolved"].as_str().unwrap();
+        let trace = saves_through(named).replace("/mnt/real/", &format!("{real}/")).replace("AT_FDCWD</w>", &format!("AT_FDCWD<{cwd}>"));
+        let cap = d.join(format!("cap{k}"));
+        node_capture(&cap, &trace);
+        let mut own: Value = serde_json::from_str(&std::fs::read_to_string(cap.join("capture.json")).unwrap()).unwrap();
+        own["roots"] = rec["roots"].clone();
+        own["command"] = json!({"cwd": cwd, "pwd": rec["pwd"]});
+        std::fs::write(cap.join("capture.json"), own.to_string()).unwrap();
+        let of = |trace: &Path, root: &str| -> Value {
+            let out = d.join("out.json");
+            let o = tool(&["digest", s(trace), "--root", root, "--no-questions", "-o", s(&out)]);
+            assert_eq!(o.status.code(), Some(0), "{k}: {}", text(&o).1);
+            assert!(!text(&o).1.contains("link"), "{k}: {}", text(&o).1);
+            let doc: Value = serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
+            let site = doc["sites"].as_array().unwrap().iter().find(|s| s["kind"] == "bulk_write").unwrap().clone();
+            json!([doc["metrics"]["total"], site["retention"], site["template"]])
+        };
+        assert_eq!(of(&cap, root), of(&straight, "/mnt/real"), "{k}: {named} --root {root}");
+    }
 }
 
 /// The strace of `calls` under `/d`, each a lane, its start in milliseconds, and its text.

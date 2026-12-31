@@ -262,50 +262,38 @@ struct Input {
     spool: Option<Arc<File>>,
     /// A capture set's directory, read as one capture (G23).
     set: Option<capset::Set>,
-    /// The links the capture's roots were reached by, a strace's (`relink`).
-    links: Vec<strace::Link>,
 }
 
 impl Input {
     fn open(name: &str) -> Result<Input> {
         if capset::is_set(std::path::Path::new(name)) {
-            return Ok(Input { path: PathBuf::from(name), spool: None, set: Some(capset::Set::open(std::path::Path::new(name))?), links: vec![] });
+            return Ok(Input { path: PathBuf::from(name), spool: None, set: Some(capset::Set::open(std::path::Path::new(name))?) });
         }
         if name != "-" {
             File::open(name).map_err(|e| anyhow!("{name}: {}", cause(&e)))?;
-            return Ok(Input { path: PathBuf::from(name), spool: None, set: None, links: vec![] });
+            return Ok(Input { path: PathBuf::from(name), spool: None, set: None });
         }
         let mut f = nameless()?;
         std::io::copy(&mut std::io::stdin().lock(), &mut f).map_err(|e| anyhow!("standard input, copied to {}: {}", std::env::temp_dir().display(), cause(&e)))?;
-        Ok(Input { path: PathBuf::from(name), spool: Some(Arc::new(f)), set: None, links: vec![] })
+        Ok(Input { path: PathBuf::from(name), spool: Some(Arc::new(f)), set: None })
     }
 
-    /// Read the trace with each root its capture's record says a link led to, and the working
-    /// directory, spelled as the roots `given` are (RC6: half the calls were under neither).
-    fn relink(&mut self, given: &[&str], cwd: Option<String>) -> Option<String> {
-        let given: Vec<String> = given.iter().map(|r| strace::abspath(r)).collect();
-        let record = match &self.set {
-            Some(set) => set.dir.join("capture.json"),
-            None => self.path.with_file_name("capture.json"),
-        };
-        let rec: Value = std::fs::read_to_string(record).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
-        if self.set.is_none() && (self.spool.is_some() || self.path.file_name().and_then(|f| f.to_str()) != rec["trace"]["file"].as_str()) {
-            return cwd;
+    /// The links the capture's record tells of, a set's node by its own (RC6: of a root reached
+    /// through one half the calls were left out).
+    fn links(&self) -> Vec<(i64, Vec<strace::Link>)> {
+        if let Some(set) = &self.set {
+            return set.links();
         }
-        self.links = strace::links(&rec, &given);
-        if let Some(set) = &mut self.set {
-            set.relink(&given);
+        let rec: Value = std::fs::read_to_string(self.path.with_file_name("capture.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+        if self.spool.is_some() || self.path.file_name().and_then(|f| f.to_str()) != rec["trace"]["file"].as_str() {
+            return vec![];
         }
-        cwd.map(|c| strace::relink(&c, &self.links))
+        vec![(0, strace::links(&rec))]
     }
 
     fn reader(&self) -> std::io::Result<Box<dyn BufRead>> {
         if let Some(set) = &self.set {
             return set.reader();
-        }
-        if !self.links.is_empty() {
-            let r = BufReader::with_capacity(1 << 20, File::open(&self.path)?);
-            return Ok(Box::new(BufReader::with_capacity(1 << 20, strace::Relinked::new(r, self.links.clone()))));
         }
         if let Some(f) = &self.spool {
             return Ok(Box::new(BufReader::with_capacity(1 << 20, Spooled { f: f.clone(), at: 0 })));
@@ -590,8 +578,7 @@ fn metrics(a: MetricsArgs) -> Result<()> {
         return Err(usage::err("--metrics-block must be at least 1"));
     }
     let block = a.metrics_block.map(|b| b as u64);
-    let mut input = Input::open(&trace)?;
-    let cwd = input.relink(&roots, cwd);
+    let input = Input::open(&trace)?;
     if let Some(out) = &a.out {
         input.apart(&[("-o", out)], &[])?;
     }
@@ -638,6 +625,7 @@ fn metrics(a: MetricsArgs) -> Result<()> {
             },
             chain_gap_us: a.chain_gap_us,
             block,
+            links: input.links(),
         };
         let (d, seen) = strace::metrics(input.reader()?, &o).map_err(|e| anyhow!("{trace}: {e:#}"))?;
         if d["total"]["ops"].as_u64() == Some(0) {
@@ -693,8 +681,7 @@ fn export_cmd(a: ExportArgs) -> Result<()> {
     m.check()?;
     let (trace, root, out) = (trace.unwrap(), root.unwrap(), out.unwrap());
     let (trace, cwd) = in_capture(trace, &[root.as_str()], a.cwd.clone())?;
-    let mut input = Input::open(&trace)?;
-    let cwd = input.relink(&[root.as_str()], cwd);
+    let input = Input::open(&trace)?;
     input.apart(&[("-o", &out)], &[])?;
     let first = input.first_line()?;
     let opener = || input.reader();
@@ -713,7 +700,7 @@ fn export_cmd(a: ExportArgs) -> Result<()> {
             }
             s
         } else {
-            let s = export::strace_with_metrics(&opener, &strace::abspath(&root), &a.exclude, cwd.as_deref(), None, None, short.as_deref(), &mut w).map(|(s, _)| s).map_err(|e| anyhow!("{trace}: {e:#}"))?;
+            let s = export::strace_with_metrics(&opener, &strace::abspath(&root), &a.exclude, cwd.as_deref(), &input.links(), None, None, short.as_deref(), &mut w).map(|(s, _)| s).map_err(|e| anyhow!("{trace}: {e:#}"))?;
             if s.lines == 0 {
                 // never an empty trace file: a `trace` node of it would run nothing
                 let r = s.header["root"].as_str().unwrap_or("").to_string();
@@ -857,7 +844,7 @@ fn digest_cmd(a: DigestArgs) -> Result<()> {
     if a.metrics_block.is_some_and(|b| b < 1) {
         return Err(usage::err("--metrics-block must be at least 1"));
     }
-    let mut mo = digest::MetricsOpts { instance_roots: a.instance_root.clone(), chain_gap_us: a.chain_gap_us, block: a.metrics_block.map(|b| b as u64), runner: runs_aeiou(&trace) };
+    let mut mo = digest::MetricsOpts { instance_roots: a.instance_root.clone(), chain_gap_us: a.chain_gap_us, block: a.metrics_block.map(|b| b as u64), runner: runs_aeiou(&trace), links: vec![] };
     if trace == "-" {
         return Err(usage::err("the digest reads the trace as a file, never stdin: the comparison after the fit and a re-run with answers read it again"));
     }
@@ -877,8 +864,8 @@ fn digest_cmd(a: DigestArgs) -> Result<()> {
     } else {
         None
     };
-    let mut input = Input::open(&trace)?;
-    let cwd = input.relink(&roots, cwd);
+    let input = Input::open(&trace)?;
+    mo.links = input.links();
     if let Some(set) = input.set.as_ref().filter(|_| mo.instance_roots.is_empty()) {
         mo.instance_roots = set.roots.clone();
     }

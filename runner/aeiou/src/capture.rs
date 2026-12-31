@@ -1720,7 +1720,12 @@ fn capture(o: Opts, ended: &mut End) -> Result<()> {
     }
 
     let (argv, redacted) = if o.argv_recorded { scrub_argv(&o.command) } else { (o.command.iter().take(1).cloned().collect(), Vec::new()) };
-    let command_rec = json!({"argv": argv, "redacted": redacted, "argv_kept": if o.argv_recorded { "recorded" } else { "none" }, "cwd": std::env::current_dir().ok(), "uid": unsafe { libc::getuid() }, "gid": unsafe { libc::getgid() }, "as_root": unsafe { libc::geteuid() } == 0});
+    let mut command_rec = json!({"argv": argv, "redacted": redacted, "argv_kept": if o.argv_recorded { "recorded" } else { "none" }, "cwd": std::env::current_dir().ok(), "uid": unsafe { libc::getuid() }, "gid": unsafe { libc::getgid() }, "as_root": unsafe { libc::geteuid() } == 0});
+    // the directory by the name the shell reached it by, where a link leads to it: the names the
+    // command makes of `$PWD` (RC6)
+    if let Some(pwd) = std::env::var("PWD").ok().filter(|p| std::env::current_dir().is_ok_and(|c| c != Path::new(p) && Path::new(p).canonicalize().is_ok_and(|r| r == c))) {
+        command_rec["pwd"] = json!(pwd);
+    }
     for s in ENDS.into_iter().chain(PASSED) {
         catch(s);
     }

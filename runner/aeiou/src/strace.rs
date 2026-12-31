@@ -30,7 +30,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::BufRead;
 use std::rc::{Rc, Weak};
 
-use anyhow::Result;
+use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 
 use crate::export::Exporter;
@@ -75,6 +75,8 @@ pub struct Opts {
     pub instance_roots: Vec<i64>,
     pub chain_gap_us: Option<f64>,
     pub block: Option<u64>,
+    /// The links each node's capture tells of (`links`), by its rank, 0 of one capture.
+    pub links: Vec<(i64, Vec<Link>)>,
 }
 
 /// The note of the roots no path of the trace is under: one mistyped beside a right one left its part
@@ -99,11 +101,11 @@ pub fn linked(prog: &str, notes: &Value) -> String {
         .filter(|(n, _)| *n > 0)
         .map(|(n, w)| format!("{n} open(s) {w}"))
         .collect();
-    format!("{prog}: WARNING: through a symbolic link, {}; if --root itself is reached through a link, read the capture's directory, whose capture.json says where each root leads, or trace again under the root's resolved path\n", what.join("; "))
+    format!("{prog}: WARNING: through a symbolic link, {}; if the application reaches --root itself through a link, capture it with --root by the name the application uses, and read the capture's directory, whose capture.json says where it leads\n", what.join("; "))
 }
 
-/// A captured root's two spellings, as strace prints them in a string and in a descriptor's
-/// `<...>`: `(from, to)` of each, every path under `from` read as the one under `to`.
+/// A symbolic link a capture's record tells of: `from`, a directory's name through it, and `to`,
+/// the kernel's, which has no link in it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Link {
     from: String,
@@ -114,87 +116,41 @@ fn is_under(path: &str, base: &str) -> bool {
     path.strip_prefix(base).is_some_and(|r| r.is_empty() || base.ends_with('/') || r.starts_with('/'))
 }
 
-/// The links by which the roots of the capture whose record is `rec` were reached: of each root
-/// `given` or containing one or in one, the spelling `given` is of kept, the other read as it.
-/// The record alone says so: a link looked up now, or here, may lead elsewhere.
-pub fn links(rec: &Value, given: &[String]) -> Vec<Link> {
-    let mut out = vec![];
+/// The links the capture whose record is `rec` tells of: each root's name as it was given, and
+/// the working directory's as its shell had it. The record alone says so: a link looked up now, or
+/// here, may lead elsewhere.
+pub fn links(rec: &Value) -> Vec<Link> {
+    let mut out: Vec<Link> = vec![];
+    let mut add = |from: String, to: &str| {
+        if from != to && from.starts_with('/') && to.starts_with('/') && !out.iter().any(|l| l.from == from) {
+            out.push(Link { from, to: to.to_string() });
+        }
+    };
+    let dirs: Vec<&str> = [&rec["command"]["cwd"], &rec["command"]["pwd"]].into_iter().filter_map(Value::as_str).collect();
     for r in rec["roots"].as_array().into_iter().flatten() {
         let (Some(path), Some(real)) = (r["path"].as_str(), r["resolved"].as_str()) else { continue };
-        let path = normpath(&join(rec["command"]["cwd"].as_str().unwrap_or(""), path));
-        if path == real || real == "/" || !path.starts_with('/') {
-            continue;
-        }
-        // the spelling each root given is of: the one it is in, else the one in it
-        let of = |g: &String| {
-            let sides = [is_under(g, &path), is_under(g, real), is_under(&path, g), is_under(real, g)];
-            sides.iter().position(|s| *s).map(|i| i % 2)
-        };
-        let sides: Vec<usize> = given.iter().filter_map(of).collect();
-        match (sides.contains(&0), sides.contains(&1)) {
-            (true, false) => out.push(Link { from: real.to_string(), to: path }),
-            (false, true) => out.push(Link { from: path, to: real.to_string() }),
-            // neither, or both, as two roots: each is counted under its own name
-            _ => {}
+        add(normpath(path), real);
+        for d in &dirs {
+            add(normpath(&join(d, path)), real);
         }
     }
+    if let [cwd, pwd] = dirs[..] {
+        add(normpath(pwd), cwd);
+    }
+    // the longest name first: a root below a directory reached by another link
+    out.sort_by_key(|l| std::cmp::Reverse(l.from.len()));
     out
 }
 
-/// `path` under a link's `from` as the one under its `to`.
-pub fn relink(path: &str, links: &[Link]) -> String {
-    let hit = links.iter().find(|l| is_under(path, &l.from) && !(is_under(&l.to, &l.from) && is_under(path, &l.to)));
-    hit.map_or_else(|| path.to_string(), |l| format!("{}{}", l.to, &path[l.from.len()..]))
-}
-
-/// A line of an strace with each path it prints under a link's `from`, a string's or a
-/// descriptor's, as the one under its `to`.
-pub fn relink_line(line: &str, links: &[Link]) -> String {
-    let mut line = line.to_string();
-    for l in links {
-        for open in ['"', '<'] {
-            let [from, to] = [&l.from, &l.to].map(|p| format!("{open}{}", crate::ebpf_text::annotation(p)));
-            // a whole name: what follows is a part below it or the name's end
-            let ends = |rest: &str| rest.starts_with(['/', '"', '>']) || rest.starts_with(" (deleted)>");
-            let mut at = 0;
-            while let Some(i) = line[at..].find(&from).map(|i| i + at) {
-                at = i + from.len();
-                if ends(&line[at..]) && !(is_under(&l.to, &l.from) && line[i..].strip_prefix(&to).is_some_and(ends)) {
-                    line.replace_range(i..at, &to);
-                    at = i + to.len();
-                }
-            }
-        }
+/// `path`, whole and normalized, as the kernel names it: every link it goes through undone. A
+/// name after one may go through another, as many as the kernel follows.
+fn real(path: &str, links: &[Link]) -> String {
+    let mut p = path.to_string();
+    for _ in 0..40 {
+        let Some(l) = links.iter().find(|l| is_under(&p, &l.from)) else { break };
+        p = normpath(&format!("{}/{}", l.to, &p[l.from.len()..]));
     }
-    line
-}
-
-/// An strace read through `relink_line`.
-pub struct Relinked<R> {
-    r: R,
-    links: Vec<Link>,
-    line: Vec<u8>,
-    at: usize,
-}
-
-impl<R: BufRead> Relinked<R> {
-    pub fn new(r: R, links: Vec<Link>) -> Relinked<R> {
-        Relinked { r, links, line: vec![], at: 0 }
-    }
-}
-
-impl<R: BufRead> std::io::Read for Relinked<R> {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        if self.at == self.line.len() {
-            (self.at, self.line) = (0, vec![]);
-            self.r.read_until(b'\n', &mut self.line)?;
-            self.line = relink_line(&String::from_utf8_lossy(&self.line), &self.links).into_bytes();
-        }
-        let n = buf.len().min(self.line.len() - self.at);
-        buf[..n].copy_from_slice(&self.line[self.at..self.at + n]);
-        self.at += n;
-        Ok(n)
-    }
+    p
 }
 
 /// The lines read, and those of them that parsed as a finished call strace printed: what the
@@ -1243,6 +1199,17 @@ pub struct Tracer {
     pub roots: Vec<String>,
     /// Of each root, whether a path of the trace was under it.
     met: Vec<bool>,
+    /// The nodes' links (`Opts::links`), whose they are of the line being read (one more than its
+    /// place, 0 for none), and the roots as the kernel names them, by that.
+    links: Vec<(i64, Vec<Link>)>,
+    at: usize,
+    real_roots: Vec<Vec<String>>,
+    /// Of each root, the first open a link led out of it, its name and where to, and whether the
+    /// kernel named anything in it, which no name through a link is.
+    led_out: Vec<Option<(String, String)>>,
+    own: Vec<bool>,
+    /// Of each root, whether a link below it, and not its own name, led an open out of it.
+    below: Vec<bool>,
     exclude: Vec<String>,
     cwd: Option<String>,
     instance_roots: Vec<i64>,
@@ -1316,7 +1283,8 @@ pub struct Tracer {
     latest: Option<f64>,
     pub notes: BTreeMap<String, u64>,
     pub tids: std::collections::HashSet<i64>,
-    under_cache: HashMap<String, Option<String>>,
+    /// By `at`.
+    under_cache: Vec<HashMap<String, Option<String>>>,
     /// The address ranges `mmap` returned for files under a root (start → length), so a call
     /// that names only an address can be told to be on one
     maps: BTreeMap<u64, u64>,
@@ -1337,8 +1305,14 @@ impl Tracer {
         Tracer {
             metrics: metrics.then(|| TraceMetrics::new(MetricsOpts { block: o.block })),
             export,
+            real_roots: std::iter::once(&vec![]).chain(o.links.iter().map(|(_, l)| l)).map(|l| o.roots.iter().map(|r| real(&normpath(r), l)).collect()).collect(),
+            links: o.links.clone(),
+            at: 0,
             roots: o.roots.iter().map(|r| normpath(r)).collect(),
             met: vec![false; o.roots.len()],
+            led_out: vec![None; o.roots.len()],
+            below: vec![false; o.roots.len()],
+            own: vec![false; o.roots.len()],
             exclude: o.exclude.clone(),
             cwd: o.cwd.clone(),
             instance_roots: o.instance_roots.clone(),
@@ -1381,7 +1355,7 @@ impl Tracer {
             latest: None,
             notes: BTreeMap::new(),
             tids: Default::default(),
-            under_cache: HashMap::new(),
+            under_cache: vec![HashMap::new(); o.links.len() + 1],
             maps: BTreeMap::new(),
             ret_addr: None,
             seen: Seen::default(),
@@ -1431,24 +1405,24 @@ impl Tracer {
     /// The path as counted (normalized), or `None` when it is outside the roots or excluded.
     pub fn under(&mut self, path: Option<&str>) -> Option<String> {
         let path = path?;
-        if let Some(hit) = self.under_cache.get(path) {
+        if let Some(hit) = self.under_cache[self.at].get(path) {
             return hit.clone();
         }
-        let p = normpath(path);
+        let p = self.real(path);
         let mut out = None;
-        for (i, r) in self.roots.iter().enumerate() {
-            let base = format!("{}/", r.trim_end_matches('/'));
-            if p == *r || p.starts_with(&base) {
-                let rel = p.get(base.len()..).unwrap_or("");
-                if !self.exclude.iter().any(|g| glob(rel, g)) {
-                    out = Some(p.clone());
-                }
-                self.met[i] = true;
-                break;
+        let roots = &self.real_roots[self.at];
+        if let Some(r) = roots.iter().position(|r| is_under(&p, r)) {
+            let rel = p[roots[r].len()..].trim_start_matches('/');
+            if !self.exclude.iter().any(|g| glob(rel, g)) {
+                // by the name the root was given
+                out = Some(if rel.is_empty() { self.roots[r].clone() } else { format!("{}/{rel}", self.roots[r].trim_end_matches('/')) });
+            }
+            for (met, other) in self.met.iter_mut().zip(roots) {
+                *met |= *other == roots[r];
             }
         }
-        if self.under_cache.len() < UNDER_CACHE {
-            self.under_cache.insert(path.to_string(), out.clone());
+        if self.under_cache[self.at].len() < UNDER_CACHE {
+            self.under_cache[self.at].insert(path.to_string(), out.clone());
             if out.as_deref().is_some_and(not_utf8) {
                 // such names, each once: under these the run makes and looks for its own
                 self.note("names_not_utf8", 1);
@@ -1457,9 +1431,40 @@ impl Tracer {
         out
     }
 
-    fn in_a_root(&self, path: &str) -> bool {
+    /// `path` as the kernel names it, by what the node's capture tells of links.
+    fn real(&self, path: &str) -> String {
         let p = normpath(path);
-        self.roots.iter().any(|r| is_under(&p, r))
+        match self.at {
+            0 => p,
+            k => real(&p, &self.links[k - 1].1),
+        }
+    }
+
+    fn root_of(&self, path: &str) -> Option<usize> {
+        let p = self.real(path);
+        self.real_roots[self.at].iter().position(|r| is_under(&p, r))
+    }
+
+    /// An open by the name `named` whose descriptor the kernel names `p`: noted where a link
+    /// between them crosses a root's edge.
+    fn led(&mut self, named: Option<String>, p: &str) {
+        let to = self.root_of(p);
+        if let Some(r) = to {
+            self.own[r] = true;
+        }
+        let Some(named) = named else { return };
+        match (self.root_of(&named), to) {
+            (Some(r), None) => {
+                // the root's own link leaves what is below it as it is; one below it seldom does
+                let real = self.real(&named);
+                let rest = real.strip_prefix(self.real_roots[self.at][r].as_str()).unwrap_or(&real).trim_start_matches('/');
+                self.below[r] |= !(rest.is_empty() || p.ends_with(&format!("/{rest}")));
+                self.led_out[r].get_or_insert_with(|| (named, p.to_string()));
+                self.note(LINKED_OUT, 1);
+            }
+            (None, Some(_)) => self.note(LINKED_IN, 1),
+            _ => {}
+        }
     }
 
     /// A call no op covers, noted by name when it names a path under a root (the man page's
@@ -1740,7 +1745,7 @@ impl Tracer {
 
     /// The working directory of `tid`, when the trace or `--cwd` gives it.
     fn cwd_of(&self, tid: i64) -> Option<String> {
-        self.cwds.get(&tid).and_then(|c| c.borrow().as_ref().map(|n| n.borrow().path.to_string())).or_else(|| self.cwd.clone()).filter(|c| !c.is_empty())
+        self.cwds.get(&tid).and_then(|c| c.borrow().as_ref().map(|n| n.borrow().path.to_string())).or_else(|| self.cwd.as_deref().map(|c| self.real(c))).filter(|c| !c.is_empty())
     }
 
     fn resolve(&mut self, tid: i64, dirfd_tok: Option<&str>, path: Option<String>) -> Option<String> {
@@ -1752,11 +1757,12 @@ impl Tracer {
         p
     }
 
-    /// `resolve`, with nothing noted.
+    /// `resolve`, with nothing noted. A link is undone in the whole name, never in a part: the
+    /// name may be relative to a directory above the link's end (RC6).
     fn resolved(&mut self, tid: i64, dirfd_tok: Option<&str>, path: Option<String>) -> Option<String> {
         let path = no_more_at_a_nul(path?);
         if path.starts_with('/') {
-            return Some(path);
+            return Some(if self.at == 0 { path } else { self.real(&path) });
         }
         if !self.tables.contains_key(&tid) {
             // its parent's directory, though its first call names no descriptor
@@ -1772,7 +1778,8 @@ impl Tracer {
                 }
             }
         }
-        base.or_else(|| self.cwd_of(tid)).map(|b| join(&b, &path))
+        let p = join(&base.or_else(|| self.cwd_of(tid))?, &path);
+        Some(if self.at == 0 { p } else { self.real(&p) })
     }
 
     // ---- processes
@@ -1967,6 +1974,7 @@ impl Tracer {
     fn hold(&mut self, path: &str) -> FileRef {
         let f = new_file(Some(self.name(path)), 0, false);
         f.borrow_mut().held = true;
+        self.led(None, path);
         if let Some(p) = self.under(Some(path)) {
             f.borrow_mut().opened = Some(p.as_str().into());
             f.borrow_mut().file = self.metrics.as_mut().map(|m| m.m.file(&p));
@@ -2063,6 +2071,9 @@ impl Tracer {
         // a trace that went through a tool that ends lines `\r\n`; strace prints no bare `\r`
         let line = line.strip_suffix('\r').unwrap_or(line);
         let (tid, ts_text, body) = prefix(line);
+        if !self.links.is_empty() {
+            self.at = self.links.iter().position(|(n, _)| *n == node(tid)).map_or(0, |k| k + 1);
+        }
         let mut ts = None;
         if let Some(t) = ts_text {
             let mut v = seconds(t);
@@ -2661,6 +2672,7 @@ impl Tracer {
                 if !self.tables.contains_key(&tid) {
                     self.by_clone(tid);
                 }
+                self.led(None, &d);
                 let d = self.name(&d);
                 *self.cwds.entry(tid).or_default().borrow_mut() = Some(d);
             }
@@ -2806,12 +2818,10 @@ impl Tracer {
             let dir = if pi == 1 { Some(a[0].as_str()) } else { None };
             let path = match ret_path.filter(|p| ret >= 0 && !p.is_empty()) {
                 Some(p) => {
-                    let named = c_string(&a[pi]).filter(|n| *n != p);
-                    match self.resolved(tid, dir, named).map(|n| (self.in_a_root(&n), self.in_a_root(&p))) {
-                        Some((true, false)) => self.note(LINKED_OUT, 1),
-                        Some((false, true)) => self.note(LINKED_IN, 1),
-                        _ => {}
-                    }
+                    // an unnamed file's descriptor has a name of its own (`O_TMPFILE`)
+                    let named = c_string(&a[pi]).filter(|n| *n != p && !truncated(&a[pi]) && !a.iter().any(|x| x.contains("O_TMPFILE")));
+                    let named = self.resolved(tid, dir, named);
+                    self.led(named, &p);
                     Some(p)
                 }
                 None => self.resolve(tid, dir, c_string(&a[pi])),
@@ -3382,7 +3392,20 @@ impl Tracer {
         self.under(r.as_deref())
     }
 
+    /// The end of the trace. A root whose every open led out of it, to the same name below another
+    /// directory, no descriptor under it, is a link's name: the calls on its files are under
+    /// another name the record does not tell of, and half of them are no trace of it (RC6). A
+    /// directory of links to files elsewhere (a Hugging Face snapshot) is read with a warning.
     pub fn finish(&mut self) -> Result<()> {
+        for (r, led) in self.led_out.iter().enumerate() {
+            if let Some((name, to)) = led.as_ref().filter(|_| !self.own[r] && !self.below[r]) {
+                let n = self.notes.get(LINKED_OUT).copied().unwrap_or(0);
+                return Err(anyhow!(
+                    "a symbolic link leads every open by a name under --root {} out of it ({n} open(s) led out, as {name} to {to}), so the calls on its files are under another name: read the capture's directory, if its capture.json tells of this root, or give --root the directory the files are in",
+                    self.roots[r]
+                ));
+            }
+        }
         let mut tids: Vec<i64> = self.chain.keys().copied().collect();
         tids.sort_unstable();
         for t in tids {
@@ -3557,32 +3580,30 @@ pub fn nothing_counted(roots: &[String], narrowed: &[&str], seen: Seen) -> Strin
 mod tests {
     use super::*;
 
-    /// Only a whole name is relinked, in a string and in a descriptor's brackets, escaped as
-    /// strace prints it, and the root's own spelling never twice (RC6).
+    /// The links a record tells of, undone in whole names alone, one after another (RC6).
     #[test]
-    fn a_line_is_relinked_by_whole_names() {
-        let rec = json!({"command": {"cwd": "/w"}, "roots": [{"path": "d", "resolved": "/r/é"}, {"path": "/same", "resolved": "/same"}, {"path": "/gone"}]});
-        let of = |given: &[&str]| links(&rec, &given.iter().map(|g| g.to_string()).collect::<Vec<_>>());
-        let by_link = of(&["/w/d"]);
-        for (line, want) in [
-            (r#"stat("/r/\303\251", 0x1) = 0"#, r#"stat("/w/d", 0x1) = 0"#),
-            (r#"openat(AT_FDCWD</r/\303\251>, "/r/\303\251/a") = 3</r/\303\251/a (deleted)>"#, r#"openat(AT_FDCWD</w/d>, "/w/d/a") = 3</w/d/a (deleted)>"#),
-            (r#"stat("/r/\303\2512") = 0"#, r#"stat("/r/\303\2512") = 0"#),
-            (r#"stat("/x/r/\303\251/a") = 0"#, r#"stat("/x/r/\303\251/a") = 0"#),
+    fn a_name_is_undone_of_the_links_its_capture_tells_of() {
+        let rec = json!({"command": {"cwd": "/mnt/home/u", "pwd": "/home/u"},
+                         "roots": [{"path": "d", "resolved": "/r/é"}, {"path": "/same", "resolved": "/same"}, {"path": "/gone"}, {"path": "/a/up", "resolved": "/a"}, {"path": "/top", "resolved": "/"}]});
+        let l = links(&rec);
+        for (name, want) in [
+            // the root by its name from the working directory, by either name of that
+            ("/home/u/d/x", "/r/é/x"),
+            ("/mnt/home/u/d", "/r/é"),
+            ("/home/u/other", "/mnt/home/u/other"),
+            ("/home/u2/d", "/home/u2/d"),
+            ("/home/u/dd", "/mnt/home/u/dd"),
+            ("/same/x", "/same/x"),
+            // a link to a directory above it, taken twice; one to the root of all
+            ("/a/up/up/x", "/a/x"),
+            ("/top/home/u/d/x", "/r/é/x"),
+            ("/top", "/"),
         ] {
-            assert_eq!(relink_line(line, &by_link), want);
+            assert_eq!(real(name, &l), want, "{name}");
         }
-        assert_eq!(relink("/r/é/a", &by_link), "/w/d/a");
-        assert_eq!(relink("/r/éa", &by_link), "/r/éa");
-        assert_eq!(relink("/w/d/a", &of(&["/r/é/a"])), "/r/é/a");
-        // neither name given, or both as two roots; one root over both reads one name
-        assert_eq!((of(&["/q"]), of(&["/w/d", "/r/é"])), (vec![], vec![]));
-        assert_eq!(relink("/r/é/a", &of(&["/"])), "/w/d/a");
-        // a link to a directory above it
-        let up = links(&json!({"roots": [{"path": "/a/up", "resolved": "/a"}]}), &["/a/up".to_string()]);
-        assert_eq!(relink_line(r#"rename("/a/x", "/a/up/x")"#, &up), r#"rename("/a/up/x", "/a/up/x")"#);
-        let down = links(&json!({"roots": [{"path": "/a/up", "resolved": "/a"}]}), &["/a".to_string()]);
-        assert_eq!((relink("/a/up/x", &down), relink_line(r#"stat("/a/up/x")"#, &down)), ("/a/x".into(), r#"stat("/a/x")"#.into()));
+        assert_eq!((links(&json!({})), links(&json!({"roots": [{"path": "d", "resolved": "/r"}]}))), (vec![], vec![]));
+        // a record that says two links lead to one another ends all the same
+        real("/x/a", &links(&json!({"roots": [{"path": "/x", "resolved": "/y"}, {"path": "/y", "resolved": "/x"}]})));
     }
 
     #[test]

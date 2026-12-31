@@ -812,7 +812,7 @@ pub fn write_file(out: &mut dyn Write, header: &Value, pass: impl FnOnce(&mut dy
 
 /// Export an strace: the calls on paths under `root`, written relative to it.
 pub fn strace(open: &Opener, root: &str, exclude: &[String], cwd: Option<&str>, out: &mut dyn Write) -> Result<Summary> {
-    strace_with_metrics(open, root, exclude, cwd, None, None, None, out).map(|(s, _)| s)
+    strace_with_metrics(open, root, exclude, cwd, &[], None, None, None, out).map(|(s, _)| s)
 }
 
 /// The bytes of trace lines the metrics reader is sent at a time.
@@ -825,9 +825,9 @@ const BATCH: usize = 1 << 20;
 /// is written. `incomplete`, why the capture the strace is of is not whole, is said in the
 /// header's notes.
 #[allow(clippy::too_many_arguments)]
-pub fn strace_with_metrics(open: &Opener, root: &str, exclude: &[String], cwd: Option<&str>, metrics: Option<&strace::Opts>, late: Option<&std::cell::RefCell<Late>>, incomplete: Option<&str>, out: &mut dyn Write) -> Result<(Summary, Option<Value>)> {
-    let o = strace::Opts { roots: vec![root.to_string()], exclude: exclude.to_vec(), cwd: cwd.map(str::to_string), ..Default::default() };
-    let mo = metrics.map(|m| strace::Opts { roots: o.roots.clone(), exclude: o.exclude.clone(), cwd: o.cwd.clone(), ..m.clone() });
+pub fn strace_with_metrics(open: &Opener, root: &str, exclude: &[String], cwd: Option<&str>, links: &[(i64, Vec<strace::Link>)], metrics: Option<&strace::Opts>, late: Option<&std::cell::RefCell<Late>>, incomplete: Option<&str>, out: &mut dyn Write) -> Result<(Summary, Option<Value>)> {
+    let o = strace::Opts { roots: vec![root.to_string()], exclude: exclude.to_vec(), cwd: cwd.map(str::to_string), links: links.to_vec(), ..Default::default() };
+    let mo = metrics.map(|m| strace::Opts { roots: o.roots.clone(), exclude: o.exclude.clone(), cwd: o.cwd.clone(), links: o.links.clone(), ..m.clone() });
     let root = normpath(root);
     let mut metrics_doc = None;
     let mut ex = Exporter::new(&root);

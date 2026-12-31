@@ -875,6 +875,34 @@ fn a_program_outside_the_command_is_not_in_a_strace_capture() {
     assert!(!body.contains("/outsider-"), "a program outside the command reached the trace");
 }
 
+/// Captured from a directory a link leads to, with the root given relative, the root is counted by
+/// the name `$PWD` gives it and by its own alike: the record says what `$PWD` was (RC6).
+#[test]
+fn a_directory_reached_by_a_link_is_recorded_by_both_names() {
+    let t = tmp("pwd");
+    std::fs::create_dir_all(t.join("real/u/data")).unwrap();
+    std::os::unix::fs::symlink("real", t.join("home")).unwrap();
+    let (by_link, out) = (t.join("home/u"), t.join("cap"));
+    let run = |pwd: &Path, out: &Path| {
+        let args = [&["capture"], &WAIVE[..], &["--source", "strace", "--root", "data", "-o", s(out), "--", "sh", "-c", "mkdir data/a \"$PWD/data/b\"; rmdir data/b \"$PWD/data/a\"; echo x > \"$PWD/data/f\"; rm data/f"]].concat();
+        let o = Command::new(bin()).args(args).current_dir(&by_link).env("PWD", pwd).output().unwrap();
+        assert!(o.status.success(), "{:?}", text(&o));
+        record(out)["command"].clone()
+    };
+    assert_eq!(run(&by_link, &out)["pwd"], s(&by_link));
+    let total = |root: &Path| {
+        let o = Command::new(bin()).args(["metrics", s(&out), "--root", s(root)]).output().unwrap();
+        assert!(o.status.success() && !text(&o).1.contains("link"), "{:?}", text(&o));
+        let doc: Value = serde_json::from_slice(&o.stdout).unwrap();
+        ["mkdir", "rmdir", "open", "write", "unlink"].map(|k| doc["total"]["counts"][k].as_u64())
+    };
+    for root in [by_link.join("data"), t.join("real/u/data").canonicalize().unwrap()] {
+        assert_eq!(total(&root), [2, 2, 1, 1, 1].map(Some), "{}", root.display());
+    }
+    // a `$PWD` that is another directory's name, or this one's own, is not kept
+    assert_eq!(run(Path::new("/"), &t.join("cap2")).get("pwd"), None);
+}
+
 /// A command that crashed was captured whole: strace ends by its command's signal, and the core
 /// the kernel then writes of strace itself, where cores go to a program, was taken for messages
 /// of a trace it could not write. (Where cores go to a file, strace leaves none, and this shows

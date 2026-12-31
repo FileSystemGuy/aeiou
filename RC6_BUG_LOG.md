@@ -276,3 +276,24 @@ published number is not here until the user has accepted it.
   both sources.
 - **Evidence:** capture::tests::a_secret_in_a_text_is_redacted,
   capture::no_secret_reaches_a_strace_capture_and_argv_none_keeps_the_program_alone.
+
+## 20. A linked root still lost the calls by names relative to a directory above the link
+
+- **Level:** S1, common
+- **Where:** runner/aeiou/src/strace.rs links, real, Tracer::resolved, under, led, finish;
+  capset.rs; bin/aeiou_trace.rs; capture.rs (command.pwd)
+- **Found by:** Round 5's second reading of the trace fixes (findings/trace2.md, 1); reproduced
+  with its captures.
+- **Defect:** Mends ada4b97b, unpushed: it undid a link in a line's text, so a name joined to
+  its directory after that kept the other spelling: 6 of 13 calls, and a pruned checkpoint
+  called kept. A relative --root had its logical name nowhere in the record.
+- **Fix:** Links are undone in the whole name, joined and normalized, and paths are reported by
+  the --root given; the capture records $PWD where a link leads to the working directory; a root
+  whose every open led out of it, with no record, is refused. Only a root whose own name is the
+  link is refused: a directory of links to files elsewhere (a Hugging Face snapshot) is counted
+  with a warning, as before.
+- **Evidence:** trace_tool::a_linked_root_is_counted_by_the_relative_names_of_it,
+  a_root_reached_through_a_link_is_counted_under_both_its_names,
+  capture::a_directory_reached_by_a_link_is_recorded_by_both_names,
+  strace::tests::a_name_is_undone_of_the_links_its_capture_tells_of. The reader's captures home
+  and rel: 13 of 13 calls by the link's name and the resolved one.

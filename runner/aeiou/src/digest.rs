@@ -2944,6 +2944,8 @@ pub struct MetricsOpts {
     /// The trace is a capture of `aeiou run` (its record's command): the runner's own lanes, with a
     /// call on a `.aeiou` name or every call on the root, are set aside before the analysis (G28).
     pub runner: bool,
+    /// The links the capture's record tells of (`strace::Opts::links`).
+    pub links: Vec<(i64, Vec<strace::Link>)>,
 }
 
 /// Reads exported lines, the header first, into a digester and the metrics.
@@ -3227,7 +3229,7 @@ pub fn analyze(open: &Opener, first: &str, root: Option<&str>, exclude: &[String
         let mut skip = HashSet::default();
         if m.runner && objectlog::source_of(first).is_none() {
             let mut survey = Survey::default();
-            export::strace_with_metrics(open, &strace::abspath(root), exclude, cwd, None, None, None, &mut survey)?;
+            export::strace_with_metrics(open, &strace::abspath(root), exclude, cwd, &m.links, None, None, None, &mut survey)?;
             runner_lanes = survey.runners();
             skip.extend(runner_lanes.iter().copied());
         }
@@ -3241,7 +3243,7 @@ pub fn analyze(open: &Opener, first: &str, root: Option<&str>, exclude: &[String
             s
         } else {
             let mo = strace::Opts { instance_roots: m.instance_roots.clone(), chain_gap_us: m.chain_gap_us, block: m.block, ..Default::default() };
-            let (s, doc) = export::strace_with_metrics(open, &strace::abspath(root), exclude, cwd, Some(&mo), Some(&late), None, &mut sink)?;
+            let (s, doc) = export::strace_with_metrics(open, &strace::abspath(root), exclude, cwd, &m.links, Some(&mo), Some(&late), None, &mut sink)?;
             traced = doc;
             if s.lines == 0 {
                 let r = s.header["root"].as_str().unwrap_or("").to_string();

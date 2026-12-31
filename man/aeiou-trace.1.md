@@ -764,7 +764,8 @@ Not read yet: Ceph RGW's ops log, a lab proxy's log (`PROJECT_BRIEF.md` item 49)
 file: its `trace.txt` when every `--root` is a directory (an absolute path, one beginning with
 `.`, or one that exists), its `requests.jsonl` when every `--root` names a bucket; roots of
 both kinds at once are a usage error, and a directory without `capture.json` is refused. The
-command's working directory in the record (`command.cwd`) is the default `--cwd`.
+command's working directory in the record (`command.cwd`) is the default `--cwd`; `command.pwd` is its name by a symbolic link, where the
+shell had reached it by one.
 
 When the record's command is `aeiou run` (`command.argv`), `digest` sets aside the runner's own
 lanes before the analysis: a lane with a call on a `.aeiou` name, by path or through an open,
@@ -802,10 +803,13 @@ of each node's trace and offset. A set's requests are not read as one: read a no
   exported trace file, which carries its root: one that is not it is refused. A root no path
   of an strace is under is warned of (and noted, `roots_with_no_path`). A root reached through a
   symbolic link has two names in a trace, a descriptor's resolved and a call's as the application
-  wrote it: given a capture (its directory, or the trace in it), either name counts both, by the
-  `resolved` of its `capture.json` (a set's node by its own), in `export` and `digest` too.
-  Without that record only the name given counts, and the opens a link led out of the roots or
-  into one are warned of (and noted, `opens_linked_out_of_root`, `opens_linked_into_root`).
+  wrote it: given a capture (its directory, or the trace in it), either name counts both,
+  whatever name the application made of it (relative, or with `..`), by the names `--root` and
+  the working directory had when it was captured (`capture.json`'s `roots` and `command.pwd`;
+  a set's node by its own), in `export` and `digest` too. Without that record only the name
+  given counts, and the opens a link led out of the roots or into one are warned of (and noted,
+  `opens_linked_out_of_root`, `opens_linked_into_root`); a root whose every open led out of it is
+  refused.
 - **--exclude** *GLOB*
 
   Leave out paths whose part below the root matches *GLOB*, whatever the trace is: an

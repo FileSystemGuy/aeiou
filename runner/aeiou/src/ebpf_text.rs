@@ -2270,7 +2270,7 @@ fn octal(c: u8, next: Option<&u8>) -> String {
 
 /// A path inside a descriptor's `<...>`, as `-yy` prints it: a quoted string's escapes without
 /// the quotes, `<` and `>` in octal so no raw angle bracket is part of it (`strace::fd_path`).
-pub(crate) fn annotation(p: &str) -> String {
+fn annotation(p: &str) -> String {
     let mut s = String::new();
     let b = p.as_bytes();
     for (i, &c) in b.iter().enumerate() {
