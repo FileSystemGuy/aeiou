@@ -138,7 +138,7 @@ impl At {
                         return Ok(false);
                     }
                     let path = self.show(&next);
-                    bail!("{path}: another command is taking over the claim of one that is dead; run this again, and if this file is still there, remove it: rm '{path}'");
+                    bail!("{path}: another command is taking over the claim of one that is dead; run this again, and if this file is still there, remove it: rm {}", quoted(&path));
                 }
                 let same = self.read(name).map(|s| s.is_some_and(|s| s.raw == was.raw));
                 if !matches!(same, Ok(true)) {
@@ -183,14 +183,19 @@ impl At {
     /// The command that makes the claim nobody's.
     fn give_up(&self, name: &str) -> String {
         match self {
-            At::Dir(d) => format!("truncate -s 0 '{}'", d.join(name).display()),
+            At::Dir(d) => format!("truncate -s 0 {}", quoted(&d.join(name).display().to_string())),
             At::Key(..) => {
                 let uri = self.show(name);
                 let (bucket, key) = uri.trim_start_matches("s3://").split_once('/').unwrap_or_default();
-                format!("aws s3api put-object --bucket '{bucket}' --key '{key}'")
+                format!("aws s3api put-object --bucket {} --key {}", quoted(bucket), quoted(key))
             }
         }
     }
+}
+
+/// `s` as one word of a shell's command, whatever it holds.
+fn quoted(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
 }
 
 /// 64 bits of the system's randomness, else the clock's.
@@ -494,6 +499,16 @@ mod tests {
                 (r, _) => panic!("{what}: {:?}", r.map(|_| ())),
             }
         }
+        // the command the refusal gives works as printed, under any name (RC5: not with a `'` in the path)
+        let q = d.join("it's \"1\"");
+        std::fs::create_dir(&q).unwrap();
+        let far = with(&|o| (o["boot_id"], o["host"], o["machine_id"]) = (json!("b"), json!("far"), json!("m")));
+        std::fs::write(q.join(CLAIM), json!({"owner": far}).to_string()).unwrap();
+        let e = take_it(&q, owner("y", "aeiou datagen")).err().unwrap().to_string();
+        let cmd = &e[e.find("`truncate").unwrap() + 1..e.rfind("` gives up").unwrap()];
+        assert!(std::process::Command::new("sh").args(["-c", cmd]).status().unwrap().success(), "{cmd}");
+        drop(take_it(&q, owner("y", "aeiou datagen")).unwrap());
+        std::fs::remove_dir(&q).unwrap();
         std::fs::write(d.join(CLAIM), b"").unwrap();
         // one that is no longer this process's is left to whom it is
         let c = take_it(&d, owner("y", "aeiou datagen")).unwrap();

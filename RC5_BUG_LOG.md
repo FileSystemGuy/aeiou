@@ -1878,3 +1878,14 @@ A fix that moves a published number is not here until the user has accepted it.
   second command took a claim filled 0.2 s later; refused ('in use by') with it, and one that
   stays empty is still taken. Not reproduced with whole processes (24 rounds of three runs, 12
   of two datagens, links refused by an LD_PRELOAD shim: one winner each, before the fix).
+
+## 161. The command that gives a claim up did not run for a root with a quote in its path
+
+- **Where:** runner/aeiou/src/claim.rs (give_up, quoted)
+- **Found by:** The refusal's command typed as printed, for a root named it's
+- **Defect:** The path was printed between bare single quotes: `sh: Syntax error: Unterminated
+  quoted string`.
+- **Fix:** Every path, bucket, and key in a command a claim's refusal prints is one word of a
+  shell's.
+- **Evidence:** claim::tests::a_dead_owner_is_told_where_it_can_be runs the printed command:
+  'Unterminated quoted string' before, and the root is free after it now.
