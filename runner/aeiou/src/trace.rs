@@ -179,6 +179,9 @@ pub struct Header {
     pub opens: usize,
     #[serde(default)]
     pub creates: Vec<String>,
+    /// The paths the trace renamed what it had not made to: absent before the run, never removed.
+    #[serde(default)]
+    pub moved_to: Vec<String>,
     #[serde(default)]
     pub notes: serde_json::Map<String, serde_json::Value>,
     /// The opens the trace did not show, which the exporter synthesized: `{path, lane, first}`.
@@ -350,6 +353,9 @@ pub struct TraceFile {
     /// Paths the trace names without creating them (opens, stats, unlinks), each by its name
     /// before the run, whatever the trace renamed since: must exist.
     pub inputs: Vec<String>,
+    /// The names the trace renames an input to, one the header does not say among them: an export
+    /// before 2026-12-31 has it in `creates`.
+    brought: BTreeSet<String>,
     /// A bound on the descriptors live at once: each lane's most, summed, however the lanes keep
     /// pace (2026-12-30, RC5: the most in line order, which a replay passes).
     pub peak_open: u64,
@@ -385,7 +391,7 @@ impl TraceFile {
         if header.aeiou_trace != FORMAT {
             bail!("trace `{name}`: aeiou_trace {} is not {FORMAT}", header.aeiou_trace);
         }
-        for p in &header.creates {
+        for p in header.creates.iter().chain(&header.moved_to) {
             check_path(name, h + 1, p, false)?;
         }
         // the header's count is a hint, never trusted for an allocation
@@ -403,7 +409,7 @@ impl TraceFile {
         if let Some(l) = lines.iter().find(|l| l.lane >= most) {
             bail!("trace `{name}`: line {}: lane {} out of range ({} lane(s){})", l.no, l.lane, most, if header.lanes != 0 { " in the header" } else { ", one per line at most" });
         }
-        let mut tf = TraceFile { name: name.to_string(), path: path.to_path_buf(), sha256: got, header, lines, lanes: Vec::new(), opens: Vec::new(), read_extent: HashMap::new(), reads: Vec::new(), inputs: Vec::new(), peak_open: 0, ops: 0, deps: Vec::new(), dep_at: Vec::new(), changed: Vec::new() };
+        let mut tf = TraceFile { name: name.to_string(), path: path.to_path_buf(), sha256: got, header, lines, lanes: Vec::new(), opens: Vec::new(), read_extent: HashMap::new(), reads: Vec::new(), inputs: Vec::new(), brought: BTreeSet::new(), peak_open: 0, ops: 0, deps: Vec::new(), dep_at: Vec::new(), changed: Vec::new() };
         tf.index()?;
         tf.path_order();
         Ok(tf)
@@ -564,6 +570,9 @@ impl TraceFile {
                     LineOp::Rename { path, to, ret } => {
                         if !matches!(ret, Ret::Err(_)) {
                             input(path, &names);
+                            if names.input(path).is_some() && path != to {
+                                self.brought.insert(to.clone());
+                            }
                             names.rename(path, to);
                         }
                     }
@@ -597,12 +606,12 @@ impl TraceFile {
 
     /// The paths of `creates` the run needs absent and `--clean-namespaces` removes: none that is
     /// an input or holds one (an export before 2026-12-30 listed a file the trace read and then
-    /// renamed another over).
-    fn made(&self) -> impl DoubleEndedIterator<Item = &String> {
+    /// renamed another over), or that an input is renamed to.
+    fn made(&self) -> impl Iterator<Item = &String> {
         let inputs: BTreeSet<&str> = self.inputs.iter().map(String::as_str).collect();
         self.header.creates.iter().filter(move |p| {
             let below = format!("{p}/");
-            !inputs.contains(p.as_str()) && !inputs.range(below.as_str()..).next().is_some_and(|i| i.starts_with(&below))
+            !self.brought.contains(p.as_str()) && !inputs.contains(p.as_str()) && !inputs.range(below.as_str()..).next().is_some_and(|i| i.starts_with(&below))
         })
     }
 
@@ -1086,17 +1095,26 @@ pub fn check_root(tf: &TraceFile, place: &(impl Place + ?Sized), creates: bool) 
     }
     for p in tf.made().filter(|_| creates) {
         if let (at, Ok(Some(_))) = found(place, p) {
-            bail!("trace `{}`: {} ({at}) exists, and the trace creates it: remove it or pass --clean-namespaces", tf.name, p);
+            bail!("trace `{}`: {} ({at}) exists, and the trace creates it: remove it or pass --clean-namespaces, which leaves a directory that holds what the trace did not make", tf.name, p);
+        }
+    }
+    let old = tf.header.creates.iter().filter(|p| tf.brought.contains(*p) && !tf.inputs.contains(p));
+    for p in tf.header.moved_to.iter().chain(old).filter(|_| creates) {
+        if let (at, Ok(Some(_))) = found(place, p) {
+            bail!("trace `{}`: {} ({at}) exists, and the trace renames there what it did not make: after a replay that is the application's own data, which --clean-namespaces does not remove: put the tree back as it was", tf.name, p);
         }
     }
     Ok(RootCheck { file: tf.name.clone(), inputs: tf.inputs.len(), creates: tf.made().count() })
 }
 
-/// `--clean-namespaces` for a trace: remove what the trace creates, last first, nothing else,
+/// `--clean-namespaces` for a trace: remove what the trace creates, what is in a directory before
+/// it, nothing else, and so no directory that still holds anything (`check_root` then refuses it),
 /// where the run issues it (`place`, as for `check_root`).
 pub fn clean(tf: &TraceFile, place: &(impl Place + ?Sized)) -> Result<usize> {
     let mut removed = 0;
-    for p in tf.made().rev() {
+    let mut made: Vec<&String> = tf.made().collect();
+    made.sort_unstable();
+    for p in made.into_iter().rev() {
         if let Some((store, rest)) = place.object(p) {
             if let (_, Ok(None)) = found(place, p) {
                 continue;
@@ -1107,7 +1125,10 @@ pub fn clean(tf: &TraceFile, place: &(impl Place + ?Sized)) -> Result<usize> {
         }
         let full = place.at(p);
         let r = match std::fs::symlink_metadata(&full) {
-            Ok(md) if md.is_dir() => std::fs::remove_dir_all(&full),
+            Ok(md) if md.is_dir() => match std::fs::remove_dir(&full) {
+                Err(e) if e.kind() == std::io::ErrorKind::DirectoryNotEmpty => continue,
+                r => r,
+            },
             Ok(_) => std::fs::remove_file(&full),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             Err(e) => Err(e),
@@ -1124,8 +1145,9 @@ pub fn check_counts(ast: &Ast, traces: &HashMap<String, Arc<TraceFile>>, counts:
     for (file, _, template) in refs(ast) {
         let Some(tf) = traces.get(file) else { continue };
         let count = counts.iter().find(|(t, _)| *t == template).map(|(_, c)| *c).unwrap_or(0);
-        if count > 1 && !tf.header.creates.is_empty() {
-            bail!("V16: trace `{file}` creates {} path(s) and actor `{template}` has {count} instances; a trace that writes runs in one instance (set the actor's count to 1)", tf.header.creates.len());
+        let creates = tf.header.creates.len() + tf.header.moved_to.len();
+        if count > 1 && creates > 0 {
+            bail!("V16: trace `{file}` creates {} path(s) and actor `{template}` has {count} instances; a trace that writes runs in one instance (set the actor's count to 1)", creates);
         }
     }
     Ok(())

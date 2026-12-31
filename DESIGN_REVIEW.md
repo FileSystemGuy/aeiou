@@ -3128,7 +3128,8 @@ op, in the trace's issue order:
   stays a `read`. This changes the call (`read` to `pread`) in exactly the cases where the
   traced call's meaning depended on another thread; the count says how often.
 - **`creates`** lists the paths the trace brought into being under the root (an `open` with
-  `O_CREAT` of a path not seen before, a `mkdir`, the destination of a `rename`), the
+  `O_CREAT` of a path not seen before, a `mkdir`, the destination of a `rename`: since
+  2026-12-31 only of what the trace made, the note at this section's end), the
   run's output set; see the checks below.
 
 **The runner.** `Node::Trace` loads the file named by `file` (a path relative to the AST
@@ -3280,6 +3281,28 @@ confirmed by the user the same day):** a lane is a task on the loop, not a threa
 report and the limits count it as such; a `submit` group's members are member tasks with
 their own actor state, merged into the lane when they end; every lane parked on an
 instance is woken on every change to its tables rather than keyed by what it waits for.
+
+**What `--clean-namespaces` removes of a trace: only what the trace made (2026-12-31, RC7).** An
+export listed the destination of every rename. For an application that puts its last output aside (`mv out out.old`, `mkdir out`), the first replay moves the person's own data to
+`out.old`, and a second with `--clean-namespaces` then deleted it; and a listed directory was removed with
+all that was in it, whoever had made it.
+
+- **Decided:** a rename's destination is in `creates` only where the trace made what it renames. Of a
+  directory the trace made, each path it made below it is listed under the new name; of one it did not make,
+  only what the trace made in it. The other destinations are in the header's `moved_to`: the run needs them
+  absent, and refuses rather than cleans. A listed directory is removed only when it is empty.
+- **Where in doubt, not listed:** a file opened with `O_CREAT` alone in a directory so renamed, whose
+  contents the trace does not show, and what a call begun before the making returned looked at, removed, or renamed.
+- **An older file** lists such a destination in `creates`: the runner sees in the lines that an
+  input is renamed there, and treats it so.
+- **What it costs:** a second replay of such a trace in the same root is refused until the person puts
+  the tree back as it was, where the option alone did before. So is one where something the trace does not show made (a
+  `link`'s name, a socket) is left in a directory it made, and one from an older file where the trace renames a
+  directory it had made and filled.
+- **What it does not see:** a file that was there and that the trace opens with `O_CREAT` alone, no call
+  before having shown it, is listed, and the run says that it exists before anything is removed, unless the
+  option is given at the first replay. And two renames that race on one name, one bringing a file of the person's
+  there and one taking it on, where the second returned first.
 
 ### 3.59 The agentic load: the AgentX corpus, and what fitting it changed in the KV abstracts (added 2026-10-02, decided 2026-10-03)
 

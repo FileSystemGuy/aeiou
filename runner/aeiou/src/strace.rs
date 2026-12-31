@@ -2233,6 +2233,18 @@ impl Tracer {
             }
             if let Some((k, r)) = ret_split(body).filter(|&(k, _)| may_name_a_path(name, &body[i..k])) {
                 let args = split_args(&body[i + 1..k]);
+                // the path one of these named was there, which the export's `creates` is told
+                let named = match name {
+                    "link" | "chmod" | "chown" | "lchown" | "utime" | "utimes" => Some((None, 0)),
+                    "linkat" | "fchmodat" | "fchmodat2" | "fchownat" | "utimensat" | "futimesat" => Some((args.first().map(String::as_str), 1)),
+                    _ => None,
+                };
+                if let Some((d, p)) = named.filter(|_| self.export.is_some() && ret_token(&body[r..]).is_some_and(|t| t.0 == "0")) {
+                    let p = self.resolved(tid, d, args.get(p).and_then(|x| c_string(x)).filter(|x| !x.is_empty()));
+                    if let (Some(p), Some(ex)) = (self.under(p.as_deref()), self.export.as_mut()) {
+                        ex.shown_at(&p);
+                    }
+                }
                 self.ret_addr = address(&body[r..]);
                 self.not_counted(tid, name, &args);
                 if let Some(n) = ret_token(&body[r..]).and_then(|t| int0(t.0)).filter(|n| *n > 0) {

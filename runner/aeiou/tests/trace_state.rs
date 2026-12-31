@@ -299,7 +299,9 @@ fn the_creates_are_the_paths_not_seen_to_exist_before() {
     ] {
         assert_eq!(creates(tag, &[there, make]), json!([]), "{tag}");
     }
-    assert_eq!(creates("renamed", &[r#"rename("/d/a", "/d/b") = 0"#, make]), json!(["b"]));
+    // `b` is what was `a` before the trace (2026-12-31), needed absent and never removed
+    let (h, _) = exported("renamed", "/d", &strace(&[r#"rename("/d/a", "/d/b") = 0"#, make]));
+    assert_eq!((&h["creates"], &h["moved_to"]), (&json!([]), &json!(["b"])));
 }
 
 const HEAD: &str = r#"{"aeiou_requests":1}"#;

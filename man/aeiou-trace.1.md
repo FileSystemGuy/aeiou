@@ -1242,7 +1242,9 @@ of each node's trace and offset. A set's requests are not read as one: read a no
 - The exported trace file
 
   JSON Lines: a header `{"aeiou_trace": 1, "source", "root", "lanes", "lines", "opens",
-  "creates", "notes"}`, then lines `{"lane", "t", "dur", "op", "fd", "path", ...}` with the
+  "creates", "notes"}` (`creates`, the paths the trace made, which `aeiou run --clean-namespaces`
+  may remove; and, where it renamed what was there before it, `"moved_to"`, those new names,
+  which must not exist before a run and are never removed), then lines `{"lane", "t", "dur", "op", "fd", "path", ...}` with the
   schema's field names and enum words, `t` the call's start in nanoseconds from the
   earliest start of an exported call, `fd` an open id (the ordinal of the `open` line),
   `ret` the traced result (a count, or an errno name that becomes the op's `expect`), and

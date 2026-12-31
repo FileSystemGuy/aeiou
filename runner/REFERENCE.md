@@ -3354,9 +3354,14 @@ with (a lock file taken and removed by several processes in a loop), whose repla
   file lists). A call refused because the path was there (`EEXIST`, `EISDIR`, `ETXTBSY`, `ENOTEMPTY`; a
   `mkdir`'s too since 2026-12-31, RC7) shows it, whatever the trace makes there later, and where the
   trace leaves it in doubt the path is not listed: one removed by a call that began before the
-  call that made it returned, and a directory several processes raced to make where one refused
-  returned first, which is then to be removed by hand before a second replay (what only a call the
-  export leaves out shows, a `link` or a `chmod`, it does not know). Until
+  call that made it returned. Of several that raced to make a path, those refused, where the call that made it had begun
+  before the first of them returned and nothing removed it or a directory above it since, were refused for what it made: it is listed. A `link`, a `chmod`, a
+  `chown`, or a `utime` that succeeded shows its path too, though the export leaves the call out.
+  ~~A `rename`'s destination is listed.~~ Since 2026-12-31 (`DESIGN_REVIEW.md` §3.58) it is listed only
+  where the trace made what it renames, and with a directory each path the trace made below it, under
+  the new name; `mv out out.old` of what was there before moves the application's own data. That
+  destination is in the header's **`moved_to`** instead (absent when there is none): it must not exist
+  before the run, and `--clean-namespaces` never removes it. Until
   2026-12-29 an open that failed, with `ENOENT` too, kept the path out.
 
 **Loading.** `aeiou load` reads the node's `file` relative to the document's directory and
@@ -3451,9 +3456,15 @@ to its new name, a file the trace made there still its own and an input still lo
 it was (2026-12-29); every path in `creates` must not exist, which rank
 0 alone checks, after its clean, as it alone checks the output namespaces (another host's
 check would race that clean; 2026-10-14, RC1 review). `--clean-namespaces`
-(rank 0, with the namespaces) removes the `creates` set, last first, and nothing else: a
-trace's root is the application's own data, which the runner never empties. **V16:** a
-trace with a nonempty `creates` in an actor template whose resolved instance count exceeds
+(rank 0, with the namespaces) removes the `creates` set, ~~last first~~ what is in a directory before the
+directory, and nothing else: a
+trace's root is the application's own data, which the runner never empties. Since 2026-12-31 a listed
+directory is removed only once it is empty: one that still holds anything not listed stays, and the run is refused
+by its name; until then all that was in it went too. A path of `moved_to` that exists, or one an older
+file lists in `creates` though the trace renames there what was there before the run, is refused with
+the option too: after a replay it is the application's data under its new name, and the tree is to be put back as it was
+before a second one. **V16:** a
+trace with a nonempty `creates` or `moved_to` in an actor template whose resolved instance count exceeds
 one is refused (the copies would write the same files);
 one with no creates may run in `G` instances, which is `G` clients replaying one
 application's sequence against the same files, not a model of `G` ranks. The limits of §11

@@ -402,3 +402,18 @@ moves a published number is not here until the user has accepted it.
   confirming nothing.
 - **Evidence:** a_rust_temporary_name_is_one_field_once_a_second_is_seen; the pairs st_a/st_b
   and hs_a/hs_b now accepted with 0 differences.
+
+## 30. An export's creates could name a file that was there before the trace, and --clean-namespaces removed it
+
+- **Level:** S1, rare
+- **Where:** runner/aeiou/src/export.rs `learn`, `made`
+- **Found by:** The adversarial review of rc7-trace, F2
+- **Defect:** A path a call was refused for (EEXIST) and the trace then made again, its
+  directory renamed away or its removal returning late, was listed; a mkdir's EEXIST never
+  showed a path, in v0.10.3 too.
+- **Fix:** Whatever a call showed there is not listed, nor a path whose removal began before its
+  making returned; a rename or a removal forgets the calls refused below it.
+- **Evidence:** a_path_a_call_showed_there_is_not_created (8 cases, 2 orders); rot.py replayed
+  with --clean-namespaces: the person's model.pt gone before, kept now; 12,000 fuzzed races: no
+  input listed where v0.10.3 listed none, and no replay (by a model of the lines) that fails
+  where v0.10.3's passed.

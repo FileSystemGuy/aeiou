@@ -280,6 +280,54 @@ fn root_checks_before_the_gate_and_clean_namespaces() {
     aeiou::trace::check_root(tf, &root, true).unwrap();
 }
 
+/// `--clean-namespaces` never removes what was there before the trace (RC7, 2026-12-31): not what
+/// the trace renamed, whichever export wrote the file, nor a directory that holds something the
+/// trace did not make; a second replay is refused instead, by name.
+#[test]
+fn clean_namespaces_keeps_what_the_trace_did_not_make() {
+    let d = tmpdir("kept");
+    let ops = r#"{"lane":0,"op":"rename","path":"out","to":"out.old"}
+{"lane":0,"op":"mkdir","path":"out","mode":493}
+{"lane":0,"op":"open","fd":0,"path":"out/new","flags":["WRONLY","CREAT","EXCL"],"mode":420}
+{"lane":0,"op":"close","fd":0}
+{"lane":0,"op":"mkdir","path":"t","mode":493}
+{"lane":0,"op":"open","fd":1,"path":"t/a","flags":["WRONLY","CREAT","EXCL"],"mode":420}
+{"lane":0,"op":"close","fd":1}
+{"lane":0,"op":"rename","path":"t","to":"e"}
+"#;
+    // this export's header, and v0.10.3's
+    for (tag, lists, old) in [("new", r#""creates":["out/new","t","t/a","e","e/a"],"moved_to":["out.old"]"#, false), ("old", r#""creates":["out.old","out/new","t","t/a","e"]"#, true)] {
+        let p = abstract_with(&d, &format!("{{\"aeiou_trace\":1,\"lanes\":1,{lists}}}\n{ops}"), Some(1));
+        let root = d.join(tag);
+        std::fs::create_dir_all(root.join("out")).unwrap();
+        std::fs::write(root.join("out/model"), b"mine").unwrap();
+        let run = || {
+            let o = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou"))
+                .args(["run", p.to_str().unwrap(), "--replicas", "1", "--root", root.to_str().unwrap(), "--clean-namespaces", "--no-drop-caches", "--time-scale", "0"])
+                .env_remove("AEIOU_CONFIG").output().unwrap();
+            (o.status.success(), String::from_utf8_lossy(&o.stderr).to_string())
+        };
+        let (ok, e) = run();
+        assert!(ok, "{tag}: {e}");
+        // something of the person's in a directory the trace made
+        std::fs::write(root.join("e/mine"), b"mine").unwrap();
+        let (ok, e) = run();
+        assert!(!ok && e.contains("exists, and the trace creates it") && e.contains("e (") && root.join("e/mine").exists(), "{tag}: {e}");
+        std::fs::remove_file(root.join("e/mine")).unwrap();
+        // v0.10.3 did not list what is in a directory of the trace's, renamed
+        assert_eq!(root.join("e/a").exists(), old, "{tag}");
+        std::fs::remove_dir_all(root.join("e")).ok();
+        let (ok, e) = run();
+        assert!(!ok && e.contains("out.old") && e.contains("put the tree back"), "{tag}: {e}");
+        assert_eq!(std::fs::read(root.join("out.old/model")).unwrap(), b"mine", "{tag}");
+        // the tree put back
+        std::fs::remove_dir_all(root.join("out")).unwrap();
+        std::fs::rename(root.join("out.old"), root.join("out")).unwrap();
+        let (ok, e) = run();
+        assert!(ok && root.join("out.old/model").exists(), "{tag}: {e}");
+    }
+}
+
 #[test]
 fn v16_a_writing_trace_needs_one_instance() {
     let d = tmpdir("v16");
