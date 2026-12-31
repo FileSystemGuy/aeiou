@@ -214,14 +214,6 @@ struct Open {
     line: usize,
 }
 
-/// A path no line has yet shown made while calls that would have made it were refused (`EEXIST`):
-/// their lines, and whether a line before them had shown it there.
-#[derive(Debug, Default)]
-struct Refused {
-    lines: Vec<usize>,
-    seen: bool,
-}
-
 /// A line written at another place than its own (`Exporter::made`): when its call was issued, and it.
 type Moved = (Option<f64>, Event);
 
@@ -268,6 +260,16 @@ pub struct Plan {
     ids: Vec<usize>,
 }
 
+/// `p` and every path below it out of `m`.
+fn forget_under<T>(m: &mut BTreeMap<String, T>, p: &str) {
+    m.remove(p);
+    // `0` comes after `/`
+    let below: Vec<String> = m.range(format!("{p}/")..format!("{p}0")).map(|(k, _)| k.clone()).collect();
+    below.iter().for_each(|k| {
+        m.remove(k);
+    });
+}
+
 /// The exporter of one pass.
 pub struct Exporter {
     root: String,
@@ -282,16 +284,17 @@ pub struct Exporter {
     events: usize,
     seen: HashSet<String>,
     creates: Vec<String>,
-    created: HashSet<String>,
+    /// Each with when the call that made it returned, and that call's lane.
+    created: HashMap<String, (f64, usize)>,
     rets: HashMap<(usize, usize), Value>,
     ats: HashMap<(usize, usize), i64>,
     dropped: HashSet<(usize, usize)>,
     /// Each `submit`'s members, by its line's index: one whose every member is dropped is no line.
     submits: HashMap<usize, usize>,
-    /// The first pass's, for `made`: the paths refused; the paths made anew and there still, with
+    /// The first pass's, for `made`: the lines refused, by path; the paths made anew and there still, with
     /// where each was; each lane's last line, and it where it was refused; and the lines to move.
-    refused: HashMap<String, Refused>,
-    there: HashMap<String, usize>,
+    refused: BTreeMap<String, Vec<usize>>,
+    there: BTreeMap<String, usize>,
     last: Vec<Option<(usize, Option<Moved>)>>,
     moves: BTreeMap<usize, (Place, Moved)>,
     /// The lines of the second pass, until the driver takes them.
@@ -332,13 +335,13 @@ impl Exporter {
             events: 0,
             seen: HashSet::new(),
             creates: Vec::new(),
-            created: HashSet::new(),
+            created: HashMap::new(),
             rets: HashMap::new(),
             ats: HashMap::new(),
             dropped: HashSet::new(),
             submits: HashMap::new(),
-            refused: HashMap::new(),
-            there: HashMap::new(),
+            refused: BTreeMap::new(),
+            there: BTreeMap::new(),
             last: Vec::new(),
             moves: BTreeMap::new(),
             queue: Vec::new(),
@@ -465,7 +468,7 @@ impl Exporter {
         match &self.plan {
             None => {
                 self.made(index, issued, &e);
-                self.learn(&e);
+                self.learn(issued, &e);
             }
             Some(plan) => {
                 let at = |issued: Option<f64>| match (issued, plan.t0) {
@@ -526,36 +529,32 @@ impl Exporter {
         let ok = e.ret.is_null();
         let anew = e.op == "mkdir" || e.op == "open" && e.flags.as_ref().is_some_and(|f| f.contains(&"CREAT") && f.contains(&"EXCL"));
         if anew && e.ret == "EEXIST" && !self.there.contains_key(p) {
-            let seen = self.seen.contains(p);
-            self.refused.entry(p.clone()).or_insert(Refused { lines: vec![], seen }).lines.push(index);
+            self.refused.entry(p.clone()).or_default().push(index);
             self.last[e.lane] = Some((index, Some((issued, e.clone()))));
         } else if anew && ok {
             let mut at = index;
-            if let Some(r) = self.refused.remove(p) {
+            if let Some(lines) = self.refused.remove(p) {
                 let since = before.max(p.rsplit_once('/').and_then(|(d, _)| self.there.get(d).copied()));
-                if let Some(&f) = r.lines.iter().find(|&&f| since.is_none_or(|s| f > s)) {
+                if let Some(&f) = lines.iter().find(|&&f| since.is_none_or(|s| f > s)) {
                     at = f;
                     self.moves.insert(index, ((f, 0, 0), (issued, e.clone())));
                 }
                 for (i, line) in self.last.iter_mut().flatten() {
-                    if *i < at && line.as_ref().is_some_and(|(_, l)| l.path == e.path) && r.lines.contains(i) {
+                    if *i < at && line.as_ref().is_some_and(|(_, l)| l.path == e.path) && lines.contains(i) {
                         self.moves.insert(*i, (if at < index { (at, 0, *i + 1) } else { (at, 2, *i) }, line.take().unwrap()));
                         *i = at;
                     }
                 }
-                if !r.seen {
-                    // only what this call made was seen
-                    self.seen.remove(p);
-                }
             }
             self.there.insert(p.clone(), at);
-        } else if ok && matches!(e.op, "unlink" | "rmdir" | "rename") {
-            // what refused the calls before was there until now
+        } else if (ok || e.ret == "ENOENT") && matches!(e.op, "unlink" | "rmdir" | "rename") {
+            // what refused the calls before was there until now, and so what is below a directory;
+            // and a call that found none is not to come after the one that made it
             for p in e.path.iter().chain(&e.to) {
-                self.refused.remove(p);
-                self.there.remove(p);
+                forget_under(&mut self.refused, p);
+                forget_under(&mut self.there, p);
             }
-            if let Some(to) = &e.to {
+            if let Some(to) = e.to.as_ref().filter(|_| ok) {
                 self.there.insert(to.clone(), index);
             }
         }
@@ -577,27 +576,37 @@ impl Exporter {
     }
 
     /// The first pass's bookkeeping of a line: the creates, in the order the lines come.
-    fn learn(&mut self, e: &Event) {
+    fn learn(&mut self, issued: Option<f64>, e: &Event) {
         let ok = e.ret.is_null();
+        let end = (issued.map_or(f64::NEG_INFINITY, |i| i + e.dur as f64 / 1e9), e.lane);
+        if matches!(e.ret.as_str(), Some("EEXIST" | "EISDIR" | "ETXTBSY" | "ENOTEMPTY")) {
+            // refused for what was there
+            self.seen.extend(e.path.iter().chain(&e.to).cloned());
+        }
+        if let (true, "unlink" | "rmdir" | "rename", Some(p)) = (ok, e.op, &e.path) {
+            // begun before the call that made `p` returned: it may have removed one there before
+            if let Some(made) = self.created.get_mut(p).filter(|m| m.1 != e.lane && issued.is_some_and(|i| i < m.0)) {
+                made.0 = f64::NEG_INFINITY;
+                self.creates.retain(|c| c != p);
+            }
+        }
         if let Some(f) = &mut self.fans {
             e.path.iter().chain(&e.to).for_each(|p| f.see(p));
         }
         match e.op {
             "open" => {
                 let p = e.path.clone().unwrap_or_default();
-                if self.opens[e.fd.unwrap()].creat && !self.seen.contains(&p) && !self.created.contains(&p) && ok {
-                    self.created.insert(p.clone());
-                    self.creates.push(p.clone());
+                if self.opens[e.fd.unwrap()].creat && ok {
+                    self.create(p.clone(), end);
                 }
-                // an open that failed shows a path was there only by some errors
-                if ok || matches!(e.ret.as_str(), Some("EEXIST" | "EISDIR" | "ETXTBSY")) {
+                if ok {
                     self.seen.insert(p);
                 }
             }
-            "mkdir" if ok => self.create(e.path.clone().unwrap_or_default()),
+            "mkdir" if ok => self.create(e.path.clone().unwrap_or_default(), end),
             "rename" if ok => {
                 self.seen.insert(e.path.clone().unwrap_or_default());
-                self.create(e.to.clone().unwrap_or_default());
+                self.create(e.to.clone().unwrap_or_default(), end);
             }
             "stat" | "access" | "unlink" | "truncate" | "rmdir" if ok => {
                 self.seen.insert(e.path.clone().unwrap_or_default());
@@ -607,10 +616,11 @@ impl Exporter {
         }
     }
 
-    /// `p` made by a `mkdir` or a rename: the trace's own unless an earlier call found it there (an
+    /// `p` made by an open, a `mkdir`, or a rename that returned at `end.0` on lane `end.1`: the trace's own unless an earlier call found it there (an
     /// atomic replace of a file the application had read), which `--clean-namespaces` must not remove.
-    fn create(&mut self, p: String) {
-        if !self.seen.contains(&p) && self.created.insert(p.clone()) {
+    fn create(&mut self, p: String, end: (f64, usize)) {
+        if !self.seen.contains(&p) && !self.created.contains_key(&p) {
+            self.created.insert(p.clone(), end);
             self.creates.push(p);
         }
     }
@@ -1303,7 +1313,8 @@ mod tests {
             "1 0.031 0.001 rmdir(\"/d/ck\") = -1 ENOTEMPTY (Directory not empty)",
         ]);
         assert_eq!(ms(&l), ["0 stat . 1", "0 mkdir ck 30", "1 mkdir ck EEXIST 13", "2 mkdir ck EEXIST 15", "1 open ck/x 16", "0 rmdir ck ENOTEMPTY 32"]);
-        assert_eq!(h["creates"], json!(["ck/x", "ck"]));
+        // `ck` was shown there before its line: not one `--clean-namespaces` may take
+        assert_eq!(h["creates"], json!(["ck/x"]));
 
         // a file made with O_EXCL: the open ids stay in the lines' order
         let (h, l) = exported(&[
@@ -1314,7 +1325,7 @@ mod tests {
             "1 0.031 0.001 write(3</d/lock>, \"\"..., 10) = 10",
         ]);
         assert_eq!(ms(&l), ["1 open lock 20", "0 open lock EEXIST 3", "0 open a 6", "0 write 2 9", "1 write 0 22"]);
-        assert_eq!(h["creates"], json!(["a", "lock"]));
+        assert_eq!(h["creates"], json!(["a"]));
 
         // the maker's lane had a line since, or its directory was made since: the refused go after
         // it, but for one whose lane has gone on; and an open's id goes with it
@@ -1363,6 +1374,86 @@ mod tests {
             let (_, l) = exported(&lines);
             let ends: Vec<i64> = l.iter().map(|l| l.rsplit(' ').next().unwrap().parse().unwrap()).collect();
             assert!(l.len() == lines.len() && ends.is_sorted(), "{what}: {l:?}");
+        }
+    }
+
+    /// RC7: what any call showed to be there is no path of the trace's making, and
+    /// `--clean-namespaces` must not remove it: a call refused because it was there shows it, whatever
+    /// the trace makes at that name later, and so does its removal by a call that had begun before
+    /// the one that made it returned.
+    #[test]
+    fn a_path_a_call_showed_there_is_not_created() {
+        const X: &str = "O_WRONLY|O_CREAT|O_EXCL, 0644) =";
+        let fails = "-1 EEXIST (File exists)";
+        for (what, lines, want) in [
+            ("a run's directory rotated away", vec![
+                format!("1 0.000 0.001 openat(AT_FDCWD</d>, \"/d/out/run.json\", {X} {fails}"),
+                "1 0.002 0.001 rename(\"/d/out\", \"/d/out.old\") = 0".into(),
+                "1 0.004 0.001 mkdir(\"/d/out\", 0777) = 0".into(),
+                format!("1 0.006 0.001 openat(AT_FDCWD</d>, \"/d/out/run.json\", {X} 3</d/out/run.json>"),
+                format!("1 0.008 0.001 openat(AT_FDCWD</d>, \"/d/out/new\", {X} 4</d/out/new>"),
+            ], json!(["out.old", "out/new"])),
+            ("a directory in it", vec![
+                format!("1 0.000 0.001 mkdir(\"/d/out/ckpt\", 0777) = {fails}"),
+                "1 0.002 0.001 rename(\"/d/out\", \"/d/out.old\") = 0".into(),
+                "1 0.004 0.001 mkdir(\"/d/out\", 0777) = 0".into(),
+                "1 0.006 0.001 mkdir(\"/d/out/ckpt\", 0777) = 0".into(),
+            ], json!(["out.old"])),
+            ("a stale lock, its unlink returning after the next holder's open", vec![
+                format!("1 0.000 0.001 openat(AT_FDCWD</d>, \"/d/lock\", {X} {fails}"),
+                "1 0.002 0.009 unlink(\"/d/lock\") = 0".into(),
+                format!("2 0.003 0.002 openat(AT_FDCWD</d>, \"/d/lock\", {X} 3</d/lock>"),
+            ], json!([])),
+            ("the same, no call refused", vec![
+                "1 0.002 0.009 unlink(\"/d/lock\") = 0".into(),
+                format!("2 0.003 0.002 openat(AT_FDCWD</d>, \"/d/lock\", {X} 3</d/lock>"),
+            ], json!([])),
+            ("a directory's rename returning after the next was made", vec![
+                "1 0.002 0.009 rename(\"/d/out\", \"/d/out.old\") = 0".into(),
+                "2 0.003 0.002 mkdir(\"/d/out\", 0777) = 0".into(),
+            ], json!(["out.old"])),
+            ("refused for what is in it, or for what it is", vec![
+                "1 0.000 0.001 rmdir(\"/d/a\") = -1 ENOTEMPTY (Directory not empty)".into(),
+                "1 0.002 0.001 unlink(\"/d/b\") = -1 EISDIR (Is a directory)".into(),
+                "1 0.004 0.001 rename(\"/d/t\", \"/d/c\") = -1 ENOTEMPTY (Directory not empty)".into(),
+                "2 0.006 0.001 mkdir(\"/d/a\", 0777) = 0".into(),
+                "2 0.008 0.001 mkdir(\"/d/b\", 0777) = 0".into(),
+                "2 0.010 0.001 mkdir(\"/d/c\", 0777) = 0".into(),
+                "2 0.012 0.001 mkdir(\"/d/t\", 0777) = 0".into(),
+            ], json!([])),
+            // the trace's own: made, then refused, removed, and made again
+            ("made here first", vec![
+                "1 0.000 0.001 mkdir(\"/d/a\", 0777) = 0".into(),
+                format!("2 0.002 0.001 mkdir(\"/d/a\", 0777) = {fails}"),
+                "1 0.004 0.001 rmdir(\"/d/a\") = 0".into(),
+                "1 0.006 0.001 mkdir(\"/d/a\", 0777) = 0".into(),
+            ], json!(["a"])),
+            ("refused for want of one", vec![
+                "1 0.000 0.001 rmdir(\"/d/a\") = -1 ENOENT (No such file or directory)".into(),
+                "1 0.002 0.001 mkdir(\"/d/a\", 0777) = 0".into(),
+            ], json!(["a"])),
+        ] {
+            let (h, l) = exported(&lines.iter().map(String::as_str).collect::<Vec<_>>());
+            assert_eq!(h["creates"], want, "{what}: {l:?}");
+        }
+        // what was refused below a directory renamed since was not refused for what is there now,
+        // and one refused for want of the path is not put after the call that made it
+        for lines in [
+            vec![
+                format!("1 0.000 0.001 openat(AT_FDCWD</d>, \"/d/o/x\", {X} {fails}"),
+                "2 0.002 0.001 rename(\"/d/o\", \"/d/p\") = 0".into(),
+                "2 0.004 0.001 rename(\"/d/q\", \"/d/o\") = 0".into(),
+                format!("3 0.006 0.001 openat(AT_FDCWD</d>, \"/d/o/x\", {X} 3</d/o/x>"),
+            ],
+            vec![
+                format!("1 0.010 0.001 mkdir(\"/d/a\", 0777) = {fails}"),
+                "2 0.005 0.010 rmdir(\"/d/a\") = -1 ENOENT (No such file or directory)".into(),
+                "3 0.006 0.020 mkdir(\"/d/a\", 0777) = 0".into(),
+            ],
+        ] {
+            let (_, l) = exported(&lines.iter().map(String::as_str).collect::<Vec<_>>());
+            let ends: Vec<i64> = l.iter().map(|l| l.rsplit(' ').next().unwrap().parse().unwrap()).collect();
+            assert!(l.len() == lines.len() && ends.is_sorted(), "{l:?}");
         }
     }
 

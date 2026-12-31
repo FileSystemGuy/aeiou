@@ -3287,6 +3287,8 @@ Lines: a header, then one op per line in the order the calls returned; but since
 with `EEXIST` for it that returned first, which a replay would have let make it and then failed on
 the one that did. Where its lane had a line since, or its directory was made since, those of them
 that are still their lane's last are written after it instead, so every lane's lines keep their order.
+Not mended: an `unlink`, an `rmdir`, or a `stat` that returned on the other side of the call it raced
+with (a lock file taken and removed by several processes in a loop), whose replay can fail with `EEXIST`.
 
 ```
 {"aeiou_trace":1,"source":"strace","root":"/mnt/data","lanes":4,"lines":390,"opens":49,"creates":[],"notes":{}}
@@ -3349,7 +3351,12 @@ that are still their lane's last are written after it instead, so every lane's l
   `CREAT` of a path no call before showed to exist, and the same of a `mkdir`'s path and a
   `rename`'s destination: since 2026-12-30 a file read and then renamed over, an atomic
   replace, is an input and not among them, and the run neither refuses nor removes one an older
-  file lists). Until
+  file lists). A call refused because the path was there (`EEXIST`, `EISDIR`, `ETXTBSY`, `ENOTEMPTY`; a
+  `mkdir`'s too since 2026-12-31, RC7) shows it, whatever the trace makes there later, and where the
+  trace leaves it in doubt the path is not listed: one removed by a call that began before the
+  call that made it returned, and a directory several processes raced to make where one refused
+  returned first, which is then to be removed by hand before a second replay (what only a call the
+  export leaves out shows, a `link` or a `chmod`, it does not know). Until
   2026-12-29 an open that failed, with `ENOENT` too, kept the path out.
 
 **Loading.** `aeiou load` reads the node's `file` relative to the document's directory and
