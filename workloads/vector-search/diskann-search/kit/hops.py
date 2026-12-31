@@ -54,6 +54,9 @@ def main():
         m = SUBMIT.match(line)
         if not m:
             if "/aeiou-query-mark" in line:      # search.py without --batch marks every query
+                if not marked:                   # what precedes the first mark is the load
+                    load = [x for v in q.values() for x in v]
+                    q.clear(); offs.clear()
                 marked = new = True
             continue
         tid, n = int(m.group(1)), int(m.group(3))
@@ -69,10 +72,8 @@ def main():
             first_tid = first_tid or tid
             q[tid].append([]); offs[tid].append([])
         q[tid][-1].append(n); offs[tid][-1].extend(o for _, o in io)
-    if marked:                                        # what precedes the first mark is the load
-        load = {t: v[0] for t, v in q.items()}
-        q = {t: v[1:] for t, v in q.items()}; offs = {t: v[1:] for t, v in offs.items()}
-        loadinfo = {"submits": sum(len(v) for v in load.values()), "requests": sum(sum(v) for v in load.values())}
+    if marked:
+        loadinfo = {"submits": sum(len(x) for x in load), "requests": sum(sum(x) for x in load)}
     else:
         loadinfo = None
         # with no centroids file the loader reads the medoid once itself: a first query of one round is that read

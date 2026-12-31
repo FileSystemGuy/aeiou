@@ -151,3 +151,17 @@ moves a published number is not here until the user has accepted it.
   README's Limits say fp32 only.
 - **Evidence:** test_diskann_build_params_from_a_trace_and_the_files_the_build_left; the output
   for a real fp32 build is byte for byte what it was.
+
+## 11. hops.py counted part of the node cache's load of a one-shard index as a query
+
+- **Level:** S1, common
+- **Where:** workloads/vector-search/diskann-search/kit/hops.py
+- **Found by:** Review, the real application, round 6 (smallkits), checking RC6 entry 31 on a
+  real index
+- **Defect:** Before the first query DiskANN reads the one medoid alone twice, in its loader and
+  as the cache's first level; the second began a query that held the rest of the load. A marked
+  search with no load lost its first query instead.
+- **Fix:** All before the first mark is the load, and nothing after it is.
+- **Evidence:** Real one-shard index, cache of 1,000: 1,001 queries, beam 32, node_cache 921
+  before; 1,000, 4, 1,954 after, of 1,000 real queries.
+  test_hops_counts_as_queries_what_follows_the_first_mark_and_nothing_before_it.

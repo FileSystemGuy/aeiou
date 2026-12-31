@@ -200,6 +200,27 @@ def test_hops_reads_an_index_built_in_one_shard(tmp_path, index):
     assert r.returncode == 1 and "is missing, and the centroids file beside it is not" in r.stderr, r.stderr
 
 
+def test_hops_counts_as_queries_what_follows_the_first_mark_and_nothing_before_it(tmp_path, index):
+    """The node cache of an index built in one shard is found from one medoid, so its load holds two reads of that
+    sector alone, the loader's and its first level: from the second on it was a query, of 1,033 reads in a real
+    trace. And a search with marks and no load, an index in shards without a cache, lost its first query."""
+    pytest.importorskip("numpy")
+    mark = '100 1.0 stat("/aeiou-query-mark", 0x7ffd) = -1 ENOENT (No such file or directory) <0.000005>\n'
+    queries = "".join(mark + "".join(_submit(2, s, True) for s in q) for q in ([[2], [10, 11], [20]], [[2], [10, 12]], [[2], [30, 31]]))
+    trace = tmp_path / "trace.txt"
+    trace.write_text(queries)
+    rep = json.loads(_hops(trace, index).stdout)
+    assert (rep["queries"], rep["before_first_query"], rep["sector_reads"]) == (3, {"submits": 0, "requests": 0}, 10)
+    (index / "ann_disk.index_medoids.bin").unlink()
+    load = [[2], [2], list(range(40, 72)), list(range(80, 120)), list(range(40, 48)), list(range(48, 56))]
+    trace.write_text("".join(_submit(0.5, s, True) for s in load) + queries.replace(_submit(2, [2], True), ""))   # a cached medoid is not read
+    rep = json.loads(_hops(trace, index).stdout)
+    assert (rep["queries"], rep["before_first_query"], rep["bulk_requests"]) == (3, {"submits": 5, "requests": 50}, 40)
+    assert (rep["rounds_per_query"], rep["reads_per_query"]["max"]) == ({"1": 2, "2": 1}, 3)
+    p = values_of(json.loads(_hops(trace, index, "--params", "doc").stdout))
+    assert (p["queries"], p["beam"], p["node_cache"]) == (3, 2, 90)
+
+
 def _split(line, k):
     """`line`, a call of a trace, as `strace -f` prints it when another thread's call comes between its start and its
     end: a read's buffer and length are known at its end, a write's at its start."""
