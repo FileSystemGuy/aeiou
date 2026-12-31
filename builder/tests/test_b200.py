@@ -731,9 +731,16 @@ shift; exec sh -c "$*"
 
 
 def _free_port():
+    """A port nothing listens on by IPv4 or IPv6: the kit's check looks at both, and an NFS client's helpers listen by
+    IPv6 alone on ports an IPv4 bind still gets."""
     import socket
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
+    if not socket.has_dualstack_ipv6():
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            return s.getsockname()[1]
+    with socket.socket(socket.AF_INET6) as s:
+        s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+        s.bind(("::", 0))
         return s.getsockname()[1]
 
 
