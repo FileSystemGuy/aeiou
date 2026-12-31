@@ -39,3 +39,37 @@ moves a published number is not here until the user has accepted it.
 - **Evidence:** New cases of a_signed_url_keeps_its_object_and_loses_what_signs_it (the old code
   not run on them; the adversary showed v0.10.3 keeping both); by hand, a capture's argv and
   endpoint.
+
+## 3. A failed request's error carried the password of AWS_ENDPOINT_URL into report.json
+
+- **Level:** S1, rare
+- **Where:** runner/aeiou/src/object.rs (io_err, said, Store::open, check_uri, check_dir),
+  endpoint.rs (parse), main.rs
+- **Found by:** Release binary against a closed port, round 6 (data)
+- **Defect:** object_store names a failed request by its URL, user and password included; io_err
+  passed it to the terminal and the report, under both --s3 modes, for run, datagen and
+  --resume. An endpoint s3://KEY:SECRET@BUCKET was taken as a bucket's name and repeated in the
+  options, the texts and the report.
+- **Fix:** Every library error is said without the user, the password and the signing parameters
+  of its URLs. A bucket's name with an @, or a : and an @ after it, and an endpoint of another
+  scheme, are refused and not repeated, for --endpoint, --resume, --settle, --grow, --shrink,
+  --root and --results.
+- **Evidence:** a_failed_request_is_reported_without_the_servers_password: 24 cases, all red
+  before, green after; credentials_in_an_endpoint_are_refused_and_not_repeated: ten URIs over
+  each option; the first fix let a secret with a / and another scheme through (the adversary's
+  review).
+
+## 4. AWS_ENDPOINT_URL with an unescaped / in its password was read as another host, and repeated or a panic
+
+- **Level:** S1, rare
+- **Where:** runner/aeiou/src/object.rs (from_env, used, unusable, hide, Store::open)
+- **Found by:** Adversarial review of the first fix, round 6 (data)
+- **Defect:** http://joe:12/SECRET@h was taken for the host joe with a path, the secret in the
+  terminal and report.json; other such URLs panicked in object_store (exit 101).
+- **Fix:** A URL variable the run will use is refused, by name and unrepeated, where the library
+  fails on it or where its password's end cannot be told; an empty or unused one is let be. What
+  stands before the host is left out of every error by its value.
+- **Evidence:**
+  a_url_of_the_environment_that_does_not_parse_cleanly_is_refused_and_not_repeated: seven
+  variables, six URLs; and a_url_of_the_environment_that_works_or_is_not_used_is_left_alone:
+  what the first form of the fix had stopped, now passing against MinIO.

@@ -1910,7 +1910,7 @@ fn credentials_in_an_endpoint_are_refused_and_not_repeated() {
         c.output().unwrap()
     };
     let run = |at: &str, results: &str, endpoint: &str| aeiou(&["run", ast, "--replicas", "1", "--root", at, "--results", results, "--endpoint", endpoint]);
-    let held = "credentials are read from AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY";
+    let held = "reads as credentials, which are read from AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY";
     let only = "the object engine knows `s3://BUCKET[/PREFIX]` only";
     let check = |o: Output, what: &str| {
         let said = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
@@ -1954,31 +1954,99 @@ fn credentials_in_an_endpoint_are_refused_and_not_repeated() {
     refused(&o, "Error performing");
     let said = String::from_utf8_lossy(&o.stdout).into_owned();
     assert!(said.contains("  endpoint = o=s3://bench/a@b/c:d@e?key=2 "), "{said}");
+    // and another tenant's bucket is a store's own form (Ceph's): the store judges it
+    let o = run("r", prefix, "o=s3://tenant:bucket/x");
+    refused(&o, "Error performing GET http://127.0.0.1:1/tenant:bucket/x");
+}
+
+/// `aeiou run` of `ast` on the bucket's `prefix` with only these `AWS_*` variables.
+fn run_in(dir: &Path, ast: &Path, prefix: &str, vars: &[(&str, &str)]) -> (Output, crate::common::Results) {
+    let res = crate::common::results("object", "in");
+    let mut c = Command::new(env!("CARGO_BIN_EXE_aeiou"));
+    c.args(["run", ast.to_str().unwrap(), "--replicas", "1", "--no-drop-caches", "--root", "r", "--endpoint", &format!("o=s3://bench/{prefix}"), "--results"]).arg(res.prefix()).current_dir(dir).env_remove("AEIOU_CONFIG");
+    for (k, _) in std::env::vars().filter(|(k, _)| k.starts_with("AWS_")) {
+        c.env_remove(k);
+    }
+    c.env("AWS_ALLOW_HTTP", "true").envs(vars.iter().copied());
+    (c.output().unwrap(), res)
 }
 
 /// A URL of the environment that can be read two ways, an unescaped `/` in its password, is
 /// refused with its variable named and its value not: `joe:12` was taken for the host and the
-/// rest, repeated in the report, for a path. One that does not parse panicked in the library.
+/// rest, repeated in the report, for a path. One a request cannot take panicked in the library;
+/// the character is named. Judged where the run uses the variable.
 #[test]
 fn a_url_of_the_environment_that_does_not_parse_cleanly_is_refused_and_not_repeated() {
     let dir = tmpdir("unclean");
     let ast = on_objects(&dir, "unclean", &put_object(4096));
-    let vars = ["AWS_ENDPOINT_URL", "AWS_ENDPOINT_URL_S3", "AWS_PROXY_URL", "AWS_METADATA_ENDPOINT", "AWS_CONTAINER_CREDENTIALS_FULL_URI", "AWS_ENDPOINT_URL_STS"];
-    for var in vars {
-        for url in ["http://joe:12/S3CR@127.0.0.1:1", "http://joe:S3CR/x@127.0.0.1:1", "http://joe:S3CR x@127.0.0.1:1", "http://joe:S3CRé@127.0.0.1:1"] {
-            let res = crate::common::results("object", "unclean");
-            let prefix = res.prefix();
-            for args in [vec!["run", ast.to_str().unwrap(), "--replicas", "1", "--root", "r", "--endpoint", "o=s3://bench/x", "--results", prefix.to_str().unwrap()], vec!["datagen", "--resume", "s3://bench/x"]] {
-                let mut c = Command::new(env!("CARGO_BIN_EXE_aeiou"));
-                c.args(args).current_dir(&*dir).env_remove("AEIOU_CONFIG").env("AWS_ENDPOINT_URL", "http://127.0.0.1:1").env("AWS_ALLOW_HTTP", "true").env("AWS_ACCESS_KEY_ID", USER).env("AWS_SECRET_ACCESS_KEY", "x").env(var, url);
-                let o = c.output().unwrap();
-                refused(&o, &format!("{var} is not a URL the engine can use"));
-                assert_ne!(o.status.code(), Some(101), "a panic");
-                let said = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
-                assert!(!said.contains("S3CR"), "{said}");
-            }
+    let (at, keys) = (("AWS_ENDPOINT_URL", "http://127.0.0.1:1"), [("AWS_ACCESS_KEY_ID", USER), ("AWS_SECRET_ACCESS_KEY", "x")]);
+    let with: [(&str, Vec<(&str, &str)>); 7] = [
+        ("AWS_ENDPOINT_URL", keys.to_vec()),
+        ("AWS_ENDPOINT", keys.to_vec()),
+        ("AWS_ENDPOINT_URL_S3", [&keys[..], &[at]].concat()),
+        ("AWS_PROXY_URL", [&keys[..], &[at]].concat()),
+        ("AWS_METADATA_ENDPOINT", vec![at]),
+        ("AWS_CONTAINER_CREDENTIALS_FULL_URI", vec![at, ("AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE", "/dev/null")]),
+        ("AWS_ENDPOINT_URL_STS", vec![at, ("AWS_WEB_IDENTITY_TOKEN_FILE", "/dev/null"), ("AWS_ROLE_ARN", "arn")]),
+    ];
+    for (var, others) in with {
+        for (url, why) in [
+            ("http://joe:12/S3CR@127.0.0.1:1", "cannot be told"),
+            ("http://joe:S3CR/x@127.0.0.1:1", "cannot be told"),
+            ("http://joe:12?S3CR@127.0.0.1:1", "cannot be told"),
+            ("http://joe:S3CR x@127.0.0.1:1", "` ` as %20"),
+            ("http://joe:S3CR^é@127.0.0.1:1", "`^` as %5E, `é` as %C3%A9"),
+            ("http://joe:S3CR@127.0.0.1:x", "its port"),
+        ] {
+            let (o, res) = run_in(&dir, &ast, "x", &[&others[..], &[(var, url)]].concat());
+            let said = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+            assert!(!said.contains("S3CR"), "{said}");
             assert_eq!(res.runs().iter().map(|r| crate::common::files_with(r, "S3CR").len()).sum::<usize>(), 0);
+            // a proxy's password may hold what a request's URL may not: the run goes on to fail to connect
+            if var != "AWS_PROXY_URL" || why == "cannot be told" {
+                refused(&o, &format!("{var} is not a URL the engine can use"));
+                refused(&o, why);
+                assert_eq!(o.status.code(), Some(2), "{said}");
+            } else {
+                assert!(!said.contains("is not a URL") && !o.status.success() && o.status.code() != Some(101), "{said}");
+            }
         }
+    }
+}
+
+/// What the refusals must leave alone: a variable that is empty is not set, one this run does not
+/// use is not judged, a proxy's password may hold what the library escapes, and a password what a
+/// URL may.
+#[test]
+fn a_url_of_the_environment_that_works_or_is_not_used_is_left_alone() {
+    let m = minio("a_url_of_the_environment_that_works_or_is_not_used_is_left_alone");
+    let dir = tmpdir("clean");
+    let ast = on_objects(&dir, "clean", &put_object(4096));
+    let at = |user: &str| m.url.replace("http://", &format!("http://{user}@"));
+    let bad = "http://joe:12/S3CR@h";
+    let mut cases: Vec<Vec<(&str, String)>> = vec![vec![("AWS_ENDPOINT_URL", m.url.clone())], vec![("AWS_ENDPOINT", m.url.clone())]];
+    for v in ["", "minio:9000", bad] {
+        cases.push(vec![("AWS_ENDPOINT_URL", v.into()), ("AWS_ENDPOINT_URL_S3", m.url.clone())]);
+        for var in ["AWS_ENDPOINT_URL_STS", "AWS_METADATA_ENDPOINT", "AWS_CONTAINER_CREDENTIALS_FULL_URI"] {
+            cases.push(vec![("AWS_ENDPOINT_URL", m.url.clone()), (var, v.into())]);
+        }
+    }
+    for var in ["AWS_PROXY_URL", "AWS_ENDPOINT_URL_S3"] {
+        cases.push(vec![("AWS_ENDPOINT_URL", m.url.clone()), (var, String::new())]);
+    }
+    for c in ["^", "|", "{", "}", "\"", "<", ">", "`", "é", "'", "@", "%2F"] {
+        cases.push(vec![("AWS_ENDPOINT_URL", m.url.clone()), ("AWS_PROXY_URL", at(&format!("joe:p{c}S3CR")))]);
+    }
+    for p in ["p'S3CR", "p@S3CR", "p%2FS3CR", "p;,=&$!*()+~S3CR"] {
+        cases.push(vec![("AWS_ENDPOINT_URL", at(&format!("joe:{p}")))]);
+    }
+    for (i, vars) in cases.iter().enumerate() {
+        let mut vars: Vec<(&str, &str)> = vars.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        vars.extend([("AWS_ACCESS_KEY_ID", USER), ("AWS_SECRET_ACCESS_KEY", m.secret.as_str()), ("AWS_REGION", "us-east-1")]);
+        let (o, res) = run_in(&dir, &ast, &format!("clean{i}"), &vars);
+        let said = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        assert!(o.status.success(), "{vars:?}: {said}");
+        assert!(!said.contains("S3CR") && crate::common::files_with(&res.run(), "S3CR").is_empty(), "{vars:?}: {said}");
     }
 }
 

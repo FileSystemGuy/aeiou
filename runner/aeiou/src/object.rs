@@ -250,13 +250,16 @@ pub fn is_uri(uri: &str) -> bool {
     uri.contains("://")
 }
 
-/// Whether `place`, an option's value, holds credentials where a URL has them: no bucket's name
-/// has a `:` or an `@`.
+/// Whether `place`, an option's value, holds credentials where a URL has them: an `@` in its first
+/// part, or a `:` there and an `@` after it, the secret then holding a `/`. A `:` alone is some
+/// stores' own (Ceph's `tenant:bucket`), and a prefix may hold both.
 fn holds_credentials(place: &str) -> bool {
-    place.split_once("://").is_some_and(|(scheme, rest)| rest.split('/').next().is_some_and(|b| b.contains([':', '@'])) || (scheme != "s3" && rest.contains('@')))
+    let rest = place.split_once("://").map_or("", |(_, rest)| rest);
+    let first = rest.split('/').next().unwrap_or("");
+    first.contains('@') || first.contains(':') && rest.contains('@')
 }
 
-const NO_CREDENTIALS: &str = "a bucket's name has no `:` and no `@`; credentials are read from AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY (the value given is not repeated here)";
+const NO_CREDENTIALS: &str = "what stands before an `@` reads as credentials, which are read from AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY alone (the value given is not repeated here)";
 
 /// Refuses an object endpoint that is not `s3://BUCKET[/PREFIX]`, before anything repeats it: the
 /// refusal says its scheme alone, since what else it holds may be a secret (RC7 review).
@@ -1041,9 +1044,12 @@ mod imp {
 
     /// The library's error as a message or a report says it. It names the request by its URL, the
     /// environment's with all it holds: here without the user and the password of each URL
-    /// (`bare_url`, in a text) and what signs one.
+    /// (`bare_url`, in a text; `hide`'s first, whose ends a text does not tell) and what signs one.
     fn said(e: &dyn std::fmt::Display) -> String {
-        let e = e.to_string();
+        let mut e = e.to_string();
+        for (held, shown) in HIDDEN.lock().unwrap_or_else(|p| p.into_inner()).iter() {
+            e = e.replace(held, shown);
+        }
         let mut urls = e.split("://");
         let mut out = urls.next().unwrap_or("").to_string();
         for u in urls {
@@ -1316,6 +1322,13 @@ mod imp {
         let mut o = object_store::ClientOptions::new().with_timeout_disabled();
         for (k, v) in std::env::vars() {
             if let Some(key) = k.to_ascii_lowercase().strip_prefix("aws_").and_then(|k| k.parse::<object_store::ClientConfigKey>().ok()) {
+                if key == object_store::ClientConfigKey::ProxyUrl {
+                    // empty is not set (`from_env`)
+                    if v.is_empty() {
+                        continue;
+                    }
+                    hide(&v);
+                }
                 o = o.with_config(key, v);
             }
         }
@@ -1348,17 +1361,107 @@ mod imp {
         }
     }
 
-    /// Whether a URL of the environment has one reading, so that nothing takes a part of its
-    /// password for the host or the path, and `object_store`, which panics on a URL it cannot
-    /// parse, can parse it. A `proxy` may be of any scheme, or of none.
-    fn clean_url(url: &str, proxy: bool) -> bool {
+    /// What the URLs of the environment hold up to their last `@`, and what `said` puts there.
+    static HIDDEN: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
+    /// Has `said` leave out all that stands before the host in `url`, wherever its password ends.
+    fn hide(url: &str) {
+        let Some(at) = url.rfind('@') else { return };
+        let (held, scheme) = (&url[..=at], url.split_once("://").map(|(s, _)| s));
+        // without a scheme, a user alone is a word any text may hold
+        if scheme.is_some() || held.contains(':') {
+            let shown = scheme.filter(|s| s.chars().all(|c| c.is_ascii_alphanumeric())).map_or(String::new(), |s| format!("{s}://"));
+            let mut hidden = HIDDEN.lock().unwrap_or_else(|p| p.into_inner());
+            if !hidden.iter().any(|(h, _)| h == held) {
+                hidden.push((held.to_string(), shown));
+                hidden.sort_by_key(|(h, _)| std::cmp::Reverse(h.len()));
+            }
+        }
+    }
+
+    /// The variables whose value is a URL; the library's own name of each is in the environment.
+    fn is_url(key: &AmazonS3ConfigKey) -> bool {
+        use AmazonS3ConfigKey as K;
+        matches!(key, K::S3Endpoint | K::Endpoint | K::StsEndpoint | K::MetadataEndpoint | K::ContainerCredentialsFullUri | K::Client(object_store::ClientConfigKey::ProxyUrl))
+    }
+
+    /// `AmazonS3Builder::from_env`, a URL's variable that is empty taken as not set, and the names
+    /// of the variables the URLs came from (`AWS_ENDPOINT` and `AWS_ENDPOINT_URL` are one key).
+    fn from_env() -> (AmazonS3Builder, Vec<(AmazonS3ConfigKey, String)>) {
+        let (mut b, mut urls) = (AmazonS3Builder::new(), Vec::new());
+        for (var, value) in std::env::vars_os() {
+            let (Some(var), Some(value)) = (var.to_str(), value.to_str()) else { continue };
+            let Some(key) = var.starts_with("AWS_").then(|| var.to_ascii_lowercase().parse::<AmazonS3ConfigKey>().ok()).flatten() else { continue };
+            if is_url(&key) {
+                if value.is_empty() {
+                    continue;
+                }
+                hide(value);
+                urls.retain(|(k, _)| *k != key);
+                urls.push((key.clone(), var.to_string()));
+            }
+            b = b.with_config(key, value);
+        }
+        (b, urls)
+    }
+
+    /// Whether the engine will use the URL `key` of the environment: `AmazonS3Builder::build`'s
+    /// choice of the endpoint, and of where credentials come from.
+    fn used(b: &AmazonS3Builder, key: &AmazonS3ConfigKey) -> bool {
+        use AmazonS3ConfigKey as K;
+        let has = |k: K| b.get_config_value(&k).is_some();
+        let fixed = has(K::AccessKeyId) || has(K::SecretAccessKey) || b.get_config_value(&K::SkipSignature).is_some_and(|v| yes(&v));
+        let web = has(K::WebIdentityTokenFile) && has(K::RoleArn);
+        let relative = has(K::ContainerCredentialsRelativeUri);
+        let full = has(K::ContainerCredentialsFullUri) && has(K::ContainerAuthorizationTokenFile);
+        match key {
+            K::Endpoint => !has(K::S3Endpoint),
+            K::StsEndpoint => !fixed && web,
+            K::ContainerCredentialsFullUri => !fixed && !web && !relative && full,
+            K::MetadataEndpoint => !fixed && !web && !relative && !full,
+            _ => true,
+        }
+    }
+
+    /// Whether the library's own request takes `url`; it panics at its first on one it does not.
+    fn is_uri_of_http(url: &str) -> bool {
+        let mut request = object_store::client::HttpRequest::new(object_store::client::HttpRequestBody::empty());
+        url.parse().map(|u| *request.uri_mut() = u).is_ok()
+    }
+
+    /// Why a URL of the environment is refused, its value unsaid: where its password ends cannot
+    /// be told, so a part of it would be taken for the host or the path, or the library fails on
+    /// it. A `proxy`'s may be of any scheme or none, and is parsed by the library with an error,
+    /// not a panic, more leniently than a request's.
+    fn unusable(url: &str, proxy: bool) -> Option<String> {
         let (scheme, rest) = match url.split_once("://") {
             Some(u) => u,
             None if proxy => ("http", url),
-            None => return false,
+            None => return Some("it does not begin with `http://` or `https://`".into()),
         };
         let (host, path) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+        if path.contains('@') && host.contains(':') && !host.starts_with('[') {
+            return Some("an `@` stands after a `/`, `?` or `#`, so where its password ends cannot be told: write a `/` in a password as %2F, a `?` as %3F, a `#` as %23, and an `@` in a path as %40".into());
+        }
+        if proxy {
+            return None;
+        }
+        if !["http", "https"].iter().any(|s| scheme.eq_ignore_ascii_case(s)) {
+            return Some("it does not begin with `http://` or `https://`".into());
+        }
         let (user, host) = host.rsplit_once('@').unwrap_or(("", host));
+        let mut refused: Vec<char> = Vec::new();
+        let in_user = |c: char| is_uri_of_http(&format!("http://u:{c}@h/"));
+        let in_path = |c: char| is_uri_of_http(&format!("http://h/{c}"));
+        for c in user.chars().filter(|c| !in_user(*c)).chain(path.chars().filter(|c| !in_path(*c))) {
+            if !refused.contains(&c) {
+                refused.push(c);
+            }
+        }
+        if !refused.is_empty() {
+            let each = refused.iter().map(|c| format!("`{}` as {}", c.escape_debug(), c.to_string().bytes().map(|b| format!("%{b:02X}")).collect::<String>()));
+            return Some(format!("it holds what a URL must write escaped: {}", each.collect::<Vec<_>>().join(", ")));
+        }
         let (name, port) = match host.strip_prefix('[').and_then(|h| h.split_once(']')) {
             Some((ip, "")) => (ip, ""),
             Some((ip, port)) => (ip, port.strip_prefix(':').unwrap_or("?")),
@@ -1368,13 +1471,10 @@ mod imp {
             true => name.parse::<std::net::Ipv6Addr>().is_ok(),
             false => !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || "-._".contains(c)),
         };
-        let plain = |s: &str| s.chars().all(|c| c.is_ascii_graphic() && !"\"<>[]\\^`{|}".contains(c));
-        (proxy || ["http", "https"].iter().any(|s| scheme.eq_ignore_ascii_case(s)))
-            && named
-            && (port.is_empty() || port.bytes().all(|c| c.is_ascii_digit()) && port.parse::<u16>().is_ok())
-            && plain(user)
-            && plain(path)
-            && !path.contains('@')
+        if !named || !(port.is_empty() || port.bytes().all(|c| c.is_ascii_digit()) && port.parse::<u16>().is_ok()) {
+            return Some("its host is not a name or an address in ASCII, or its port no number to 65535".into());
+        }
+        (!is_uri_of_http(url)).then(|| "it does not parse".into())
     }
 
     /// A server's URL as a message or a report shows it: no user, password, or query, where a
@@ -1428,21 +1528,15 @@ mod imp {
             let (bucket, prefix) = rest.split_once('/').unwrap_or((rest, ""));
             // no key has an empty component (`key`), so the names `full` compares have none either
             let prefix = prefix.split('/').filter(|c| !c.is_empty()).collect::<Vec<_>>().join("/");
-            let mut b = AmazonS3Builder::from_env().with_bucket_name(bucket).with_http_connector(Ranged).with_client_options(client_options()).with_retry(retry_config());
+            let (b, urls) = from_env();
+            let mut b = b.with_bucket_name(bucket).with_http_connector(Ranged).with_client_options(client_options()).with_retry(retry_config());
             if std::env::var_os("AWS_VIRTUAL_HOSTED_STYLE_REQUEST").is_none() {
                 b = b.with_virtual_hosted_style_request(false);
             }
-            for (key, var) in [
-                (AmazonS3ConfigKey::S3Endpoint, "AWS_ENDPOINT_URL_S3"),
-                (AmazonS3ConfigKey::Endpoint, "AWS_ENDPOINT_URL"),
-                (AmazonS3ConfigKey::StsEndpoint, "AWS_ENDPOINT_URL_STS"),
-                (AmazonS3ConfigKey::MetadataEndpoint, "AWS_METADATA_ENDPOINT"),
-                (AmazonS3ConfigKey::ContainerCredentialsFullUri, "AWS_CONTAINER_CREDENTIALS_FULL_URI"),
-                (AmazonS3ConfigKey::Client(object_store::ClientConfigKey::ProxyUrl), "AWS_PROXY_URL"),
-            ] {
-                let proxy = var == "AWS_PROXY_URL";
-                if b.get_config_value(&key).is_some_and(|u| !clean_url(&u, proxy)) {
-                    anyhow::bail!("{var} is not a URL the engine can use: http://[USER:PASSWORD@]HOST[:PORT][/PATH], in ASCII, a password's `/`, `?`, `#`, `[`, `]` and space written %2F, %3F, %23, %5B, %5D and %20, and an `@` past the host %40 (its value, which may hold a password, is not repeated here)");
+            for (key, var) in &urls {
+                let proxy = matches!(key, AmazonS3ConfigKey::Client(_));
+                if let Some(why) = b.get_config_value(key).filter(|_| used(&b, key)).and_then(|u| unusable(&u, proxy)) {
+                    anyhow::bail!("{var} is not a URL the engine can use, http://[USER:PASSWORD@]HOST[:PORT][/PATH]: {why} (its value, which may hold a password, is not repeated here)");
                 }
             }
             let url = b.get_config_value(&AmazonS3ConfigKey::S3Endpoint).or_else(|| b.get_config_value(&AmazonS3ConfigKey::Endpoint));
@@ -1450,7 +1544,8 @@ mod imp {
                 // the HTTP client refuses it at its first request, as a "builder error"
                 let allowed = client_options().get_config_value(&object_store::ClientConfigKey::AllowHttp).is_some_and(|v| yes(&v));
                 if url.to_ascii_lowercase().starts_with("http://") && !allowed {
-                    let var = if b.get_config_value(&AmazonS3ConfigKey::S3Endpoint).is_some() { "AWS_ENDPOINT_URL_S3" } else { "AWS_ENDPOINT_URL" };
+                    let key = if b.get_config_value(&AmazonS3ConfigKey::S3Endpoint).is_some() { AmazonS3ConfigKey::S3Endpoint } else { AmazonS3ConfigKey::Endpoint };
+                    let var = urls.iter().find(|(k, _)| *k == key).map_or("AWS_ENDPOINT_URL", |(_, v)| v);
                     anyhow::bail!("{var} is plain HTTP ({}), which the engine uses only with AWS_ALLOW_HTTP=true", bare_url(url));
                 }
             }
@@ -1948,14 +2043,47 @@ mod imp {
         }
 
         #[test]
-        fn a_url_of_the_environment_has_one_reading() {
-            for u in ["http://127.0.0.1:9000", "HTTPS://s3.example.com/", "http://minio_1:9000/a/b%40c?x=y", "http://[::1]:9000", "http://[fe80::1]", "http://u:p@h", "http://u:p'@%2F:q@h:1/", "http://token@h", "http://h:"] {
-                assert!(clean_url(u, false) && clean_url(u, true), "{u}");
+        fn a_url_of_the_environment_is_refused_where_it_has_two_readings_or_the_library_fails() {
+            for u in [
+                "http://127.0.0.1:9000", "HTTPS://s3.example.com/", "http://minio_1:9000/a/b%40c?x=y", "http://[::1]:9000", "http://[::1]:9000/a@b", "http://[fe80::1]", "http://u:p@h",
+                "http://u:p'@%2F:q@h:1/", "http://u:;,=&$!*()+~@h", "http://token@h", "http://h:", "http://h/a@b",
+            ] {
+                assert_eq!((unusable(u, false), unusable(u, true)), (None, None), "{u}");
             }
-            for u in ["", "h:9000", "ftp://h", "http://", "http://:9000", "http://u:12/S3CR@h", "http://u:12?S3CR@h", "http://u:12#S3CR@h", "http://u:S3/CR@h", "http://u:S3 CR@h", "http://u:S3[CR@h", "http://u:é@h", "http://é.com", "http://h:99999", "http://h:+9", "http://[::1", "http://[::1]9", "http://[h]", "http://h x", "http://h/a@b", "http://u:p@h x:1", "http://u:a://b@h"] {
-                assert!(!clean_url(u, false), "{u}");
+            for (u, want) in [
+                ("h:9000", "does not begin with"), ("ftp://h", "does not begin with"), ("http://", "its host"), ("http://:9000", "its host"), ("http://é.com", "its host"), ("http://h x", "its host"),
+                ("http://h:99999", "its port"), ("http://h:+9", "its port"), ("http://[::1", "its host"), ("http://[::1]9", "its port"), ("http://[h]", "its host"),
+                ("http://u:12/S3CR@h", "cannot be told"), ("http://u:12?S3CR@h", "cannot be told"), ("http://u:12#S3CR@h", "cannot be told"), ("http://u:S3/CR@h", "cannot be told"), ("http://u:a://b@h", "cannot be told"),
+                ("http://u:p@S3/CR@h", "cannot be told"), ("http://u:S3 CR@h", "` ` as %20"), ("http://u:^S3é^CR@h", "`^` as %5E, `é` as %C3%A9"), ("http://h/a b", "` ` as %20"),
+            ] {
+                let why = unusable(u, false).unwrap_or_else(|| panic!("{u} was taken"));
+                assert!(why.contains(want) && !why.contains("S3") && !why.contains("CR"), "{u}: {why}");
             }
-            assert!(clean_url("proxy:3128", true) && clean_url("socks5://u:p@h:1", true) && !clean_url("u:12/S3CR@h", true));
+            for u in ["proxy:3128", "socks5://u:p@h:1", "http://u:^|{}\"<>`é@h"] {
+                assert_eq!(unusable(u, true), None, "{u}");
+            }
+            assert!(unusable("u:12/S3CR@h", true).is_some());
+        }
+
+        #[test]
+        fn a_place_with_credentials_is_refused_and_a_name_with_a_colon_is_not() {
+            for u in ["s3://bench", "s3://bench/a@b/c:d@e", "s3://tenant:bucket/x", "s3://tenant$bucket/x", "s3://My_Bucket.x-1//a//"] {
+                super::super::check_uri(u).unwrap();
+                super::super::check_dir("--root", std::path::Path::new(u)).unwrap();
+            }
+            for u in ["s3://K:S@b", "s3://S@b/x", "s3://K:S/T@b/x", "s3://K:S/T/U@b/x"] {
+                assert!(super::super::check_uri(u).is_err() && super::super::check_dir("--root", std::path::Path::new(u)).is_err(), "{u}");
+            }
+            for d in ["/a:b", "u:p@h", "h:/export@x", "a?x=1&key=2", "https://h/a@b"] {
+                super::super::check_dir("--root", std::path::Path::new(d)).unwrap();
+            }
+        }
+
+        #[test]
+        fn what_a_url_of_the_environment_holds_is_left_out_of_an_error() {
+            hide("http://hide:12/S3CR@h:1/x");
+            hide("hide:34#S3CR@proxy:3128");
+            assert_eq!(said(&"GET http://hide:12/S3CR@h:1/x/k and hide:34#S3CR@proxy:3128 failed"), "GET http://h:1/x/k and proxy:3128 failed");
         }
 
         #[test]

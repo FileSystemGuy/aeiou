@@ -4070,8 +4070,9 @@ on, the environment's URL without its user, password, or query, and the `region`
 prints too (2026-12-29, RC3: two stores' reports read the same). A failed request's error, which
 names it by its URL, is said without them too (2026-12-30, RC7). An endpoint or a `ROOT` with
 credentials in it (`s3://KEY:SECRET@BUCKET`), or of another scheme, is refused and not repeated,
-and so is a URL of the environment (`AWS_ENDPOINT_URL`, `AWS_PROXY_URL`) that does not parse
-cleanly, a `/` in its password not written `%2F`.
+and so is a URL of the environment (`AWS_ENDPOINT_URL`, `AWS_PROXY_URL`, a credential service's)
+that the run would use and the library fails on, or in which where a password ends cannot be told
+(a `/` in it not written `%2F`). Such a variable that is empty is taken as not set.
 
 **Timeouts and retries (2026-10-15, RC1 review, bug R31).** A request has no deadline:
 `object_store`'s default of 30 s from the first byte sent to the last received cut off any
