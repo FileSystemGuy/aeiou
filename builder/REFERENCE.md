@@ -1334,7 +1334,8 @@ a lane per client host; errors by status (404 `ENOENT`, 403 `EACCES`, else `EIO`
 open's or the stat's `ret`, and a failed completion or abort's as the close's, a failed abort
 removing nothing; a GET or HEAD answered 304 Not Modified a stat that succeeded, counted under
 `not_modified` (2026-11-02, `FS_API_SWEEP.md` S-16: it was an `EIO` open, and a failed
-completion a close that succeeded); requests outside the root, without an engine call behind them,
+completion a close that succeeded); a capture's own anchors left out and counted under
+`anchors_left_out` (2026-12-30, RC7); requests outside the root, without an engine call behind them,
 without a time, or parts without a start are counted under `notes`, as is `ranges_unknown`
 for an access log's partial GET. A MinIO GET is placed by the response's `Content-Range`, else
 the request's `Range` from a start; a suffix range, a part GET, or several ranges with neither

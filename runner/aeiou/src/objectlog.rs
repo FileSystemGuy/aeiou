@@ -524,6 +524,13 @@ fn s3_request(line: &str, no: usize) -> Result<Request> {
     })
 }
 
+/// Whether a request is an anchor of `aeiou-trace capture`'s own (`requests::anchor`), a `HEAD` of
+/// `aeiou-anchor-ID-start` or `-end` under the endpoint's path, whatever the store answered.
+fn is_anchor(r: &Request) -> bool {
+    let name = r.key.rsplit('/').next().unwrap_or("");
+    HEAD.contains(&r.op.as_str()) && name.starts_with("aeiou-anchor-") && (name.ends_with("-start") || name.ends_with("-end"))
+}
+
 fn under(path: &str, root: &str) -> bool {
     path == root || path.starts_with(&format!("{root}/"))
 }
@@ -627,6 +634,10 @@ fn pass(open: &Opener, root: &str, exclude: &[String], format: &str, ex: &mut Ex
             s3_request(line, no)?
         };
         n += 1;
+        if is_anchor(&r) {
+            note("anchors_left_out");
+            return Ok(());
+        }
         if r.start.is_none() {
             note("requests_without_time");
         } else if !r.timed {
@@ -1019,6 +1030,29 @@ mod tests {
         let mut out = Vec::new();
         let s = export(&open, "bench", &[], "aeiou-requests", &mut out).unwrap();
         assert_eq!(s.header["lanes"], 2, "{}", s.header);
+    }
+
+    /// RC7 (2026-12-30): the two requests `aeiou-trace capture` sends each `--endpoint` to mark its
+    /// start and end (`capture.rs`) were counted as the application's in the store's own log.
+    #[test]
+    fn the_captures_anchors_are_not_the_applications_requests() {
+        let entry = |api: &str, object: &str, status: i64| json!({"time": "2026-12-30T10:00:00.5Z", "api": {"name": api, "bucket": "b", "object": object, "statusCode": status, "rx": 0, "tx": 10, "timeToResponse": "1000000ns"}, "remotehost": "h"});
+        for under in ["", "run/7/"] {
+            let lines = [
+                entry("HeadObject", &format!("{under}aeiou-anchor-job-1-start"), 403),
+                entry("GetObject", &format!("{under}a"), 200),
+                // names that are the application's
+                entry("HeadObject", &format!("{under}my-aeiou-anchor-x"), 200),
+                entry("HeadObject", &format!("{under}aeiou-anchor-notes/a"), 200),
+                entry("GetObject", &format!("{under}aeiou-anchor-job-1-start"), 200),
+                entry("HeadObject", &format!("{under}aeiou-anchor-job-1-end"), 403),
+            ];
+            let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+            let open = || -> std::io::Result<Box<dyn std::io::BufRead>> { Ok(Box::new(std::io::Cursor::new(text.clone().into_bytes()))) };
+            let (doc, requests) = metrics(&open, "b", &[], "minio-audit", None).unwrap();
+            assert_eq!((doc["total"]["counts"]["stat"].as_u64(), doc["total"]["counts"]["open"].as_u64()), (Some(2), Some(2)), "{}", doc["total"]);
+            assert_eq!((requests, doc["notes"]["anchors_left_out"].as_u64()), (6, Some(2)), "{}", doc["notes"]);
+        }
     }
 
     /// A body of no stated length (`chunked`) is not one of no bytes: said, unless the answer's

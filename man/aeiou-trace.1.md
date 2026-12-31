@@ -745,7 +745,8 @@ log is an ordinary trace file: the `trace` node runs it against the declared end
   (`end_is_response_head`).
 
 A request for a key that is no path below the root (a `..` component, a leading `/`, a NUL) is left out
-and counted under `requests_key_not_a_path`.
+and counted under `requests_key_not_a_path`; so are the anchors of a capture (a `HEAD` of a key whose last
+part is `aeiou-anchor-ID-start` or `-end`, "Anchors" below), under `anchors_left_out`.
 
 A log is read in the order of its lines, which the trace file keeps: a record whose own
 time (MinIO's `time`, S3's `[time]`) is earlier than one before it is counted under

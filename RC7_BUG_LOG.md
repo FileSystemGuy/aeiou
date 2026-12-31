@@ -328,3 +328,15 @@ moves a published number is not here until the user has accepted it.
   test_the_rest_of_a_model_needs_the_room_of_the_rest,
   test_the_snapshot_that_vllm_is_told_to_read_is_the_one_looked_at, and
   test_weights_without_an_index_are_held_as_their_names_say failed on the first fix.
+
+## 24. A store's log counted the capture's own anchors as the application's requests
+
+- **Level:** S1, rare
+- **Where:** runner/aeiou/src/objectlog.rs `pass`
+- **Found by:** Round 6 finder (trace), finding 4
+- **Defect:** The two HEADs `aeiou-trace capture --endpoint` sends to mark its start and end
+  were read as two stats of the application in metrics, export, and digest of the store's log.
+- **Fix:** A HEAD of a key whose last part is aeiou-anchor-ID-start or -end is left out and
+  counted under `anchors_left_out`.
+- **Evidence:** the_captures_anchors_are_not_the_applications_requests: 4 stats before, 2 after,
+  names like an anchor's kept.
