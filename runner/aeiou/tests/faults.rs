@@ -250,11 +250,17 @@ fn a_run_whose_results_are_lost_fails() {
     assert!(err(&o).contains("the storage lost") && err(&o).contains("Input/output error"), "{}", err(&o));
     assert!(serde_json::from_str::<Value>(&report).unwrap()["verdict"]["error"].as_str().unwrap().contains("Input/output error"), "{report}");
     for (call, what) in [("close", "the order log"), ("close", "report.json"), ("fsync", "report.json")] {
-        let failed = (1..150).any(|k| {
+        // which call of its thread the file's own is can differ by one from run to run (a joined thread is listed in
+        // /proc a moment longer, and its name read), so a sweep can step over it, as one did in CI: up to three
+        let mut said = Vec::new();
+        let failed = (0..3).any(|_| (1..150).any(|k| {
             let (o, ..) = run(Some(&format!("{call}:error=EIO:when={k}")));
+            if !o.status.success() {
+                said.push(format!("{k}: {:?} {}", o.status.code(), err(&o).lines().last().unwrap_or_default()));
+            }
             o.status.code() == Some(1) && err(&o).contains(what) && err(&o).contains("Input/output error")
-        });
-        assert!(failed, "no {call} that fails is said to be of {what}");
+        }));
+        assert!(failed, "no {call} that fails is said to be of {what}:\n{}", said.join("\n"));
     }
 }
 
