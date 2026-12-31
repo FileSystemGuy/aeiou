@@ -4,9 +4,13 @@ and the popularity of lists over a query set (both fitted), and the read lengths
 trace measures (`distance`, the scan time of a query), or replaces a fitted value. The prefetch
 threads are the abstract's to derive (min(prefetch_nthread, batch * nprobe)), so none is written.
 
-    python params.py OUT QUERIES.fvecs TRACE DOC [--nprobe 64] [--calls 20] [--threads 1] [--batch 1] [--set NAME=VALUE]...
+    python params.py OUT QUERIES.fvecs TRACE DOC [--nprobe 64] [--queries 200] [--threads N] [--batch 1] [--set NAME=VALUE]...
+
+`--nprobe`, `--queries`, `--threads`, and `--batch` are the ones the traced search.py was given, their defaults its own.
+FAISS cuts a call's queries into min(threads, batch) slices; the abstract's `threads` are those slices, its `batch` the
+queries of one, and its `calls` the queries over the call's (2026-12-30: until then the numbers went in as given).
 """
-import argparse, json, os, re
+import argparse, json, os, re, sys
 import numpy as np
 
 from search import fvecs
@@ -26,6 +30,21 @@ def whole(lines):
             yield begun.pop(pid) + line.split(" resumed>", 1)[1]
         else:
             yield line
+
+
+def load(threads, batch, queries, given=()):
+    """The abstract's load of search.py's: `threads` the slices FAISS cuts a call of `batch` queries into, `batch` the
+    queries of one slice, `calls` the calls `queries` make. `given` are the names --set gives, not judged here."""
+    if threads < 1 and batch > 1 and "threads" not in given:
+        raise SystemExit("params.py: --threads is needed with --batch above 1: the OpenMP threads the traced search had (search.py's default "
+                         "is every CPU of its host)")
+    slices = max(1, min(threads, batch))
+    if batch % slices and not {"threads", "batch"} <= set(given):
+        raise SystemExit(f"params.py: FAISS cuts a call of {batch} queries into {slices} slices of unequal size, and the abstract's are equal: trace a "
+                         "search whose --batch is a multiple of its --threads, or give both --set threads= and --set batch= (queries a slice)")
+    if queries % batch:
+        print(f"params.py: the last of the {-(-queries // batch)} calls has {queries % batch} queries and is counted as {batch}", file=sys.stderr)
+    return {"threads": slices, "batch": batch // slices, "calls": -(-queries // batch)}
 
 
 def params(a, size, probes, code_size, trace, index_bytes):
@@ -57,16 +76,19 @@ def params(a, size, probes, code_size, trace, index_bytes):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("out"); ap.add_argument("queries_file"); ap.add_argument("trace"); ap.add_argument("doc")
-    ap.add_argument("--nprobe", type=int, default=64)
-    ap.add_argument("--calls", type=int, default=20)
-    ap.add_argument("--threads", type=int, default=1)
-    ap.add_argument("--batch", type=int, default=1)
+    ap.add_argument("--nprobe", type=int, default=64, help="search.py's: the lists probed a query [default: 64]")
+    ap.add_argument("--queries", type=int, default=200, help="search.py's: the queries searched, at most the file's [default: 200]")
+    ap.add_argument("--threads", type=int, default=0, help="search.py's: the OpenMP threads; needed with --batch above 1")
+    ap.add_argument("--batch", type=int, default=1, help="search.py's: the queries of one search call, over all its threads [default: 1]")
     ap.add_argument("--set", action="append", default=[], metavar="NAME=VALUE",
                     help="a value no trace measures (distance, the scan time of a query), as JSON")
     a = ap.parse_args()
+    if min(a.nprobe, a.queries, a.batch) < 1:
+        ap.error("--nprobe, --queries, and --batch are at least 1")
     import faiss                                     # here, so that `params` needs numpy alone (tests)
 
     xq = fvecs(a.queries_file)
+    vars(a).update(load(a.threads, a.batch, min(a.queries, len(xq)), [kv.split("=", 1)[0] for kv in a.set]))
     with open(a.trace) as f:                         # before the chdir: a relative path is the caller's (until 2026-10-15 OUT's)
         trace = f.readlines()
     os.chdir(a.out)

@@ -2126,7 +2126,8 @@ def test_faiss_kit_builds_searches_fits_and_faults_the_case_s_index(tmp_path):
     (tmp_path / "trace.txt").write_text(
         f'9 1.0 read(5<{tmp_path}/out/populated.index>, "IwPQ"..., 8192) = 8192 <0.000010>\n'
         f'9 1.1 read(5<{tmp_path}/out/populated.index>, ""..., 516096) = 400 <0.000010>\n')
-    r, calls = _standin_run(tmp_path, kit / "params.py", "out", "sift/sift_query.fvecs", "trace.txt", "a doc", "--set", f"distance={case['distance']}", cwd=tmp_path)
+    r, calls = _standin_run(tmp_path, kit / "params.py", "out", "sift/sift_query.fvecs", "trace.txt", "a doc", "--queries", 20, "--threads", 1,
+                            "--set", f"distance={case['distance']}", cwd=tmp_path)
     assert r.returncode == 0, r.stderr
     f = json.loads(r.stdout)
     p = values_of(f)
@@ -2136,6 +2137,21 @@ def test_faiss_kit_builds_searches_fits_and_faults_the_case_s_index(tmp_path):
     assert p["index_bytes"] == (tmp_path / "out/populated.index").stat().st_size and p["index_reads"] == [8192, 516096]
     assert (p["list_bytes"]["lognormal"]["min"], p["list_bytes"]["lognormal"]["max"]) == (0, case["code_size"] + 8)
     assert [(c["n"], c["k"]) for c in _calls(calls, "quantizer.search")] == [(400, case["nprobe"])]
+
+    # search.py's own options of a call cut into slices: the reads planned are the lists the search probes (RC7)
+    def fit(*args):
+        r, _ = _standin_run(tmp_path, kit / "params.py", "out", "sift/sift_query.fvecs", "trace.txt", "a doc", *args, cwd=tmp_path)
+        return r, {k: v for k, v in values_of(json.loads(r.stdout)).items() if k in ("threads", "batch", "calls")} if r.returncode == 0 else {}
+    assert fit("--queries", 320, "--batch", 16, "--threads", 4)[1] == {"threads": 4, "batch": 4, "calls": 20}
+    assert fit("--threads", 8)[1] == {"threads": 1, "batch": 1, "calls": 200}        # a call of one query is one slice
+    r, got = fit("--queries", 1000, "--batch", 16, "--threads", 16)                  # the file has 400
+    assert got == {"threads": 16, "batch": 1, "calls": 25} and r.stderr == ""
+    r, got = fit("--queries", 40, "--batch", 16, "--threads", 4)
+    assert got["calls"] == 3 and "the last of the 3 calls has 8 queries and is counted as 16" in r.stderr
+    for args, why in ((("--batch", 20, "--threads", 8), "20 queries into 8 slices of unequal size"), (("--batch", 16), "--threads is needed with --batch above 1")):
+        r, _ = fit(*args)
+        assert r.returncode == 1 and why in r.stderr, r.stderr
+    assert fit("--queries", 40, "--batch", 20, "--threads", 8, "--set", "threads=5", "--set", "batch=4")[1] == {"threads": 5, "batch": 4, "calls": 2}
 
     r, calls = _standin_run(tmp_path, kit / "faults.py", "out", "sift/sift_query.fvecs", "--queries", 1, "--threads", 1, cwd=tmp_path)
     assert r.returncode == 0, r.stderr
