@@ -2129,7 +2129,8 @@ building it is `DESIGN_REVIEW.md` §3.25.
   turns a line `INT` or `TERM` on the session's stdin into that signal for the `exec`ed
   command, and the launcher writes that line to every rank, waits for them, and exits 130 or
   143 (`aeiou-launch(1)`, SIGNALS; since 2026-12-30, RC5, a closed terminal's `SIGHUP` and
-  `SIGQUIT` too, sent as `TERM`, 129 and 131); each rank's lines are prefixed by a shell `read` loop, one
+  `SIGQUIT` too, sent as `TERM`, 129 and 131; since the same day, RC6, the watcher is in a process group
+  of its own and falls back on `sudo -n kill`, without which a command under `sudo -n` got no signal); each rank's lines are prefixed by a shell `read` loop, one
   write per line, so they stay whole in a file or a pipe (a block-buffered `sed` spliced
   them). `aeiou datagen` across hosts is the same loop (§5); the
   `Done` message and `Server::gathered` are its reduction, a JSON document per rank. Since

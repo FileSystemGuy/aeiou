@@ -7,6 +7,7 @@ kept whole in a file."""
 import os
 import pathlib
 import re
+import shutil
 import signal
 import stat
 import subprocess
@@ -17,10 +18,9 @@ import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 LAUNCH = ROOT / "runner" / "aeiou-launch"
-# the watcher in front of every remote command: a line INT or TERM on the session's stdin is
-# that signal for the command
-WATCH = "exec 3<&0 </dev/null; { while read -r s <&3; do case $s in INT|TERM) kill -s $s $$ ;; esac; done; } >/dev/null 2>&1 & exec 3<&-"
-
+# the watcher in front of every remote command, as the script has it: a line INT or TERM on the
+# session's stdin is that signal for the command
+WATCH = "exec sh -c '" + re.search(r"^watch='(.*)'$", LAUNCH.read_text(), re.M).group(1) + "' aeiou-launch"
 
 def shim(tmp_path, body='echo "$@"\n'):
     p = tmp_path / "rsh"
@@ -327,3 +327,122 @@ def test_nothing_the_launcher_leaves_behind_holds_its_output(tmp_path):
     finally:
         os.killpg(p.pid, signal.SIGTERM)
         p.communicate(timeout=20)
+
+
+SUDO = f"""#!{sys.executable}
+# `sudo -n COMMAND` as sudo relays signals: none that a process of its own (the command's) group sent
+import os, signal, subprocess, sys
+if sys.argv[2] == "kill":
+    os.execv("/bin/kill", sys.argv[2:])
+signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGINT, signal.SIGTERM, signal.SIGCHLD])
+child = subprocess.Popen(sys.argv[2:], preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_UNBLOCK, [signal.SIGINT, signal.SIGTERM, signal.SIGCHLD]))
+while child.poll() is None:
+    s = signal.sigwaitinfo([signal.SIGINT, signal.SIGTERM, signal.SIGCHLD])
+    if s.si_signo == signal.SIGCHLD:
+        continue
+    try:
+        own = os.getpgid(s.si_pid) == os.getpgrp()
+    except ProcessLookupError:
+        own = False
+    if not own:
+        child.send_signal(s.si_signo)
+sys.exit(child.returncode)
+"""
+
+
+def a_host(tmp_path, sh="/bin/sh", without=(), user_may_not_kill=False):
+    """A remote host's PATH: `sh`, the sudo above, and what the watcher and the tests' commands call."""
+    d = tmp_path / "bin"
+    d.mkdir()
+    for t in ("setsid", "sleep", "kill"):
+        if t not in without:
+            (d / t).symlink_to(shutil.which(t))
+    files = {"sudo": SUDO}
+    if user_may_not_kill:                                     # a process of root's, as sudo is
+        files["sh"] = f'#!/bin/sh\nshift; s=$1; shift; exec {sh} -c "kill() {{ return 1; }}; $s" "$@"\n'
+    else:
+        (d / "sh").symlink_to(sh)
+    for name, text in files.items():
+        (d / name).write_text(text)
+        (d / name).chmod(0o755)
+    return str(d)
+
+
+def marked(mark):
+    """The processes whose environment has `mark`, and what each is."""
+    found = {}
+    for d in pathlib.Path("/proc").glob("[0-9]*"):
+        try:
+            if mark.encode() in (d / "environ").read_bytes() and (d / "stat").read_text().rsplit(")", 1)[1].split()[0] != "Z":
+                found[int(d.name)] = (d / "cmdline").read_bytes().replace(b"\0", b" ").decode()
+        except OSError:
+            continue
+    return found
+
+
+def until(what, seconds=20):
+    deadline = time.time() + seconds
+    while not what():
+        assert time.time() < deadline
+        time.sleep(0.02)
+
+
+RANK = "trap 'echo by INT; exit 130' INT; trap 'echo by TERM; exit 143' TERM; echo up; i=0; while [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done"
+BASH = shutil.which("bash")
+
+
+@pytest.mark.parametrize("host,sudo", [
+    ({}, False), ({}, True), ({"user_may_not_kill": True}, True),
+    ({"without": ["setsid"]}, False), ({"without": ["setsid"], "sh": BASH}, False), ({"without": ["setsid"], "sh": BASH}, True),
+], ids=["plain", "sudo", "sudo-is-root-s", "no-setsid", "no-setsid-bash", "no-setsid-bash-sudo"])
+@pytest.mark.parametrize("end", ["INT", "TERM", "itself", "fails", "ssh gone"])
+def test_the_remote_command_is_signalled_and_leaves_nothing(tmp_path, host, sudo, end):
+    """RC6: a command under `sudo -n` never got the signal, sudo passing on none that its own process
+    group sent, where the watcher was; nor may a user signal a sudo, which is root's. And whatever
+    ends a session, the watcher goes with it."""
+    script = {"itself": "echo up; exit 0", "fails": "echo up; exit 7"}.get(end, RANK)
+    code, lines, err = launch(tmp_path, "a", "--", *(["sudo", "-n"] if sudo else []), "sh", "-c", script, body='printf "%s\\n" "$2"\n')
+    remote = lines[0].split("] ", 1)[1]
+    mark = f"AEIOU_TEST={tmp_path}"
+    p = subprocess.Popen(["/bin/sh", "-c", remote], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, start_new_session=True,
+                         env={"PATH": a_host(tmp_path, **host), "AEIOU_TEST": str(tmp_path)})
+    try:
+        assert p.stdout.readline() == "up\n"
+        if end in ("INT", "TERM"):
+            p.stdin.write(end + "\n")
+            p.stdin.flush()
+            assert p.stdout.readline() == f"by {end}\n"
+            assert p.wait(timeout=20) == {"INT": 130, "TERM": 143}[end]
+        elif end == "ssh gone":
+            watcher = lambda: [c for c in marked(mark).values() if "while read" in c]
+            assert watcher()
+            p.stdin.close()
+            until(lambda: not watcher())
+            assert p.poll() is None                                              # no signal: the command goes on
+            for pid in marked(mark):
+                os.kill(pid, signal.SIGKILL)
+        else:
+            assert p.wait(timeout=20) == {"itself": 0, "fails": 7}[end]
+        if not p.stdin.closed:
+            p.stdin.close()                                                      # as sshd does then
+        until(lambda: not marked(mark))
+    finally:
+        for pid in marked(mark):
+            os.kill(pid, signal.SIGKILL)
+
+
+def test_ctrl_c_stops_ranks_under_sudo(tmp_path):
+    """The same through the launcher, the way QUICKSTART starts a run that drops the caches."""
+    path = a_host(tmp_path)
+    env = {**os.environ, "AEIOU_RSH": str(ssh_shim(tmp_path)), "PATH": f"{path}:{os.environ['PATH']}"}
+    out = tmp_path / "out"
+    with open(out, "w") as f:
+        p = subprocess.Popen([str(LAUNCH), "a", "b", "--", "sudo", "-n", "sh", "-c", RANK], stdout=f, stderr=subprocess.STDOUT, env=env, start_new_session=True)
+        try:
+            until(lambda: out.read_text().count("] up") == 2)
+            p.send_signal(signal.SIGINT)
+            assert p.wait(timeout=15) == 130, out.read_text()
+        finally:
+            if p.poll() is None:
+                os.killpg(p.pid, signal.SIGKILL)
+    assert all(f"[{r} {h}] by INT" in out.read_text() for r, h in ((0, "a"), (1, "b"))), out.read_text()

@@ -88,9 +88,14 @@ preceded by a small watcher, in the remote shell, that reads that input and send
 signal named by each line, `INT` or `TERM`, to the command (which the remote shell `exec`s,
 so it keeps the shell's pid); the end of the input with no line, when the command has
 exited or ssh has gone, signals nothing. The command's own standard input is `/dev/null`. So
-the remote login shell must be a POSIX shell, and the ssh of `AEIOU_RSH` must pass its
+the remote host must have a POSIX `sh`, which the login shell starts, and the ssh of `AEIOU_RSH` must pass its
 standard input to the remote command (no `ssh -n`); no terminal (`ssh -t`) is needed or
 wanted. If **aeiou-launch** itself is killed (`SIGKILL`), the commands are not stopped.
+
+A command under **sudo**(8) (`sudo -n aeiou run ...`) is stopped the same way. **sudo** passes on no signal that comes
+from its command's process group, so the watcher runs in one of its own (by **setsid**(1)); and a **sudo** is
+root's process, which the user may not signal, so the watcher then calls `sudo -n kill`: where the host's sudoers
+allows `aeiou` alone without a password, allow **kill**(1) too, or the signal does not arrive.
 
 ## ENVIRONMENT
 

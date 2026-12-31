@@ -169,14 +169,18 @@ if [ -n "$missing" ]; then
 $missing"
 fi
 shift
-# The remote command: every argument single-quoted for the remote shell, behind a watcher that
-# turns each line arriving on the session's stdin, INT or TERM, into that signal for the
-# command, which `exec` leaves at the remote shell's pid. A command run over ssh without a
-# tty gets no signal when the session ends, and ssh started here ignores SIGINT as every
+# The remote command: `sh`, whatever the login shell is, with every argument single-quoted for the
+# latter, behind a watcher that turns each line arriving on the session's stdin, INT or TERM, into
+# that signal for the command, which `exec` leaves at the shell's pid. A command run over ssh
+# without a tty gets no signal when the session ends, and ssh started here ignores SIGINT as every
 # background job of a script does, so Ctrl-C reaches the ranks this way, over plain ssh. The
 # command's stdin is /dev/null; an EOF with no line (the command ended, or ssh went away)
-# ends the watcher and signals nothing.
-cmd='exec 3<&0 </dev/null; { while read -r s <&3; do case $s in INT|TERM) kill -s $s $$ ;; esac; done; } >/dev/null 2>&1 & exec 3<&-'
+# ends the watcher and signals nothing. The watcher has a process group of its own, since sudo passes
+# on no signal from its command's (`setsid`, else a shell's job control, else none, and the signal
+# still reaches a command without sudo); and sudo is root's, so where the user may not signal the
+# command, `sudo -n kill` does. No single quote in it: it is sent within two.
+watch='exec 3<&0 </dev/null; w="while read -r s; do case \$s in INT|TERM) kill -s \$s $$ || sudo -n kill -s \$s $$ ;; esac; done"; if command -v setsid; then setsid sh -c "$w" <&3 & else set -m; eval "$w" <&3 & set +m; fi >/dev/null 2>&1; exec 3<&- "$@"'
+cmd="exec sh -c '$watch' aeiou-launch"
 # the rank flags go at the end, or, for `aeiou-trace capture`, right after `capture`: what
 # follows its own `--` is the traced command's
 capture=

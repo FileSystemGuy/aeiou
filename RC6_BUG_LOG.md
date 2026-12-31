@@ -132,3 +132,19 @@ published number is not here until the user has accepted it.
   limits::a_read_that_asks_far_past_its_file_takes_what_it_returns. diskann-search with n=20000
   under sync: elapsed 1.08-1.64 s before, 0.26-0.29 after, resident 2,116 MiB before, 77 after.
   The reviewer's replayed trace under io_uring: fsync mean 3-94 ms before, 2-8 after.
+
+## 9. Ctrl-C on aeiou-launch did not stop a run started with sudo -n
+
+- **Level:** S2, common
+- **Where:** runner/aeiou-launch, the watcher before the remote command
+- **Found by:** Round 5's review of several hosts, driven with v0.10.2 and this machine's sudo.
+- **Defect:** The watcher that sends the signal was in the command's process group, and sudo
+  passes on none sent from there; the run went on to its end. A sudo is also root's process,
+  which a plain user may not signal (from sudo's source; the reviewer's user was root of a
+  namespace).
+- **Fix:** The watcher runs in a process group of its own (setsid, else the shell's job control,
+  else as before) and falls back on `sudo -n kill`; the remote line is run by sh, whatever the
+  login shell.
+- **Evidence:** test_launch.py::test_the_remote_command_is_signalled_and_leaves_nothing (30
+  cases), test_ctrl_c_stops_ranks_under_sudo; 7 fail with the old launcher. The machine's sudo
+  1.9.15p5: both ranks stopped within a second.
