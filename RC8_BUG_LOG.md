@@ -258,3 +258,16 @@ not here until the user has accepted it.
 - **Evidence:** a_traces_op_names_the_open_its_file_names and
   a_trace_nodes_emitted_ops_are_on_the_traces_opens: refused before. The capture's 944 lines are
   written, each on its own open.
+
+## 19. A MinIO audit log stopped at an entry with no name
+
+- **Level:** S2, common
+- **Where:** runner/aeiou/src/objectlog.rs, minio_request
+- **Found by:** Finder replay, pyarrow writing to MinIO
+- **Defect:** An audit entry whose api object has no name (a request MinIO answers before it
+  knows which, as pyarrow's probe of a bucket name that cannot be) ended the export, metrics,
+  and digest of the whole log.
+- **Fix:** Counted under requests_not_exported:unnamed where the api object has a status; an api
+  with neither, or no api, is refused as before.
+- **Evidence:** trace_state::a_minio_entry_with_no_name_does_not_stop_the_log, red before; the
+  real pyarrow log exports, its three such entries counted.

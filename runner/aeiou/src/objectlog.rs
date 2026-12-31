@@ -368,7 +368,10 @@ fn library_request(doc: &Value, no: usize) -> Result<Option<Request>> {
 
 fn minio_request(doc: &Value, no: usize) -> Result<Request> {
     let api = doc.get("api").filter(|a| a.is_object()).ok_or_else(|| anyhow!("line {no}: no api.name"))?;
-    let name = api.get("name").and_then(Value::as_str).ok_or_else(|| anyhow!("line {no}: no api.name"))?;
+    // MinIO names none for a request it answered before it knew which (a bucket's name it cannot
+    // have, pyarrow's probe `/$extremelyunlikelytoexist$`): one no call is behind, by this name
+    let unnamed = || api.get("statusCode").map(|_| "unnamed");
+    let name = api.get("name").and_then(Value::as_str).filter(|n| !n.is_empty()).or_else(unnamed).ok_or_else(|| anyhow!("line {no}: no api.name"))?;
     let end = doc.get("time").and_then(Value::as_str).and_then(iso_seconds);
     // an older MinIO gives the duration only as a Go duration (S-35)
     let took = match api.get("timeToResponseInNS") {

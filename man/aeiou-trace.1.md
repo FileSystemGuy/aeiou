@@ -738,7 +738,9 @@ log is an ordinary trace file: the `trace` node runs it against the declared end
   most AWS SDKs send is counted in `rx` with its chunks' framing. A request a replication
   target took from its source (`X-Minio-Source-Replication-Request`) or one with a
   `trigger` other than `incoming` (work MinIO did itself) is exported like any other and
-  counted under `requests_replicated` or `requests_internal:<trigger>`. Enabled as MinIO's
+  counted under `requests_replicated` or `requests_internal:<trigger>`. An entry with no `name`
+  (a request MinIO refused before it knew which) is counted under
+  `requests_not_exported:unnamed`. Enabled as MinIO's
   audit webhook or Kafka target, or its audit event queue, in MinIO's own documentation.
 - **Amazon S3 server access log** (space-delimited records: bucket owner, bucket, `[time]`
   to the second, remote IP, requester, request id, `REST.<METHOD>.<RESOURCE>`, key,

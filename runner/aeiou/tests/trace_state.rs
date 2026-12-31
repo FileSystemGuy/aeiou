@@ -352,6 +352,22 @@ fn a_character_past_ascii_where_a_log_has_none_does_not_panic() {
     assert_eq!(h["notes"]["requests_without_time"], 1, "{h}");
 }
 
+/// A request MinIO refuses before it knows what was asked (a bucket name it cannot have, pyarrow's
+/// probe `/$extremelyunlikelytoexist$`) is logged with an `api` and no name in it: counted, and
+/// the log read on (RC8). A line with no `api` is still no audit entry.
+#[test]
+fn a_minio_entry_with_no_name_does_not_stop_the_log() {
+    let get = r#"{"time":"2026-01-01T00:00:01.000Z","api":{"name":"GetObject","bucket":"b","object":"x","statusCode":200,"tx":5}}"#;
+    let none = r#"{"time":"2026-01-01T00:00:00.000Z","trigger":"incoming","api":{"status":"Bad Request","statusCode":400,"rx":0,"tx":305},"requestPath":"/$extremelyunlikelytoexist$"}"#;
+    let blank = none.replace(r#""api":{"#, r#""api":{"name":"","#);
+    let (h, l) = exported("unnamed", "b", &format!("{none}\n{get}\n{blank}\n"));
+    assert_eq!((l.len(), h["notes"]["requests_not_exported:unnamed"].as_u64()), (3, Some(2)), "{h}");
+    let d = crate::common::tmpdir("trace-state", "no-api");
+    std::fs::write(d.join("t"), format!("{get}\n{{\"time\":\"x\"}}\n")).unwrap();
+    let o = tool(&["metrics", s(&d.join("t")), "--root", "b"]);
+    assert!(!o.status.success() && String::from_utf8_lossy(&o.stderr).contains("line 2: no api"), "{o:?}");
+}
+
 #[test]
 fn clock_times_run_on_past_midnight() {
     let times = |tag: &str, at: &[&str]| -> Vec<i64> {
