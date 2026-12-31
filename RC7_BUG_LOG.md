@@ -285,3 +285,16 @@ moves a published number is not here until the user has accepted it.
   before, raised after; 64 passes. test_a_corpus_or_a_fit_of_other_blocks_stops_the_check failed
   on the first fix; each caller of load_fit undone in turn fails
   test_every_command_of_heldout_refuses_a_fit_of_other_blocks.
+
+## 21. An interrupt just as a phase of b200.sh began left the phase running, and stop could not find it
+
+- **Level:** S2, rare
+- **Where:** kit/b200.sh (interrupted, work, halt)
+- **Found by:** A test that failed 2 times in 30, looked into; the fixer of b200kit, round 6
+- **Defect:** Work starts a phase and then notes its process in work.pid; a signal in between
+  was acted on at once, halt found no phase, and it ran on, with the engine it starts, unknown
+  to stop. In v0.10.3 too.
+- **Fix:** The signal is kept until the process is noted, and halt is given the process itself.
+- **Evidence:** test_an_interrupt_before_the_phase_s_process_is_noted_ends_it_too, the moment
+  held open 3 s, dash and bash, three kinds of interrupt: all 6 failed before and pass after;
+  the test that failed at times passed 30 of 30.

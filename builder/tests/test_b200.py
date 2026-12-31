@@ -2270,3 +2270,29 @@ def test_every_command_of_heldout_refuses_a_fit_of_other_blocks(load, tmp_path, 
     fit.write_text(json.dumps(dict(json.loads((KV / "trees.fit.json").read_text()), block_tokens=128)))
     with pytest.raises(ValueError, match="blocks are of 128 tokens"):
         load.heldout.main([{"T": str(tmp_path / "t.jsonl"), "F": str(fit), "O": str(tmp_path / "o")}.get(a, a) for a in args])
+
+
+@pytest.mark.parametrize("how", ["TERM", "TERM twice", "INT to all"])
+@pytest.mark.parametrize("shell", ["sh", "bash"])
+def test_an_interrupt_before_the_phase_s_process_is_noted_ends_it_too(node, shell, how):
+    """`work` starts the phase and then writes its process in work.pid: a signal in between found no phase to end, and it
+    ran on with nothing above it, unknown to `stop`. Here born's awk, that note's, takes 3 s."""
+    tmp, env = node
+    (tmp / "corpus.jsonl").write_text("")
+    held = tmp / "held"
+    if shell == "bash":
+        (tmp / "path" / "sh").symlink_to(shutil.which("bash"))
+    for name, text in (("curl", 'case "$*" in *traces.jsonl*) for i in $(seq 300); do sleep 0.1; done; exit 0 ;; esac\nexec /usr/bin/curl "$@"'),
+                       ("awk", 'case "$*" in *"print \\$20"*) [ ! -f "%s/out/corpus/phase.log" ] || ! mkdir "%s" 2>/dev/null || sleep 3 ;; esac\nexec /usr/bin/awk "$@"' % (tmp, held))):
+        (tmp / "path" / name).write_text("#!/bin/sh\n%s\n" % text)
+        (tmp / "path" / name).chmod(0o755)
+    env.update(SEEDS="1", CORPUS="1")
+    p = _started(tmp, env, "corpus", "run: curl")
+    assert held.exists() and not (tmp / "out" / "work.pid").exists()
+    for _ in range(2 if how == "TERM twice" else 1):
+        p.send_signal(signal.SIGTERM) if how != "INT to all" else os.killpg(p.pid, signal.SIGINT)
+        time.sleep(0.3)
+    p.wait(timeout=60)
+    log = (tmp / "out" / "b200.log").read_text()
+    assert not _left(tmp) and p.returncode == 143 and log.count("interrupted: stopping") == 1, (_left(tmp), p.returncode, log)
+    assert not list((tmp / "out").glob("*.pid"))

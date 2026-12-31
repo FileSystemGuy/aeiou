@@ -338,7 +338,7 @@ if not os.path.getsize(sys.argv[1] + "/trace.txt"): sys.exit("trace.txt is empty
 # or to the next b200.sh, which stops them before it starts
 halt() {
     [ -z "$HUNG" ] || end_all "$HUNG"               # a command of this process's own, not of the phase's
-    w=$(pid_in "$OUT/work.pid") && {
+    { w=$(pid_in "$OUT/work.pid") || { w=$EARLY; [ -n "$w" ]; }; } && {
         # held first, or a command it starts after the list below is made would be on no list, and run on without it
         kill -STOP "$w"
         n=0; while case "$(sed 's/.*) //' "/proc/$w/stat" 2>/dev/null)" in T*|Z*|"") false ;; esac && [ $n -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
@@ -366,23 +366,32 @@ halt() {
     for d in "$OUT"/*/; do for q in vllm server stack; do [ ! -f "$d$q.pid" ] || { stop_in "${d%/}"; break; }; done; done
     clear_tiers
 }
+# a signal that comes while `work` starts a phase, and before its process is noted, is acted on once it is: `halt` would
+# find no phase. EARLY is then that process, whose note a Ctrl-C may have ended (it goes to every process of the terminal)
+STARTING=; EARLY=
+interrupted() {
+    [ -z "$STARTING" ] || { EARLY=none; return 0; }
+    trap "" TERM INT HUP QUIT; say "interrupted: stopping the phase and the engine"; halt; pack_results; exit 143
+}
 begin() {
     mkdir -p "$OUT"
     [ "$DRY" = 1 ] && return 0
     q=$(pid_in "$OUT/driver.pid") && die "another b200.sh is running on $OUT (process $q): nothing started; end it with: sh b200.sh stop"
     note "$OUT/driver.pid" $$ || die "OUT ($OUT) cannot be written: is it full? Nothing started"
     trap 'rm -f "$OUT/driver.pid"' EXIT
-    trap 'trap "" TERM INT HUP QUIT; say "interrupted: stopping the phase and the engine"; halt; pack_results; exit 143' TERM INT HUP QUIT
+    trap interrupted TERM INT HUP QUIT
     if [ -f "$OUT/work.pid" ] || ls "$OUT"/*/stack.pid > /dev/null 2>&1; then
         say "an earlier b200.sh was killed: what it left running is stopped first"; halt
     fi
 }
 work() { # COMMAND...: in the background, waited for
+    STARTING=1
     { PHASE=1; "$@"; } &
     w=$!
     if [ "$DRY" != 1 ] && ! note "$OUT/work.pid" $w; then
         end_all $w; say "OUT ($OUT) cannot be written: is it full? The phase is ended"
     fi
+    STARTING=; [ -z "$EARLY" ] || { EARLY=$w; interrupted; }
     wait $w; back=$?
     rm -f "$OUT/work.pid"
     return $back
