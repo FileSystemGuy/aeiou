@@ -658,6 +658,71 @@ fn of_python(tag: &str, prog: &str, args: &[&str]) -> (Value, Value, String) {
     (record(&out), serde_json::from_slice(&m.stdout).unwrap(), String::from_utf8_lossy(&m.stderr).into_owned())
 }
 
+/// `io_uring` by its calls alone: `reg`, a file registered through the ring's registered index,
+/// 16 reads of 64 KiB of it (`regtwo`, with a second ring made before); `over`, 64 reads of
+/// 16 KiB submitted before any completion is taken, a completion ring of 16 (`oversame`, all of
+/// one `user_data`).
+const RING: &str = r#"
+import ctypes, mmap, os, struct, sys
+L = ctypes.CDLL(None, use_errno=True); L.syscall.restype = ctypes.c_long
+def call(*a):
+    r = L.syscall(*[ctypes.c_long(x) if isinstance(x, int) else x for x in a])
+    assert r >= 0, (a, os.strerror(ctypes.get_errno()))
+    return r
+mode = sys.argv[2]
+if mode == "regtwo":
+    other = call(425, 4, ctypes.create_string_buffer(120))
+p = ctypes.create_string_buffer(120)
+ring = call(425, 8, p)
+sqn, cqn = struct.unpack_from("II", p, 0)
+sq, cq = struct.unpack_from("7I", p, 40), struct.unpack_from("7I", p, 80)
+m = mmap.mmap(ring, max(sq[6] + 4 * sqn, cq[5] + 16 * cqn), mmap.MAP_SHARED)
+e = mmap.mmap(ring, 64 * sqn, mmap.MAP_SHARED, offset=0x10000000)
+u32 = lambda o: struct.unpack_from("I", m, o)[0]
+def put(fd, flags, off, n, ud):
+    t = u32(sq[1]); k = t & (sqn - 1)
+    e[64 * k:64 * k + 64] = struct.pack("BBHiQQIIQ24x", 22, flags, 0, fd, off, ctypes.addressof(buf), n, 0, ud)
+    struct.pack_into("I", m, sq[6] + 4 * k, k); struct.pack_into("I", m, sq[1], t + 1)
+def take():
+    h = u32(cq[0]); got = []
+    while h != u32(cq[1]):
+        got.append(struct.unpack_from("i", m, cq[5] + 16 * (h & (cqn - 1)) + 8)[0]); h += 1
+    struct.pack_into("I", m, cq[0], h)
+    return got
+buf = ctypes.create_string_buffer(65536)
+f = os.open(sys.argv[1] + "/a", os.O_RDONLY)
+total = []
+if mode.startswith("reg"):
+    r = ctypes.create_string_buffer(struct.pack("IIQ", 0xffffffff, 0, ring), 16)
+    call(427, ring, 20, r, 1)
+    at = struct.unpack_from("I", r, 0)[0]
+    call(427, at, 2 | 0x80000000, ctypes.byref(ctypes.c_int(f)), 1)
+    for i in range(16):
+        put(0, 1, 65536 * i, 65536, i); call(426, at, 1, 1, 1 | 16, 0, 0); total += take()
+else:
+    for i in range(64):
+        put(f, 0, 16384 * i, 16384, 0 if mode == "oversame" else i + 1)
+        if i % 8 == 7:
+            call(426, ring, 8, 0, 0, 0, 0)
+    while len(total) < 64:
+        call(426, ring, 0, 1, 1, 0, 0); total += take()
+assert sum(total) == 1 << 20, total
+"#;
+
+/// `RING` in two modes: the first whole, the second not complete, for `why`.
+fn ring(whole: &str, not: &str, why: &str) {
+    let (rec, m, _) = of_python("ring", RING, &[whole]);
+    assert_eq!((m["total"]["bytes_read"].as_u64(), &rec["complete"]), (Some(1 << 20), &Value::Bool(true)), "{whole}: {} {}", rec["incomplete_because"], rec["conversion"]);
+    let (rec, _, said) = of_python("ring", RING, &[not]);
+    assert_eq!(rec["complete"], false, "{not}: {}", rec["conversion"]);
+    assert!(rec["incomplete_because"].to_string().contains(why) && said.contains(why), "{not}: {} {said}", rec["incomplete_because"]);
+}
+
+#[test]
+fn io_uring_completions_past_a_full_ring_are_whole_or_not_complete() {
+    ring("over", "oversame", "completion was not recorded");
+}
+
 /// 32-bit calls (`int 0x80`, whose `read` is the 64-bit table's `close`) are not traced as
 /// others, and the capture says so.
 #[cfg(target_arch = "x86_64")]

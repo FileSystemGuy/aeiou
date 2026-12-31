@@ -127,7 +127,8 @@ pub struct Sqe {
 /// The bytes of a request copied: the size of `io_kiocb`'s first member, `io_cmd_data`.
 pub const CMD_SIZE: usize = 64;
 
-/// An `io_uring` completion: its ring and request (0 for one no request posted), the
+/// An `io_uring` completion: its ring and request (0 for one no request posted, `OVERFLOWED` for
+/// one the full completion ring had no room for, whose tracepoint does not say), the
 /// `user_data`, the result, and the `IORING_CQE_F_` flags.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
@@ -139,6 +140,8 @@ pub struct Cqe {
     pub res: i32,
     pub cflags: u32,
 }
+
+pub const OVERFLOWED: u64 = u64::MAX;
 
 /// A traced `io_uring_setup` or `io_uring_register` at its return: its number, its result, and
 /// its arguments.
@@ -339,6 +342,8 @@ pub struct Config {
     pub uring: u32,
     pub sqe_req_arg: u32,
     pub cqe_struct: u32,
+    /// Whether the kernel has `io_uring_cqe_overflow` in the form its program reads.
+    pub cqe_overflow: u32,
     pub req_opcode_off: u32,
     pub req_flags_off: u32,
     pub req_user_data_off: u32,

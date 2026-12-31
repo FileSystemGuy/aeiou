@@ -673,6 +673,19 @@ pub fn io_uring_complete_fields(ctx: RawTracePointContext) -> i32 {
     complete(ring, req, ud, res as i32, fl as u32)
 }
 
+/// A completion the full completion ring had no room for, which `io_uring_complete` does not
+/// say: the kernel keeps it and gives it to the application when there is room. The tracepoint
+/// names no request, so the converter finds it by its `user_data`.
+#[raw_tracepoint(tracepoint = "io_uring_cqe_overflow")]
+pub fn io_uring_cqe_overflow(ctx: RawTracePointContext) -> i32 {
+    let ring: u64 = ctx.arg(0);
+    if !uring_traced(ring) {
+        return 0;
+    }
+    let (ud, res, fl): (u64, u64, u64) = (ctx.arg(1), ctx.arg(2), ctx.arg(3));
+    complete(ring, OVERFLOWED, ud, res as i32, fl as u32)
+}
+
 #[inline(always)]
 fn uring_traced(ring: u64) -> bool {
     CONFIG.get(0).is_some_and(|c| c.uring != 0) && unsafe { RINGS.get(&ring) }.is_some()

@@ -175,12 +175,15 @@ struct Ring {
 }
 
 /// An `io_uring` request in flight: the number its records carry, the thread that submitted it,
-/// its opcode, and what its completion changes (an open's path, flags, and slot; a close's).
+/// its opcode, the application's own number for it and whether it asked for no completion
+/// (`IOSQE_CQE_SKIP_SUCCESS`), and what its completion changes (an open's path, flags, and slot; a close's).
 struct Req {
     id: u64,
     tid: u32,
     ring: u64,
     opcode: u8,
+    user_data: u64,
+    skips: bool,
     open: Option<(Option<String>, u64, u32)>,
     close: Option<(i64, u32)>,
 }
@@ -408,6 +411,9 @@ pub struct Stats {
     pub uring_requests: u64,
     pub uring_completions_unmatched: u64,
     pub uring_in_flight_at_end: u64,
+    /// Reads, writes, and syncs whose completion was not recorded (the kernel gave the request's
+    /// address to another), or was told by a `user_data` several in flight had.
+    pub uring_completions_lost: u64,
     /// Calls that moved data on a descriptor the trace has no name for, most often one received
     /// over a socket: those only a file takes, and those a pipe, a socket, or shared memory does.
     pub files_unnamed: u64,
@@ -464,6 +470,7 @@ impl Stats {
             "uring_requests": self.uring_requests,
             "uring_completions_unmatched": self.uring_completions_unmatched,
             "uring_in_flight_at_end": self.uring_in_flight_at_end,
+            "uring_completions_lost": self.uring_completions_lost,
             "files_unnamed": self.files_unnamed,
             "calls_unnamed": self.calls_unnamed,
             "faults": self.faults,
@@ -1713,8 +1720,10 @@ impl<W: Write> Text<W> {
         a.push(format!("user_data={user_data:#x}"));
         self.cut()?;
         self.w.write_all(format!("{} {} aeiou_uring_sqe({}) = 0\n", h.tid, self.when(h.ts), a.join(", ")).as_bytes())?;
-        if let Some(old) = self.reqs.insert(req, Req { id, tid: h.tid, ring, opcode, open, close }) {
-            // its completion lost: the number is free again
+        if let Some(old) = self.reqs.insert(req, Req { id, tid: h.tid, ring, opcode, user_data, skips: flags & 1 << 6 != 0, open, close }) {
+            // its completion lost, but where it asked for none (IOSQE_CQE_SKIP_SUCCESS): the
+            // number is free again
+            self.stats.uring_completions_lost += (matches!(old.opcode, 1..=5 | 22 | 23 | 60 | 61) && !old.skips) as u64;
             self.free_ids.push(Reverse(old.id));
         }
         Ok(())
@@ -1736,6 +1745,13 @@ impl<W: Write> Text<W> {
     }
 
     fn cqe(&mut self, h: Head, ring: u64, req: u64, user_data: u64, res: i32, cflags: u32) -> Result<()> {
+        let mut req = req;
+        if req == OVERFLOWED {
+            // the earliest numbered of those with its `user_data`: which it is of several is not known
+            let of: Vec<(u64, u64)> = self.reqs.iter().filter(|(_, r)| r.ring == ring && r.user_data == user_data).map(|(k, r)| (r.id, *k)).collect();
+            self.stats.uring_completions_lost += (of.len() > 1) as u64;
+            req = of.iter().min().map_or(req, |m| m.1);
+        }
         let Some(rq) = self.reqs.get(&req).filter(|r| r.ring == ring) else {
             self.stats.uring_completions_unmatched += 1;
             return Ok(());
@@ -3722,6 +3738,19 @@ mod tests {
     /// A read of 10 bytes on the ring 20, its request at `req`.
     fn read_of(t: u64, req: u64, ud: u64, flags: u64, fd: i32, off: i64) -> Vec<u8> {
         sqe(S + t, 10, 10, 0xaa00, req, ud, flags, fd, 22, cmd(&[(8, off, 8), (56, 10, 4)]), None)
+    }
+
+    /// A read whose request's address came again with no completion is lost (RC7), but not one that
+    /// asked for none; a completion past a full ring is of the request with its `user_data`.
+    #[test]
+    fn an_io_uring_completion_lost_or_past_a_full_ring() {
+        let done = |t: u64, req: u64, ud: u64, res: i32| cqe(S + t, 0xaa00, req, ud, res, 0);
+        assert_eq!(of_rings(&[read_of(10, 1, 1, 0, 7, 0), done(11, 1, 1, 10), read_of(12, 1, 2, 0, 7, 0)], 1).0, "");
+        assert!(of_rings(&[read_of(10, 1, 1, 0, 7, 0), read_of(12, 1, 2, 0, 7, 0)], 1).0.starts_with("1 io_uring request(s) whose completion"));
+        assert_eq!(of_rings(&[read_of(10, 1, 1, 1 << 6, 7, 0), read_of(12, 1, 2, 0, 7, 0)], 1).0, "");
+        let (why, _, t) = of_rings(&[read_of(10, 1, 1, 0, 7, 0), read_of(11, 2, 2, 0, 7, 0), done(12, OVERFLOWED, 2, 9), done(13, 1, 1, 8)], 1);
+        assert!(why.is_empty() && t.contains("id=2, user_data=0x2, flags=0) = 9") && t.contains("id=1, user_data=0x1, flags=0) = 8"), "{why} {t}");
+        assert!(of_rings(&[read_of(10, 1, 5, 0, 7, 0), read_of(11, 2, 5, 0, 7, 0), done(12, OVERFLOWED, 5, 9)], 1).0.contains("not told from another's"));
     }
 
     /// A request on a descriptor of no name (RC7): past offset 0 a file's, at 0 perhaps a pipe's.

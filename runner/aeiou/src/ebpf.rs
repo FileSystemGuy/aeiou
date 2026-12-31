@@ -593,6 +593,8 @@ pub fn uring_layout(btf: &Btf, cfg: &mut Config) -> std::result::Result<Value, S
     cfg.uring = 1;
     cfg.sqe_req_arg = req_arg as u32;
     cfg.cqe_struct = cqe_struct as u32;
+    // a kernel without it (before 5.19) passes every completion to io_uring_complete
+    cfg.cqe_overflow = btf.tracepoint_args("io_uring_cqe_overflow").is_some_and(|a| a.len() >= 4) as u32;
     cfg.req_opcode_off = off("io_kiocb", "opcode")?;
     cfg.req_flags_off = off("io_kiocb", "flags")?;
     cfg.req_user_data_off = cqe_off + off("io_cqe", "user_data")?;
@@ -721,16 +723,20 @@ const IOCB_CHUNK_PROGRAM: &str = "iocb_chunk";
 const PROGRAMS: [&str; 4] = ["sys_enter", "sys_exit", "sched_process_fork", "sched_process_exit"];
 /// `io_uring`'s programs, loaded always; attached when the kernel has what they read
 /// (`uring_layout`), one of each tracepoint's forms (`uring_programs`).
-const URING_PROGRAMS: [&str; 5] = ["io_uring_submit_req", "io_uring_submit_req_after_ring", "io_uring_complete", "io_uring_complete_fields", "uring_calls"];
+const URING_PROGRAMS: [&str; 6] = ["io_uring_submit_req", "io_uring_submit_req_after_ring", "io_uring_complete", "io_uring_complete_fields", "io_uring_cqe_overflow", "uring_calls"];
 
 /// The programs of `io_uring` this kernel's tracepoints take (`Config.sqe_req_arg`, `cqe_struct`):
 /// a raw program that reads past a tracepoint's last argument is refused at attach.
-fn uring_programs(c: &Config) -> [&'static str; 3] {
-    [
+fn uring_programs(c: &Config) -> Vec<&'static str> {
+    let mut v = vec![
         if c.sqe_req_arg == 0 { "io_uring_submit_req" } else { "io_uring_submit_req_after_ring" },
         if c.cqe_struct == 1 { "io_uring_complete" } else { "io_uring_complete_fields" },
         "uring_calls",
-    ]
+    ];
+    if c.cqe_overflow == 1 {
+        v.push("io_uring_cqe_overflow");
+    }
+    v
 }
 
 /// The tracepoint a program attaches to.
@@ -1157,6 +1163,8 @@ pub fn incomplete_because(losses: &Value, conversion: &Value) -> Vec<String> {
     say(a, format!("{a} element(s) of the calls' arrays not copied: past {MAX_IOCBS} requests of an io_submit, {MAX_EVENTS} events of an io_getevents, {MAX_FILES} files registered with io_uring, {MAX_ELEMS} entries of a lio_listio or aio_suspend, or unreadable at the call"));
     let c = n(conversion, "aio_completions_lost");
     say(c, format!("{c} libaio request(s) whose completion was not recorded: their results and end times are not known"));
+    let c = n(conversion, "uring_completions_lost");
+    say(c, format!("{c} io_uring request(s) whose completion was not recorded, or not told from another's: their results are not known"));
     let f = n(conversion, "files_unnamed");
     say(f, format!("{f} call(s) that only a file takes (lseek, pread, ...) on descriptors the trace saw no open of (received over a socket): which files is not known, and what was read or written through them is in no number"));
     let v = n(conversion, "vectored_aio_left_out");
@@ -1656,8 +1664,8 @@ mod tests {
         let mut c = Config::default();
         let l = uring_layout(&btf, &mut c).unwrap();
         assert_eq!((c.uring, c.sqe_req_arg, c.cqe_struct), (1, 0, 1));
-        assert_eq!(uring_programs(&c), ["io_uring_submit_req", "io_uring_complete", "uring_calls"]);
-        let old = Config { sqe_req_arg: 1, cqe_struct: 0, ..c };
+        assert_eq!(uring_programs(&c), ["io_uring_submit_req", "io_uring_complete", "uring_calls", "io_uring_cqe_overflow"]);
+        let old = Config { sqe_req_arg: 1, cqe_struct: 0, cqe_overflow: 0, ..c };
         assert_eq!(uring_programs(&old), ["io_uring_submit_req_after_ring", "io_uring_complete_fields", "uring_calls"]);
         assert!(uring_programs(&old).iter().all(|p| URING_PROGRAMS.contains(p)));
         assert_eq!(tracepoint_of("io_uring_complete_fields"), "io_uring_complete");
