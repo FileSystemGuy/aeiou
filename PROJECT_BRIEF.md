@@ -2797,8 +2797,14 @@ numbers; the order is this note's.
     of their bytes. Simulated for the Scout case (one seed, 10,177 requests, a fixed time an op,
     1.4 ms to make a 6 MiB write, as measured on a nearly idle laptop), the making alone took the
     p99 from 1.53 to 1.97 s with storage of 2 ms an op, and from 0.62 to 0.63 s at 0.5 ms, against
-    an SLA of 4.0 s. The run's own limit, 10 ms on the p99 of every op's lateness, still holds, without
-    the making of the bytes, which the report gives as a number of its own.
+    an SLA of 4.0 s. ~~The run's own limit, 10 ms on the p99 of every op's lateness, still holds, without
+    the making of the bytes, which the report gives as a number of its own.~~ **Wrong, corrected
+    2026-12-30:** that limit is not applied to a timeline with a `window` (contract 0.37), which
+    both KV abstracts have, this budget being meant to stand in its place, so nothing at all limits
+    the host's lateness in a KV run. A toy run whose `aeiou` was stopped half of the time was valid,
+    late 0.00 %, its time to first token p99 3.20 s for 2.98; the 10 ms would not have caught that one
+    either (p99 197 us, only the maximum, 152 ms, shows it). The user queued this item on the
+    sentence struck here, so whether it can wait is theirs to decide again.
     To do, if taken up: count the lateness of the worker ops a request waits for, what they queued
     behind included, in the group's; then decide whether it, and the making of the bytes
     (`DESIGN_REVIEW.md`, the note of 2026-12-29 on the lateness limit), may make a run invalid,
