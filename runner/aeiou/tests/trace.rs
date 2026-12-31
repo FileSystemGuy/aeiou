@@ -294,13 +294,18 @@ fn clean_namespaces_keeps_what_the_trace_did_not_make() {
 {"lane":0,"op":"open","fd":1,"path":"t/a","flags":["WRONLY","CREAT","EXCL"],"mode":420}
 {"lane":0,"op":"close","fd":1}
 {"lane":0,"op":"rename","path":"t","to":"e"}
+{"lane":0,"op":"open","fd":2,"path":"out/model","flags":["WRONLY","CREAT","TRUNC"],"mode":420}
+{"lane":0,"op":"close","fd":2}
+{"lane":0,"op":"open","fd":3,"path":"out.old/log","flags":["WRONLY","CREAT","APPEND"],"mode":420}
+{"lane":0,"op":"close","fd":3}
 "#;
     // this export's header, and v0.10.3's
-    for (tag, lists, old) in [("new", r#""creates":["out/new","t","t/a","e","e/a"],"moved_to":["out.old"]"#, false), ("old", r#""creates":["out.old","out/new","t","t/a","e"]"#, true)] {
+    for (tag, lists, old) in [("new", r#""creates":["t","t/a","e","e/a"],"moved_to":["out.old"]"#, false), ("old", r#""creates":["out.old","out/new","t","t/a","e","out/model","out.old/log"]"#, true)] {
         let p = abstract_with(&d, &format!("{{\"aeiou_trace\":1,\"lanes\":1,{lists}}}\n{ops}"), Some(1));
         let root = d.join(tag);
         std::fs::create_dir_all(root.join("out")).unwrap();
         std::fs::write(root.join("out/model"), b"mine").unwrap();
+        std::fs::write(root.join("out/log"), b"mine").unwrap();
         let run = || {
             let o = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou"))
                 .args(["run", p.to_str().unwrap(), "--replicas", "1", "--root", root.to_str().unwrap(), "--clean-namespaces", "--no-drop-caches", "--time-scale", "0"])
@@ -313,7 +318,10 @@ fn clean_namespaces_keeps_what_the_trace_did_not_make() {
         std::fs::write(root.join("e/mine"), b"mine").unwrap();
         let (ok, e) = run();
         assert!(!ok && e.contains("out.old") && e.contains("put the tree back"), "{tag}: {e}");
-        assert_eq!(std::fs::read(root.join("out.old/model")).unwrap(), b"mine", "{tag}");
+        assert!(e.contains("move it aside"), "{tag}: {e}");
+        for f in ["model", "log"] {
+            assert_eq!(std::fs::read(root.join("out.old").join(f)).unwrap(), b"mine", "{tag}");
+        }
         // the tree put back
         std::fs::remove_dir_all(root.join("out")).unwrap();
         std::fs::rename(root.join("out.old"), root.join("out")).unwrap();

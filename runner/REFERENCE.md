@@ -3366,7 +3366,9 @@ with (a lock file taken and removed by several processes in a loop), whose repla
   where the trace made what it renames, and with a directory each path the trace made below it, under
   the new name; `mv out out.old` of what was there before moves the application's own data. That
   destination is in the header's **`moved_to`** instead (absent when there is none): it must not exist
-  before the run, and `--clean-namespaces` never removes it. Until
+  before the run, and `--clean-namespaces` never removes it. Nothing is listed at or below a path the
+  trace renamed away and had not made: what was there before is not
+  known, and the application may write the same names again. Until
   2026-12-29 an open that failed, with `ENOENT` too, kept the path out.
 
 **Loading.** `aeiou load` reads the node's `file` relative to the document's directory and
@@ -3468,7 +3470,8 @@ directory is removed only once it is empty: one that still holds anything not li
 by its name; until then all that was in it went too. A path of `moved_to` that exists, or one an older
 file lists in `creates` though the trace renames there what was there before the run, is refused with
 the option too: after a replay it is the application's data under its new name, and the tree is to be put back as it was
-before a second one. **V16:** a
+before a second one. One that was there before the trace, which the application's rename replaced and no call showed,
+is to be moved aside by hand: the run cannot tell the two apart. **V16:** a
 trace with a nonempty `creates` or `moved_to` in an actor template whose resolved instance count exceeds
 one is refused (the copies would write the same files);
 one with no creates may run in `G` instances, which is `G` clients replaying one

@@ -3283,22 +3283,29 @@ their own actor state, merged into the lane when they end; every lane parked on 
 instance is woken on every change to its tables rather than keyed by what it waits for.
 
 **What `--clean-namespaces` removes of a trace: only what the trace made (2026-12-31, RC7).** An
-export listed the destination of every rename. For an application that puts its last output aside (`mv out out.old`, `mkdir out`), the first replay moves the person's own data to
-`out.old`, and a second with `--clean-namespaces` then deleted it; and a listed directory was removed with
-all that was in it, whoever had made it.
+export listed the destination of every rename. For an application that puts its last output aside
+(`mv out out.old`, `mkdir out`), the first replay moves the person's own data to `out.old`, and a second
+with `--clean-namespaces` then deleted it; and a listed directory was removed with all that was in it,
+whoever had made it.
 
 - **Decided:** a rename's destination is in `creates` only where the trace made what it renames. Of a
   directory the trace made, each path it made below it is listed under the new name; of one it did not make,
   only what the trace made in it. The other destinations are in the header's `moved_to`: the run needs them
   absent, and refuses rather than cleans. A listed directory is removed only when it is empty.
+- **Nothing at or below a path the trace renamed away and had not made:** what was there before is not known (of
+  a directory it removed it is: the calls that emptied it name each path). The same program writes `out/model.pt` again by the same name, and with it
+  listed the option deleted the person's before the trace had put it aside. `moved_to` refuses the second replay of a rename.
+- **A file at a `moved_to` before a first replay** (`os.replace(latest, prev)` with a `prev` that no call showed)
+  is refused too, with the option or without, and the message says to move it aside: such a tree and the one a
+  replay leaves hold the same names, and in the second the rename would destroy the person's own `latest`.
 - **Where in doubt, not listed:** a file opened with `O_CREAT` alone in a directory so renamed, whose
   contents the trace does not show, and what a call begun before the making returned looked at, removed, or renamed.
 - **An older file** lists such a destination in `creates`: the runner sees in the lines that an
-  input is renamed there, and treats it so.
+  input is renamed there, and treats it so, and removes nothing below it nor below the name it had.
 - **What it costs:** a second replay of such a trace in the same root is refused until the person puts
   the tree back as it was, where the option alone did before. So is one where something the trace does not show made (a
   `link`'s name, a socket) is left in a directory it made, and one from an older file where the trace renames a
-  directory it had made and filled.
+  directory it had made and filled (exported again, it is not).
 - **What it does not see:** a file that was there and that the trace opens with `O_CREAT` alone, no call
   before having shown it, is listed, and the run says that it exists before anything is removed, unless the
   option is given at the first replay. And two renames that race on one name, one bringing a file of the person's

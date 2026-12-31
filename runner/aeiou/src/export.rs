@@ -315,6 +315,9 @@ pub struct Exporter {
     /// did not make (`renamed`).
     own: BTreeMap<String, End>,
     brought: BTreeMap<String, ()>,
+    /// The paths the trace renamed away and had not made: what was below before the trace is not
+    /// known (a directory it removed was empty, and what emptied it is shown).
+    gone: HashSet<String>,
     /// The paths it renamed there and did not make, in order, for the header.
     moved_to: Vec<String>,
     rets: HashMap<(usize, usize), Value>,
@@ -369,6 +372,7 @@ impl Exporter {
             listed: 0,
             own: BTreeMap::new(),
             brought: BTreeMap::new(),
+            gone: HashSet::new(),
             moved_to: Vec::new(),
             rets: HashMap::new(),
             ats: HashMap::new(),
@@ -688,9 +692,11 @@ impl Exporter {
     }
 
     /// `p`, made by the trace, is what `--clean-namespaces` may remove, unless an earlier call
-    /// found one there (an atomic replace of a file the application had read).
+    /// found one there (an atomic replace of a file the application had read), or it is at or below
+    /// a path of `gone`: `mv out out.old; mkdir out; >out/a` over an `out/a` that was there.
     fn list(&mut self, p: &str, end: End, sure: bool) {
-        if !self.seen.contains(p) && !self.creates.contains_key(p) {
+        let unknown = || !self.gone.is_empty() && p.char_indices().filter(|c| c.1 == '/').map(|c| &p[..c.0]).chain([p]).any(|d| self.gone.contains(d));
+        if !self.seen.contains(p) && !self.creates.contains_key(p) && !unknown() {
             self.listed += 1;
             self.creates.insert(p.to_string(), (self.listed, end, sure));
         }
@@ -716,6 +722,15 @@ impl Exporter {
         self.shown(p);
         if p == to {
             return;
+        }
+        if !self.own.contains_key(p) {
+            // an open that would have opened a file there may have: it goes with the directory
+            for k in under(&self.creates, p).into_iter().filter(|k| !self.creates[k].2).collect::<Vec<_>>() {
+                self.creates.remove(&k);
+                self.own.remove(&k);
+                self.seen.insert(k);
+            }
+            self.gone.insert(p.to_string());
         }
         let at = |k: &str| format!("{to}{}", &k[p.len()..]);
         let own: Vec<(String, End)> = under(&self.own, p).into_iter().map(|k| (at(&k), self.own.remove(&k).unwrap())).filter(|(_, made)| !before(issued, end.1, *made)).collect();
@@ -1513,7 +1528,7 @@ mod tests {
                 "1 0.004 0.001 mkdir(\"/d/out\", 0777) = 0".into(),
                 format!("1 0.006 0.001 openat(AT_FDCWD</d>, \"/d/out/run.json\", {X} 3</d/out/run.json>"),
                 format!("1 0.008 0.001 openat(AT_FDCWD</d>, \"/d/out/new\", {X} 4</d/out/new>"),
-            ], json!([["out/new"], ["out.old"]])),
+            ], json!([[], ["out.old"]])),
             ("a directory in it", vec![
                 format!("1 0.000 0.001 mkdir(\"/d/out/ckpt\", 0777) = {fails}"),
                 "1 0.002 0.001 rename(\"/d/out\", \"/d/out.old\") = 0".into(),
@@ -1529,6 +1544,23 @@ mod tests {
                 format!("1 0.000 0.001 mkdir(\"/d/a\", 0777) = {fails}"),
                 "2 0.002 0.001 mkdir(\"/d/a\", 0777) = 0".into(),
             ], json!([])),
+            ("put aside and made again, by the same names", vec![
+                "1 0.000 0.001 rename(\"/d/o\", \"/d/p\") = 0".into(),
+                "1 0.002 0.001 mkdir(\"/d/o\", 0777) = 0".into(),
+                "1 0.004 0.001 openat(AT_FDCWD</d>, \"/d/o/a\", O_WRONLY|O_CREAT|O_TRUNC, 0644) = 3</d/o/a>".into(),
+                "1 0.006 0.001 mkdir(\"/d/o/s\", 0777) = 0".into(),
+                "1 0.008 0.001 openat(AT_FDCWD</d>, \"/d/o/s/a\", O_WRONLY|O_CREAT|O_EXCL, 0644) = 4</d/o/s/a>".into(),
+                "1 0.010 0.001 mkdir(\"/d/oo\", 0777) = 0".into(),
+            ], json!([["oo"], ["p"]])),
+            ("written into what is then put aside", vec![
+                "1 0.000 0.001 openat(AT_FDCWD</d>, \"/d/o/a\", O_WRONLY|O_CREAT, 0644) = 3</d/o/a>".into(),
+                "1 0.002 0.001 rename(\"/d/o\", \"/d/p\") = 0".into(),
+            ], json!([[], ["p"]])),
+            ("removed and made again: it was empty", vec![
+                "1 0.000 0.001 rmdir(\"/d/o\") = 0".into(),
+                "1 0.002 0.001 mkdir(\"/d/o\", 0777) = 0".into(),
+                "1 0.004 0.001 openat(AT_FDCWD</d>, \"/d/o/a\", O_WRONLY|O_CREAT, 0644) = 3</d/o/a>".into(),
+            ], json!(["o/a"])),
             ("refused while an open that may have found it there was under way", vec![
                 "1 0.000 0.009 openat(AT_FDCWD</d>, \"/d/a\", O_WRONLY|O_CREAT, 0644) = 3</d/a>".into(),
                 format!("2 0.001 0.010 mkdir(\"/d/a\", 0777) = {fails}"),

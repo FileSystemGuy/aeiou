@@ -356,6 +356,8 @@ pub struct TraceFile {
     /// The names the trace renames an input to, one the header does not say among them: an export
     /// before 2026-12-31 has it in `creates`.
     brought: BTreeSet<String>,
+    /// The names it renames one from.
+    taken: BTreeSet<String>,
     /// A bound on the descriptors live at once: each lane's most, summed, however the lanes keep
     /// pace (2026-12-30, RC5: the most in line order, which a replay passes).
     pub peak_open: u64,
@@ -409,7 +411,7 @@ impl TraceFile {
         if let Some(l) = lines.iter().find(|l| l.lane >= most) {
             bail!("trace `{name}`: line {}: lane {} out of range ({} lane(s){})", l.no, l.lane, most, if header.lanes != 0 { " in the header" } else { ", one per line at most" });
         }
-        let mut tf = TraceFile { name: name.to_string(), path: path.to_path_buf(), sha256: got, header, lines, lanes: Vec::new(), opens: Vec::new(), read_extent: HashMap::new(), reads: Vec::new(), inputs: Vec::new(), brought: BTreeSet::new(), peak_open: 0, ops: 0, deps: Vec::new(), dep_at: Vec::new(), changed: Vec::new() };
+        let mut tf = TraceFile { name: name.to_string(), path: path.to_path_buf(), sha256: got, header, lines, lanes: Vec::new(), opens: Vec::new(), read_extent: HashMap::new(), reads: Vec::new(), inputs: Vec::new(), brought: BTreeSet::new(), taken: BTreeSet::new(), peak_open: 0, ops: 0, deps: Vec::new(), dep_at: Vec::new(), changed: Vec::new() };
         tf.index()?;
         tf.path_order();
         Ok(tf)
@@ -572,6 +574,7 @@ impl TraceFile {
                             input(path, &names);
                             if names.input(path).is_some() && path != to {
                                 self.brought.insert(to.clone());
+                                self.taken.insert(path.clone());
                             }
                             names.rename(path, to);
                         }
@@ -606,12 +609,16 @@ impl TraceFile {
 
     /// The paths of `creates` the run needs absent and `--clean-namespaces` removes: none that is
     /// an input or holds one (an export before 2026-12-30 listed a file the trace read and then
-    /// renamed another over), or that an input is renamed to.
+    /// renamed another over), or that an input is renamed to; and none at or below one an input is
+    /// renamed from, whose contents before the trace it does not show, nor, in such an older file,
+    /// below one it is renamed to.
     fn made(&self) -> impl Iterator<Item = &String> {
+        let old = self.header.creates.iter().any(|p| self.brought.contains(p));
+        let within = |p: &str, of: &BTreeSet<String>| !of.is_empty() && p.char_indices().filter(|c| c.1 == '/').map(|c| &p[..c.0]).chain([p]).any(|d| of.contains(d));
         let inputs: BTreeSet<&str> = self.inputs.iter().map(String::as_str).collect();
         self.header.creates.iter().filter(move |p| {
             let below = format!("{p}/");
-            !self.brought.contains(p.as_str()) && !inputs.contains(p.as_str()) && !inputs.range(below.as_str()..).next().is_some_and(|i| i.starts_with(&below))
+            !self.brought.contains(p.as_str()) && !within(p, &self.taken) && !(old && within(p, &self.brought)) && !inputs.contains(p.as_str()) && !inputs.range(below.as_str()..).next().is_some_and(|i| i.starts_with(&below))
         })
     }
 
@@ -1071,7 +1078,7 @@ pub fn check_root(tf: &TraceFile, place: &(impl Place + ?Sized), creates: bool) 
     let old = tf.header.creates.iter().filter(|p| tf.brought.contains(*p) && !tf.inputs.contains(p));
     for p in tf.header.moved_to.iter().chain(old).filter(|_| creates) {
         if let (at, Ok(Some(_))) = found(place, p) {
-            bail!("trace `{}`: {} ({at}) exists, and the trace renames there what it did not make: after a replay that is the application's own data, which --clean-namespaces does not remove: put the tree back as it was", tf.name, p);
+            bail!("trace `{}`: {} ({at}) exists, and the trace renames over it what it did not make: if it was there before the trace, move it aside; if an earlier replay left it, it is the application's own data under its new name: put the tree back as it was (--clean-namespaces removes neither)", tf.name, p);
         }
     }
     // the calls the file leaves out that give a file a name, which the trace may then have used
@@ -1079,7 +1086,12 @@ pub fn check_root(tf: &TraceFile, place: &(impl Place + ?Sized), creates: bool) 
     let left = if left.is_empty() { String::new() } else { format!("; or a call the trace file leaves out made it, of {}, and it cannot be replayed", left.join(", ")) };
     for p in &tf.inputs {
         let (at, r) = found(place, p);
-        let missing = |e: String| anyhow!("trace `{}`: {} ({at}): {e}: the application's data must be under --root (or the endpoint of the name it falls under){left}", tf.name, p);
+        let missing = |e: String| {
+            // one the trace takes away is missing after a replay, whatever the file leaves out
+            let taken = tf.lines.iter().flat_map(|l| l.op.members()).any(|op| matches!(op, LineOp::Rename { path, ret, .. } | LineOp::Unlink { path, ret } | LineOp::Rmdir { path, ret } if !matches!(ret, Ret::Err(_)) && p.strip_prefix(path.as_str()).is_some_and(|r| r.is_empty() || r.starts_with('/'))));
+            let left = if taken { "; the trace renames or removes it, so an earlier replay may have: put the tree back as it was" } else { &left };
+            anyhow!("trace `{}`: {} ({at}): {e}: the application's data must be under --root (or the endpoint of the name it falls under){left}", tf.name, p)
+        };
         let (is_file, len) = r.map_err(|e| missing(e.to_string()))?.ok_or_else(|| missing(std::io::Error::from_raw_os_error(libc::ENOENT).to_string()))?;
         if let Some(need) = tf.read_extent.get(p) {
             if is_file && (len as i64) < *need {
@@ -1105,7 +1117,8 @@ pub fn check_root(tf: &TraceFile, place: &(impl Place + ?Sized), creates: bool) 
     }
     for p in tf.made().filter(|_| creates) {
         if let (at, Ok(Some(_))) = found(place, p) {
-            bail!("trace `{}`: {} ({at}) exists, and the trace creates it: remove it or pass --clean-namespaces, which leaves a directory that holds what the trace did not make", tf.name, p);
+            let again = if tf.lines.iter().any(|l| matches!(&l.op, LineOp::Rename { to, .. } if to == p)) { " (or export the trace again: a file of v0.10.3 or before does not list what is in a directory it renamed)" } else { "" };
+            bail!("trace `{}`: {} ({at}) exists, and the trace creates it: remove it or pass --clean-namespaces, which leaves a directory that holds what the trace did not make{again}", tf.name, p);
         }
     }
     Ok(RootCheck { file: tf.name.clone(), inputs: tf.inputs.len(), creates: tf.made().count() })
