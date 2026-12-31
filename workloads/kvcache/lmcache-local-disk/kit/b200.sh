@@ -672,17 +672,42 @@ is_ours() { # NAME
         *) return 1 ;;
     esac
 }
-ours() { ( cd "$OUT" && for n in *; do [ ! -e "$n" ] || ! is_ours "$n" || echo "$n"; done ) }
-others() { ( cd "$OUT" && for n in * .[!.]*; do
+# PATH, when it is a link, leads to something, and to no directory that holds OUT, which would pack itself
+leads() { # PATH
+    [ -L "$1" ] || return 0
+    [ -e "$1" ] || return 1
+    [ -d "$1" ] || return 0
+    to=$(cd "$1" && pwd -P) || return 1
+    case "$(cd "$OUT" && pwd -P)/" in "${to%/}"/*) return 1 ;; esac
+}
+ours() { ( cd "$OUT" && for n in *; do [ ! -e "$n" ] || ! is_ours "$n" || ! leads "$n" || echo "$n"; done ) }
+others() { ( cd "$OUT" && for n in * .[!.]* ..?*; do
     case "$n" in pack|driver.pid*|work.pid*) continue ;; esac
     [ ! -e "$n" ] && [ ! -L "$n" ] || is_ours "$n" || printf '%s ' "$n"
 done ) }
+# The files of DIR/PHASE..., each name ended by a NUL. A phase, or its cap, that was moved to another disk and linked is
+# followed: tar packs a link as a link. No other link is, wherever it leads; `unfollowed` names those
+files() { # PATH...
+    for p in "$@"; do [ ! -L "$p/cap" ] || ! leads "$p/cap" || set -- "$@" "$p/cap"; done
+    find -H "$@" -ignore_readdir_race ! -type l -print0 || echo failed > "$part.bad"      # one it could not look at: no pack
+}
+unfollowed() { ( cd "$OUT" && for n in *; do
+    is_ours "$n" || continue
+    leads "$n" || { [ ! -L "$n" ] || printf '%s ' "$n"; continue; }
+    find -H "$n" -type l | while IFS= read -r l; do [ "$l" = "$n/cap" ] && leads "$l" || printf '%s ' "$l"; done
+done ) }
+# and of those, less the raw traces and the corpus, what the results tarball takes
+small() { # PATH...
+    files "$@" | grep -zvE '/cap/(trace\.txt|syscalls\.bin|requests\.bin)$|/traces\.jsonl$|/trace\.jsonl[^/]*$'
+}
 
-# HF_TOKEN's value taken out of every log and result that is packed, were a tool to print it; never on a command line
+# HF_TOKEN's value taken out of every log and result that is packed, were a tool to print it; never on a command line. A
+# log with a NUL byte in it is a log all the same (-a)
 redact() { # NAME... in OUT
     [ -n "${HF_TOKEN:-}" ] || return 0
-    printf '%s\n' "$HF_TOKEN" | ( cd "$OUT" && grep -rlIF --exclude=trace.txt --exclude='traces.jsonl' --exclude='trace.jsonl*' -f - "$@" ) | while IFS= read -r f; do
-        printf 's/%s/<redacted>/g\n' "$(printf '%s' "$HF_TOKEN" | sed 's/[][\/.*^$]/\\&/g')" | sed -i -f /dev/stdin "$OUT/$f"
+    ( cd "$OUT" && export HF_TOKEN LC_ALL=C && small "$@" |
+        xargs -0 -r sh -c 'printf "%s\n" "$HF_TOKEN" | grep -laF -D skip -d skip -f - -- "$@"' sh ) | while IFS= read -r f; do
+        printf 's/%s/<redacted>/g\n' "$(printf '%s' "$HF_TOKEN" | sed 's/[][\/.*^$]/\\&/g')" | LC_ALL=C sed --follow-symlinks -i -f /dev/stdin "$OUT/$f"
         say "HF_TOKEN's value was in $OUT/$f: taken out"
     done
 }
@@ -708,32 +733,33 @@ pack_results() {
     part=$OUT/pack/b200-results-$HOST.tar.gz.part$$
     : >> "$OUT/b200.log"                            # so that there is something to pack
     names=$(ours); rest=$(others)
-    [ -z "$rest" ] || say "in $OUT and not packed, being none of this script's: ${rest% }"
+    # a person's file names are the terminal's alone: b200.log is sent
+    [ -z "$rest" ] || echo "b200: in $OUT and not packed, being none of this script's: ${rest% }" >&2
+    rest=$(unfollowed); [ -z "$rest" ] || say "links in $OUT that are not followed, and what they lead to not packed: ${rest% }"
     # shellcheck disable=SC2086
     redact $names
     stamp=$(date -u +%Y%m%dT%H%M%SZ)
-    # each under the name of OUT's own directory, where a link leads: tar packs a link as a link
+    # each under the name of OUT's own directory, where a link leads
     tar_results() {
         top=$(cd "$OUT" && pwd -P) && cd "$top/.." && top=${top##*/} && set -- || return 2
         for n in $names; do set -- "$@" "$top/$n"; done
-        packed tar czf "$part" --exclude='*/cap/trace.txt' --exclude='*/cap/syscalls.bin' --exclude='*/cap/requests.bin' \
-            --exclude='traces.jsonl' --exclude='trace.jsonl*' -- "$@"
+        small "$@" | packed tar czf "$part" --null --no-recursion -h -T -
     }
     GROWS=$part; bound 1800 tar_results; r2=$?; GROWS=
-    [ $r2 = 0 ] &&
+    [ $r2 = 0 ] && [ ! -f "$part.bad" ] &&
         mv "$part" "$OUT/pack/b200-results-$HOST.tar.gz" && sum "b200-results-$HOST.tar.gz" &&
         { say "results packed: $OUT/pack/b200-results-$HOST.tar.gz ($stamp)"; return 0; }
-    rm -f "$part"; say "packing the results failed: is OUT full? They are whole under $OUT"; return 1
+    rm -f "$part" "$part.bad"; say "packing the results failed: is OUT full? They are whole under $OUT"; return 1
 }
 
 pack_traces() {
     mkdir -p "$OUT/pack"; no_parts
-    caps=$(cd "$OUT" && for n in $(ours); do [ ! -d "$n/cap" ] || echo "$n/cap"; done)
+    caps=$(cd "$OUT" && for n in $(ours); do [ ! -d "$n/cap" ] || ! leads "$n/cap" || echo "$n/cap"; done)
     [ -n "$caps" ] || { say "no traces to pack"; return 0; }
     if command -v zstd > /dev/null; then z="zstd -T0 -10"; ext=zst; else z="gzip"; ext=gz; fi
     part=$OUT/pack/b200-traces-$HOST.tar.$ext.part$$
     # shellcheck disable=SC2086
-    tar_traces() { cd "$OUT" && { packed tar cf - $caps || echo failed > "$part.bad"; } | $z > "$part" && [ ! -f "$part.bad" ]; }
+    tar_traces() { cd "$OUT" && { files $caps | packed tar cf - --null --no-recursion -h -T - || echo failed > "$part.bad"; } | $z > "$part" && [ ! -f "$part.bad" ]; }
     GROWS=$part; bound 1800 tar_traces; r2=$?; GROWS=
     [ $r2 = 0 ] && \
         mv "$part" "$OUT/pack/b200-traces-$HOST.tar.$ext" && \
@@ -928,7 +954,7 @@ status() {
     say "status after $(hours_used) h:"
     for d in "$OUT"/*/; do
         [ -d "$d" ] || continue
-        n=$(basename "$d"); [ "$n" = pack ] && continue
+        n=$(basename "$d"); is_ours "$n" || continue
         if [ -f "$d/DONE" ]; then s=done; [ ! -f "$d/LEFT_OUT" ] || s="done, but: $(tr '\n' ' ' < "$d/LEFT_OUT")"; elif [ -f "$d/FAILED" ]; then s="FAILED ($(cat "$d/FAILED"))"
         elif [ -f "$d/SKIPPED" ]; then s="skipped: $(cat "$d/SKIPPED")"; else s="not finished"; fi
         case "$n" in try-*) s="an earlier try: $s" ;; esac

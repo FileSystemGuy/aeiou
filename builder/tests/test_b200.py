@@ -2055,7 +2055,7 @@ def test_only_what_the_script_made_is_packed_or_changed(node):
     tmp, env = node
     out = tmp / "out"
     mine = {"b200.env": "HF_TOKEN=hf_SecretSecret1\nSUITE=0\nCORPUS=0\nSEEDS=1\n", "hf/token": "hf_SecretSecret1", "hf/hub/weights": "weights",
-            ".netrc": "hf_SecretSecret1", "floor-plans/a": "hf_SecretSecret1", "other/cap/trace.txt": "not a phase's"}
+            ".netrc": "hf_SecretSecret1", "floor-plans/a": "hf_SecretSecret1", "other/cap/trace.txt": "not a phase's", "..x": "two dots"}
     for f, text in mine.items():
         (out / f).parent.mkdir(parents=True, exist_ok=True)
         (out / f).write_text(text)
@@ -2069,10 +2069,12 @@ def test_only_what_the_script_made_is_packed_or_changed(node):
     assert "hf_Secret" not in text and not [x for x in held if re.match(r"out/(hf|b200.env|\.netrc|floor-plans|other|pack)", x)], held
     assert "hf_token=<redacted>" in text                                     # what the script made is still cleaned
     said = re.search(r"not packed, being none of this script's: (.*)", r.stderr).group(1).split()
-    assert sorted(said) == [".netrc", "b200.env", "floor-plans", "hf", "other"], said
+    assert sorted(said) == ["..x", ".netrc", "b200.env", "floor-plans", "hf", "other"], said
     (traces,) = (out / "pack").glob("b200-traces-*.tar.*")
     assert "other" not in subprocess.run(["tar", "tf", str(traces)], capture_output=True, text=True).stdout
-    assert _sh(env, "status").returncode == 0
+    r = _sh(env, "status")                                                   # and lists the phases alone
+    assert r.returncode == 0 and "floor-1 " in r.stderr and not re.search(r"^  (hf|other|floor-plans) ", r.stderr, re.M), r.stderr
+    assert "none of this script" not in (out / "b200.log").read_text()       # which is sent
 
 
 def _model(hub, files=("model-00001-of-00002.safetensors", "model-00002-of-00002.safetensors"), commit="abc", index=True):
@@ -2141,3 +2143,56 @@ def test_a_trace_or_a_fit_of_other_blocks_is_refused_and_not_sent_as_shorter_pro
     assert r.returncode == 1 and "blocks are of 128 tokens" in (tmp_path / "out" / "corpus" / "phase.log").read_text(), r.stderr
     corpus(64)
     assert _sh(env, "corpus").returncode == 0 and load.heldout.Corpus(str(tmp_path / "trace.jsonl")).off
+
+
+def test_a_phase_or_a_capture_moved_to_another_disk_and_linked_is_packed(node):
+    """OUT filled and floor-1, or a cap of 75 GB, was moved and linked: each tarball held the link, "results packed"."""
+    tmp, env = node
+    out, big = tmp / "out", tmp / "big"
+    for f, text in (("floor-1/run.jsonl", "{}"), ("floor-1/vllm.log", "hf_SecretSecret1"), ("floor-1/cap/trace.txt", "calls one"),
+                    ("cap/trace.txt", "calls two"), ("cap/capture.json", "hf_SecretSecret1"), ("b200.log", "said before\n"), ("mine", "hf_SecretSecret1")):
+        (big / f).parent.mkdir(parents=True, exist_ok=True)
+        (big / f).write_text(text)
+    for d in ("compute", "floor-g4-1", "suite"):
+        (out / d).mkdir(parents=True)
+        (out / d / "phase.log").write_text("log")
+    (out / "floor-1").symlink_to(big / "floor-1")
+    (out / "floor-g4-1" / "cap").symlink_to(big / "cap")
+    (out / "b200.log").symlink_to(big / "b200.log")
+    (out / "compute" / "aside").symlink_to(big / "mine")                     # no link of ours: named, not followed
+    (out / "suite" / "cap").symlink_to(tmp)                                  # and one that holds OUT itself
+    (out / "floor-2").symlink_to(out)
+    (out / "check").symlink_to(tmp / "gone")
+    env["HF_TOKEN"] = "hf_SecretSecret1"
+    r = _sh(env, "pack")
+    assert r.returncode == 0, r.stderr
+    held, text = _packed(tmp)
+    want = ["b200.log", "compute/", "compute/phase.log", "floor-1/", "floor-1/cap/", "floor-1/run.jsonl", "floor-1/vllm.log", "floor-g4-1/",
+            "floor-g4-1/cap/", "floor-g4-1/cap/capture.json", "floor-g4-1/phase.log", "suite/", "suite/phase.log"]
+    assert sorted(held) == ["out/" + x for x in want] and "said before" in text and "hf_Secret" not in text, (held, text)
+    assert (out / "b200.log").is_symlink() and (big / "mine").read_text() == "hf_SecretSecret1"
+    (traces,) = (out / "pack").glob("b200-traces-*.tar.*")
+    ls = subprocess.run(["tar", "tf", str(traces)], capture_output=True, text=True).stdout.split()
+    assert sorted(ls) == ["floor-1/cap/", "floor-1/cap/trace.txt", "floor-g4-1/cap/", "floor-g4-1/cap/capture.json", "floor-g4-1/cap/trace.txt"], ls
+    assert sorted(re.search(r"not followed, and what they lead to not packed: (.*)", r.stderr).group(1).split()) == ["check", "compute/aside", "floor-2", "suite/cap"], r.stderr
+
+
+def test_a_token_in_a_log_with_a_nul_byte_is_taken_out(node):
+    """grep -I took such a log for no text and passed over it: the token was in the tarball, with no word."""
+    tmp, env = node
+    (tmp / "out" / "compute").mkdir(parents=True)
+    log = tmp / "out" / "compute" / "vllm.log"
+    log.write_bytes(b"INFO \0 \xff x\nhf_token=hf_SecretSecret1 \0\n")
+    r = _sh(dict(env, HF_TOKEN="hf_SecretSecret1"), "pack")
+    assert r.returncode == 0 and "taken out" in r.stderr, r.stderr
+    assert log.read_bytes() == b"INFO \0 \xff x\nhf_token=<redacted> \0\n" and "hf_Secret" not in _packed(tmp)[1]
+
+
+def test_a_part_that_cannot_be_listed_is_no_pack(node):
+    tmp, env = node
+    (tmp / "out" / "compute").mkdir(parents=True)
+    f = tmp / "path" / "find"
+    f.write_text('#!/bin/sh\n/usr/bin/find "$@"\nexit 1\n')
+    f.chmod(0o755)
+    r = _sh(env, "pack")
+    assert r.returncode == 1 and "packing the results failed" in r.stderr and not list((tmp / "out" / "pack").glob("*")), r.stderr

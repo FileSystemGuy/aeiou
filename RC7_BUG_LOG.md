@@ -246,3 +246,26 @@ moves a published number is not here until the user has accepted it.
 - **Fix:** Only the files that are packed are cleaned.
 - **Evidence:** The same test: `all` ended with 1, both floors failed, before; exit 0 and the
   person's files unchanged after.
+
+## 18. A phase, its cap, or b200.log moved to another disk and linked was packed as the link alone
+
+- **Level:** S1, rare
+- **Where:** kit/b200.sh (leads, files, unfollowed, pack_results, pack_traces), B200.md
+- **Found by:** Adversarial review of rc7-b200, round 6
+- **Defect:** Tar packs a link as a link: a floor's results or its 75 GB of trace were missing
+  from the tarballs, with "results packed" and exit 0. In v0.10.3 too.
+- **Fix:** Those links are followed, but none to a directory that holds OUT; any other link is
+  named in the log and not followed.
+- **Evidence:** test_a_phase_or_a_capture_moved_to_another_disk_and_linked_is_packed: both
+  tarballs' names listed in full; it held the links before.
+
+## 19. HF_TOKEN stayed in a packed log that holds a NUL byte
+
+- **Level:** S1, rare
+- **Where:** kit/b200.sh (redact)
+- **Found by:** Adversarial review of rc7-b200, round 6
+- **Defect:** Grep -I passes over a file with a NUL byte as no text, so the token went into the
+  tarball to send, with no word. In v0.10.3 too.
+- **Fix:** Every file that is packed is searched, whatever its bytes (-a).
+- **Evidence:** test_a_token_in_a_log_with_a_nul_byte_is_taken_out: the token in the tarball
+  before; after, taken out and every other byte as it was.
