@@ -22,7 +22,11 @@ gap"). Its accuracy is measured on half the sessions with the other half trained
 recorded in the table; the table itself is trained on all of them.
 
 What it writes: the bins' labels, the bins' counts of each label, the accuracy, and the source.
-`agentx.py sessions --gaps gaps.json` reads it to label the gaps of `062126`'s main agent.
+`agentx.py sessions --gaps gaps.json` reads it to label the gaps of `062126`'s main agent. The kit's own
+`gaps.json` is also read by the abstract's script, which takes from it only where a human's waits begin:
+`trees.py` splits its waits there by a constant of its own (HUMAN_S, 10^1.5 s) and does not read the table,
+so `aeiou-build` refuses a table that puts the boundary elsewhere. Write a retrained one to another file,
+or change HUMAN_S in `trees.py` and in the script and fit the trees again.
 """
 import argparse
 import collections

@@ -174,12 +174,17 @@ OPEN = ("wait", "reply", "human")              # the kinds an opening is fitted 
 OPENING = [round(x * MS) for c in WHO for k in OPEN for x in FIT["opening"][c][k]]
 assert SHAPE_N[KINDS.index("wait")] == SHAPE_N[KINDS.index("human")], \
     "kit/trees.fit.json: a main agent's `wait` and `human` shapes differ in length: fit it again with this kit's trees.py"      # a wait draws one share of either
-LOG_HUMAN = round(MS * math.log(10 ** 1.5))                              # `trees.LOG_HUMAN`, in thousandths
+HUMAN_S = 10 ** 1.5                                                      # `trees.HUMAN_S`, which split the fit's waits
+LOG_HUMAN = round(MS * math.log(HUMAN_S))                                # `trees.LOG_HUMAN`, in thousandths
 # e to the power of x thousandths, times 10^6: a step of 0.1 and one of 0.001 in it, multiplied
 EXP_TENTHS = [round(1e6 * math.exp(k / 10 - LOW / MS)) for k in range((LOW + HIGH) // 100)]
 EXP_REST = [round(1e6 * math.exp(k / 1000)) for k in range(100)]
 # `kit/gaps.py` calls a wait a human's from one half-decade on: the first such bin's lower edge
-HUMAN_MS = round(MS * 10 ** (min(int(b) for b, y in GAPS.items() if y == "human") / 2))
+HUMAN_MS = min((round(MS * 10 ** (int(b) / 2)) for b, y in GAPS.items() if y == "human" and b != "None"), default=None)
+if HUMAN_MS != round(MS * HUMAN_S):                                      # a turn would end where the fit's human waits do not begin
+    raise ValueError(f"kit/gaps.json calls a wait a human's {'at no length' if HUMAN_MS is None else f'from {HUMAN_MS / MS:g} s'}, and "
+                     f"kit/trees.fit.json's waits are split at {HUMAN_S:.3f} s: put the kit's gaps.json back, or set HUMAN_S to the new "
+                     "boundary in kit/trees.py, fit the trees again, and set it in this script")
 
 
 def shape(name, doc, g4):

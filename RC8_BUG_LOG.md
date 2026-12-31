@@ -46,3 +46,15 @@ not here until the user has accepted it.
 - **Fix:** Such a class has one group of no helper.
 - **Evidence:** test_a_fit_without_side_calls_plans: four fits refused with an empty range
   before, planned after; aeiou-build --check ok.
+
+## 4. A retrained gaps.json moved where a turn ends and not where a human's wait begins
+
+- **Level:** S1, rare
+- **Where:** lmcache_local_disk_tiered.py, kit/gaps.py
+- **Found by:** Review, round 7 (kv)
+- **Defect:** The script read the boundary from gaps.json and the fit has it as a constant:
+  turns ended at waits drawn as a tool's, with no word.
+- **Fix:** A table with another boundary is refused, with both numbers and what to do; gaps.py's
+  guide says so.
+- **Evidence:** test_a_classifier_of_another_boundary_is_refused: no refusal by name before,
+  refused after for a lower, a higher, and no boundary.

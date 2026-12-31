@@ -558,3 +558,13 @@ def test_a_fit_whose_request_sets_off_too_many_side_calls_is_refused_by_name(tmp
         r, ast = _build(s)
         assert (r.returncode == 0) == (n == 7), r.stderr
     assert "AssertionError" not in r.stderr and "sets off 8 side calls" in r.stderr and "at most 7" in r.stderr
+
+
+@pytest.mark.parametrize("bins, said", [({"1": "tool", "2": "human", "3": "human"}, "from 10 s"), ({"3": "tool", "4": "human"}, "from 100 s"),
+                                        ({"None": "human", "3": "tool"}, "at no length")])
+def test_a_classifier_of_another_boundary_is_refused(tmp_path, bins, said):
+    """`gaps.json` moved where a turn ends and left the fit's two modes split at 31.6 s, with no word (RC8)."""
+    _fit(tmp_path, [_session()])
+    r, ast = _build(tmp_path, {"bins": bins})
+    assert r.returncode != 0 and not ast.exists()
+    assert said in r.stderr and "31.623 s" in r.stderr and "HUMAN_S" in r.stderr and "Traceback" not in r.stderr, r.stderr
