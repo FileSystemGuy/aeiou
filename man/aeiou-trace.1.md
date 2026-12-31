@@ -792,7 +792,12 @@ of each node's trace and offset. A set's requests are not read as one: read a no
 
   Count only calls on paths under *DIR*. Repeatable. Required for an strace, not for an
   exported trace file, which carries its root: one that is not it is refused. A root no path
-  of an strace is under is warned of (and noted, `roots_with_no_path`).
+  of an strace is under is warned of (and noted, `roots_with_no_path`). A root reached through a
+  symbolic link has two names in a trace, a descriptor's resolved and a call's as the application
+  wrote it: given a capture (its directory, or the trace in it), either name counts both, by the
+  `resolved` of its `capture.json` (a set's node by its own), in `export` and `digest` too.
+  Without that record only the name given counts, and the opens a link led out of the roots or
+  into one are warned of (and noted, `opens_linked_out_of_root`, `opens_linked_into_root`).
 - **--exclude** *GLOB*
 
   Leave out paths whose part below the root matches *GLOB*, whatever the trace is: an

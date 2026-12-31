@@ -202,3 +202,19 @@ published number is not here until the user has accepted it.
 - **Evidence:** compare_tool::a_digest_with_the_roots_stat_is_the_same_as_itself, every golden
   digest against itself too. Eight captured runs of shipped cases against their plans: same,
   where they differed.
+
+## 14. Under a root reached through a symbolic link, half the calls were dropped with no word
+
+- **Level:** S1, common
+- **Where:** runner/aeiou/src/strace.rs links, relink_line, call; capset.rs; bin/aeiou_trace.rs
+  Input::relink
+- **Found by:** Round 5's trace review, its programs traced and digested; reproduced on v0.10.2.
+- **Defect:** Strace prints a descriptor's path resolved and a call's as the application wrote
+  it, and --root was compared as text: under the link's name no byte was counted, under the
+  resolved one no mkdir, rename, or unlink, exit 0.
+- **Fix:** A capture is read with the path and resolved of each root of its capture.json as one
+  name, the one --root is of; a node of a set by its own record. A trace with no record notes
+  and warns of the opens a link led out of or into the roots.
+- **Evidence:** trace_tool::a_root_reached_through_a_link_is_counted_under_both_its_names,
+  strace::tests::a_line_is_relinked_by_whole_names. The reviewer's checkpoint: 88 calls and
+  25,172,040 bytes under either name.

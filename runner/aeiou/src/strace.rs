@@ -81,6 +81,122 @@ pub struct Opts {
 /// of the workload out with no word (RC5 review).
 pub const ROOTS_UNMET: &str = "roots_with_no_path";
 
+/// The notes of the opens a symbolic link leads out of the roots, by their name, or into one: strace
+/// prints a descriptor's path as the kernel has it and a call's as the application wrote it, so of
+/// a root reached by a link half the calls are under neither spelling given (RC6).
+pub const LINKED_OUT: &str = "opens_linked_out_of_root";
+pub const LINKED_IN: &str = "opens_linked_into_root";
+
+/// What the tools print of those notes, or nothing.
+pub fn linked(prog: &str, notes: &Value) -> String {
+    let n = |k: &str| notes.get(k).and_then(Value::as_u64).unwrap_or(0);
+    let (out, into) = (n(LINKED_OUT), n(LINKED_IN));
+    if out + into == 0 {
+        return String::new();
+    }
+    let what: Vec<String> = [(out, "by a name under --root led outside it, and the calls on their descriptors are left out"), (into, "by a name outside --root led under it, and the calls by such names (stat, mkdir, rename, unlink) are left out")]
+        .into_iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, w)| format!("{n} open(s) {w}"))
+        .collect();
+    format!("{prog}: WARNING: through a symbolic link, {}; if --root itself is reached through a link, read the capture's directory, whose capture.json says where each root leads, or trace again under the root's resolved path\n", what.join("; "))
+}
+
+/// A captured root's two spellings, as strace prints them in a string and in a descriptor's
+/// `<...>`: `(from, to)` of each, every path under `from` read as the one under `to`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Link {
+    from: String,
+    to: String,
+}
+
+fn is_under(path: &str, base: &str) -> bool {
+    path.strip_prefix(base).is_some_and(|r| r.is_empty() || base.ends_with('/') || r.starts_with('/'))
+}
+
+/// The links by which the roots of the capture whose record is `rec` were reached: of each root
+/// `given` or containing one or in one, the spelling `given` is of kept, the other read as it.
+/// The record alone says so: a link looked up now, or here, may lead elsewhere.
+pub fn links(rec: &Value, given: &[String]) -> Vec<Link> {
+    let mut out = vec![];
+    for r in rec["roots"].as_array().into_iter().flatten() {
+        let (Some(path), Some(real)) = (r["path"].as_str(), r["resolved"].as_str()) else { continue };
+        let path = normpath(&join(rec["command"]["cwd"].as_str().unwrap_or(""), path));
+        if path == real || real == "/" || !path.starts_with('/') {
+            continue;
+        }
+        // the spelling each root given is of: the one it is in, else the one in it
+        let of = |g: &String| {
+            let sides = [is_under(g, &path), is_under(g, real), is_under(&path, g), is_under(real, g)];
+            sides.iter().position(|s| *s).map(|i| i % 2)
+        };
+        let sides: Vec<usize> = given.iter().filter_map(of).collect();
+        match (sides.contains(&0), sides.contains(&1)) {
+            (true, false) => out.push(Link { from: real.to_string(), to: path }),
+            (false, true) => out.push(Link { from: path, to: real.to_string() }),
+            // neither, or both, as two roots: each is counted under its own name
+            _ => {}
+        }
+    }
+    out
+}
+
+/// `path` under a link's `from` as the one under its `to`.
+pub fn relink(path: &str, links: &[Link]) -> String {
+    let hit = links.iter().find(|l| is_under(path, &l.from) && !(is_under(&l.to, &l.from) && is_under(path, &l.to)));
+    hit.map_or_else(|| path.to_string(), |l| format!("{}{}", l.to, &path[l.from.len()..]))
+}
+
+/// A line of an strace with each path it prints under a link's `from`, a string's or a
+/// descriptor's, as the one under its `to`.
+pub fn relink_line(line: &str, links: &[Link]) -> String {
+    let mut line = line.to_string();
+    for l in links {
+        for open in ['"', '<'] {
+            let [from, to] = [&l.from, &l.to].map(|p| format!("{open}{}", crate::ebpf_text::annotation(p)));
+            // a whole name: what follows is a part below it or the name's end
+            let ends = |rest: &str| rest.starts_with(['/', '"', '>']) || rest.starts_with(" (deleted)>");
+            let mut at = 0;
+            while let Some(i) = line[at..].find(&from).map(|i| i + at) {
+                at = i + from.len();
+                if ends(&line[at..]) && !(is_under(&l.to, &l.from) && line[i..].strip_prefix(&to).is_some_and(ends)) {
+                    line.replace_range(i..at, &to);
+                    at = i + to.len();
+                }
+            }
+        }
+    }
+    line
+}
+
+/// An strace read through `relink_line`.
+pub struct Relinked<R> {
+    r: R,
+    links: Vec<Link>,
+    line: Vec<u8>,
+    at: usize,
+}
+
+impl<R: BufRead> Relinked<R> {
+    pub fn new(r: R, links: Vec<Link>) -> Relinked<R> {
+        Relinked { r, links, line: vec![], at: 0 }
+    }
+}
+
+impl<R: BufRead> std::io::Read for Relinked<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.at == self.line.len() {
+            (self.at, self.line) = (0, vec![]);
+            self.r.read_until(b'\n', &mut self.line)?;
+            self.line = relink_line(&String::from_utf8_lossy(&self.line), &self.links).into_bytes();
+        }
+        let n = buf.len().min(self.line.len() - self.at);
+        buf[..n].copy_from_slice(&self.line[self.at..self.at + n]);
+        self.at += n;
+        Ok(n)
+    }
+}
+
 /// The lines read, and those of them that parsed as a finished call strace printed: what the
 /// tool says when nothing was counted (the wrong root, or not an strace).
 #[derive(Debug, Clone, Copy, Default)]
@@ -1339,6 +1455,11 @@ impl Tracer {
             }
         }
         out
+    }
+
+    fn in_a_root(&self, path: &str) -> bool {
+        let p = normpath(path);
+        self.roots.iter().any(|r| is_under(&p, r))
     }
 
     /// A call no op covers, noted by name when it names a path under a root (the man page's
@@ -2682,12 +2803,18 @@ impl Tracer {
             if a.len() <= pi {
                 return Ok(());
             }
+            let dir = if pi == 1 { Some(a[0].as_str()) } else { None };
             let path = match ret_path.filter(|p| ret >= 0 && !p.is_empty()) {
-                Some(p) => Some(p),
-                None => {
-                    let dir = if pi == 1 { Some(a[0].as_str()) } else { None };
-                    self.resolve(tid, dir, c_string(&a[pi]))
+                Some(p) => {
+                    let named = c_string(&a[pi]).filter(|n| *n != p);
+                    match self.resolved(tid, dir, named).map(|n| (self.in_a_root(&n), self.in_a_root(&p))) {
+                        Some((true, false)) => self.note(LINKED_OUT, 1),
+                        Some((false, true)) => self.note(LINKED_IN, 1),
+                        _ => {}
+                    }
+                    Some(p)
                 }
+                None => self.resolve(tid, dir, c_string(&a[pi])),
             };
             // `openat2` holds them in its `{flags=…, mode=…, resolve=…}`, `creat` has a mode only
             let (flags, mode, resolve) = match name {
@@ -3429,6 +3556,34 @@ pub fn nothing_counted(roots: &[String], narrowed: &[&str], seen: Seen) -> Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only a whole name is relinked, in a string and in a descriptor's brackets, escaped as
+    /// strace prints it, and the root's own spelling never twice (RC6).
+    #[test]
+    fn a_line_is_relinked_by_whole_names() {
+        let rec = json!({"command": {"cwd": "/w"}, "roots": [{"path": "d", "resolved": "/r/é"}, {"path": "/same", "resolved": "/same"}, {"path": "/gone"}]});
+        let of = |given: &[&str]| links(&rec, &given.iter().map(|g| g.to_string()).collect::<Vec<_>>());
+        let by_link = of(&["/w/d"]);
+        for (line, want) in [
+            (r#"stat("/r/\303\251", 0x1) = 0"#, r#"stat("/w/d", 0x1) = 0"#),
+            (r#"openat(AT_FDCWD</r/\303\251>, "/r/\303\251/a") = 3</r/\303\251/a (deleted)>"#, r#"openat(AT_FDCWD</w/d>, "/w/d/a") = 3</w/d/a (deleted)>"#),
+            (r#"stat("/r/\303\2512") = 0"#, r#"stat("/r/\303\2512") = 0"#),
+            (r#"stat("/x/r/\303\251/a") = 0"#, r#"stat("/x/r/\303\251/a") = 0"#),
+        ] {
+            assert_eq!(relink_line(line, &by_link), want);
+        }
+        assert_eq!(relink("/r/é/a", &by_link), "/w/d/a");
+        assert_eq!(relink("/r/éa", &by_link), "/r/éa");
+        assert_eq!(relink("/w/d/a", &of(&["/r/é/a"])), "/r/é/a");
+        // neither name given, or both as two roots; one root over both reads one name
+        assert_eq!((of(&["/q"]), of(&["/w/d", "/r/é"])), (vec![], vec![]));
+        assert_eq!(relink("/r/é/a", &of(&["/"])), "/w/d/a");
+        // a link to a directory above it
+        let up = links(&json!({"roots": [{"path": "/a/up", "resolved": "/a"}]}), &["/a/up".to_string()]);
+        assert_eq!(relink_line(r#"rename("/a/x", "/a/up/x")"#, &up), r#"rename("/a/up/x", "/a/up/x")"#);
+        let down = links(&json!({"roots": [{"path": "/a/up", "resolved": "/a"}]}), &["/a".to_string()]);
+        assert_eq!((relink("/a/up/x", &down), relink_line(r#"stat("/a/up/x")"#, &down)), ("/a/x".into(), r#"stat("/a/x")"#.into()));
+    }
 
     #[test]
     fn args_split_at_top_level_commas_only() {

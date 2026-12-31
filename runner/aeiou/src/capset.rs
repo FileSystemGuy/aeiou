@@ -16,6 +16,8 @@ use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+use crate::strace::{relink_line, Link};
+
 /// The file rank 0 writes into its capture directory.
 pub const FILE: &str = "capture-set.json";
 
@@ -34,6 +36,8 @@ pub struct Node {
     pub bound_end_s: Option<f64>,
     pub sha256: String,
     pub waived: Vec<Value>,
+    /// The links its roots were reached by (`Set::relink`).
+    links: Vec<Link>,
 }
 
 pub struct Set {
@@ -133,6 +137,7 @@ impl Set {
                 bound_end_s: clock_end["bound_s"].as_f64(),
                 sha256: sha,
                 waived: n["waived"].as_array().cloned().unwrap_or_default(),
+                links: vec![],
             });
         }
         if nodes.is_empty() {
@@ -154,6 +159,14 @@ impl Set {
             }
         }
         Ok(Set { dir: dir.to_path_buf(), capture_id: doc["capture_id"].clone(), status: doc["status"].clone(), source: sources.join("+"), nodes, roots, incomplete })
+    }
+
+    /// Read each node's trace with its own record's roots, reached through a link, as `given`.
+    pub fn relink(&mut self, given: &[String]) {
+        for n in &mut self.nodes {
+            let rec = std::fs::read_to_string(n.trace.with_file_name("capture.json")).ok().and_then(|t| serde_json::from_str(&t).ok());
+            n.links = crate::strace::links(&rec.unwrap_or(Value::Null), given);
+        }
     }
 
     /// What identifies the stream: each node's rank, trace, and offset.
@@ -197,7 +210,7 @@ impl Set {
     pub fn reader(&self) -> std::io::Result<Box<dyn BufRead>> {
         let mut nodes = vec![];
         for n in &self.nodes {
-            nodes.push(Lines { r: BufReader::with_capacity(1 << 20, File::open(&n.trace)?), rank: n.rank, offset: n.offset_s, last: f64::MIN, head: None });
+            nodes.push(Lines { r: BufReader::with_capacity(1 << 20, File::open(&n.trace)?), rank: n.rank, offset: n.offset_s, links: n.links.clone(), last: f64::MIN, head: None });
         }
         let mut m = Merge { nodes, out: Vec::new(), at: 0 };
         for i in 0..m.nodes.len() {
@@ -212,6 +225,7 @@ struct Lines {
     r: BufReader<File>,
     rank: i64,
     offset: f64,
+    links: Vec<Link>,
     /// The last stamp read, which a line with none keeps.
     last: f64,
     head: Option<(f64, Vec<u8>)>,
@@ -224,7 +238,7 @@ impl Lines {
             self.head = None;
             return Ok(());
         }
-        let line = String::from_utf8_lossy(&buf);
+        let line = relink_line(&String::from_utf8_lossy(&buf), &self.links);
         let (t, out) = rewrite(&line, self.rank, self.offset);
         if let Some(t) = t {
             self.last = t;

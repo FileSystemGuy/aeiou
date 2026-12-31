@@ -742,6 +742,111 @@ fn node_capture(dir: &Path, trace: &str) {
     std::fs::write(dir.join("capture.json"), rec.to_string()).unwrap();
 }
 
+/// A checkpoint of two shards a save under `/mnt/real`, its calls by path under `named`: each
+/// shard written under a temporary name and renamed, the save before removed; and one read of a
+/// neighbor of the root, `/mnt/real2`, and one through `/data2`, no spelling of it.
+fn saves_through(named: &str) -> String {
+    let (mut out, mut t) = (String::new(), 0u64);
+    let mut line = |c: String| {
+        t += 1000;
+        out += &format!("7 1700000000.{t:06} {c} <0.000005>\n");
+    };
+    line(format!("stat(\"{named}\", {{st_mode=S_IFDIR|0755, st_size=4096, ...}}) = 0"));
+    for other in ["/mnt/real2/x", "/data2/x"] {
+        line(format!("openat(AT_FDCWD</w>, \"{other}\", O_RDONLY) = 9<{other}>"));
+        line(format!("read(9<{other}>, \"\"..., 4096) = 4096"));
+        line(format!("close(9<{other}>) = 0"));
+    }
+    for step in 0..4 {
+        line(format!("mkdir(\"{named}/s_{step}\", 0777) = 0"));
+        for r in 0..2 {
+            let (p, real) = (format!("{named}/s_{step}/r{r}.pt"), format!("/mnt/real/s_{step}/r{r}.pt"));
+            line(format!("openat(AT_FDCWD</w>, \"{p}.tmp\", O_WRONLY|O_CREAT|O_TRUNC, 0644) = 3<{real}.tmp>"));
+            line(format!("write(3<{real}.tmp>, \"\"..., 1048576) = 1048576"));
+            line(format!("fsync(3<{real}.tmp>) = 0"));
+            line(format!("close(3<{real}.tmp>) = 0"));
+            line(format!("rename(\"{p}.tmp\", \"{p}\") = 0"));
+        }
+        if step > 0 {
+            (0..2).for_each(|r| line(format!("unlink(\"{named}/s_{}/r{r}.pt\") = 0", step - 1)));
+            line(format!("rmdir(\"{named}/s_{}\") = 0", step - 1));
+        }
+    }
+    out
+}
+
+/// A root reached through a symbolic link is one directory of two names: strace prints a
+/// descriptor's resolved and a call's as the application wrote it, and under either half the
+/// calls were dropped with no word (RC6). A capture's record says where the root led, and every
+/// tool counts both; a bare trace is warned of.
+#[test]
+fn a_root_reached_through_a_link_is_counted_under_both_its_names() {
+    let d = tmp("linked-root");
+    let straight = d.join("straight.txt");
+    std::fs::write(&straight, saves_through("/mnt/real")).unwrap();
+    let cap = d.join("cap");
+    let write = |trace: &str| {
+        node_capture(&cap, trace);
+        let mut rec: Value = serde_json::from_str(&std::fs::read_to_string(cap.join("capture.json")).unwrap()).unwrap();
+        rec["roots"] = json!([{"path": "/data", "resolved": "/mnt/real"}]);
+        std::fs::write(cap.join("capture.json"), rec.to_string()).unwrap();
+    };
+    write(&saves_through("/data"));
+    let run = |cmd: &str, trace: &Path, root: &str| -> (Value, String) {
+        let out = d.join("out.json");
+        let mut args = vec![cmd, s(trace), "--root", root, "-o", s(&out)];
+        if cmd == "digest" {
+            args.push("--no-questions");
+        }
+        let o = tool(&args);
+        assert_eq!(o.status.code(), Some(0), "{}", text(&o).1);
+        let made = std::fs::read_to_string(&out).unwrap();
+        let mut doc: Value = match cmd {
+            "export" => made.lines().map(|l| serde_json::from_str::<Value>(l).unwrap()).collect(),
+            _ => serde_json::from_str(&made).unwrap(),
+        };
+        // what names the input
+        for v in [&mut doc] {
+            if v.is_array() {
+                v[0]["root"] = Value::Null;
+                continue;
+            }
+            for k in ["root", "roots", "trace", "trace_sha256"] {
+                v.as_object_mut().unwrap().remove(k);
+                v.get_mut("metrics").and_then(Value::as_object_mut).map(|m| m.remove(k));
+            }
+            v["notes"].as_object_mut().unwrap().remove("capture");
+        }
+        (doc, text(&o).1)
+    };
+    for cmd in ["metrics", "digest", "export"] {
+        let (want, _) = run(cmd, &straight, "/mnt/real");
+        for (trace, root) in [(cap.clone(), "/data"), (cap.join("trace.txt"), "/data"), (cap.clone(), "/mnt/real")] {
+            let (got, err) = run(cmd, &trace, root);
+            assert_eq!(got, want, "{cmd} {} --root {root}", trace.display());
+            assert!(!err.contains("link"), "{err}");
+        }
+        // a directory in the root, by either name
+        assert_eq!(run(cmd, &cap, "/data/s_1").0, run(cmd, &straight, "/mnt/real/s_1").0, "{cmd}");
+        // no record: what is left out is said
+        let bare = d.join("bare.txt");
+        std::fs::write(&bare, saves_through("/data")).unwrap();
+        let (_, err) = run(cmd, &bare, "/data");
+        assert!(err.contains("WARNING: through a symbolic link, 8 open(s) by a name under --root led outside it"), "{err}");
+        let (_, err) = run(cmd, &bare, "/mnt/real");
+        assert!(err.contains("8 open(s) by a name outside --root led under it"), "{err}");
+    }
+    // a set reads each node's trace by its own record
+    let of = |dir: &Path, root: &str| {
+        let sha = sha256_of(&dir.join("trace.txt"));
+        std::fs::write(dir.join("capture-set.json"), json!({"aeiou_capture_set": 1, "ranks": 1, "status": "complete", "nodes": [{"rank": 0, "host": "a", "directory": s(dir), "source": "strace", "trace_sha256": sha}]}).to_string()).unwrap();
+        run("metrics", dir, root).0["total"].clone()
+    };
+    let one = d.join("one");
+    node_capture(&one, &saves_through("/mnt/real"));
+    assert_eq!(of(&cap, "/data"), of(&one, "/mnt/real"));
+}
+
 /// G28 (brief item 88, addition 4, 2026-12-17): in a capture whose record says the command was
 /// `aeiou run`, a lane whose every call is on the root or a `.aeiou` name is the runner's own
 /// (its empty check, its manifest and the root's fsync), set aside before the analysis and

@@ -262,25 +262,50 @@ struct Input {
     spool: Option<Arc<File>>,
     /// A capture set's directory, read as one capture (G23).
     set: Option<capset::Set>,
+    /// The links the capture's roots were reached by, a strace's (`relink`).
+    links: Vec<strace::Link>,
 }
 
 impl Input {
     fn open(name: &str) -> Result<Input> {
         if capset::is_set(std::path::Path::new(name)) {
-            return Ok(Input { path: PathBuf::from(name), spool: None, set: Some(capset::Set::open(std::path::Path::new(name))?) });
+            return Ok(Input { path: PathBuf::from(name), spool: None, set: Some(capset::Set::open(std::path::Path::new(name))?), links: vec![] });
         }
         if name != "-" {
             File::open(name).map_err(|e| anyhow!("{name}: {}", cause(&e)))?;
-            return Ok(Input { path: PathBuf::from(name), spool: None, set: None });
+            return Ok(Input { path: PathBuf::from(name), spool: None, set: None, links: vec![] });
         }
         let mut f = nameless()?;
         std::io::copy(&mut std::io::stdin().lock(), &mut f).map_err(|e| anyhow!("standard input, copied to {}: {}", std::env::temp_dir().display(), cause(&e)))?;
-        Ok(Input { path: PathBuf::from(name), spool: Some(Arc::new(f)), set: None })
+        Ok(Input { path: PathBuf::from(name), spool: Some(Arc::new(f)), set: None, links: vec![] })
+    }
+
+    /// Read the trace with each root its capture's record says a link led to, and the working
+    /// directory, spelled as the roots `given` are (RC6: half the calls were under neither).
+    fn relink(&mut self, given: &[&str], cwd: Option<String>) -> Option<String> {
+        let given: Vec<String> = given.iter().map(|r| strace::abspath(r)).collect();
+        let record = match &self.set {
+            Some(set) => set.dir.join("capture.json"),
+            None => self.path.with_file_name("capture.json"),
+        };
+        let rec: Value = std::fs::read_to_string(record).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+        if self.set.is_none() && (self.spool.is_some() || self.path.file_name().and_then(|f| f.to_str()) != rec["trace"]["file"].as_str()) {
+            return cwd;
+        }
+        self.links = strace::links(&rec, &given);
+        if let Some(set) = &mut self.set {
+            set.relink(&given);
+        }
+        cwd.map(|c| strace::relink(&c, &self.links))
     }
 
     fn reader(&self) -> std::io::Result<Box<dyn BufRead>> {
         if let Some(set) = &self.set {
             return set.reader();
+        }
+        if !self.links.is_empty() {
+            let r = BufReader::with_capacity(1 << 20, File::open(&self.path)?);
+            return Ok(Box::new(BufReader::with_capacity(1 << 20, strace::Relinked::new(r, self.links.clone()))));
         }
         if let Some(f) = &self.spool {
             return Ok(Box::new(BufReader::with_capacity(1 << 20, Spooled { f: f.clone(), at: 0 })));
@@ -565,7 +590,8 @@ fn metrics(a: MetricsArgs) -> Result<()> {
         return Err(usage::err("--metrics-block must be at least 1"));
     }
     let block = a.metrics_block.map(|b| b as u64);
-    let input = Input::open(&trace)?;
+    let mut input = Input::open(&trace)?;
+    let cwd = input.relink(&roots, cwd);
     if let Some(out) = &a.out {
         input.apart(&[("-o", out)], &[])?;
     }
@@ -634,6 +660,7 @@ fn metrics(a: MetricsArgs) -> Result<()> {
     if let Some(roots) = doc["notes"][strace::ROOTS_UNMET].as_str() {
         aeiou::eprintln_or_drop!("aeiou-trace metrics: WARNING: no path of the trace is under --root {roots}: nothing is counted of it");
     }
+    aeiou::eprint_or_drop!("{}", strace::linked("aeiou-trace metrics", &doc["notes"]));
     aeiou::eprint_or_drop!("{}", incomplete("aeiou-trace metrics", held, None, "their calls are counted from position 0, the open's own work not at all"));
     let text = serde_json::to_string_pretty(&doc)? + "\n";
     match &a.out {
@@ -666,7 +693,8 @@ fn export_cmd(a: ExportArgs) -> Result<()> {
     m.check()?;
     let (trace, root, out) = (trace.unwrap(), root.unwrap(), out.unwrap());
     let (trace, cwd) = in_capture(trace, &[root.as_str()], a.cwd.clone())?;
-    let input = Input::open(&trace)?;
+    let mut input = Input::open(&trace)?;
+    let cwd = input.relink(&[root.as_str()], cwd);
     input.apart(&[("-o", &out)], &[])?;
     let first = input.first_line()?;
     let opener = || input.reader();
@@ -709,6 +737,7 @@ fn export_cmd(a: ExportArgs) -> Result<()> {
         }
     };
     let h = &s.header;
+    aeiou::eprint_or_drop!("{}", strace::linked("aeiou-trace export", &h["notes"]));
     aeiou::eprint_or_drop!("{}", incomplete_of("aeiou-trace export", h));
     print_out(&format!(
         "{} line(s) on {} lane(s), {} open(s), {} path(s) created under {}; {}\nsha256 {}\n{}",
@@ -848,7 +877,8 @@ fn digest_cmd(a: DigestArgs) -> Result<()> {
     } else {
         None
     };
-    let input = Input::open(&trace)?;
+    let mut input = Input::open(&trace)?;
+    let cwd = input.relink(&roots, cwd);
     if let Some(set) = input.set.as_ref().filter(|_| mo.instance_roots.is_empty()) {
         mo.instance_roots = set.roots.clone();
     }
@@ -874,6 +904,7 @@ fn digest_cmd(a: DigestArgs) -> Result<()> {
     let opener = || input.reader();
     let short = capture_incomplete(&trace, input.set.as_ref());
     let mut an = digest::analyze(&opener, &first, a.root.as_deref(), &a.exclude, cwd.as_deref(), &mo).map_err(|e| anyhow!("{trace}: {e:#}"))?;
+    aeiou::eprint_or_drop!("{}", strace::linked("aeiou-trace digest", &an.header["notes"]));
     aeiou::eprint_or_drop!("{}", incomplete_of("aeiou-trace digest", &an.header));
     let sha = input.sha256()?;
     let captured = match &input.set {
