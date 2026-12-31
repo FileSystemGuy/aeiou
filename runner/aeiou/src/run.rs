@@ -3954,7 +3954,12 @@ pub fn mark_namespaces(ast: &Ast, root: &(impl Place + ?Sized)) -> Result<Marks>
         if marks.0.iter().any(|(_, c)| same_place(c.at(), &at)) {
             continue;
         }
-        let mut c = claim::take(at, NAMESPACE_STARTED, claim::owner(&token, "aeiou run"), serde_json::json!({"abstract": ast.name}), &|_| false).with_context(|| format!("namespace root {shown}"))?;
+        // before anything is emptied, so a file system a run has filled refuses the clean that would free it
+        let room = |e: anyhow::Error| match e.downcast_ref::<std::io::Error>().and_then(|e| e.raw_os_error()) {
+            Some(libc::ENOSPC | libc::EDQUOT) => e.context(format!("the run's mark there, written before --clean-namespaces empties anything, needs a few KiB free: remove a file or two of the last run's by hand (not {NAMESPACE_STARTED} or {}), and run this again", payload::NAMESPACE_MANIFEST_NAME)),
+            _ => e,
+        };
+        let mut c = claim::take(at, NAMESPACE_STARTED, claim::owner(&token, "aeiou run"), serde_json::json!({"abstract": ast.name}), &|_| false).map_err(room).with_context(|| format!("namespace root {shown}"))?;
         c.leave = Leave::Before;
         marks.0.push((rel, c));
     }

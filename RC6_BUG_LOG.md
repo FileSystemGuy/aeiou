@@ -178,3 +178,15 @@ published number is not here until the user has accepted it.
 - **Evidence:** hosts::a_run_whose_hosts_write_to_unlike_places_is_refused, which fails with the
   old binary. The reviewer's scenario: both ranks exit 1, naming the host and path, no file
   written.
+
+## 12. --clean-namespaces on a full file system said only No space left on device
+
+- **Level:** S2, rare
+- **Where:** runner/aeiou/src/run.rs mark_namespaces
+- **Found by:** Round 5's review of several hosts, a 200 MiB tmpfs filled by a run.
+- **Defect:** The run's mark is written before anything is emptied and needs room, so the flag
+  meant to free the space was refused for want of it, with no way on.
+- **Fix:** The refusal says why and what to do: remove a file or two of the last run's by hand,
+  not its mark or manifest, and run again.
+- **Evidence:** hosts::a_clean_of_a_full_file_system_names_the_way_on: fails with the old
+  binary; after the rm it names, the same command passes.

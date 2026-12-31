@@ -545,3 +545,24 @@ fn a_run_whose_hosts_write_to_unlike_places_is_refused() {
     std::fs::write(one.join("out/.aeiou-state-probe-0123456789abcdef"), b"").unwrap();
     passed(&run([&one, &one], &["--replicas", "2"]));
 }
+
+/// On a file system that a run has filled, `--clean-namespaces` cannot write its own mark either: the
+/// refusal names the way on (RC6: only `No space left on device`), and the way works.
+#[test]
+fn a_clean_of_a_full_file_system_names_the_way_on() {
+    let dir = crate::common::tmpdir("hosts", "full");
+    let ast = dir.join("writes.ast.json");
+    std::fs::write(&ast, WRITES).unwrap();
+    std::fs::create_dir(dir.join("mnt")).unwrap();
+    let user = Command::new("unshare").args(["-Urm", "true"]).output().unwrap().status.success();
+    let ns: &[&str] = if user { &["unshare", "-Urm"] } else { &["sudo", "-n", "unshare", "-m"] };
+    let script = r#"mount -t tmpfs -o size=256k x mnt && mkdir mnt/out && echo '{"aeiou_claim": 1}' > mnt/out/.aeiou-namespace.started || exit 9
+        i=0; while head -c 32768 /dev/zero > mnt/out/$i; do i=$((i+1)); done 2>/dev/null
+        run() { "$0" run "$1" --root mnt --replicas 1 --no-drop-caches --clean-namespaces 2>&1 > /dev/null; echo "exit $?"; }
+        run "$1"; rm mnt/out/1; run "$1"; ls mnt/out"#;
+    let o = Command::new(ns[0]).args(&ns[1..]).args(["sh", "-c", script, env!("CARGO_BIN_EXE_aeiou")]).arg(&ast).current_dir(&*dir).env_remove("AEIOU_CONFIG").output().unwrap();
+    let out = String::from_utf8_lossy(&o.stdout).into_owned();
+    let (first, second) = out.split_once("exit 1\n").unwrap_or_else(|| panic!("{out}{}", String::from_utf8_lossy(&o.stderr)));
+    assert!(first.contains("No space left on device") && first.contains("remove a file or two of the last run's by hand"), "{out}");
+    assert_eq!(second, "exit 0\n0\n", "{out}");
+}
