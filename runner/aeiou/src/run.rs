@@ -2755,35 +2755,36 @@ impl Runner {
 }
 
 /// The ops an instance's thread takes its buffers for ahead of the run (`Runner::ready`): how many
-/// a look at its body goes through before it leaves what it has not met to the op that needs it.
+/// each look at its body goes through before it leaves what it has not met to the op that needs it.
 const LOOK_OPS: usize = 4096;
 
-/// The look: the ops of an instance's own thread, each loop's first iteration alone, none issued.
-/// Its first read and its first write size their rings as their issue would (`reserve`).
+/// The look: the ops of an instance's own thread, none issued, and the most each ring needs of them.
 struct Look<'r> {
-    sh: &'r Shared,
-    rbuf: &'r mut Ring,
-    wbuf: &'r mut Ring,
-    /// A read, a write, still to be met.
-    wants: (bool, bool),
+    opts: &'r RunOpts,
+    /// Each loop's first iteration alone.
+    once: bool,
+    need: (usize, usize),
     left: usize,
+}
+
+impl Look<'_> {
+    fn met(&mut self, (read, write): (usize, usize)) -> Result<()> {
+        self.need = (self.need.0.max(read), self.need.1.max(write));
+        if self.left <= 1 {
+            bail!("looked far enough");
+        }
+        self.left -= 1;
+        Ok(())
+    }
 }
 
 impl Sink<'static, 'static> for Look<'_> {
     fn op(&mut self, op: &Op, _: &OpCtx) -> Result<()> {
-        let want = match op.kind {
-            OpKind::Read => &mut self.wants.0,
-            OpKind::Write => &mut self.wants.1,
-            _ => &mut false,
-        };
-        if std::mem::take(want) {
-            reserve(self.sh, self.rbuf, self.wbuf, op)?;
-        }
-        self.left -= 1;
-        if self.left == 0 || self.wants == (false, false) {
-            bail!("looked far enough");
-        }
-        Ok(())
+        self.met(ring_need(self.opts, op))
+    }
+
+    fn control(&mut self, _: Control<'static>, _: &OpCtx) -> Result<()> {
+        self.met((0, 0))
     }
 
     fn fork(&mut self, kind: &ForkKind<'static>, snapshot: &dyn Fn() -> Snapshot<'static, 'static>) -> Result<bool> {
@@ -2791,7 +2792,9 @@ impl Sink<'static, 'static> for Look<'_> {
         // on threads of their own, started where they stand
         if let ForkKind::Parallel { width: 1.., .. } = kind {
             let mut vm = Vm::resume(snapshot());
-            vm.first_iterations();
+            if self.once {
+                vm.first_iterations();
+            }
             vm.start_sub(0);
             drive(&mut vm, self)?;
         }
@@ -2887,19 +2890,28 @@ impl Runner {
     /// Takes, before the run's time begins, the buffers this instance's own thread is known to
     /// need, so that their page faults are in no phase's wall time and not in `elapsed` (RC4: the
     /// first read of a phase, and the first write, each faulted in `--buffer-mib`, inside it).
-    /// Known is what `Look` meets; an instance that never reads takes no read ring. Whatever goes
-    /// wrong in the look is the run's to meet and say where it stands.
+    /// Known is what `Look` meets, each ring as large as the largest op it does (RC6: as the first,
+    /// and a checkpoint's load grew its own inside its phase); an instance that never reads takes no
+    /// read ring. Whatever goes wrong in the look is the run's to meet and say where it stands.
     fn ready(&mut self, model: &'static Model<'static>, template: &'static str, actor: i64, count: i64) {
         let body = &model.ast.actors[template].body;
-        let wants = lane_moves(body, &self.sh.opts);
         // a timeline's lanes take theirs ahead of their first ops (`lane_thread`)
-        if wants == (false, false) || crate::ast::body_has_timeline(body) || self.sh.aborted.load(Ordering::Relaxed) {
+        if lane_moves(body, &self.sh.opts) == (false, false) || crate::ast::body_has_timeline(body) || self.sh.aborted.load(Ordering::Relaxed) {
             return;
         }
-        let mut vm = Vm::new(model, template, actor, count);
-        vm.first_iterations();
-        vm.start(body);
-        let _ = drive(&mut vm, &mut Look { sh: &self.sh, rbuf: &mut self.rbuf, wbuf: &mut self.wbuf, wants, left: LOOK_OPS });
+        let mut need = (0, 0);
+        // to the body's end past its loops, then into them, whose later ops may be larger
+        for once in [true, false] {
+            let mut vm = Vm::new(model, template, actor, count);
+            if once {
+                vm.first_iterations();
+            }
+            vm.start(body);
+            let mut look = Look { opts: &self.sh.opts, once, need, left: LOOK_OPS };
+            let _ = drive(&mut vm, &mut look);
+            need = look.need;
+        }
+        let _ = self.rbuf.ensure(need.0).and_then(|_| self.wbuf.ensure(need.1));
     }
 }
 
@@ -5705,6 +5717,21 @@ mod tests {
             // a timeline's lanes likewise
             assert_eq!(lane_buffer_bytes(&m.ast.actors["a"].body, &sh.opts), if held == 0 { 0 } else { 1 << 20 }, "{consume:?}");
         }
+    }
+
+    /// An instance's thread takes its buffers as large as the largest read and write its look meets
+    /// (RC6: the first of each, so a checkpoint's load, 1 MiB and then 32, grew its ring inside the
+    /// phase's time), those of a loop's later iterations among them.
+    #[test]
+    fn an_instance_is_ready_for_the_largest_of_its_ops() {
+        let f = r#"{"object":{"namespace":"o","fields":{"k":0}}}"#;
+        let m = crate::testing::model(&format!(r#"{{"ast":"0.36","name":"t","namespaces":{{"o":{{"pattern":"o/{{k}}","fields":{{"k":"int"}},"size":"as_written","seed":2}}}},
+            "actors":{{"a":{{"count":1,"body":[{{"open":{{"file":{f},"flags":["RDWR","CREAT"]}}}},{{"write":{{"file":{f},"len":4096}}}},{{"write":{{"file":{f},"len":{}}}}},
+              {{"loop":{{"index":"i","to":3,"body":[{{"compute":{{"ns":1}}}},{{"read":{{"file":{f},"len":{{"mul":[{},{{"add":[{{"index":"i"}},1]}}]}},"offset":0}}}}]}}}}]}}}}}}"#, 48 << 20, 8 << 20), 1);
+        let sh = crate::testing::shared(std::path::Path::new("/nonexistent"), crate::backend::BackendKind::Sync);
+        let mut r = Runner::new(sh, instance(), "a", 0, true, None);
+        r.ready(m, "a", 0, 1);
+        assert_eq!((r.rbuf.cap >> 20, r.wbuf.cap >> 20), (24, 48));
     }
 
     fn instance() -> Arc<Instance> {

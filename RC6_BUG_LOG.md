@@ -101,3 +101,18 @@ published number is not here until the user has accepted it.
 - **Evidence:** run::tests::a_read_that_touches_a_mapping_takes_no_buffer. gpt2-random warm, 6
   alternated pairs: wall 0.062-0.069 s before, 0.024-0.025 after; resident 263 MiB before, 138
   after; --replicas 300 runs.
+
+## 7. A thread backend's buffer was sized by the first read and write, and grew inside the phase's time
+
+- **Level:** S1, common
+- **Where:** runner/aeiou/src/run.rs Look, Runner::ready; REFERENCE.md section 4
+- **Found by:** Round 5's review of the run (findings/run.md); reproduced on v0.10.2's code.
+- **Defect:** The look before the run stopped at the first read and the first write, so
+  dcp-load, 1 MiB and then up to 32, faulted its larger rings in inside its phase; the event
+  loops' look takes the sizes it meets. REFERENCE said a smaller --buffer-mib lessens it, which
+  is not so.
+- **Fix:** The look keeps the largest of each kind, over each loop's first iteration and then
+  over the first 4,096 steps as they come. The sentence is corrected.
+- **Evidence:** run::tests::an_instance_is_ready_for_the_largest_of_its_ops. dcp-load/four-items
+  warm, 6 alternated runs: wall 0.037-0.054 s before, 0.014-0.018 after; gpt2-random under sync
+  0.139-0.150 before, 0.087-0.095 after.
