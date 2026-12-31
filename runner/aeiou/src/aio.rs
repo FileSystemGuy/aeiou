@@ -29,7 +29,7 @@ use anyhow::{anyhow, Context, Result};
 
 use crate::backend::{Backend, ALIGN};
 use crate::eval::Model;
-use crate::run::{fill, issue_timed, round_out, AioReport, Ring, Shared};
+use crate::run::{fill, issue_timed, ring_need, round_out, AioReport, Ring, Shared};
 use crate::uring::{spread, Engine, Issued, Loop, Pool, Ran, Stamps, TaskIo, EFD};
 use crate::vm::{Op, OpKind};
 
@@ -282,7 +282,7 @@ impl Drop for AioIo {
 }
 
 impl Engine for AioIo {
-    fn fill(&mut self, sizes: &[usize]) -> std::io::Result<()> {
+    fn fill(&mut self, sizes: &[(usize, usize)]) -> std::io::Result<()> {
         self.pool.fill(sizes)
     }
 
@@ -321,7 +321,7 @@ impl Engine for AioIo {
                 } else {
                     (op.offset, n, false)
                 };
-                let chunk = match self.pool.get(len as usize) {
+                let chunk = match self.pool.get_for(len as usize, ring_need(&sh.opts, op).0) {
                     Ok(c) => c,
                     Err(e) => return Ok(Issued::Done(Err(e), 0)),
                 };

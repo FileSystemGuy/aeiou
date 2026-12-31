@@ -1123,7 +1123,10 @@ What runs where, and what is checked. The design reasoning is `DESIGN_REVIEW.md`
   (default 8), allocated on first use and grown to the largest op, so successive copies land
   in successive slices and the aggregate across threads exceeds L3 (`NAPKIN_MATH.md` §2.2).
   A ring is allocated, grown, and faulted in before the op's clock starts: its cost is the
-  runner's, never the first large op's latency (2026-10-15). Under the thread backends an
+  runner's, never the first large op's latency (2026-10-15). A read's buffer is as long as its call
+  asks, but past `--buffer-mib` only what the plan has it return is faulted in, and counted by §11
+  (2026-12-30, RC6: a program that asks 2 GiB of a 625 KiB file took 2 GiB, 0.8 s of its phase);
+  under `O_DIRECT` all of it, for the kernel takes every page of the buffer inside the call. Under the thread backends an
   instance's own thread takes, before the run's time begins (`elapsed`, from the first instance
   that has its buffers, on the first host that has, to the last one's end; so in no phase),
   the read ring if it will read and the write ring if it will write, each as large as the largest
@@ -2299,7 +2302,8 @@ and the kernel behaviour found on the way, is `DESIGN_REVIEW.md` §3.29.
 - **Buffers** are a pool of 4 KiB-aligned chunks per loop, one per op in flight, returned to
   the back of a FIFO and reused only once the pool holds `--buffer-mib`, so successive
   copies land in different memory (`NAPKIN_MATH.md` §2.2); a new chunk is faulted in when it
-  is allocated, and the op's clock starts once it has its chunk. A loop takes chunks up to
+  is allocated (of a read that asks more than it returns, past `--buffer-mib`, what it returns, §4;
+  under `--s3 async` an object's whole length), and the op's clock starts once it has its chunk. A loop takes chunks up to
   `--buffer-mib` before the run's time begins (`elapsed`, from the first loop ready), of the sizes
   the first 4,096 ops of its instances have in turn, each loop of the body at its first
   iteration, a fork's first sub-actor, a loader's first batch (2026-12-30, RC5: each of the first
@@ -2894,7 +2898,7 @@ host: tasks peak 36  open files peak 31  io-wq workers peak 0  …
 - **The other threads' memory** (2026-12-30, RC5: 400 sub-actors of a `parallel` took 6.3 GiB, and
   no line said so, whatever the host had). Under a thread-per-actor backend every thread that
   reads holds a read ring, and every one that writes a write ring, of `--buffer-mib` or its largest
-  op, to its end (§4); a read that only touches a mapping (§9) takes none. The walk above adds them up as they are held: a `parallel`'s
+  op (a read by what it returns, §4), to its end; a read that only touches a mapping (§9) takes none. The walk above adds them up as they are held: a `parallel`'s
   threads are kept between forks, so two forks one after the other hold the wider's; a loader's
   workers to its end; a trace's lanes together, and the widest `submit`'s members beside them, of
   their op's size; an object's write none (its part buffers, below). A thread that only stats holds

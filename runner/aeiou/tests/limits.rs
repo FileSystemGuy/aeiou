@@ -618,3 +618,53 @@ fn an_object_engine_refused_a_thread_names_the_limit() {
     // SAFETY: no arguments, no side effects
     assert!(n > 0 || unsafe { libc::geteuid() } == 0, "never refused");
 }
+
+/// A read that asks 2 GiB of a 625 KiB file, as DiskANN's do, takes the memory of what it returns
+/// under every backend and is counted so (RC6: 2 GiB, all faulted in), its plan the same (under
+/// `O_DIRECT` the whole buffer, here 32 MiB: the kernel takes every page of it in the call); and one
+/// whose file has grown past the plan reads on into its own buffer and is refused as ever.
+#[test]
+fn a_read_that_asks_far_past_its_file_takes_what_it_returns() {
+    use serde_json::json;
+    let dir = tmpdir("asks");
+    let f = json!({"file": {"dataset": "d", "id": {"mod": [{"index": "i"}, 2]}}});
+    let ast = dir.join("asks.ast.json");
+    let most = (i32::MAX as i64) & !4095;
+    std::fs::write(&ast, json!({"ast": "0.36", "name": "asks", "params": {"ask": {"default": most}},
+        "datasets": {"d": {"pattern": "d/f{id}", "layout": "whole", "access": "indexed", "count": 2, "size": {"const": 640_000}, "seed": 7}},
+        "actors": {"a": {"count": 2, "body": [{"loop": {"index": "i", "to": 6, "body": [{"open": {"file": f, "flags": ["RDONLY"]}},
+            {"read": {"file": f, "len": {"param": "ask"}, "offset": 0}}, {"read": {"file": f, "len": 5000, "offset": 100}}, {"read": {"file": f, "len": 1 << 20, "offset": 636_000}}, {"close": {"file": f}}]}}]}}}).to_string()).unwrap();
+    let root = dir.join("root");
+    let go = |args: &[&str]| std::process::Command::new(AEIOU).arg(args[0]).arg(&ast).args(&args[1..]).arg("--root").arg(&root).env_remove("AEIOU_CONFIG").output().unwrap();
+    assert!(go(&["datagen"]).status.success());
+    let mut prints = std::collections::BTreeSet::new();
+    let kinds: [&[&str]; 9] = [&["sync"], &["sync", "--cache", "direct"], &["posix-aio"], &["libaio"], &["libaio", "--cache", "direct"], &["io_uring"], &["io_uring", "--cache", "direct"], &["mmap"], &["mmap", "--mmap-consume", "copy"]];
+    let run = |i: usize, kind: &[&str]| {
+        let res = common::results("limits", &format!("asks-{i}"));
+        let prefix = res.prefix();
+        let mut args = vec!["run", "--replicas", "1", "--no-drop-caches", "--buffer-mib", "1", "--results", prefix.to_str().unwrap(), "--posix"];
+        args.extend(kind);
+        if kind.contains(&"direct") {
+            args.extend(["--param", "ask=33554432"]);
+        }
+        let o = go(&args);
+        (o.status.success(), String::from_utf8_lossy(&o.stderr).to_string(), res.json())
+    };
+    for (i, kind) in kinds.iter().enumerate() {
+        let (ok, err, j) = run(i, kind);
+        assert!(ok, "{kind:?}: {err}");
+        let rss = j["result"]["counters"]["maxrss_bytes"].as_u64().unwrap() >> 20;
+        let direct = kind.contains(&"direct");
+        assert!(rss < 200, "{kind:?}: {rss} MiB resident");
+        let rings = if kind[0] == "mmap" && kind.len() == 1 || kind[0].starts_with("io_") || kind[0] == "libaio" { 0 } else if direct { 64 << 20 } else { 2 << 20 };
+        assert_eq!(j["limits"]["checked"]["need"]["thread_buffers"], rings, "{kind:?}");
+        prints.insert((direct, j["result"]["fingerprint"].to_string(), j["result"]["ops"].to_string(), j["result"]["bytes_read"].to_string()));
+    }
+    assert_eq!(prints.len(), 2, "{prints:?}");
+    // past the plan, and past every page faulted in for it
+    std::fs::OpenOptions::new().write(true).open(root.join("d/f0")).unwrap().set_len(40 << 20).unwrap();
+    for (i, kind) in kinds.iter().enumerate() {
+        let (ok, err, _) = run(i + 20, kind);
+        assert!(!ok && err.contains("640000"), "{kind:?}: {err}");
+    }
+}

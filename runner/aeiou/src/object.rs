@@ -269,7 +269,7 @@ fn busy(op: &crate::vm::Op) -> io::Error {
 /// what it sends (a thread-per-actor API); `Ok(n)` is what the op returned, as from
 /// `run::issue_blocking`.
 pub(crate) fn issue(store: &Arc<Store>, rest: String, sh: &crate::run::Shared, a: &mut crate::run::ActorState, rbuf: &mut crate::run::Ring, made: Option<io::Result<Made>>, op: &crate::vm::Op) -> io::Result<i64> {
-    let sink = if op.kind == crate::vm::OpKind::Read { Some(Sink::Lent(rbuf.slice(op.issue_len() as usize)?)) } else { None };
+    let sink = if op.kind == crate::vm::OpKind::Read { Some(Sink::Lent(rbuf.slice_for(op.issue_len() as usize, crate::run::ring_need(&sh.opts, op).0)?)) } else { None };
     match start(store, rest, sh, a, op, sink, made) {
         Step::Done(r) => r,
         // a run that failed or was stopped does not wait for the store, as an event loop does not

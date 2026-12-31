@@ -58,7 +58,7 @@ use io_uring::{opcode, squeue, types, IoUring, Probe};
 
 use crate::backend::{open_flags, Backend, OpenFile, ALIGN};
 use crate::eval::Model;
-use crate::run::{admits, fill, issue_timed, one_taker, round_out, untaken, ActorState, ForkPath, Ring, Seqs, Shared, UringReport};
+use crate::run::{admits, fill, issue_timed, one_taker, ring_need, round_out, untaken, ActorState, ForkPath, Ring, Seqs, Shared, UringReport};
 use crate::trace::{Built, LineOp, OwnedCtx, TraceFile};
 use crate::vm::{Control, Event, ForkKind, Op, OpKind, Vm};
 use crate::waits::{Counts, On, Waits};
@@ -265,8 +265,10 @@ pub(crate) fn run(model: &'static Model<'static>, sh: &Arc<Shared>, counts: &[(&
 
 /// A buffer a `Pool` hands out.
 pub(crate) trait Buffer: Sized {
-    /// One of `size` bytes, a multiple of `ALIGN`, faulted in.
+    /// One of `size` bytes, a multiple of `ALIGN`.
     fn take(size: usize) -> std::io::Result<Self>;
+    /// Its first `hot` bytes faulted in, those not yet.
+    fn fault(&mut self, _hot: usize) {}
     fn size(&self) -> usize;
     fn give_back(self);
 }
@@ -276,6 +278,8 @@ pub(crate) trait Buffer: Sized {
 pub(crate) struct Chunk {
     pub(crate) ptr: *mut u8,
     size: usize,
+    /// Its faulted bytes, whole pages from its start.
+    hot: usize,
 }
 
 impl Buffer for Chunk {
@@ -286,8 +290,16 @@ impl Buffer for Chunk {
         if ptr.is_null() {
             return Err(crate::run::alloc_failed(size));
         }
-        crate::run::prefault(ptr, size);
-        Ok(Chunk { ptr, size })
+        Ok(Chunk { ptr, size, hot: 0 })
+    }
+
+    fn fault(&mut self, hot: usize) {
+        let hot = hot.next_multiple_of(ALIGN).min(self.size);
+        if hot > self.hot {
+            // SAFETY: `[self.hot, hot)` is inside the allocation
+            crate::run::prefault(unsafe { self.ptr.add(self.hot) }, hot - self.hot);
+            self.hot = hot;
+        }
     }
 
     fn size(&self) -> usize {
@@ -322,7 +334,8 @@ impl Buffer for Vec<u8> {
 /// memory the way a loader's copies do (`NAPKIN_MATH.md` §2.2). At the target an op takes the
 /// smallest free chunk that holds it, and where none does, free chunks are given back until the
 /// pool is under its target again: it holds the target and the ops in flight, whatever their
-/// sizes (2026-12-29, RC2: a chunk served its own size alone and was never given back).
+/// sizes (2026-12-29, RC2: a chunk served its own size alone and was never given back). A chunk
+/// counts whole, what a read asks past what it returns too, though that is not faulted in (RC6).
 pub(crate) struct Pool<B: Buffer = Chunk> {
     /// By size, each size's in the order they were freed; no size without a chunk.
     free: BTreeMap<usize, VecDeque<B>>,
@@ -336,6 +349,18 @@ impl<B: Buffer> Pool<B> {
     }
 
     pub(crate) fn get(&mut self, len: usize) -> std::io::Result<B> {
+        self.get_for(len, len)
+    }
+
+    /// A buffer for an op of `len` bytes that moves `hot` of them: those are faulted in, and the
+    /// rest up to the target, for the op that has the buffer next.
+    pub(crate) fn get_for(&mut self, len: usize, hot: usize) -> std::io::Result<B> {
+        let mut c = self.find(len)?;
+        c.fault(hot.max(len.min(self.target)));
+        Ok(c)
+    }
+
+    fn find(&mut self, len: usize) -> std::io::Result<B> {
         let size = (len.max(1) + ALIGN - 1) / ALIGN * ALIGN;
         if self.total >= self.target {
             if let Some((&size, q)) = self.free.range_mut(size..).next() {
@@ -366,12 +391,12 @@ impl<B: Buffer> Pool<B> {
 
     /// Takes buffers up to the target ahead of the ops, of the sizes `sizes` has in turn, as the
     /// first ops would: their page faults are then in no phase's wall time (RC5).
-    pub(crate) fn fill(&mut self, sizes: &[usize]) -> std::io::Result<()> {
-        for &len in sizes.iter().filter(|n| **n > 0).cycle() {
+    pub(crate) fn fill(&mut self, sizes: &[(usize, usize)]) -> std::io::Result<()> {
+        for &(len, hot) in sizes.iter().filter(|n| n.0 > 0).cycle() {
             if self.total >= self.target {
                 break;
             }
-            let c = self.get(len)?;
+            let c = self.get_for(len, hot)?;
             self.put(c);
         }
         Ok(())
@@ -662,7 +687,7 @@ pub(crate) trait Engine {
     /// Queue the op for the kernel, or do it inline.
     fn issue(&mut self, sh: &Shared, t: &mut TaskIo, op: &Op) -> Result<Issued>;
     /// Take the buffers of ops of these sizes, before the run's time begins (`Pool::fill`).
-    fn fill(&mut self, _sizes: &[usize]) -> std::io::Result<()> {
+    fn fill(&mut self, _sizes: &[(usize, usize)]) -> std::io::Result<()> {
         Ok(())
     }
     /// Interpret a completion the way the blocking path interprets a return value.
@@ -765,7 +790,7 @@ impl LoopIo {
 }
 
 impl Engine for LoopIo {
-    fn fill(&mut self, sizes: &[usize]) -> std::io::Result<()> {
+    fn fill(&mut self, sizes: &[(usize, usize)]) -> std::io::Result<()> {
         self.pool.fill(sizes)
     }
 
@@ -909,7 +934,7 @@ impl Engine for LoopIo {
                 } else {
                     (op.offset, n, false)
                 };
-                let chunk = match self.pool.get(len as usize) {
+                let chunk = match self.pool.get_for(len as usize, ring_need(&sh.opts, op).0) {
                     Ok(c) => c,
                     Err(e) => return Ok(Issued::Done(Err(e), 0)),
                 };

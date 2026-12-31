@@ -1669,7 +1669,10 @@ pub(crate) fn prefault(ptr: *mut u8, len: usize) {
 /// and pre-faulted; `reserve` does both before an op's clock starts.
 pub(crate) struct Ring {
     pub(crate) ptr: *mut u8,
+    /// Its faulted bytes, where the slices are.
     cap: usize,
+    /// The bytes allocated: more, where a read asked more than it returns (RC6).
+    room: usize,
     pos: usize,
     target: usize,
 }
@@ -1678,35 +1681,45 @@ unsafe impl Send for Ring {}
 
 impl Ring {
     pub(crate) fn new(target: usize) -> Self {
-        Ring { ptr: std::ptr::null_mut(), cap: 0, pos: 0, target: target.max(ALIGN) }
+        Ring { ptr: std::ptr::null_mut(), cap: 0, room: 0, pos: 0, target: target.max(ALIGN) }
     }
 
     fn ensure(&mut self, len: usize) -> std::io::Result<()> {
-        let want = if self.cap == 0 && len > 0 { self.target.max(len) } else { len };
-        if want > self.cap {
+        self.ensure_for(len, len)
+    }
+
+    /// Room for an op of `len` bytes that moves `hot` of them: those alone are faulted in.
+    fn ensure_for(&mut self, len: usize, hot: usize) -> std::io::Result<()> {
+        let want = if self.cap == 0 && len > 0 { self.target.max(hot) } else { self.cap.max(hot) };
+        if want > self.cap || len > self.room {
             let cap = ((want + ALIGN - 1) / ALIGN) * ALIGN;
-            let layout = std::alloc::Layout::from_size_align(cap, ALIGN).map_err(|_| alloc_failed(cap))?;
+            let room = cap.max(((len + ALIGN - 1) / ALIGN) * ALIGN);
+            let layout = std::alloc::Layout::from_size_align(room, ALIGN).map_err(|_| alloc_failed(room))?;
             let ptr = unsafe { std::alloc::alloc(layout) };
             if ptr.is_null() {
-                return Err(alloc_failed(cap));
+                return Err(alloc_failed(room));
             }
             prefault(ptr, cap);
             self.free();
-            self.ptr = ptr;
-            self.cap = cap;
-            self.pos = 0;
+            (self.ptr, self.cap, self.room, self.pos) = (ptr, cap, room, 0);
         }
         Ok(())
     }
 
     pub(crate) fn slice(&mut self, len: usize) -> std::io::Result<&mut [u8]> {
+        self.slice_for(len, len)
+    }
+
+    /// A slice of `len` bytes, the first `hot` of them faulted in: the call's whole length is the
+    /// ring's own memory, whatever the file turns out to hold.
+    pub(crate) fn slice_for(&mut self, len: usize, hot: usize) -> std::io::Result<&mut [u8]> {
         // before the first allocation there is no pointer to make even an empty slice of (RC4)
         if len == 0 {
             return Ok(&mut []);
         }
-        self.ensure(len)?;
-        let aligned = ((len + ALIGN - 1) / ALIGN) * ALIGN;
-        if self.pos + aligned > self.cap {
+        self.ensure_for(len, hot)?;
+        let aligned = ((hot + ALIGN - 1) / ALIGN) * ALIGN;
+        if self.pos + aligned > self.cap || self.pos + len > self.room {
             self.pos = 0;
         }
         let s = unsafe { std::slice::from_raw_parts_mut(self.ptr.add(self.pos), len) };
@@ -1716,10 +1729,10 @@ impl Ring {
 
     fn free(&mut self) {
         if !self.ptr.is_null() {
-            let layout = std::alloc::Layout::from_size_align(self.cap, ALIGN).unwrap();
+            let layout = std::alloc::Layout::from_size_align(self.room, ALIGN).unwrap();
             unsafe { std::alloc::dealloc(self.ptr, layout) };
             self.ptr = std::ptr::null_mut();
-            self.cap = 0;
+            (self.cap, self.room) = (0, 0);
         }
     }
 }
@@ -2211,7 +2224,7 @@ pub(crate) fn issue_blocking(be: &mut dyn Backend, sh: &Shared, a: &mut ActorSta
             if sh.opts.backend.direct() && (op.offset % al != 0 || len % al != 0) {
                 // round out; O_DIRECT needs the offset, length, and buffer aligned
                 let (lo, hi) = round_out(op.offset, len);
-                let buf = rbuf.slice((hi - lo) as usize)?;
+                let buf = rbuf.slice_for((hi - lo) as usize, ring_need(&sh.opts, op).0)?;
                 let n = be.read(&fd, buf, Some(lo))? as i64;
                 let got = (n - (op.offset - lo)).clamp(0, len);
                 if !op.positioned && !be.positional() {
@@ -2220,7 +2233,7 @@ pub(crate) fn issue_blocking(be: &mut dyn Backend, sh: &Shared, a: &mut ActorSta
                 }
                 return Ok(got);
             }
-            let buf = rbuf.slice(len as usize)?;
+            let buf = rbuf.slice_for(len as usize, ring_need(&sh.opts, op).0)?;
             let off = if op.positioned || be.positional() { Some(op.offset) } else { None };
             be.read(&fd, buf, off).map(|n| n as i64)
         }
@@ -2328,21 +2341,30 @@ pub(crate) fn round_out(offset: i64, len: i64) -> (i64, i64) {
 /// ring is allocated, grown, and pre-faulted by the runner, never inside the op's latency.
 fn reserve(sh: &Shared, rbuf: &mut Ring, wbuf: &mut Ring, op: &Op) -> std::io::Result<()> {
     let (read, write) = ring_need(&sh.opts, op);
-    rbuf.ensure(read)?;
+    rbuf.ensure_for(read_room(&sh.opts, op).max(read), read)?;
     wbuf.ensure(write)
 }
 
-/// The bytes `op` takes of its thread's read ring, and of its write ring.
+/// The length of the buffer a read is given: what its call asks, rounded out under `O_DIRECT`.
+fn read_room(opts: &RunOpts, op: &Op) -> usize {
+    if op.kind != OpKind::Read || (opts.touches() && opts.endpoints.object(op.path).is_none()) {
+        return 0; // the pages of a mapping are touched where they are (`Backend::touch`)
+    }
+    let len = op.issue_len();
+    // (an object read's is not rounded: at most a page more)
+    (if opts.backend.direct() { let (lo, hi) = round_out(op.offset, len); hi - lo } else { len }) as usize
+}
+
+/// The bytes `op` takes of its thread's read ring, and of its write ring: of a read's buffer those
+/// the plan has it return, a program that asks 2 GiB of a small file being given that length
+/// (`read_room`) and filling no more (RC6); all of it under `O_DIRECT`, where the kernel takes hold
+/// of every page of the buffer, past the file's end too, inside the call.
 pub(crate) fn ring_need(opts: &RunOpts, op: &Op) -> (usize, usize) {
     match op.kind {
-        // the pages of a mapping, touched where they are (`Backend::touch`)
-        OpKind::Read if opts.touches() && opts.endpoints.object(op.path).is_none() => (0, 0),
-        OpKind::Read => {
-            let len = op.issue_len();
-            // what `issue_blocking` asks for (an object read's is not rounded: at most a page more)
-            let len = if opts.backend.direct() { let (lo, hi) = round_out(op.offset, len); hi - lo } else { len };
-            (len as usize, 0)
-        }
+        OpKind::Read => match read_room(opts, op) {
+            room if room == 0 || opts.backend.direct() => (room, 0),
+            room => ((op.bytes.max(1) as usize).min(room), 0),
+        },
         // an object's write fills the engine's part buffers (`object::make`)
         OpKind::Write if opts.endpoints.object(op.path).is_some() => (0, 0),
         OpKind::Write => (0, op.len as usize),
@@ -2764,6 +2786,8 @@ struct Look<'r> {
     /// Each loop's first iteration alone.
     once: bool,
     need: (usize, usize),
+    /// The longest buffer a read is given.
+    room: usize,
     left: usize,
 }
 
@@ -2780,6 +2804,7 @@ impl Look<'_> {
 
 impl Sink<'static, 'static> for Look<'_> {
     fn op(&mut self, op: &Op, _: &OpCtx) -> Result<()> {
+        self.room = self.room.max(read_room(self.opts, op));
         self.met(ring_need(self.opts, op))
     }
 
@@ -2806,11 +2831,14 @@ impl Sink<'static, 'static> for Look<'_> {
     }
 }
 
+/// Ops' buffers: the length of each, and of it what the op moves (`ring_need`).
+pub(crate) type Sizes = Vec<(usize, usize)>;
+
 /// The look of an event loop at an instance: what its ops take of the loop's pools, in their order.
 struct LoopLook<'r> {
     opts: &'r RunOpts,
-    /// The sizes of the reads and writes of POSIX names, and of the object engine's reads.
-    sizes: &'r mut (Vec<usize>, Vec<usize>),
+    /// Of the reads and writes of POSIX names, and of the object engine's reads.
+    sizes: &'r mut (Sizes, Sizes),
     /// What they add up to, up to a pool's target each.
     sums: &'r mut (usize, usize),
     left: &'r mut usize,
@@ -2819,11 +2847,12 @@ struct LoopLook<'r> {
 impl LoopLook<'_> {
     fn met(&mut self, op: &Op) -> Result<()> {
         let (read, write) = ring_need(self.opts, op);
+        let len = read_room(self.opts, op).max(write);
         let object = self.opts.endpoints.object(op.path).is_some();
         let (sizes, sum) = if object { (&mut self.sizes.1, &mut self.sums.1) } else { (&mut self.sizes.0, &mut self.sums.0) };
-        if read + write > 0 && *sum < self.opts.buffer_bytes {
-            *sum += read + write;
-            sizes.push(read + write);
+        if len > 0 && *sum < self.opts.buffer_bytes {
+            *sum += len;
+            sizes.push((len, read + write));
         }
         *self.left -= 1;
         let full = self.opts.buffer_bytes;
@@ -2868,7 +2897,7 @@ impl Sink<'static, 'static> for LoopLook<'_> {
 /// object engine's reads, each up to `--buffer-mib`: what the loop takes before the run's time
 /// begins (`uring::Loop::warm`), as an instance's own thread does (`Runner::ready`). A timeline's
 /// ops, planned as the run goes, are not looked at.
-pub(crate) fn loop_buffers(sh: &Shared, model: &'static Model<'static>, insts: &[(&'static str, i64, i64)]) -> (Vec<usize>, Vec<usize>) {
+pub(crate) fn loop_buffers(sh: &Shared, model: &'static Model<'static>, insts: &[(&'static str, i64, i64)]) -> (Sizes, Sizes) {
     let (mut sizes, mut sums, mut left) = (Default::default(), (0, 0), LOOK_OPS);
     for &(template, actor, count) in insts {
         let body = &model.ast.actors[template].body;
@@ -2899,7 +2928,7 @@ impl Runner {
         if lane_moves(body, &self.sh.opts) == (false, false) || crate::ast::body_has_timeline(body) || self.sh.aborted.load(Ordering::Relaxed) {
             return;
         }
-        let mut need = (0, 0);
+        let (mut need, mut room) = ((0, 0), 0);
         // to the body's end past its loops, then into them, whose later ops may be larger
         for once in [true, false] {
             let mut vm = Vm::new(model, template, actor, count);
@@ -2907,11 +2936,11 @@ impl Runner {
                 vm.first_iterations();
             }
             vm.start(body);
-            let mut look = Look { opts: &self.sh.opts, once, need, left: LOOK_OPS };
+            let mut look = Look { opts: &self.sh.opts, once, need, room, left: LOOK_OPS };
             let _ = drive(&mut vm, &mut look);
-            need = look.need;
+            (need, room) = (look.need, look.room);
         }
-        let _ = self.rbuf.ensure(need.0).and_then(|_| self.wbuf.ensure(need.1));
+        let _ = self.rbuf.ensure_for(room, need.0).and_then(|_| self.wbuf.ensure(need.1));
     }
 }
 
@@ -5732,6 +5761,36 @@ mod tests {
         let mut r = Runner::new(sh, instance(), "a", 0, true, None);
         r.ready(m, "a", 0, 1);
         assert_eq!((r.rbuf.cap >> 20, r.wbuf.cap >> 20), (24, 48));
+    }
+
+    /// A read that asks far more than its file holds has a buffer of the length it asks, of which
+    /// what it returns is faulted in and counted (RC6: 2 GiB for a 625 KiB file), and the slices
+    /// after it stay in faulted pages.
+    #[test]
+    fn a_read_asking_far_past_its_file_faults_in_what_it_returns() {
+        let mut r = Ring::new(1 << 20);
+        for (len, hot) in [(4096, 4096), (0x7ffff000, 640_000), (4096, 4096), (1 << 30, 3 << 20)] {
+            r.ensure_for(len, hot).unwrap();
+            let had = (r.ptr, r.cap);
+            for _ in 0..1000 {
+                let s = r.slice_for(len, hot).unwrap();
+                let at = s.as_ptr() as usize - had.0 as usize;
+                assert!(s.len() == len && at % ALIGN == 0 && at + hot <= had.1, "{len} at {at}");
+                let small = r.slice(100_000).unwrap();
+                assert!(small.as_ptr() as usize - had.0 as usize + 100_000 <= had.1);
+            }
+            assert_eq!((r.ptr, r.cap), had, "taken before the op");
+            assert!(r.room >= len && r.cap == hot.max(1 << 20));
+            assert_eq!(resident(r.ptr, r.room), r.cap / ALIGN);
+        }
+        let mut p: crate::uring::Pool = crate::uring::Pool::new(200_000);
+        let c = p.get_for(1 << 30, 400_000).unwrap();
+        assert_eq!(resident(c.ptr, 1 << 30), 98);
+        p.put(c);
+        // the same chunk for an op that fills more of it
+        let c = p.get(16 << 20).unwrap();
+        assert_eq!((crate::uring::Buffer::size(&c), resident(c.ptr, 1 << 30)), (1 << 30, 4096));
+        p.put(c);
     }
 
     fn instance() -> Arc<Instance> {

@@ -116,3 +116,19 @@ published number is not here until the user has accepted it.
 - **Evidence:** run::tests::an_instance_is_ready_for_the_largest_of_its_ops. dcp-load/four-items
   warm, 6 alternated runs: wall 0.037-0.054 s before, 0.014-0.018 after; gpt2-random under sync
   0.139-0.150 before, 0.087-0.095 after.
+
+## 8. A read that asks far past its file had the whole length it asks faulted in
+
+- **Level:** S1, rare
+- **Where:** runner/aeiou/src/run.rs Ring, read_room, ring_need; uring.rs Pool, Chunk; aio.rs;
+  object.rs issue
+- **Found by:** Round 5's review of the run (findings/run.md); reproduced on v0.10.2's code.
+- **Defect:** A read of 0x7ffff000 bytes of a 625 KiB file took 2 GiB, inside the phase under a
+  thread backend, and on an event loop inside the latency of the other ops in flight.
+- **Fix:** Past --buffer-mib only what the plan has the read return is faulted in and counted;
+  the call's length and the buffer's are as asked. Unchanged under O_DIRECT, where the kernel
+  takes every page of the buffer, and for an object's read under --s3 async.
+- **Evidence:** run::tests::a_read_asking_far_past_its_file_faults_in_what_it_returns,
+  limits::a_read_that_asks_far_past_its_file_takes_what_it_returns. diskann-search with n=20000
+  under sync: elapsed 1.08-1.64 s before, 0.26-0.29 after, resident 2,116 MiB before, 77 after.
+  The reviewer's replayed trace under io_uring: fsync mean 3-94 ms before, 2-8 after.
