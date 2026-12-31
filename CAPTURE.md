@@ -70,7 +70,8 @@ false, and `metrics` and `digest` warn. Besides lost events, that is a 32-bit pr
 command (its calls are not traced; use `--source strace`), files read or written at offsets
 through descriptors received over a socket (which files is not known), and files registered with
 an `io_uring` ring by the ring's registered index in a process with several rings open or put
-in a slot by `IORING_OP_FILES_UPDATE` or `IORING_OP_MSG_RING`, and
+in a slot by `IORING_OP_FILES_UPDATE` or `IORING_OP_MSG_RING`, or in one read or changed while
+a request of another chain to open or close it was in flight, and
 `io_uring` reads and writes that asked for no completion where they succeed
 (`IOSQE_CQE_SKIP_SUCCESS`). Plain reads and writes on
 descriptors one process passed to another are only noted, by the capture and by `metrics`:

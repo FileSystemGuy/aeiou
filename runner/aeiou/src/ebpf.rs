@@ -1183,7 +1183,7 @@ pub fn incomplete_because(losses: &Value, conversion: &Value) -> Vec<String> {
     let r = n(conversion, "uring_registrations_unknown");
     say(r, format!("{r} registration(s) of files with an io_uring ring the call named by its registered index, the thread having several rings, or none the trace knows: the requests on those files name none"));
     let f = n(conversion, "uring_files_unknown");
-    say(f, format!("{f} io_uring request(s) on registered files the trace cannot name (put in their slots by IORING_OP_FILES_UPDATE or IORING_OP_MSG_RING, whose descriptors are not recorded, or by a registration of a ring not known): which files is not known, and what was read or written through them is in no number"));
+    say(f, format!("{f} io_uring request(s) on registered files the trace cannot name (put in their slots by IORING_OP_FILES_UPDATE or IORING_OP_MSG_RING, whose descriptors are not recorded, or by a registration of a ring not known, or changed while a request to open or close them was in flight): which files is not known, and what was read or written through them is in no number"));
     let f = n(conversion, "files_unnamed");
     say(f, format!("{f} call(s) that only a file takes (lseek, pread, ...) on descriptors the trace saw no open of (received over a socket): which files is not known, and what was read or written through them is in no number"));
     let v = n(conversion, "vectored_aio_left_out");

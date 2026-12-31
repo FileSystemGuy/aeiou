@@ -3579,8 +3579,11 @@ TID TIME aeiou_uring_cqe(ring=R, id=N, user_data=0xU, flags=IORING_CQE_F_...) = 
   index with the path it was registered with, after `fd=` the descriptor it was registered
   from when there was one (`io_uring_register`'s `IORING_REGISTER_FILES`, `_FILES2`,
   `_FILES_UPDATE`, `_FILES_UPDATE2`, at most 1,024 descriptors a call; an open into a slot
-  fills it). A slot the trace cannot name (an `IORING_OP_FILES_UPDATE` or a file passed by `IORING_OP_MSG_RING`, whose descriptors are not
-  recorded, or a registration by a ring's registered index in a thread that may have several) is
+  fills it). A slot the trace cannot name (an `IORING_OP_FILES_UPDATE` or a file passed by
+  `IORING_OP_MSG_RING`, whose descriptors are not recorded; a registration by a ring's registered
+  index in a thread that may have several; an open, an accept, or a close of the slot in flight,
+  to any request but those of its own chain, and to all of them, until the slot is filled afresh,
+  where anything else changed it meanwhile) is
   the index alone, never the file before, and a read or a write of it makes the capture
   incomplete.
 

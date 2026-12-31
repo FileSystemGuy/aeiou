@@ -166,8 +166,21 @@ struct Fd {
 }
 
 /// A registered file: the descriptor it was registered from (none for a file opened into its
-/// slot), its path, and the request that opened it there (`Req::seq`; 0 for none).
-type Slot = (Option<i64>, Option<String>, u64);
+/// slot) and its path.
+type Slot = (Option<i64>, Option<String>);
+
+/// A slot with requests in flight that change it: until the last is over, only their own chain
+/// knows what is there, and nobody once anything else changed it (`lost`).
+#[derive(Debug, Default)]
+struct Flight {
+    chain: u64,
+    /// Each request (`Req::seq`) in its order, what the slot holds once it is done (none: empty, or
+    /// not known), and whether it is over as far as the trace can tell (`Req::prompt`).
+    todo: Vec<(u64, Option<Slot>, bool)>,
+    /// What the slot holds by those that are over.
+    held: Option<Slot>,
+    lost: bool,
+}
 
 /// An `io_uring` ring (`io_uring_setup`'s, by its `io_ring_ctx`'s address): its descriptor,
 /// and its registered files by index.
@@ -175,6 +188,8 @@ type Slot = (Option<i64>, Option<String>, u64);
 struct Ring {
     fd: Option<i64>,
     fixed: HashMap<u32, Slot>,
+    /// Those of them in flight, in `fixed` once they no longer are.
+    flight: HashMap<u32, Flight>,
     /// Its files may have been unregistered, by an index that several rings could have: a ring not
     /// known that registers files after it may be this one.
     emptied: bool,
@@ -186,7 +201,66 @@ struct Ring {
 impl Ring {
     /// `n` slots from `from` are of no known file.
     fn drop_slots(&mut self, from: u64, n: u64) {
-        self.fixed.retain(|k, _| !(from..from + n).contains(&(*k as u64)));
+        let of = from..from.saturating_add(n);
+        if n == 1 {
+            self.fixed.remove(&(from as u32));
+        } else {
+            self.fixed.retain(|k, _| !of.contains(&(*k as u64)));
+        }
+        self.flight.retain(|k, f| !(of.contains(&(*k as u64)) && f.over()));
+        self.flight.iter_mut().filter(|(k, _)| of.contains(&(**k as u64))).for_each(|(_, f)| f.lost = true);
+    }
+
+    /// Slot `k` is `slot` from here on, unless a request in flight may change it.
+    fn put(&mut self, k: u32, slot: Slot) {
+        self.drop_slots(k as u64, 1);
+        if !self.flight.contains_key(&k) {
+            self.fixed.insert(k, slot);
+        }
+    }
+
+    /// What a request of `chain` finds in slot `k`.
+    fn at(&self, k: u32, chain: u64) -> Option<&Slot> {
+        match self.flight.get(&k) {
+            Some(f) if f.lost || f.chain != chain => None,
+            Some(f) => f.todo.last().and_then(|t| t.1.as_ref()),
+            None => self.fixed.get(&k),
+        }
+    }
+
+    /// The request `seq` of `chain` is to leave `slot` in slot `k`.
+    fn enter(&mut self, k: u32, chain: u64, seq: u64, slot: Option<Slot>) {
+        if self.flight.get(&k).is_some_and(Flight::over) {
+            self.flight.remove(&k);
+        }
+        let held = self.fixed.remove(&k);
+        let f = self.flight.entry(k).or_insert_with(|| Flight { chain, held, ..Flight::default() });
+        f.lost |= f.chain != chain;
+        f.todo.push((seq, slot, false));
+    }
+
+    /// The request `seq` is over: whether it did what it was to do to slot `k`, none for not known.
+    fn leave(&mut self, k: u32, seq: u64, did: Option<bool>) {
+        let Some(f) = self.flight.get_mut(&k) else { return };
+        let Some(i) = f.todo.iter().position(|t| t.0 == seq) else { return };
+        let slot = f.todo.remove(i).1;
+        f.lost |= did.is_none();
+        if did == Some(true) {
+            f.held = slot;
+        }
+        if f.todo.is_empty() {
+            let f = self.flight.remove(&k).unwrap();
+            if let Some(s) = f.held.filter(|_| !f.lost) {
+                self.fixed.insert(k, s);
+            }
+        }
+    }
+}
+
+impl Flight {
+    /// Nothing is in flight but what is over: the slot is empty, or of no known file.
+    fn over(&self) -> bool {
+        self.todo.iter().all(|t| t.2)
     }
 }
 
@@ -212,9 +286,19 @@ struct Req {
     asks: Option<Option<u64>>,
     /// A read or a write of a registered file the trace cannot name.
     nameless: bool,
+    /// The registered file a read or a write is of, and whether one before it in its chain is yet to
+    /// end, or it was given to a worker or is after a drain (`late`): the kernel looks the file up
+    /// only once it is issued.
+    file: Option<u32>,
+    waits: bool,
+    late: bool,
+    /// A close of a slot, or a FILES_UPDATE: done once it is issued, its completion recorded after.
+    prompt: bool,
+    /// It is one of several in its chain.
+    linked: bool,
+    /// The slots it changes, by ring.
+    slots: Vec<(u64, u32)>,
     open: Option<(Option<String>, u64, u32)>,
-    /// What the slot it opens into held before it: there still if it fails.
-    was: Option<Slot>,
     close: Option<(i64, u32)>,
 }
 /// A libaio request in flight (`aios`, by the kernel's request): the number its records carry
@@ -1692,45 +1776,81 @@ impl<W: Write> Text<W> {
         }
         by.extend(ring);
         for r in by {
+            match offset.filter(|_| op != 2 && op != 13) {
+                Some(o) => self.unsure(r, o as u64, given, 0),
+                None => self.unsure(r, 0, 1 << 32, 0),
+            }
             let r = self.rings.get_mut(&r).unwrap();
             if ring.is_some() && matches!(op, 2 | 3 | 13) {
                 r.emptied = false;
             }
             let Some(offset) = offset.filter(|_| op != 2 && op != 13) else {
-                r.fixed.clear();
+                r.drop_slots(0, 1 << 32);
                 continue;
             };
             // those past what the probe copied
             r.drop_slots(offset as u64 + list.len() as u64, given.saturating_sub(list.len() as u64));
             // IORING_REGISTER_FILES_SKIP: left as it is
             for (i, _) in list.iter().enumerate().filter(|(_, d)| **d != -2) {
-                r.fixed.remove(&(offset + i as u32));
+                r.drop_slots(offset as u64 + i as u64, 1);
             }
         }
         if let (Some(r), Some(offset)) = (ring, offset) {
             let r = self.rings.get_mut(&r).unwrap();
             for (i, &d) in list.iter().enumerate().filter(|(_, d)| **d >= 0) {
-                r.fixed.insert(offset + i as u32, (Some(d as i64), files.get(&(d as i64)).and_then(|f| f.path.clone()), 0));
+                r.put(offset + i as u32, (Some(d as i64), files.get(&(d as i64)).and_then(|f| f.path.clone())));
             }
         }
     }
 
-    /// Slot `k` of `ring` is a file opened (or a socket made) into it from here on: a close of the
-    /// slot still in flight was of the file before. What the slot held.
-    fn placed(&mut self, ring: u64, k: u32, path: Option<String>, seq: u64) -> Option<Slot> {
-        self.reqs.values_mut().filter(|r| r.ring == ring && r.close.is_some_and(|c| c.1 == k + 1)).for_each(|r| r.close = None);
-        self.rings.get_mut(&ring)?.fixed.insert(k, (None, path, seq))
+    /// `n` slots of `ring` from `from` are changed, by a request of `chain` (0: by a call): a read
+    /// or a write of another chain that is yet to be issued finds the one file or the other.
+    fn unsure(&mut self, ring: u64, from: u64, n: u64, chain: u64) {
+        let of = from..from.saturating_add(n);
+        for r in self.reqs.values_mut().filter(|r| r.waits && r.ring == ring && r.chain != chain) {
+            r.nameless |= r.file.is_some_and(|k| of.contains(&(k as u64)));
+        }
     }
 
-    /// The request `seq` opened nothing into slot `k`: it holds what it `was`, unless something else
-    /// was put there since.
-    fn unplaced(&mut self, ring: u64, k: u32, seq: u64, was: Option<Slot>) {
-        // one after it that fails too leaves the slot of no known file
-        self.reqs.values_mut().filter(|r| r.ring == ring && r.was.as_ref().is_some_and(|w| w.2 == seq)).for_each(|r| r.was = None);
-        let Some(r) = self.rings.get_mut(&ring).filter(|r| r.fixed.get(&k).is_some_and(|s| s.2 == seq)) else { return };
-        match was {
-            Some(w) => drop(r.fixed.insert(k, w)),
-            None => drop(r.fixed.remove(&k)),
+    /// The request `seq` is over: whether it did what it was to do to its slots.
+    fn settle(&mut self, slots: Vec<(u64, u32)>, seq: u64, did: Option<bool>) {
+        for (ring, k) in slots {
+            if let Some(r) = self.rings.get_mut(&ring) {
+                r.leave(k, seq, did);
+            }
+        }
+    }
+
+    /// The request `seq` of a chain is over: those before it that asked for no completion are done
+    /// (one that failed posts one), and where the chain goes `on` the next is issued.
+    fn passed(&mut self, ring: u64, chain: u64, seq: u64, on: bool) {
+        let (mut done, mut next) = (Vec::new(), None);
+        for (k, r) in self.reqs.iter_mut().filter(|(_, r)| r.ring == ring && r.chain == chain) {
+            if r.seq > seq {
+                next = next.min(Some((r.seq, *k))).or(Some((r.seq, *k)));
+                continue;
+            }
+            r.waits = false;
+            if r.skips {
+                done.push((r.seq, std::mem::take(&mut r.slots)));
+            }
+        }
+        done.sort_unstable();
+        for (seq, slots) in done {
+            self.settle(slots, seq, Some(true));
+        }
+        if let Some((_, k)) = next.filter(|_| on) {
+            self.issued(k);
+        }
+    }
+
+    /// The request is issued, or may be from here on (`late`).
+    fn issued(&mut self, req: u64) {
+        let Some(r) = self.reqs.get_mut(&req).filter(|r| !r.late) else { return };
+        r.waits = false;
+        for (ring, k) in r.slots.iter().filter(|_| r.prompt) {
+            let f = self.rings.get_mut(ring).and_then(|g| g.flight.get_mut(k));
+            f.into_iter().flat_map(|f| &mut f.todo).filter(|t| t.0 == r.seq).for_each(|t| t.2 = true);
         }
     }
 
@@ -1747,15 +1867,15 @@ impl<W: Write> Text<W> {
 
     /// A request's file: `fd=` its descriptor, or for a registered file (`REQ_F_FIXED_FILE`)
     /// `fixed=` its index with its path, after the descriptor it was registered from.
-    fn uring_file(&mut self, task: &Task, ring: u64, fixed: bool, fd: i32) -> String {
+    fn uring_file(&mut self, task: &Task, ring: u64, chain: u64, fixed: bool, fd: i32) -> String {
         if !fixed {
             return format!("fd={}", self.fd(task, fd as i64 as u64));
         }
-        let f = self.rings.get(&ring).and_then(|r| r.fixed.get(&(fd as u32))).cloned();
+        let f = self.rings.get(&ring).and_then(|r| r.at(fd as u32, chain)).cloned();
         let ann = |p: &Option<String>| p.as_ref().map_or(String::new(), |p| format!("<{}>", annotation(p)));
         match f {
-            Some((Some(d), p, _)) => format!("fd={d}{}, fixed={fd}{}", ann(&p), ann(&p)),
-            Some((None, p, _)) => format!("fixed={fd}{}", ann(&p)),
+            Some((Some(d), p)) => format!("fd={d}{}, fixed={fd}{}", ann(&p), ann(&p)),
+            Some((None, p)) => format!("fixed={fd}{}", ann(&p)),
             None => {
                 self.stats.descriptors_unresolved += 1;
                 format!("fixed={fd}")
@@ -1773,6 +1893,19 @@ impl<W: Write> Text<W> {
         let id = self.take_id();
         let task = self.uring_task(&h);
         let fixed = flags & 1 != 0;
+        // the one that had its number is over: its completion lost, but where it asked for none
+        // (IOSQE_CQE_SKIP_SUCCESS)
+        let old = self.reqs.remove(&req);
+        if let Some(old) = &old {
+            self.stats.uring_completions_lost += (matches!(old.opcode, 1..=5 | 22 | 23 | 60 | 61) && !old.skips && !old.cut) as u64;
+            self.skipped(old);
+            if !old.cut {
+                if old.linked {
+                    self.passed(old.ring, old.chain, old.seq, false);
+                }
+                self.settle(old.slots.clone(), old.seq, old.skips.then_some(true));
+            }
+        }
         // IOSQE_IO_LINK, IOSQE_IO_HARDLINK: the next request of the call is of its chain
         let call = self.pending.get(&h.tid).map_or(0, |p| p.ts);
         let chain = self.chains.remove(&ring).filter(|c| (c.1, c.2) == (h.tid, call)).map_or(self.stats.uring_requests, |c| c.0);
@@ -1785,7 +1918,7 @@ impl<W: Write> Text<W> {
         match opcode {
             // the reads and writes, vectored (a count of iovecs, `iovcnt`) or not
             1 | 2 | 4 | 5 | 22 | 23 | 49 | 60 | 61 => {
-                let slot = self.rings.get(&ring).and_then(|r| r.fixed.get(&(fd as u32))).filter(|_| fixed);
+                let slot = self.rings.get(&ring).and_then(|r| r.at(fd as u32, chain)).filter(|_| fixed);
                 let named = if fixed { slot.is_some_and(|f| f.1.is_some()) } else { !unnamed_fd(&task, fd as i64 as u64) };
                 let slot_path = slot.and_then(|f| f.1.clone());
                 // a pipe's or a socket's offset is 0 or -1
@@ -1794,7 +1927,7 @@ impl<W: Write> Text<W> {
                 if !named && !nameless {
                     *(if file { &mut self.stats.files_unnamed } else { &mut self.stats.calls_unnamed }) += 1;
                 }
-                a.push(self.uring_file(&task, ring, fixed, fd));
+                a.push(self.uring_file(&task, ring, chain, fixed, fd));
                 a.push(format!("off={}", u64c(at("rw", "pos")) as i64));
                 let n = u32_at(cmd, at("rw", "len").min(CMD_SIZE - 4));
                 let vectored = matches!(opcode, 1 | 2 | 60 | 61);
@@ -1835,14 +1968,14 @@ impl<W: Write> Text<W> {
                 let (cfd, slot) = (i32_at(at("close", "fd")) as i64, u32_at(cmd, at("close", "file_slot").min(CMD_SIZE - 4)));
                 if slot != 0 {
                     a.push(format!("file_slot={slot}"));
-                    a.push(self.uring_file(&task, ring, true, slot as i32 - 1));
+                    a.push(self.uring_file(&task, ring, chain, true, slot as i32 - 1));
                 } else {
                     a.push(format!("fd={}", self.fd(&task, cfd as u64)));
                 }
                 close = Some((cfd, slot));
             }
             3 => {
-                a.push(self.uring_file(&task, ring, fixed, fd));
+                a.push(self.uring_file(&task, ring, chain, fixed, fd));
                 let f = i32_at(at("sync", "flags")) as u64;
                 a.push(format!("fsync_flags={}", bits(f, &[(1, "IORING_FSYNC_DATASYNC")])));
             }
@@ -1855,35 +1988,55 @@ impl<W: Write> Text<W> {
                 a.push(format!("mask={:#x}", u32_at(cmd, at("statx", "mask").min(CMD_SIZE - 4))));
             }
             // the request's descriptor is the kernel's only for an operation that takes a file
-            op if uring_takes_file(op) => a.push(self.uring_file(&task, ring, fixed, fd)),
+            op if uring_takes_file(op) => a.push(self.uring_file(&task, ring, chain, fixed, fd)),
             _ => {}
         }
         // IORING_OP_ACCEPT and IORING_OP_SOCKET, to a descriptor or into a slot
         if let Some(o) = match opcode { 13 => l["accept"]["file_slot"].as_u64(), 45 => l["socket"]["file_slot"].as_u64(), _ => None } {
             open = Some((Some(SOCKET.into()), 0, u32_at(cmd, (o as usize).min(CMD_SIZE - 4))));
         }
-        // from its submission, for a request linked after it: a slot of the application's choice
-        let mut was = None;
-        if let Some((path, _, slot)) = open.as_ref().filter(|o| !matches!(o.2, 0 | u32::MAX)) {
-            was = self.placed(ring, slot - 1, path.clone(), self.stats.uring_requests);
+        // the slots it changes, and what it leaves there; one of the kernel's choice was empty, and
+        // of an open is its result
+        let (mut slots, mut left) = (Vec::new(), None);
+        match (&open, close) {
+            (Some((path, _, slot)), _) if !matches!(*slot, 0 | u32::MAX) => {
+                slots.push((ring, slot - 1));
+                left = Some((None, path.clone()));
+            }
+            (_, Some((_, slot))) if slot != 0 => slots.push((ring, slot - 1)),
+            _ => {}
         }
         // IORING_OP_MSG_RING's IORING_MSG_SEND_FD: a file of this ring's into a slot of another's
         if let (40, Some(c), Some(d)) = (opcode, l["msg"]["cmd"].as_u64(), l["msg"]["slot"].as_u64()) {
             let slot = u32_at(cmd, d as usize);
             if u32_at(cmd, c as usize) == 1 && !matches!(slot, 0 | u32::MAX) {
                 let to = task.files.borrow().get(&(fd as i64)).and_then(|f| f.ring).filter(|_| !fixed);
-                self.rings.iter_mut().filter(|(k, _)| to.is_none_or(|t| t == **k)).for_each(|(_, r)| r.drop_slots(slot as u64 - 1, 1));
+                slots.extend(self.rings.keys().filter(|k| to.is_none_or(|t| t == **k)).map(|k| (*k, slot - 1)));
             }
         }
         // IORING_OP_FILES_UPDATE: its descriptors are read later, from memory the record has not
         if opcode == 20 {
-            if let Some(r) = self.rings.get_mut(&ring) {
-                match (l["update"]["offset"].as_u64(), l["update"]["nr"].as_u64()) {
-                    // IORING_FILE_INDEX_ALLOC: slots that were empty
-                    (Some(o), Some(_)) if u32_at(cmd, o as usize) == u32::MAX => {}
-                    (Some(o), Some(n)) => r.drop_slots(u32_at(cmd, o as usize) as u64, u32_at(cmd, n as usize) as u64),
-                    _ => r.fixed.clear(),
+            match (l["update"]["offset"].as_u64(), l["update"]["nr"].as_u64()) {
+                // IORING_FILE_INDEX_ALLOC
+                (Some(o), Some(_)) if u32_at(cmd, o as usize) == u32::MAX => {}
+                (Some(o), Some(n)) => {
+                    // no more than a table holds (IORING_MAX_FIXED_FILES)
+                    let (o, n) = (u32_at(cmd, o as usize), u32_at(cmd, n as usize).min(1 << 20));
+                    slots.extend((o..o.saturating_add(n)).map(|k| (ring, k)));
                 }
+                _ => {
+                    self.unsure(ring, 0, 1 << 32, chain);
+                    self.rings.get_mut(&ring).into_iter().for_each(|r| r.drop_slots(0, 1 << 32));
+                }
+            }
+        }
+        let seq = self.stats.uring_requests;
+        if let (Some(a), Some(b)) = (slots.iter().map(|s| s.1).min(), slots.iter().map(|s| s.1).max()) {
+            for to in slots.iter().map(|s| s.0).collect::<HashSet<_>>() {
+                self.unsure(to, a as u64, (b - a) as u64 + 1, chain);
+            }
+            for (to, k) in &slots {
+                self.rings.get_mut(to).into_iter().for_each(|r| r.enter(*k, chain, seq, left.clone()));
             }
         }
         a.push(format!("user_data={user_data:#x}"));
@@ -1892,13 +2045,16 @@ impl<W: Write> Text<W> {
         }
         self.cut()?;
         self.w.write_all(format!("{} {} aeiou_uring_sqe({}) = 0\n", h.tid, self.when(h.ts), a.join(", ")).as_bytes())?;
-        if let Some(old) = self.reqs.insert(req, Req { id, tid: h.tid, ring, opcode, user_data, skips, seq: self.stats.uring_requests, chain, hard: flags & 1 << 3 != 0, cut: false, asks, nameless, open, was, close }) {
-            // its completion lost, but where it asked for none (IOSQE_CQE_SKIP_SUCCESS): the
-            // number is free again
-            self.stats.uring_completions_lost += (matches!(old.opcode, 1..=5 | 22 | 23 | 60 | 61) && !old.skips && !old.cut) as u64;
-            self.skipped(&old);
-            self.free_ids.push(Reverse(old.id));
+        // IOSQE_IO_DRAIN, IOSQE_ASYNC
+        let late = flags & (1 << 1 | 1 << 4) != 0;
+        let prompt = matches!(opcode, 19 | 20);
+        let file = (fixed && matches!(opcode, 1 | 2 | 4 | 5 | 22 | 23 | 49 | 60 | 61)).then_some(fd as u32);
+        self.reqs.insert(req, Req { id, tid: h.tid, ring, opcode, user_data, skips, seq, chain, hard: flags & 1 << 3 != 0, cut: false, asks, nameless, file, waits: true, late, prompt, linked: seq != chain || flags & (1 << 2 | 1 << 3) != 0, slots, open, close });
+        if seq == chain {
+            self.issued(req);
         }
+        // the number is free again
+        self.free_ids.extend(old.map(|o| Reverse(o.id)));
         Ok(())
     }
 
@@ -1941,22 +2097,23 @@ impl<W: Write> Text<W> {
             return Ok(());
         };
         let nameless = rq.nameless && res > 0;
-        let (seq, was) = (rq.seq, rq.was.clone());
+        let (seq, chain, linked, on) = (rq.seq, rq.chain, rq.linked, res >= 0 || rq.hard && res != -libc::ECANCELED);
         let (id, tid, opcode, open, close) = (rq.id, rq.tid, rq.opcode, rq.open.clone(), rq.close);
         // it failed, having asked for no completion otherwise: the rest of its chain is not done and
         // has none, but after a hard link, unless the chain was refused whole (ECANCELED)
         if rq.skips && (!rq.hard || res == -libc::ECANCELED) {
-            let (chain, seq) = (rq.chain, rq.seq);
-            let mut opens = Vec::new();
+            let mut cut = Vec::new();
             for r in self.reqs.values_mut().filter(|r| r.ring == ring && r.chain == chain && r.seq > seq && !r.cut) {
                 r.cut = true;
-                opens.extend(r.open.take().filter(|o| !matches!(o.2, 0 | u32::MAX)).map(|o| (r.seq, o.2 - 1, r.was.take())));
+                cut.push((r.seq, std::mem::take(&mut r.slots)));
             }
-            // the last first, each leaving what the one before it put there
-            opens.sort_unstable_by_key(|o| Reverse(o.0));
-            for (seq, k, was) in opens {
-                self.unplaced(ring, k, seq, was);
+            for (seq, slots) in cut {
+                self.settle(slots, seq, Some(false));
             }
+        }
+        // one cancelled says nothing of those before it
+        if linked && res != -libc::ECANCELED {
+            self.passed(ring, chain, seq, on);
         }
         if nameless {
             self.stats.uring_files_unknown += 1;
@@ -1964,16 +2121,20 @@ impl<W: Write> Text<W> {
         }
         // IORING_CQE_F_MORE: the request goes on (a multishot's)
         if cflags & 2 == 0 {
-            self.reqs.remove(&req);
+            let slots = self.reqs.remove(&req).map(|r| r.slots).unwrap_or_default();
+            // an open that failed left the slot as it was, for those a hard link goes on to as well;
+            // a close fails of an empty one
+            let did = res >= 0 || open.is_none() && (close.is_none() || res != -libc::ECANCELED);
+            for r in self.reqs.values_mut().filter(|r| linked && !did && r.chain == chain && r.seq > seq) {
+                r.nameless |= r.file.is_some_and(|k| slots.contains(&(ring, k)));
+            }
+            self.settle(slots, seq, Some(did));
             self.free_ids.push(Reverse(id));
         }
         let task = self.tasks.get(&tid).cloned().unwrap_or_else(|| self.uring_task(&Head { tid, pid: h.pid, ..h }));
         let mut ret = res.to_string();
         if res < 0 {
             ret = errno_text(-res);
-            if let Some(slot) = open.map(|o| o.2).filter(|s| !matches!(*s, 0 | u32::MAX)) {
-                self.unplaced(ring, slot - 1, seq, was);
-            }
         } else if let Some((path, of, slot)) = open {
             if slot == 0 {
                 self.takes(&task, res as i64, Fd { path: path.clone(), cloexec: of & libc::O_CLOEXEC as u64 != 0, ring: None, gone: false });
@@ -1982,14 +2143,17 @@ impl<W: Write> Text<W> {
                 }
             } else if slot == u32::MAX {
                 // IORING_FILE_INDEX_ALLOC: the slot the kernel chose is the result
-                self.placed(ring, res as u32, path, seq);
+                self.unsure(ring, res as u64, 1, chain);
+                if let Some(r) = self.rings.get_mut(&ring) {
+                    // it was empty: a file known there came after, or before a change not seen
+                    match r.fixed.contains_key(&(res as u32)) {
+                        true => r.drop_slots(res as u64, 1),
+                        false => r.put(res as u32, (None, path)),
+                    }
+                }
             }
         } else if let Some((cfd, slot)) = close {
-            if slot != 0 {
-                if let Some(r) = self.rings.get_mut(&ring) {
-                    r.fixed.remove(&(slot - 1));
-                }
-            } else {
+            if slot == 0 {
                 task.files.borrow_mut().remove(&cfd);
             }
         }
@@ -2360,7 +2524,8 @@ impl<W: Write> Text<W> {
                 }
             }
         }
-        for (_, p, _) in self.rings.values_mut().flat_map(|r| r.fixed.values_mut()).chain(self.reqs.values_mut().filter_map(|r| r.was.as_mut())) {
+        let slots = self.rings.values_mut().flat_map(|r| r.fixed.values_mut().chain(r.flight.values_mut().flat_map(|f| f.todo.iter_mut().filter_map(|t| t.1.as_mut()).chain(f.held.as_mut()))));
+        for (_, p) in slots {
             if let Some(n) = p.as_deref().and_then(&new) {
                 *p = Some(n);
             }
@@ -3478,6 +3643,64 @@ mod tests {
         }
     }
 
+    /// While an open into a slot is in flight (behind a read of an empty pipe), only its own chain
+    /// finds its file there, and once anything else changed the slot nobody knows what it holds
+    /// until it is named afresh. Each case is a program whose bytes went to the wrong file.
+    #[test]
+    fn a_slot_with_an_open_in_flight_is_its_chain_s_alone() {
+        const R: u64 = 0xaa00;
+        let reg = |t: u64, op: u64, blobs: &[(u8, u8, &[u8])]| uring_call(S + t, NR_IO_URING_REGISTER, 0, [20, op, 0xb000, 1, 0, 0], blobs);
+        let a = 7i32.to_le_bytes();
+        let files = |t: u64| reg(t, 2, &[(2, BYTES, &a)]);
+        let open = |t: u64, req: u64, link: u64, p: &str| sqe(S + t, 10, 10, R, req, req, link, -1, 18, cmd(&[(8, -100, 4), (12, 1, 4)]), Some(p));
+        let close = |t: u64, req: u64, link: u64| sqe(S + t, 10, 10, R, req, req, link, -1, 19, cmd(&[(12, 1, 4)]), None);
+        let done = |t: u64, req: u64, res: i32| cqe(S + t, R, req, req, res, 0);
+        let read = |t: u64, req: u64| vec![read_of(t, req, req, 1, 0, 0), done(t + 1, req, 10)];
+        // the names of the reads of slot 0, and whether the capture is complete
+        let of = |recs: &[Vec<Vec<u8>>]| {
+            let (why, _, t) = of_rings(&[vec![files(10)], recs.concat()].concat(), 2);
+            let names: Vec<String> = t.lines().filter(|l| l.contains("op=IORING_OP_READ") && l.contains("fixed=0")).map(|l| l.split_once("fixed=0").unwrap().1.split(',').next().unwrap().to_string()).collect();
+            (names.join(" "), why.is_empty())
+        };
+        let is = |names: &str, complete: bool| (names.to_string(), complete);
+        // a read of a pipe holds the open back; then its byte comes
+        let later = vec![sqe(S + 11, 10, 10, R, 1, 1, 4, 9, 22, cmd(&[(8, -1, 8), (56, 1, 4)]), None), open(12, 2, 0, "/w/d/b")];
+        let now = vec![done(30, 1, 1), done(31, 2, 0)];
+        // the slot read meanwhile, and after
+        assert_eq!(of(&[later.clone(), read(20, 3), now.clone(), read(32, 4)]), is(" </w/d/b>", false));
+        // updated, or unregistered and registered, meanwhile: of no known file until opened afresh
+        let update = vec![reg(20, 6, &[(2, BYTES, &[0; 16]), (3, BYTES, &a)])];
+        let again = vec![reg(20, 3, &[]), files(21)];
+        for mid in [update.clone(), again] {
+            assert_eq!(of(&[later.clone(), mid, now.clone(), read(32, 4), vec![open(34, 5, 0, "/w/d/c"), done(35, 5, 0)], read(36, 6)]), is(" </w/d/c>", false));
+        }
+        // another open meanwhile
+        assert_eq!(of(&[later.clone(), vec![open(20, 5, 0, "/w/d/c"), done(21, 5, 0)], now.clone(), read(32, 4)]), is("", false));
+        // closed, then an open that fails: not the file before the close
+        assert_eq!(of(&[vec![close(11, 1, 4), open(12, 2, 0, "/w/d/no"), done(13, 1, 0), done(14, 2, -2)], read(20, 3)]), is("", false));
+        // but the close cancelled with it leaves the file
+        assert_eq!(of(&[vec![open(11, 1, 4, "/w/d/no"), close(12, 2, 0), done(13, 1, -2), done(14, 2, -libc::ECANCELED)], read(20, 3)]), is("</w/d/a>", true));
+        // a hard link goes on after the open that failed: its read is of the file before
+        assert!(!of(&[vec![open(11, 1, 8, "/w/d/no"), read_of(12, 2, 2, 1, 0, 0), done(13, 1, -2), done(14, 2, 10)]]).1);
+        // a read held back in its chain, the slot changed before it is issued
+        let held = vec![later[0].clone(), read_of(12, 2, 2, 1, 0, 0)];
+        assert!(!of(&[held.clone(), update, vec![done(30, 1, 1), done(31, 2, 10)]]).1);
+        assert!(of(&[held, vec![done(30, 1, 1), done(31, 2, 10)]]).1);
+        // or given to a worker (IOSQE_ASYNC)
+        let late = |flags: u64| of(&[vec![read_of(11, 1, 1, 1 | flags, 0, 0), reg(20, 6, &[(2, BYTES, &[0; 16]), (3, BYTES, &a)]), done(30, 1, 10)]]).1;
+        assert!(late(0) && !late(1 << 4));
+        // open, read, and close, one chain after another, with what skips its completion
+        for (o, c) in [(0u64, 0u64), (1 << 6, 0), (0, 1 << 6), (1 << 6, 1 << 6)] {
+            let chain = |t: u64, req: u64, p: &str| {
+                let mut v = vec![open(t, req, 4 | o, p), read_of(t + 1, req + 1, req + 1, 5, 0, 0), close(t + 2, req + 2, c)];
+                v.extend([(o, req, 0), (0, req + 1, 10), (c, req + 2, 0)].into_iter().filter(|d| d.0 == 0).map(|d| done(t + 3, d.1, d.2)));
+                v
+            };
+            // the requests' addresses new, and then used again
+            assert_eq!(of(&[chain(11, 1, "/w/d/b"), chain(21, 4, "/w/d/c"), chain(31, 1, "/w/d/b"), chain(41, 4, "/w/d/c")]), is("</w/d/b> </w/d/c> </w/d/b> </w/d/c>", true), "{o} {c}");
+        }
+    }
+
     /// A close and an open of one submission: the open is given the closed descriptor, and its
     /// completion may be recorded first (RC5: the close's then took the new file's name away). The
     /// same for a call of another thread, and for a slot of the ring's own files.
@@ -4093,7 +4316,7 @@ mod tests {
     #[test]
     fn a_file_opened_into_a_slot_is_its_linked_reads() {
         let files = uring_call(S + 10, NR_IO_URING_REGISTER, 0, [20, 2, 0xb000, 1, 0, 0], &[(2, BYTES, &7i32.to_le_bytes())]);
-        let of = |first: Vec<u8>, res: i32| of_rings(&[files.clone(), first, read_of(12, 2, 2, 1, 0, 0), cqe(S + 13, 0xaa00, 1, 1, res, 0), cqe(S + 14, 0xaa00, 2, 2, 10, 0), read_of(15, 3, 3, 1, 0, 0), cqe(S + 16, 0xaa00, 3, 3, 10, 0)], 1);
+        let of = |first: Vec<u8>, res: i32| of_rings(&[files.clone(), first, read_of(12, 2, 2, 1, 0, 0), cqe(S + 13, 0xaa00, 1, 1, res, 0), cqe(S + 14, 0xaa00, 2, 2, if res < 0 { -libc::ECANCELED } else { 10 }, 0), read_of(15, 3, 3, 1, 0, 0), cqe(S + 16, 0xaa00, 3, 3, 10, 0)], 1);
         let open = || sqe(S + 11, 10, 10, 0xaa00, 1, 1, 4, -1, 18, cmd(&[(8, -100, 4), (12, 1, 4)]), Some("/w/d/b"));
         let (why, _, t) = of(open(), 0);
         assert!(why.is_empty() && t.matches("fixed=0</w/d/b>").count() == 2, "{why} {t}");
@@ -4104,12 +4327,13 @@ mod tests {
         let cut = |res: Option<i32>| {
             let fail = res.map_or(cqe(S + 14, 0xaa00, 5, 1, -5, 0), |r| cqe(S + 14, 0xaa00, 6, 1, r, 0));
             let after = [read_of(15, 3, 3, 1, 0, 0), cqe(S + 16, 0xaa00, 3, 3, 10, 0)];
-            let chain = [files.clone(), read_of(11, 5, 1, 1 << 6 | 4, 7, 0), open_of(12, 6, 4, "/w/d/b"), open_of(13, 7, 0, "/w/d/c"), fail];
-            of_rings(&[&chain[..], &after[..]].concat(), 1)
+            let chain = [files.clone(), read_of(11, 5, 1, 1 << 6 | 4, 7, 0), open_of(12, 6, 8, "/w/d/b"), open_of(13, 7, 0, "/w/d/c"), fail];
+            let second = res.map(|_| cqe(S + 14, 0xaa00, 7, 1, 0, 0));
+            of_rings(&[&chain[..], second.as_slice(), &after[..]].concat(), 1)
         };
         let (why, _, t) = cut(None);
         assert!(why.is_empty() && t.lines().rev().nth(1).unwrap().contains("fixed=0</w/d/a>"), "{why} {t}");
-        // the first alone refused: the second's stands
+        // the first alone refused, and a hard link: the second's stands
         assert!(cut(Some(-2)).2.lines().rev().nth(1).unwrap().contains("fixed=0</w/d/c>"), "{}", cut(Some(-2)).2);
         let (why, n, t) = of(sqe(S + 11, 10, 10, 0xaa00, 1, 1, 4, 20, 13, cmd(&[(32, 1, 4)]), None), 0);
         assert!(why.is_empty() && n == 0 && t.matches("fixed=0<socket:[?]>").count() == 2, "{why} {t}");
