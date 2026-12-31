@@ -2635,6 +2635,16 @@ fn retention_of(tp: &Template, saves: &[Save], touches: &[&Touch]) -> Value {
     json!({"verdict": "keeps", "n": held, "deleted": deleted, "unsafe": 0})
 }
 
+/// A retention the trace's `notes` leave in doubt: files written through a symbolic link whose
+/// removals went by another name than theirs, and so were not seen as theirs (RC6).
+fn by_other_names(retention: &mut Value, notes: &Value) {
+    if retention["verdict"] == "kept" && !notes[strace::LINKED_WRITES].is_null() {
+        retention["verdict"] = json!("undecided");
+        retention["consistent"] = json!(["kept", "keeps", "unsafe"]);
+        retention["settles"] = json!("a trace of the application given its directories by the names they have, not through a symbolic link: files were written through one, and a removal by the link's name is not told from another file's");
+    }
+}
+
 /// The saves (bursts) and their cadence; every field a part of the name that varies or stays
 /// over the saves; the paths written again; the syncs; the retention; and whether it is a
 /// checkpoint, which the trace refutes (a rewrite, a read after the first write) but never decides.
@@ -3274,7 +3284,10 @@ pub fn analyze(open: &Opener, first: &str, root: Option<&str>, exclude: &[String
     };
     let (start, end) = d.span.unwrap_or((0, 0));
     let early = start + (end - start).div_euclid(4);
-    let parts = d.by_id.iter().map(|t| parts_of(t, early)).collect();
+    let mut parts: Vec<Vec<Part>> = d.by_id.iter().map(|t| parts_of(t, early)).collect();
+    for b in parts.iter_mut().flatten().filter_map(|p| p.bulk.as_mut()) {
+        by_other_names(&mut b["retention"], &header["notes"]);
+    }
     let names = d.by_id.iter().map(Template::name).collect();
     Ok(Analysis { header, source, root: root_out, runner_lanes, d, parts, names, metrics })
 }
@@ -3631,7 +3644,10 @@ fn kind_lines(s: &Value) -> Vec<String> {
                 line += &format!(" {}", rt["n"]);
             }
             if rt["verdict"] == "undecided" {
-                line += &format!(" ({} file(s) deleted after others of the same burst were written); settles: {}", rt["untold"], py(&rt["settles"]));
+                if let Some(n) = rt["untold"].as_u64() {
+                    line += &format!(" ({n} file(s) deleted after others of the same burst were written)");
+                }
+                line += &format!("; settles: {}", py(&rt["settles"]));
             }
             if rt["unsafe"].as_u64().unwrap_or(0) > 0 {
                 line += &format!(" ({} file(s) deleted before the next save was stable)", rt["unsafe"]);

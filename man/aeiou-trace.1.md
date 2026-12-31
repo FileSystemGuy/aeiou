@@ -808,7 +808,9 @@ of each node's trace and offset. A set's requests are not read as one: read a no
   the working directory had when it was captured (`capture.json`'s `roots` and `command.pwd`;
   a set's node by its own), in `export` and `digest` too. Without that record only the name
   given counts, and the opens a link led out of the roots or into one are warned of (and noted,
-  `opens_linked_out_of_root`, `opens_linked_into_root`); a root whose every open led out of it is
+  `opens_linked_out_of_root`, `opens_linked_into_root`), as are those a link inside a root led
+  elsewhere in it (`opens_linked_within_root`); where a file was written through such a link
+  (`opens_linked_to_write`), `digest` calls no save `kept`. A root whose every open led out of it is
   refused.
 - **--exclude** *GLOB*
 

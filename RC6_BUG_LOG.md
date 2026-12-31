@@ -297,3 +297,15 @@ published number is not here until the user has accepted it.
   capture::a_directory_reached_by_a_link_is_recorded_by_both_names,
   strace::tests::a_name_is_undone_of_the_links_its_capture_tells_of. The reader's captures home
   and rel: 13 of 13 calls by the link's name and the resolved one.
+
+## 21. A checkpoint pruned through a link inside the root was called kept, with no word
+
+- **Level:** S1, rare
+- **Where:** runner/aeiou/src/strace.rs Tracer::led; digest.rs by_other_names
+- **Found by:** Round 5's second reading of the trace fixes (findings/trace2.md, 3); reproduced
+  with its captures.
+- **Defect:** An open a link inside the root led elsewhere in it was not noted, and the removals
+  by the link's name are of no file the trace wrote. Partly older than this round.
+- **Fix:** Noted and warned of (opens_linked_within_root); where such an open may write, a
+  retention of kept is undecided.
+- **Evidence:** trace_tool::a_save_pruned_by_a_link_s_name_in_the_root_is_not_called_kept.

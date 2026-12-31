@@ -2774,3 +2774,25 @@ fn a_path_s_control_characters_are_escaped_in_the_report() {
     let v: Value = serde_json::from_str(&std::fs::read_to_string(d.join("d.json")).unwrap()).unwrap();
     assert!(v["templates"][0]["template"].as_str().unwrap().starts_with("q\n\x1b["), "{}", v["templates"]);
 }
+
+/// Saves written through a link inside the root, `runs/current`, and pruned by its name: the
+/// removals name no file written, so nothing is said to be kept (RC6: `kept`, with no word).
+#[test]
+fn a_save_pruned_by_a_link_s_name_in_the_root_is_not_called_kept() {
+    let d = tmp("linked-inside");
+    for (named, verdict) in [("sub", "undecided"), ("real", "keeps")] {
+        let mut calls = vec![];
+        for n in 0..6u64 {
+            calls.extend(saved(1000 * n, &format!("real/m_{n}.pt")).into_iter().map(|(p, t, c)| (p, t, c.replace("\"/d/real", &format!("\"/d/{named}")))));
+            if n > 1 {
+                calls.push((7, 1000 * n + 10, format!("unlink(\"/d/{named}/m_{}.pt\") = 0", n - 2)));
+            }
+        }
+        let doc = digest_of(&d, &timed_strace(&calls), &[]);
+        let site = doc["sites"].as_array().unwrap().iter().find(|s| s["kind"] == "bulk_write").unwrap();
+        assert_eq!(site["retention"]["verdict"], verdict, "{}", site["retention"]);
+        assert_eq!(doc["notes"]["opens_linked_within_root"], if named == "sub" { json!(6) } else { Value::Null });
+    }
+    let err = text(&tool(&["metrics", s(&d.join("t.strace")), "--root", "/d"])).1;
+    assert!(!err.contains("link"), "{err}");
+}

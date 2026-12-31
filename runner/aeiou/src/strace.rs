@@ -85,18 +85,22 @@ pub const ROOTS_UNMET: &str = "roots_with_no_path";
 
 /// The notes of the opens a symbolic link leads out of the roots, by their name, or into one: strace
 /// prints a descriptor's path as the kernel has it and a call's as the application wrote it, so of
-/// a root reached by a link half the calls are under neither spelling given (RC6).
+/// a root reached by a link half the calls are under neither spelling given (RC6). The third is of
+/// those a link inside a root leads elsewhere in it, one file under two names; the last, of the
+/// second and third, those that may write, whose files' removals may go by the other name.
 pub const LINKED_OUT: &str = "opens_linked_out_of_root";
 pub const LINKED_IN: &str = "opens_linked_into_root";
+pub const LINKED_WITHIN: &str = "opens_linked_within_root";
+pub const LINKED_WRITES: &str = "opens_linked_to_write";
 
 /// What the tools print of those notes, or nothing.
 pub fn linked(prog: &str, notes: &Value) -> String {
     let n = |k: &str| notes.get(k).and_then(Value::as_u64).unwrap_or(0);
-    let (out, into) = (n(LINKED_OUT), n(LINKED_IN));
-    if out + into == 0 {
+    let (out, into, within) = (n(LINKED_OUT), n(LINKED_IN), n(LINKED_WITHIN));
+    if out + into + within == 0 {
         return String::new();
     }
-    let what: Vec<String> = [(out, "by a name under --root led outside it, and the calls on their descriptors are left out"), (into, "by a name outside --root led under it, and the calls by such names (stat, mkdir, rename, unlink) are left out")]
+    let what: Vec<String> = [(out, "by a name under --root led outside it, and the calls on their descriptors are left out"), (into, "by a name outside --root led under it, and the calls by such names (stat, mkdir, rename, unlink) are left out"), (within, "by a name under --root led to another under it, and the calls by such names (stat, rename, unlink) are counted under them, not under the file's")]
         .into_iter()
         .filter(|(n, _)| *n > 0)
         .map(|(n, w)| format!("{n} open(s) {w}"))
@@ -1446,24 +1450,29 @@ impl Tracer {
     }
 
     /// An open by the name `named` whose descriptor the kernel names `p`: noted where a link
-    /// between them crosses a root's edge.
-    fn led(&mut self, named: Option<String>, p: &str) {
+    /// between them crosses a root's edge, or leads elsewhere in it.
+    fn led(&mut self, named: Option<String>, p: &str, writes: bool) {
         let to = self.root_of(p);
         if let Some(r) = to {
             self.own[r] = true;
         }
         let Some(named) = named else { return };
-        match (self.root_of(&named), to) {
+        let note = match (self.root_of(&named), to) {
             (Some(r), None) => {
                 // the root's own link leaves what is below it as it is; one below it seldom does
                 let real = self.real(&named);
                 let rest = real.strip_prefix(self.real_roots[self.at][r].as_str()).unwrap_or(&real).trim_start_matches('/');
                 self.below[r] |= !(rest.is_empty() || p.ends_with(&format!("/{rest}")));
                 self.led_out[r].get_or_insert_with(|| (named, p.to_string()));
-                self.note(LINKED_OUT, 1);
+                return self.note(LINKED_OUT, 1);
             }
-            (None, Some(_)) => self.note(LINKED_IN, 1),
-            _ => {}
+            (None, Some(_)) => LINKED_IN,
+            (Some(a), Some(b)) if a == b && self.real(&named) != self.real(p) => LINKED_WITHIN,
+            _ => return,
+        };
+        self.note(note, 1);
+        if writes {
+            self.note(LINKED_WRITES, 1);
         }
     }
 
@@ -1974,7 +1983,7 @@ impl Tracer {
     fn hold(&mut self, path: &str) -> FileRef {
         let f = new_file(Some(self.name(path)), 0, false);
         f.borrow_mut().held = true;
-        self.led(None, path);
+        self.led(None, path, false);
         if let Some(p) = self.under(Some(path)) {
             f.borrow_mut().opened = Some(p.as_str().into());
             f.borrow_mut().file = self.metrics.as_mut().map(|m| m.m.file(&p));
@@ -2672,7 +2681,7 @@ impl Tracer {
                 if !self.tables.contains_key(&tid) {
                     self.by_clone(tid);
                 }
-                self.led(None, &d);
+                self.led(None, &d, false);
                 let d = self.name(&d);
                 *self.cwds.entry(tid).or_default().borrow_mut() = Some(d);
             }
@@ -2821,7 +2830,8 @@ impl Tracer {
                     // an unnamed file's descriptor has a name of its own (`O_TMPFILE`)
                     let named = c_string(&a[pi]).filter(|n| *n != p && !truncated(&a[pi]) && !a.iter().any(|x| x.contains("O_TMPFILE")));
                     let named = self.resolved(tid, dir, named);
-                    self.led(named, &p);
+                    let writes = name == "creat" || a.iter().any(|x| x.contains("O_WRONLY") || x.contains("O_RDWR"));
+                    self.led(named, &p, writes);
                     Some(p)
                 }
                 None => self.resolve(tid, dir, c_string(&a[pi])),
