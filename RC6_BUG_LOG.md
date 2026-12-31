@@ -332,3 +332,14 @@ published number is not here until the user has accepted it.
 - **Fix:** Every open that wrote the file since its last fsync or truncation is marked by the
   next fsync, whichever open's.
 - **Evidence:** trace_tool::an_fsync_is_of_every_open_that_wrote_the_file.
+
+## 24. A save linked from its temporary name, and that name removed, was a save deleted unsafely
+
+- **Level:** S1, rare
+- **Where:** runner/aeiou/src/digest.rs by_other_names
+- **Found by:** Round 5's second reading of the trace fixes (findings/trace2.md, 6); reproduced
+  with its captures.
+- **Defect:** A hard link is noted, not followed, and the removal of the temporary name was the
+  save's. Older than this round.
+- **Fix:** An unsafe retention in a trace with such links is undecided, and says why.
+- **Evidence:** trace_tool::a_temporary_name_linked_and_removed_is_no_save_deleted.

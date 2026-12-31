@@ -2648,12 +2648,19 @@ fn retention_of(tp: &Template, saves: &[Save], touches: &[&Touch]) -> Value {
 }
 
 /// A retention the trace's `notes` leave in doubt: files written through a symbolic link whose
-/// removals went by another name than theirs, and so were not seen as theirs (RC6).
+/// removals went by another name than theirs, and so were not seen as theirs; or a removal of a
+/// name of a file that a hard link had given another, which removes no save (RC6).
 fn by_other_names(retention: &mut Value, notes: &Value) {
     if retention["verdict"] == "kept" && !notes[strace::LINKED_WRITES].is_null() {
         retention["verdict"] = json!("undecided");
         retention["consistent"] = json!(["kept", "keeps", "unsafe"]);
         retention["settles"] = json!("a trace of the application given its directories by the names they have, not through a symbolic link: files were written through one, and a removal by the link's name is not told from another file's");
+    }
+    if retention["verdict"] == "unsafe" && ["not_counted:link", "not_counted:linkat"].iter().any(|k| !notes[k].is_null()) {
+        retention["verdict"] = json!("undecided");
+        retention["consistent"] = json!(["kept", "keeps", "unsafe"]);
+        retention["settles"] = json!("the application's source: files were given second names by hard links (not_counted:link), and a removal of one name of a file with another, as a temporary name linked to its last one and removed, deletes no save");
+        retention.as_object_mut().unwrap().remove("note");
     }
 }
 

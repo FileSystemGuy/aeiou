@@ -2845,3 +2845,23 @@ fn an_fsync_is_of_every_open_that_wrote_the_file() {
         assert_eq!(site["sync"], json!({"fsync_share": share, "opens": 20}), "{how}");
     }
 }
+
+/// A save written under a temporary name, linked to its own, and the temporary name removed: no
+/// save is deleted by that, so it is not `unsafe` (RC6); how many are kept is not told.
+#[test]
+fn a_temporary_name_linked_and_removed_is_no_save_deleted() {
+    let d = tmp("hard-linked");
+    for (link, verdict) in [("link(\"/d/%.tmp\", \"/d/%\")", "undecided"), ("linkat(AT_FDCWD</d>, \"/d/%.tmp\", AT_FDCWD</d>, \"/d/%\", 0)", "undecided"), ("", "unsafe")] {
+        let mut calls = vec![];
+        for n in 0..6u64 {
+            calls.extend(saved(1000 * n, &format!("m_{n}.pt.tmp")));
+            if !link.is_empty() {
+                calls.push((7, 1000 * n + 10, format!("{} = 0", link.replace('%', &format!("m_{n}.pt")))));
+            }
+            calls.push((7, 1000 * n + 11, format!("unlink(\"/d/m_{n}.pt.tmp\") = 0")));
+        }
+        let doc = digest_of(&d, &timed_strace(&calls), &[]);
+        let site = doc["sites"].as_array().unwrap().iter().find(|s| s["kind"] == "bulk_write").unwrap();
+        assert_eq!(site["retention"]["verdict"], verdict, "{link}: {}", site["retention"]);
+    }
+}
