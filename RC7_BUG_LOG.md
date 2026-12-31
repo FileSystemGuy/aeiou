@@ -543,7 +543,7 @@ moves a published number is not here until the user has accepted it.
 
 ## 41. A registered io_uring slot changed out of the trace's sight kept its old file's name
 
-- **Level:** S1, rare a_slot_with_an_open_in_flight_is_its_chain_s_alone.
+- **Level:** S1, rare
 - **Where:** ebpf_text.rs (register, sqe, cqe)
 - **Found by:** Adversarial review of round 6's fixes, part two (ebpf)
 - **Defect:** IORING_OP_FILES_UPDATE, a file passed by IORING_OP_MSG_RING, and an update by the
@@ -554,4 +554,5 @@ moves a published number is not here until the user has accepted it.
   v0.10.3 did not).
 - **Evidence:** reads_of_a_slot_changed_out_of_sight_are_of_no_file: the same programs under the
   binary before credit 5,000 bytes to the wrong file, complete; none, and not complete, after.
-  While a request that changes a slot is in flight only its own chain is told what is there.
+  While a request that changes a slot is in flight only its own chain is told what is there:
+  a_slot_with_an_open_in_flight_is_its_chain_s_alone.
