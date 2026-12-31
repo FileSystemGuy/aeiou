@@ -3927,9 +3927,14 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
     }
 
     fn target(&mut self, h: &'a Handle) -> ER<Target> {
-        let hv = self.handle(h)?;
         let model = self.model;
         let ds = &model.datasets;
+        let hv = self.handle(h)?;
+        // (an object's name is moved, not counted again: every op of a namespace comes here)
+        if let HVal::Object { ns, path, size, ints, named } = hv {
+            let of = &model.namespaces[ns];
+            return Ok(Target { path, size, as_written: named, seed: of.seed, entries: None, capped: false, content: of.content.map(|_| (ns, ints)) });
+        }
         Ok(match &hv {
             HVal::Sample { ds: d, id } => {
                 let file = self.container_of(*d, *id);
@@ -3945,7 +3950,7 @@ impl<'m, 'a: 'm> Vm<'m, 'a> {
                 let Some((path, size, capped)) = ds[*d].inventory() else { return other(format!("dataset `{}` has no inventory", ds[*d].name())) };
                 Target { path, size: Some(size), as_written: None, seed: ds[*d].dataset_seed(), entries: None, capped, content: None }
             }
-            HVal::Object { ns, path, size, ints, named } => Target { path: path.clone(), size: *size, as_written: named.clone(), seed: self.model.namespaces[*ns].seed, entries: None, capped: false, content: self.model.namespaces[*ns].content.map(|_| (*ns, ints.clone())) },
+            HVal::Object { .. } => unreachable!(),
         })
     }
 

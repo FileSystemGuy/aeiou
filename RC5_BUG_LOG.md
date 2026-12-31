@@ -1950,3 +1950,13 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Fix:** Both checkers walk an `on_evict` body under it.
 - **Evidence:** Two cases of refusals.json, held by both checkers; the refused one passed both
   before.
+
+## 167. A dry run of an as_written file was 7% slower than v0.10.1's.
+
+- **Where:** runner/aeiou/src/vm.rs, `Vm::target`
+- **Found by:** Second reading of the round's fixes (after1): timed against v0.10.1
+- **Defect:** An op's target cloned the handle just made for it, with the name its size is asked
+  by.
+- **Fix:** The handle is moved.
+- **Evidence:** ior-hard, 40 runs in turn, least time: v0.10.1 0.489 s, before 0.527 s, now
+  0.504 s; no test, a time being the machine's.
