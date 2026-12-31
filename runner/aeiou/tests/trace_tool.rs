@@ -2815,3 +2815,33 @@ fn a_rotation_s_deletions_are_counted_once() {
     let site = doc["sites"].as_array().unwrap().iter().find(|s| s["kind"] == "bulk_write").unwrap();
     assert_eq!(site["retention"], json!({"verdict": "keeps", "n": 2, "deleted": 3, "unsafe": 0}));
 }
+
+/// One file four lanes write, a part each, and one of them or a later open syncs: the bytes of
+/// all four are synced (RC6: only the last writer's), and none that a later open truncated away.
+#[test]
+fn an_fsync_is_of_every_open_that_wrote_the_file() {
+    let d = tmp("shared-sync");
+    for (how, share) in [("later", 1.0), ("own", 1.0), ("none", 0.0), ("truncated", 0.25)] {
+        let mut calls = vec![];
+        for n in 0..5u64 {
+            let (ms, p) = (1000 * n, format!("/d/ck_{n}"));
+            let trunc = if how == "truncated" { "|O_TRUNC" } else { "" };
+            for (r, at) in (1..5u32).map(|r| (r, ms + 10 * u64::from(r))) {
+                calls.push((r, at, format!("openat(AT_FDCWD</d>, \"{p}\", O_WRONLY|O_CREAT{trunc}, 0644) = 3<{p}>")));
+                calls.push((r, at + 1, format!("pwrite64(3<{p}>, \"\"..., 100000, {}) = 100000", 100_000 * (r - 1))));
+                if how == "own" && r == 4 {
+                    calls.push((r, at + 2, format!("fsync(3<{p}>) = 0")));
+                }
+                calls.push((r, at + 3, format!("close(3<{p}>) = 0")));
+            }
+            if matches!(how, "later" | "truncated") {
+                calls.push((1, ms + 60, format!("openat(AT_FDCWD</d>, \"{p}\", O_RDONLY) = 3<{p}>")));
+                calls.push((1, ms + 61, format!("fsync(3<{p}>) = 0")));
+                calls.push((1, ms + 62, format!("close(3<{p}>) = 0")));
+            }
+        }
+        let doc = digest_of(&d, &timed_strace(&calls), &[]);
+        let site = doc["sites"].as_array().unwrap().iter().find(|s| s["kind"] == "bulk_write").unwrap();
+        assert_eq!(site["sync"], json!({"fsync_share": share, "opens": 20}), "{how}");
+    }
+}

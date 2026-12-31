@@ -400,7 +400,7 @@ struct Touch {
     bytes: [i64; 2],
     /// When its first read and its first write that moved bytes began.
     began: [i64; 2],
-    /// Fsynced, by itself or by a later open that wrote nothing.
+    /// Fsynced, by itself or by another open of the file after it wrote.
     synced: bool,
     /// Opened to make its file (`CREAT`) or to empty it (`TRUNC`).
     makes: bool,
@@ -1034,8 +1034,9 @@ struct Digester {
     /// moves its files without a look at any other (`FS_API_SWEEP.md` S-26).
     below: HashMap<String, Vec<(usize, u32)>>,
     /// The open that wrote the file at a name, by (template, path id): the template and the touch of
-    /// each, moved by the file's renames and its directory's, so its removal is its save's (RC6).
-    wrote: HashMap<(usize, u32), (usize, usize)>,
+    /// each, moved by the file's renames and its directory's, so its removal is its save's (RC6);
+    /// and every open that wrote it since its last fsync, whose bytes the next one syncs.
+    wrote: HashMap<(usize, u32), ((usize, usize), Vec<(usize, usize)>)>,
     opens: HashMap<i64, Open>,
     /// The opens named after a close line, and the ops that name each still to come: each ends at
     /// its last, where any other ends at its close.
@@ -1194,6 +1195,7 @@ impl Digester {
     /// or sized there before is replaced, a removal (`FS_API_SWEEP.md` S-26).
     fn renamed(&mut self, t: i64, (tpl, p): (usize, u32), (t2, p2): (usize, u32)) {
         let (by, before) = (self.wrote.remove(&(tpl, p)), self.wrote.remove(&(t2, p2)));
+        let (is, before) = (by.as_ref().map(|w| w.0), before.map(|w| w.0));
         if let Some(by) = by {
             self.wrote.insert((t2, p2), by);
         }
@@ -1218,7 +1220,7 @@ impl Digester {
             }
             // a save under a name it was given goes as another takes the name; one written for
             // that name is `over`'s
-            let its = before.filter(|&b| self.moved(b, (t2, p2)) && !by.is_some_and(|by| by.0 == b.0 && !self.moved(by, (tpl, p))));
+            let its = before.filter(|&b| self.moved(b, (t2, p2)) && !is.is_some_and(|by| by.0 == b.0 && !self.moved(by, (tpl, p))));
             if let Some((w, i)) = its {
                 self.by_id[w].gone.push((t, i));
             }
@@ -1307,7 +1309,9 @@ impl Digester {
         if u.bytes[kind] == 0 && n > 0 {
             u.began[kind] = t;
             if kind == 1 {
-                self.wrote.insert((u.tpl, u.path), (u.tpl, u.touch));
+                let w = self.wrote.entry((u.tpl, u.path)).or_default();
+                w.0 = (u.tpl, u.touch);
+                w.1.push(w.0);
             }
         }
         u.bytes[kind] += n;
@@ -1385,6 +1389,10 @@ impl Digester {
                         sp.trunc_written += 1;
                     }
                     sp.truncated(p, 0);
+                    // what the opens before wrote is gone, and no fsync's
+                    if let Some(w) = self.wrote.get_mut(&(tpl, p)) {
+                        w.1.clear();
+                    }
                 }
                 let open = self.op_id("open");
                 let slot = self.slot(lane);
@@ -1462,9 +1470,9 @@ impl Digester {
                 u.synced |= sync;
                 u.op(id, t, dur);
                 let (tpl, path) = (u.tpl, u.path);
-                if sync && u.bytes[1] == 0 {
-                    // the file's bytes are synced, whichever open wrote them
-                    if let Some(&(i, k)) = self.wrote.get(&(tpl, path)) {
+                if sync {
+                    // the file's bytes are synced, whichever opens wrote them
+                    for (i, k) in self.wrote.get_mut(&(tpl, path)).map(|w| std::mem::take(&mut w.1)).unwrap_or_default() {
                         self.by_id[i].touches[k].synced = true;
                     }
                 }
@@ -1482,7 +1490,7 @@ impl Digester {
                     self.by_id[tpl].removes.push((t, p));
                 }
                 if op == "unlink" && e.ret.as_ref().map_or(true, |r| r.as_i64() == Some(0)) {
-                    let by = self.wrote.remove(&(tpl, p)).filter(|&b| self.moved(b, (tpl, p)));
+                    let by = self.wrote.remove(&(tpl, p)).map(|w| w.0).filter(|&b| self.moved(b, (tpl, p)));
                     if let Some((w, i)) = by {
                         self.by_id[w].gone.push((t, i));
                     }

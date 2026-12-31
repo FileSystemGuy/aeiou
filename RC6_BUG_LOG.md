@@ -320,3 +320,15 @@ published number is not here until the user has accepted it.
   it and by its name, 6 for 3.
 - **Fix:** Counted once where both are of one template, as an unlink's is.
 - **Evidence:** trace_tool::a_rotation_s_deletions_are_counted_once.
+
+## 23. A file several lanes wrote and one open synced was fsynced for its last writer alone
+
+- **Level:** S1, rare
+- **Where:** runner/aeiou/src/digest.rs Digester::read, wrote
+- **Found by:** Round 5's second reading of the trace fixes (findings/trace2.md, 5); reproduced
+  with its captures.
+- **Defect:** Mends 4406d744, unpushed: one writer a file was kept, so four lanes' shared file
+  was fsync on 25%.
+- **Fix:** Every open that wrote the file since its last fsync or truncation is marked by the
+  next fsync, whichever open's.
+- **Evidence:** trace_tool::an_fsync_is_of_every_open_that_wrote_the_file.
