@@ -1849,6 +1849,83 @@ fn a_report_names_the_server_of_its_objects() {
     assert_eq!((e["uri"].as_str(), e["server"].as_str(), e["region"].as_str()), (Some("s3://bench/server"), Some(m.url.as_str()), Some("us-east-1")), "{e}");
 }
 
+/// Every file under `dir` that holds `what`.
+fn files_with(dir: &Path, what: &str) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for e in std::fs::read_dir(dir).unwrap() {
+        let p = e.unwrap().path();
+        if p.is_dir() {
+            found.extend(files_with(&p, what));
+        } else if String::from_utf8_lossy(&std::fs::read(&p).unwrap()).contains(what) {
+            found.push(p);
+        }
+    }
+    found
+}
+
+/// A request that fails is reported by its URL, which begins with the environment's: without the
+/// user and the password that URL may carry, on the terminal and in every file of a run's
+/// directory, whether the run fails before its first op or in one (RC7 review: `report.json`,
+/// which is shared, held the password).
+#[test]
+fn a_failed_request_is_reported_without_the_servers_password() {
+    let m = minio("a_failed_request_is_reported_without_the_servers_password");
+    let dir = tmpdir("password");
+    let ast = on_objects(&dir, "password", &put_object(4096));
+    let data = object_variant("npy_per_sample", &["train"], &dir);
+    let mut datagen = vec!["datagen", data.to_str().unwrap(), "--root", "r", "--endpoint", "train=s3://bench/d", "--param", "samples=10", "--param", "sample_mean=1000", "--param", "sample_sd=0"];
+    datagen.extend(NPY_RUN);
+    let (proxy, _) = reading_proxy(&m, |line, _| if line.starts_with("PUT ") && line.ends_with("/f0") { Act::Reset } else { Act::Pass });
+    let clean = |o: &Output, server: &str| {
+        let said = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        assert!(!o.status.success() && !said.contains("ter2") && !said.contains("joe"), "{said}");
+        // the request is still named
+        assert!(said.contains(&format!(" {server}/bench")), "{said}");
+    };
+    std::thread::scope(|t| {
+        for (i, password) in ["hunter2", "hun%40ter2", "hun@ter2", "hun'ter2"].into_iter().enumerate() {
+            let (m, dir, ast, proxy, clean) = (&m, &dir, &ast, &proxy, &clean);
+            let with = move |url: &str| url.replace("http://", &format!("http://joe:{password}@"));
+            let closed = "http://127.0.0.1:1";
+            for s3 in ["blocking", "async"] {
+                for server in [closed, proxy.as_str()] {
+                    t.spawn(move || {
+                        let (o, res) = run_at(m, &with(server), dir, ast, &format!("password{i}{s3}"), &["--replicas", "1", "--s3", s3]);
+                        clean(&o, server);
+                        assert_eq!(files_with(&res.run(), &format!(" {server}/bench")), [res.report()], "the error is in the report");
+                        assert_eq!(files_with(&res.run(), "ter2"), [PathBuf::new(); 0]);
+                    });
+                }
+            }
+            for args in [datagen.clone(), vec!["datagen", "--resume", "s3://bench/d"]] {
+                t.spawn(move || {
+                    let mut c = Command::new(env!("CARGO_BIN_EXE_aeiou"));
+                    c.args(args).current_dir(&**dir).env_remove("AEIOU_CONFIG").env("AWS_ENDPOINT_URL", with(closed)).env("AWS_ACCESS_KEY_ID", USER).env("AWS_SECRET_ACCESS_KEY", "x").env("AWS_ALLOW_HTTP", "true");
+                    clean(&c.output().unwrap(), closed);
+                });
+            }
+        }
+    });
+}
+
+/// Credentials in an endpoint (`s3://KEY:SECRET@BUCKET`, as other tools take them) are refused
+/// with the variables to use, and neither the refusal, the options, nor the report repeats them.
+#[test]
+fn credentials_in_an_endpoint_are_refused_and_not_repeated() {
+    let dir = tmpdir("keyed");
+    let ast = on_objects(&dir, "keyed", &put_object(4096));
+    let res = crate::common::results("object", "keyed");
+    let prefix = res.prefix();
+    let run = ["run", ast.to_str().unwrap(), "--replicas", "1", "--root", "r", "--results", prefix.to_str().unwrap(), "--endpoint", "o=s3://joe:hunter2@bench/x"];
+    for args in [&run[..], &["datagen", "--resume", "s3://joe:hunter2@bench/x"]] {
+        let o = Command::new(env!("CARGO_BIN_EXE_aeiou")).args(args).current_dir(&*dir).env_remove("AEIOU_CONFIG").env("AWS_ENDPOINT_URL", "http://127.0.0.1:1").env("AWS_ALLOW_HTTP", "true").output().unwrap();
+        refused(&o, "a bucket's name has no `@`; credentials are read from AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY");
+        let said = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        assert!(!said.contains("hunter2"), "{said}");
+    }
+    assert_eq!(files_with(&res.run(), "hunter2"), [PathBuf::new(); 0]);
+}
+
 /// Two servers started at once never answer for each other: MinIO looks at its port and then
 /// binds it shared, so two started together on one port both stay up and the kernel deals them
 /// the connections, half of one's requests refused (403) by the other. Each has an address of

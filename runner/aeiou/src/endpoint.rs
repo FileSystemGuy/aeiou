@@ -113,8 +113,10 @@ impl Endpoints {
         let mut placed: Vec<Placed> = Vec::new();
         for g in given {
             let Some((name, dir)) = g.split_once('=') else {
-                crate::usage!("--endpoint {g}: expected NAME=DIR");
+                crate::usage!("--endpoint {}: expected NAME=DIR", crate::capture::scrub_url(g));
             };
+            // as the messages say it
+            let g = crate::capture::scrub_url(g);
             let Some((protocol, root)) = lookup(ast, name)? else {
                 crate::usage!("--endpoint {g}: the abstract has no dataset or namespace `{name}`");
             };

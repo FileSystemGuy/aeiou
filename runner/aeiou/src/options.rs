@@ -214,12 +214,13 @@ impl Layered for bool {
     }
 }
 
+/// A URL in it (an endpoint's, a hook's command's) without its password.
 impl Show for String {
     fn shown(&self) -> String {
-        self.clone()
+        crate::capture::scrub_url(self)
     }
     fn json(&self) -> Value {
-        json!(self)
+        json!(self.shown())
     }
 }
 impl Layered for String {

@@ -1003,7 +1003,22 @@ mod imp {
             object_store::Error::NotSupported { .. } | object_store::Error::NotImplemented { .. } => libc::EOPNOTSUPP,
             _ => libc::EIO,
         };
-        error(errno, format!("{what}: {e}"))
+        error(errno, format!("{what}: {}", said(&e)))
+    }
+
+    /// The library's error as a message or a report says it. It names the request by its URL, the
+    /// environment's with all it holds: here without the user and the password of each URL
+    /// (`bare_url`, in a text) and what signs one.
+    fn said(e: &dyn std::fmt::Display) -> String {
+        let e = e.to_string();
+        let mut urls = e.split("://");
+        let mut out = urls.next().unwrap_or("").to_string();
+        for u in urls {
+            let host = u.find(|c: char| "/?#".contains(c) || c.is_whitespace()).unwrap_or(u.len());
+            out += "://";
+            out += &u[u[..host].rfind('@').map_or(0, |at| at + 1)..];
+        }
+        crate::capture::scrub_url(&out)
     }
 
     /// A ranged `GET` whose start is at or past the end of the object: the server's 416, as
@@ -1353,6 +1368,9 @@ mod imp {
             if bucket.is_empty() {
                 anyhow::bail!("{uri}: no bucket");
             }
+            if bucket.contains('@') {
+                anyhow::bail!("{}: a bucket's name has no `@`; credentials are read from AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY", crate::capture::scrub_url(uri));
+            }
             // no key has an empty component (`key`), so the names `full` compares have none either
             let prefix = prefix.split('/').filter(|c| !c.is_empty()).collect::<Vec<_>>().join("/");
             let mut b = AmazonS3Builder::from_env().with_bucket_name(bucket).with_http_connector(Ranged).with_client_options(client_options()).with_retry(retry_config());
@@ -1374,7 +1392,7 @@ mod imp {
             // unless told not to; an application's delete of an object is a `DELETE` (RC3 review)
             let bulk = b.clone();
             let region = b.get_config_value(&AmazonS3ConfigKey::Region).unwrap_or_else(|| "us-east-1".to_string());
-            let s3 = b.with_disable_bulk_delete(true).build().map_err(|e| anyhow::anyhow!("{uri}: {e}"))?;
+            let s3 = b.with_disable_bulk_delete(true).build().map_err(|e| anyhow::anyhow!("{uri}: {}", said(&e)))?;
             let store = Store { uri: uri.trim_end_matches('/').to_string(), s3, bulk, prefix, place, server: (url.as_deref().map(bare_url), region) };
             let (server, region) = store.server();
             let _ = super::SERVER.set((server, region.to_string()));
@@ -1635,7 +1653,7 @@ mod imp {
         (size > super::MAX_PART).then(|| {
             error(
                 libc::EFBIG,
-                format!("{show}: {size} bytes: S3 copies at most 5 GiB in one CopyObject, and object_store {} has no multipart copy (UploadPartCopy), so a rename of an object over 5 GiB has no object form here ({e})", super::LIBRARY_VERSION),
+                format!("{show}: {size} bytes: S3 copies at most 5 GiB in one CopyObject, and object_store {} has no multipart copy (UploadPartCopy), so a rename of an object over 5 GiB has no object form here ({})", super::LIBRARY_VERSION, said(e)),
             )
         })
     }
@@ -1858,6 +1876,19 @@ mod imp {
                 ("https://me:p@s?s@s3.example.com", "https://s3.example.com"),
             ] {
                 assert_eq!(bare_url(url), want);
+            }
+        }
+
+        #[test]
+        fn an_error_is_said_without_what_its_urls_hold_of_a_secret() {
+            for (e, want) in [
+                ("GET http://me:p@h:1/b/k?list-type=2&prefix=a%2F in 2s", "GET http://h:1/b/k?list-type=2&prefix=a%2F in 2s"),
+                ("GET https://me:p'\"@s%40s@h/b/k@x in 2s", "GET https://h/b/k@x in 2s"),
+                ("PUT http://token@h: a@b", "PUT http://h: a@b"),
+                ("http://u:p@h http://v:é@i?token=t j://", "http://h http://i?token=<redacted> j://"),
+                ("no URL: a@b", "no URL: a@b"),
+            ] {
+                assert_eq!(said(&e), want);
             }
         }
 
