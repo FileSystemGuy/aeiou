@@ -9,7 +9,8 @@ one `../diskann-build/kit/build.py` wrote. What was read off the traces is in `A
 ## Characteristics
 
 Read-only, two files. The index is one file of 4 KiB sectors (a header sector, then whole nodes
-packed to a sector; 200,001 sectors, 781 MiB, for SIFT1M at degree 64); the PQ-compressed
+packed to a sector, or a node bigger than a sector in whole sectors, read whole in one request, as
+`PQFlashIndex` does, by its source and not a trace, 2026-12-30; 200,001 sectors, 781 MiB, for SIFT1M at degree 64); the PQ-compressed
 vectors are one file read whole at load. A search process (an actor a replica) loads: the PQ
 file through a C++ stream (`open`, three `lseek`s, an 8,191-byte read, the rest in calls of at
 most 2 GiB less a page), the index's first 8,191 bytes, then one `O_DIRECT` open of the index

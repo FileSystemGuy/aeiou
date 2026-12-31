@@ -16,7 +16,7 @@ them, and the billion-point stand-in the defaults held until then is no case.
 from aeiou import ceil_div, const, Dist, draw, KiB, max_, min_, Workload
 
 w = Workload("diskann_search", posix="libaio",   # DiskANN on Linux: io_submit on an O_DIRECT descriptor
-             doc="Beam search over a sector-packed graph index: dependent rounds of `beam` concurrent 4 KiB reads per query.")
+             doc="Beam search over a sector-packed graph index: dependent rounds of `beam` concurrent reads per query, each a 4 KiB sector or a larger node whole.")
 P = w.P
 w.param("threads", kind=int, unit="count", doc="search threads per node (an actor is a search node)")
 w.param("queries", kind=int, unit="count", doc="per thread; finite")
@@ -42,7 +42,14 @@ w.param("pq_read", 0x7ffff000, unit="bytes", doc="the stream reads the rest of t
 
 node = P.dim * 4 + 4 + P.degree * 4                    # a node in the disk index: its vector, its degree, its neighbours
 # DiskANN's layout: a header sector, then whole nodes to a sector, or a node bigger than a sector in whole sectors
-sectors = 1 + ceil_div(P.n, max_(1, P.sector // node)) * ceil_div(node, P.sector)
+span = ceil_div(node, P.sector)
+sectors = 1 + ceil_div(P.n, max_(1, P.sector // node)) * span
+
+
+def read_node(at, sector):
+    """One request: the sector picked, or, of a node in several, the whole node it is in (PQFlashIndex's read_len_for_node)."""
+    into = (sector.offset // P.sector + span - 1) % span                # sectors into its node, whose first is after the header's
+    at.read(f, span * P.sector, offset=max_(0, sector.offset - into * P.sector))
 
 index = w.dataset("index", pattern="diskann/index.bin", layout="array", access="indexed", count=sectors, slot=P.sector,
                   size=const(P.sector), seed=0x5eed_da7d)
@@ -67,21 +74,21 @@ with w.actor("gpu") as gpu:
     with gpu.loop("cl", ceil_div(P.node_cache, P.cache_batch)) as cl:    # the node cache's load, its last submit the rest
         with gpu.parallel("cb", min_(P.cache_batch, P.node_cache - cl * P.cache_batch)) as cb:
             n = cb.let("n", index.pick())
-            cb.read(f, P.sector, offset=n.offset)
+            read_node(cb, n)
     with gpu.parallel("th", P.threads) as thread:
         with thread.loop("q", P.queries) as q:
             with thread.when(P.node_cache == 0):
                 with thread.parallel("en", 1) as en:                     # a submit of one: the entry point's sector
                     e = en.let("e", index.pick(P.entry))
-                    en.read(f, P.sector, offset=e.offset)
+                    read_node(en, e)
                 with thread.parallel("nb", P.beam) as nb:                # its neighbours
                     near = nb.let("near", index.pick(P.near))
-                    nb.read(f, P.sector, offset=near.offset)
+                    read_node(nb, near)
             nhop = thread.draw("nhop", P.hops)
             with thread.loop("hop", nhop) as hop:
                 with thread.parallel("bm", P.beam) as beam:
                     sec = beam.let("sec", index.pick())
-                    beam.read(f, P.sector, offset=sec.offset)
+                    read_node(beam, sec)
             thread.compute(P.rerank)                                     # the query's CPU, in fact spread over its rounds
     gpu.close(f)
 

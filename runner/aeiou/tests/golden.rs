@@ -93,7 +93,7 @@ fn hashes_match_check_py() {
         ("diskann_build", "1cc2ae9ea21d0743df4e86daed484069fa94a459b1204eb69af1ccb6b6d75c4b"),
         // 2026-10-23: the index (as diskann_build names it, its sectors derived), the search's configuration, its
         // load, and its CPU required (the traced examples sift1m-nocache and sift1m-cache), DESIGN_REVIEW §3.78
-        ("diskann_search", "b201f8028e336d1897d48410e5c934f85ef538eb2b5ae1eabf01eb39676162d2"),
+        ("diskann_search", "8f98b6536cd50f40d59217ea17062abdd43db997fab1a447e463ad5475ed67cc"),
         // 2026-10-15 (RC1 review): a step takes the shards whose first sample is in its batch, for
         // any batch and samples_per_file, in place of `every(samples_per_file div batch)`; the
         // fingerprints where batch divides samples_per_file unchanged; the three again 2026-10-22, the job's and the GPU's

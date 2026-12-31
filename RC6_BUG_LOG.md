@@ -393,3 +393,20 @@ published number is not here until the user has accepted it.
 - **Fix:** A record problem names the locked value and what to do; write and check both say it.
 - **Evidence:** The new test, a locked length and a locked seed, fails on the old code and
   passes. No shipped case locks a value.
+
+## 29. diskann_search read one sector of a node that takes several
+
+- **Level:** S1, rare
+- **Where:** workloads/vector-search/diskann-search/diskann_search.py (read_node)
+- **Found by:** Dry runs of the shipped case at dim 128 and 1,536: the index grew tenfold and
+  the reads did not change
+- **Defect:** A node of dim*4 + 4 + degree*4 bytes takes two sectors from 960 dimensions at
+  degree 64 and more above; every read was one sector, and any of the node's. A user's own index
+  of large vectors was searched with half its bytes or less, with no word.
+- **Fix:** Each read is the node whole, from its first sector, as PQFlashIndex's
+  read_len_for_node (by the source of the Knowhere fork, not a trace). It moves published
+  workload ids; merged by the user's decision, 2026-12-30.
+- **Evidence:** The new test failed at 1,536 and 3,072 dimensions and passes; at 128 both
+  shipped cases keep ops, bytes, and fingerprint (545ac578779f7194, 978ce83aac3590f7). Moved:
+  the AST hash b201f802, both locks (bd173f59 to 9b752a07, 7f648e78 to 7124711f), both workload
+  ids (361b660a to 8f5f4c2f, e7f659c9 to e8b59472).

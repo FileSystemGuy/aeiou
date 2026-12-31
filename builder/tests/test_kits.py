@@ -2829,6 +2829,22 @@ def test_vector_search_reads_what_an_unequal_split_leaves():
     assert [n - disk[0] for n in disk] == [0, 5, -3]
 
 
+@pytest.mark.skipif(not RUNNER_BIN.exists(), reason="runner binary not built")
+@pytest.mark.parametrize("dim, span", [(128, 1), (1536, 2), (3072, 4)])
+def test_diskann_search_reads_a_node_whole(tmp_path, dim, span):
+    """A node of 1,536 dimensions takes two sectors, and DiskANN reads both in one request: half of it was read, from
+    its second sector as often as from its first."""
+    d = WL / "vector-search" / "diskann-search"
+    r = subprocess.run([str(RUNNER_BIN), "dry-run", "--replicas", "1", str(d / "diskann_search.ast.json"), "--params-file",
+                        str(d / "cases" / "sift1m-nocache" / "params.json"), "--param", f"dim={dim}", "--param", "queries=20", "--param", "node_cache=0",
+                        "--emit-trace", str(tmp_path / "t.json")], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    got = [(o["offset"], o["len"]) for o in map(json.loads, (tmp_path / "t.json").read_text().splitlines()[1:]) if o["op"] == "read" and o["fd"] == 2]
+    size, node = (1 + 1000000 // (5 if span == 1 else 1) * span) * 4096, span * 4096
+    assert len(got) > 1000 and {n for _, n in got} == {node}
+    assert all(at == 0 or (at - 4096) % node == 0 for at, _ in got) and max(at for at, _ in got) + node <= size
+
+
 def _free_port():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))

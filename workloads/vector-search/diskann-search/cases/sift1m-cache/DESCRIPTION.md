@@ -7,7 +7,7 @@ application's I/O is the README's [Fidelity](README.md#fidelity) section, writte
 
 ## In brief
 
-Beam search over a sector-packed graph index: dependent rounds of `beam` concurrent 4 KiB reads per query. In the catalog it is `vector-search/diskann-search`: application `diskann`, format `diskann-index`, phase inference, domain ai. An example case (`sift1m-cache`: vectors data), its parameters holding at 1 replica. Traced: a capture is within the tolerances. `index` holds 200,001 samples, slots of one file (781.3 MiB in 1 file), looked up by id; sizes always 4 KiB. `pq` holds 1 sample, one a file (30.5 MiB in 1 file), looked up by id; sizes always 30.5 MiB. The one `gpu` actor (one per replica): on a file of `pq`, open, lseek 3 times, read 8.0 KiB; for each `rep` below `⌈(size(c) − stream) / pq_read⌉`: read 2.0 GiB; on a file of `pq`, close; on a file of `index`, open, read 8.0 KiB, close, open with O_DIRECT; 1,346 times: `min(cache_batch, node_cache − cl × cache_batch)` in parallel, each: on a sample of `index` drawn with replacement, read 4 KiB at an offset; 1,000 times: for each `hop` below `nhop`: 4 in parallel, each: on a sample of `index` drawn with replacement, read 4 KiB at an offset; compute for 500 µs; on a file of `index`, close. Measured by dry run at 1 replica (115,481 ops: 115,472 read, 3 close, 3 lseek, 3 open; 481.6 MiB read, nothing written): read runs: tiny (4 KiB); read requests: large (1.8 GiB); share of bytes read: read-only (100%); metadata ops per data op: none (5.19e-05); reads its own writes: no; share of bytes read that are re-reads: some (22.5%); share of accessed bytes on the most accessed 1% of bytes: uniform (2.87%).
+Beam search over a sector-packed graph index: dependent rounds of `beam` concurrent reads per query, each a 4 KiB sector or a larger node whole. In the catalog it is `vector-search/diskann-search`: application `diskann`, format `diskann-index`, phase inference, domain ai. An example case (`sift1m-cache`: vectors data), its parameters holding at 1 replica. Traced: a capture is within the tolerances. `index` holds 200,001 samples, slots of one file (781.3 MiB in 1 file), looked up by id; sizes always 4 KiB. `pq` holds 1 sample, one a file (30.5 MiB in 1 file), looked up by id; sizes always 30.5 MiB. The one `gpu` actor (one per replica): on a file of `pq`, open, lseek 3 times, read 8.0 KiB; for each `rep` below `⌈(size(c) − stream) / pq_read⌉`: read 2.0 GiB; on a file of `pq`, close; on a file of `index`, open, read 8.0 KiB, close, open with O_DIRECT; 1,346 times: `min(cache_batch, node_cache − cl × cache_batch)` in parallel, each: on a sample of `index` drawn with replacement, read 4 KiB at an offset; 1,000 times: for each `hop` below `nhop`: 4 in parallel, each: on a sample of `index` drawn with replacement, read 4 KiB at an offset; compute for 500 µs; on a file of `index`, close. Measured by dry run at 1 replica (115,481 ops: 115,472 read, 3 close, 3 lseek, 3 open; 481.6 MiB read, nothing written): read runs: tiny (4 KiB); read requests: large (1.8 GiB); share of bytes read: read-only (100%); metadata ops per data op: none (5.19e-05); reads its own writes: no; share of bytes read that are re-reads: some (22.5%); share of accessed bytes on the most accessed 1% of bytes: uniform (2.87%).
 
 ## The account
 
@@ -61,21 +61,21 @@ The API the traced application used: `posix` libaio; a run under another backend
 - 1,346 times (`⌈node_cache / cache_batch⌉`), `cl` = 0 to 1,345:
   - `min(cache_batch, node_cache − cl × cache_batch)` in parallel, `cb` = 0 onward, joined at the end:
     - `n` is a sample of `index` drawn with replacement, uniform over the ids.
-    - `read` `f`: 4 KiB (`sector`) at offset `offset(n)`.
+    - `read` `f`: 4 KiB (`⌈(dim × 4 + 4 + degree × 4) / sector⌉ × sector`) at offset `max(0, offset(n) − (((offset(n) div sector) + ⌈(dim × 4 + 4 + degree × 4) / sector⌉ − 1) mod ⌈(dim × 4 + 4 + degree × 4) / sector⌉) × sector)`.
 - 1 (`threads`) in parallel, `th` = 0 onward, joined at the end:
   - 1,000 times (`queries`), `q` = 0 to 999:
     - If `node_cache = 0` (false here: skipped):
       - 1 in parallel, `en` = 0 onward, joined at the end:
         - `e` is a sample of `index` drawn with replacement, 100% of draws over the hottest 0.00625% of the ids of `index` (a rank order fixed by the dataset seed), the rest over the others (`entry`).
-        - `read` `f`: 4 KiB (`sector`) at offset `offset(e)`.
+        - `read` `f`: 4 KiB (`⌈(dim × 4 + 4 + degree × 4) / sector⌉ × sector`) at offset `max(0, offset(e) − (((offset(e) div sector) + ⌈(dim × 4 + 4 + degree × 4) / sector⌉ − 1) mod ⌈(dim × 4 + 4 + degree × 4) / sector⌉) × sector)`.
       - 4 (`beam`) in parallel, `nb` = 0 onward, joined at the end:
         - `near` is a sample of `index` drawn with replacement, 100% of draws over the hottest 0.33% of the ids of `index` (a rank order fixed by the dataset seed), the rest over the others (`near`).
-        - `read` `f`: 4 KiB (`sector`) at offset `offset(near)`.
+        - `read` `f`: 4 KiB (`⌈(dim × 4 + 4 + degree × 4) / sector⌉ × sector`) at offset `max(0, offset(near) − (((offset(near) div sector) + ⌈(dim × 4 + 4 + degree × 4) / sector⌉ − 1) mod ⌈(dim × 4 + 4 + degree × 4) / sector⌉) × sector)`.
     - `nhop` is drawn from one of 7 weighted values, median 26, 5th–95th percentile 25 to 28, mean 26.2 (`hops`).
     - For `hop` from 0 while below `nhop`:
       - 4 (`beam`) in parallel, `bm` = 0 onward, joined at the end:
         - `sec` is a sample of `index` drawn with replacement, uniform over the ids.
-        - `read` `f`: 4 KiB (`sector`) at offset `offset(sec)`.
+        - `read` `f`: 4 KiB (`⌈(dim × 4 + 4 + degree × 4) / sector⌉ × sector`) at offset `max(0, offset(sec) − (((offset(sec) div sector) + ⌈(dim × 4 + 4 + degree × 4) / sector⌉ − 1) mod ⌈(dim × 4 + 4 + degree × 4) / sector⌉) × sector)`.
     - Computes for 500 µs (`rerank`), no I/O.
 - `close` `f`.
 
