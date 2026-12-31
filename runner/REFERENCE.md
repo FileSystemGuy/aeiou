@@ -3478,7 +3478,8 @@ file lists in `creates` though the trace renames there what was there before the
 the option too: after a replay it is the application's data under its new name, and the tree is to be put back as it was
 before a second one. One that was there before the trace, which the application's rename replaced and no call showed,
 is to be moved aside by hand: the run cannot tell the two apart. A trace that removes, renames, or renames
-over what it did not make is run, and `aeiou run` and `aeiou dry-run` say so on standard error, with
+over what it did not make, or writes to it, cuts it, or punches a hole in it (since 2026-12-31, RC8; a
+file the header does not list that a `CREAT` open found is one), is run, and `aeiou run` and `aeiou dry-run` say so on standard error, with
 how many such paths and the first: a second replay on the same tree does it to what the first left (`rm -rf out.old;
 mv out out.old`: the person's own output), as running the program twice would. A file of v0.10.3 or before that left out
 `mv`'s renames (`not_exported:renameat2:RENAME_NOREPLACE`) is to be exported again, and the refusal says so in place of

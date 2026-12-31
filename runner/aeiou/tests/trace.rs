@@ -380,6 +380,40 @@ fn a_trace_that_changes_what_was_there_says_so() {
     }
 }
 
+/// A write, a cut, or a hole in a file that was there before the trace is a change of it too
+/// (RC8), one the trace's `CREAT` open found there included; what it made, or only read, or was
+/// refused, is none.
+#[test]
+fn a_trace_that_writes_to_what_was_there_says_so() {
+    let d = tmpdir("overwrites");
+    let on = |flags: &str, op: &str| format!("{{\"lane\":0,\"op\":\"open\",\"fd\":0,\"path\":\"f\",\"flags\":[{flags}]}}\n{op}\n");
+    let write = r#"{"lane":0,"op":"write","fd":0,"offset":0,"len":5,"ret":5}"#;
+    let read = r#"{"lane":0,"op":"read","fd":0,"offset":0,"len":5,"ret":5}"#;
+    let (rw, creat) = (r#""RDWR""#, r#""RDWR","CREAT""#);
+    for (tag, creates, ops, want) in [
+        ("write", "", on(rw, write), 1),
+        ("two writes", "", on(rw, &format!("{write}\n{write}")), 1),
+        ("submit", "", on(rw, &format!(r#"{{"lane":0,"op":"submit","ops":[{}]}}"#, write.replace(r#""lane":0,"#, ""))), 1),
+        ("creat of what is there", "", on(creat, write), 1),
+        ("creat of its own", "\"f\"", on(creat, write), 0),
+        ("trunc", "", on(r#""WRONLY","CREAT","TRUNC""#, read), 1),
+        ("refused trunc", "", on(rw, read) + "{\"lane\":0,\"op\":\"open\",\"fd\":1,\"path\":\"f\",\"flags\":[\"WRONLY\",\"TRUNC\"],\"ret\":\"EACCES\"}\n", 0),
+        ("ftruncate", "", on(rw, r#"{"lane":0,"op":"ftruncate","fd":0,"len":2}"#), 1),
+        ("punch", "", on(rw, r#"{"lane":0,"op":"fallocate","fd":0,"offset":0,"len":4096,"mode":["KEEP_SIZE","PUNCH_HOLE"]}"#), 1),
+        ("reserve", "", on(rw, r#"{"lane":0,"op":"fallocate","fd":0,"offset":0,"len":4096,"mode":["KEEP_SIZE"]}"#), 0),
+        ("truncate", "", "{\"lane\":0,\"op\":\"truncate\",\"path\":\"f\",\"len\":1}\n".to_string(), 1),
+        ("read", "", on(rw, read), 0),
+        ("refused write", "", on(rw, r#"{"lane":0,"op":"write","fd":0,"offset":0,"len":5,"ret":"ENOSPC"}"#), 0),
+        ("write and unlink", "", on(rw, write) + "{\"lane\":0,\"op\":\"unlink\",\"path\":\"f\"}\n", 1),
+    ] {
+        let p = abstract_with(&d, &format!("{{\"aeiou_trace\":1,\"lanes\":1,\"creates\":[{creates}]}}\n{ops}"), Some(1));
+        let (loaded, _) = leaked(&p, 1);
+        let w = aeiou::trace::changes(loaded.traces.get("t.jsonl").unwrap());
+        assert_eq!(w.is_some(), want > 0, "{tag}: {w:?}");
+        assert!(w.as_ref().is_none_or(|w| w.contains("1 path(s) it did not make, `f` the first") && w.contains("writes to") && w.contains("replay on a copy")), "{tag}: {w:?}");
+    }
+}
+
 /// A file of v0.10.3 that left out `mv`'s renames is to be exported again, never cleaned for
 /// (RC7); the note of a refused one, which made nothing, is another. And a directory the trace made
 /// above one it renamed there carries the hint too.

@@ -210,11 +210,12 @@ pub fn incomplete(t: &TraceFile) -> Option<String> {
     Some(out)
 }
 
-/// The warning that a replay changes data the trace did not make (RC7): how many paths the trace
-/// removes, renames away, or renames another over, and the first. `None` where it does not.
+/// The warning that a replay changes data the trace did not make (RC7, RC8): how many paths the
+/// trace writes to, cuts, removes, renames away, or renames another over, and the first. `None`
+/// where it does not.
 pub fn changes(t: &TraceFile) -> Option<String> {
     let (n, first) = t.loses.as_ref()?;
-    Some(format!("WARNING: trace `{}` removes, renames, or renames over {n} path(s) it did not make, `{first}` the first: each replay changes them as the program did, so replay on a copy, or put the tree back before the next\n", t.name))
+    Some(format!("WARNING: trace `{}` writes to, cuts, removes, renames, or renames over {n} path(s) it did not make, `{first}` the first: each replay changes them as the program did, so replay on a copy, or put the tree back before the next\n", t.name))
 }
 
 /// What the file says about one open id.
@@ -274,6 +275,11 @@ impl Names {
                 None => return Some(p.to_string()),
             }
         }
+    }
+
+    /// Whether `p` is a new path in a directory the trace made, which it brought nothing to.
+    fn in_made(&self, p: &str) -> bool {
+        !self.made.contains(p) && self.input(p).as_deref() == Some(p) && p.match_indices('/').any(|(i, _)| self.made.contains(&p[..i]))
     }
 
     /// `p` and the paths below it in `keys`.
@@ -368,7 +374,7 @@ pub struct TraceFile {
     brought: BTreeSet<String>,
     /// The names it renames one from.
     taken: BTreeSet<String>,
-    /// The inputs the trace removes, renames, or renames over: how many, and the first.
+    /// The inputs the trace writes to, cuts, removes, renames, or renames over: how many, and the first.
     loses: Option<(usize, String)>,
     /// A bound on the descriptors live at once: each lane's most, summed, however the lanes keep
     /// pace (2026-12-30, RC5: the most in line order, which a replay passes).
@@ -458,6 +464,10 @@ impl TraceFile {
         // what was there before that an op takes away, by its name then; what a rename replaces
         // is known to be one only if an op named it (`false`)
         let mut lost: Vec<(String, bool)> = Vec::new();
+        // per open id, the path there before that it holds, one its `CREAT` found there included
+        // (`creates` has those it made), until the first op that changes what is in it
+        let listed: HashSet<&str> = self.header.creates.iter().map(String::as_str).collect();
+        let mut holds: Vec<Option<String>> = Vec::new();
         // per open id, the ordinal of the last op that names it, whether any closes it, and its
         // lane: its descriptor lives until then, or, never closed or let go by another lane,
         // which may come to it at any time, to the end
@@ -492,8 +502,14 @@ impl TraceFile {
                     opens.push(OpenInfo { path: path.clone(), uses: 0, closes: 0, after: 0, writable: flags.iter().any(|f| matches!(f, OpenFlag::WRONLY | OpenFlag::RDWR)), failed, direct: flags.contains(&OpenFlag::DIRECT), written: 0, unordered: None });
                     pos.push(0);
                     of.push(None);
+                    holds.push(None);
                     by.push(line.lane);
                     if !failed {
+                        let made = flags.contains(&OpenFlag::CREAT) && (flags.contains(&OpenFlag::EXCL) || listed.contains(path.as_str()) || names.in_made(path));
+                        holds[*fd] = names.input(path).filter(|_| !made);
+                        if flags.contains(&OpenFlag::TRUNC) {
+                            lost.extend(holds[*fd].take().map(|o| (o, true)));
+                        }
                         let (now, most) = &mut live[line.lane];
                         *now += 1;
                         *most = (*now).max(*most);
@@ -523,6 +539,15 @@ impl TraceFile {
                     }
                     if last[fd] == (ops, true, by[fd]) {
                         live[by[fd]].0 = live[by[fd]].0.saturating_sub(1);
+                    }
+                    // a range only reserved changes nothing of the file's
+                    if match op {
+                        LineOp::Write { ret, .. } => ret.count() > 0,
+                        LineOp::Ftruncate { ret, .. } => matches!(ret, Ret::Int(_)),
+                        LineOp::Fallocate { mode, ret, .. } => matches!(ret, Ret::Int(_)) && mode[..] != [FallocFlag::KEEP_SIZE],
+                        _ => false,
+                    } {
+                        lost.extend(holds[fd].take().map(|o| (o, true)));
                     }
                     match op {
                         LineOp::Write { offset, ret, .. } if ret.count() > 0 => {
@@ -577,7 +602,7 @@ impl TraceFile {
                                 let e = wrote.entry(o).or_insert(0);
                                 *e = (*e).max(*len);
                             }
-                            if let LineOp::Unlink { .. } | LineOp::Rmdir { .. } = op {
+                            if let LineOp::Unlink { .. } | LineOp::Rmdir { .. } | LineOp::Truncate { .. } = op {
                                 lost.extend(names.input(path).map(|o| (o, true)));
                             }
                         }
