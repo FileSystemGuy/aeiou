@@ -410,3 +410,19 @@ published number is not here until the user has accepted it.
   shipped cases keep ops, bytes, and fingerprint (545ac578779f7194, 978ce83aac3590f7). Moved:
   the AST hash b201f802, both locks (bd173f59 to 9b752a07, 7f648e78 to 7124711f), both workload
   ids (361b660a to 8f5f4c2f, e7f659c9 to e8b59472).
+
+## 30. hops.py divided by zero on an index whose nodes take several sectors
+
+- **Level:** S2, rare
+- **Where:** workloads/vector-search/diskann-search/kit/hops.py (main)
+- **Found by:** The adversarial review of entry 29, by an agent that neither found that bug nor
+  fixed it
+- **Defect:** DiskANN's header says 0 nodes to a sector where a node is bigger than one (960
+  dimensions at degree 64, and more). The kit divided by it, so no trace of such an index could
+  be fitted, which is what entry 29 lets the abstract run.
+- **Fix:** A medoid's sector is then its node's first. Entry 29's test also covers the node
+  cache's reads, which it left out, and the README and ABSTRACTS.md no longer say every read is
+  4 KiB.
+- **Evidence:** A new test of a 1,536-dimension index fails on the old kit with
+  ZeroDivisionError and passes; entry 29's test at a node cache of 2,000 fails where that site
+  alone reads one sector. No abstract, lock, or plan moves.

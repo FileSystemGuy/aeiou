@@ -903,6 +903,8 @@ search's configuration (`beam`, `hops`, `entry`, `near`), the deployment's `node
 load (`threads`, `queries`), and the CPU (`rerank`), which a case gives (`DESIGN_REVIEW.md`
 §3.78; the billion-point defaults above are no case, the traced `sift1m-nocache` and
 `sift1m-cache` the only ones).
+*2026-12-30:* a node bigger than a 4 KiB sector is read whole, in one request (`RC6_BUG_LOG.md`
+entry 29); the reads above are a sector each.
 
 ---
 

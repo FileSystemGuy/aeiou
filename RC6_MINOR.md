@@ -79,3 +79,7 @@ or rare. One that is fixed is struck through, with its commit.
 - S3 rare: a name with `..` right after a link in it is read as text, with a warning.
 - S3 rare: a path after the word `key` in a script's text is redacted (`grep -r key '/mnt/data'`).
 - S3 rare: an old capture taken with a relative root through a link is refused by the root's other name.
+
+## From the review of the DiskANN fix
+- S4 rare: `diskann_search` picks a sector uniformly over the index, its header's among them, which a real
+  search never reads (0 of 109,860 reads at a million points).

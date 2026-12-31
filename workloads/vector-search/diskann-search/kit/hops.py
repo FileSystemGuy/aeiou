@@ -37,7 +37,8 @@ def main():
         hdr = f.read(4096)
     npts, ndims, medoid, max_node_len, per_sector = struct.unpack_from("<QQQQQ", hdr, 8)
     med = np.fromfile(os.path.join(a.index, a.prefix + "_disk.index_medoids.bin"), dtype="uint32")[2:]
-    med_off = {(int(m) // per_sector + 1) * 4096 for m in med}
+    # a node bigger than a sector starts one of its own: the header then says 0 nodes to a sector
+    med_off = {(int(m) // per_sector if per_sector else int(m) * -(-max_node_len // 4096)) * 4096 + 4096 for m in med}
     sectors = os.path.getsize(disk) // 4096
     q = collections.defaultdict(list)                 # tid -> [[batch sizes of one query], ...]
     offs = collections.defaultdict(list)              # tid -> [[offsets], ...]

@@ -153,6 +153,29 @@ def test_hops_without_marks_starts_a_query_at_a_medoid_read(tmp_path, index):
     assert (rep["queries"], rep["rounds_per_query"]) == (2, {"2": 1, "3": 1})
 
 
+def test_hops_reads_an_index_whose_nodes_take_several_sectors(tmp_path):
+    """DiskANN's header says 0 nodes to a sector of such an index, 1,536 dimensions, say: the kit divided by it.
+    A medoid's sector is then its node's first, `m * span + 1`."""
+    pytest.importorskip("numpy")
+    hdr = bytearray(4096)
+    struct.pack_into("<QQQQQ", hdr, 8, 1000, 1536, 5, 1536 * 4 + 4 + 64 * 4, 0)
+    (tmp_path / "ann_disk.index").write_bytes(bytes(hdr) + bytes(4096 * 2000))
+    (tmp_path / "ann_disk.index_medoids.bin").write_bytes(struct.pack("<4I", 2, 1, 5, 9))
+    (tmp_path / "ann_pq_compressed.bin").write_bytes(bytes(8 + 1000 * 32))
+    rounds = [[11], [21, 41, 61], [81, 101], [19], [21, 121], [141]]                 # the medoids' at 5*2+1 and 9*2+1
+    lines = [_submit(1 + i / 1000, r, True).replace("aio_nbytes=4096", "aio_nbytes=8192") for i, r in enumerate(rounds)]
+    trace = tmp_path / "trace.txt"
+    trace.write_text("".join(lines))
+    r = _hops(trace, tmp_path)
+    assert r.returncode == 0, r.stderr
+    rep = json.loads(r.stdout)
+    assert (rep["queries"], rep["rounds_per_query"], rep["request_bytes"]) == (2, {"3": 2}, {"8192": 10})
+    assert rep["share_of_reads_on_medoid_sectors"] == 0.2
+    p = values_of(json.loads(_hops(trace, tmp_path, "--params", "doc").stdout))
+    assert (p["dim"], p["degree"], p["n"]) == (1536, 64, 1000) and p["hops"]["empirical"] == {"values": [1], "weights": [2]}
+    assert p["entry"]["hotset"]["fraction"] == 1.5 / 2001 and p["near"]["hotset"]["fraction"] == 3.5 / 2001
+
+
 def _split(line, k):
     """`line`, a call of a trace, as `strace -f` prints it when another thread's call comes between its start and its
     end: a read's buffer and length are known at its end, a write's at its start."""
@@ -2831,12 +2854,13 @@ def test_vector_search_reads_what_an_unequal_split_leaves():
 
 @pytest.mark.skipif(not RUNNER_BIN.exists(), reason="runner binary not built")
 @pytest.mark.parametrize("dim, span", [(128, 1), (1536, 2), (3072, 4)])
-def test_diskann_search_reads_a_node_whole(tmp_path, dim, span):
+@pytest.mark.parametrize("cache", [0, 2000])
+def test_diskann_search_reads_a_node_whole(tmp_path, dim, span, cache):
     """A node of 1,536 dimensions takes two sectors, and DiskANN reads both in one request: half of it was read, from
     its second sector as often as from its first."""
     d = WL / "vector-search" / "diskann-search"
     r = subprocess.run([str(RUNNER_BIN), "dry-run", "--replicas", "1", str(d / "diskann_search.ast.json"), "--params-file",
-                        str(d / "cases" / "sift1m-nocache" / "params.json"), "--param", f"dim={dim}", "--param", "queries=20", "--param", "node_cache=0",
+                        str(d / "cases" / "sift1m-nocache" / "params.json"), "--param", f"dim={dim}", "--param", "queries=20", "--param", f"node_cache={cache}",
                         "--emit-trace", str(tmp_path / "t.json")], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     got = [(o["offset"], o["len"]) for o in map(json.loads, (tmp_path / "t.json").read_text().splitlines()[1:]) if o["op"] == "read" and o["fd"] == 2]

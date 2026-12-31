@@ -16,8 +16,8 @@ file through a C++ stream (`open`, three `lseek`s, an 8,191-byte read, the rest 
 most 2 GiB less a page), the index's first 8,191 bytes, then one `O_DIRECT` open of the index
 shared by every search thread. A node cache, when configured, is `node_cache` sector reads
 eight to an `io_submit`. Then each of `threads` threads runs `queries` queries, a closed loop of
-dependent rounds: each round one `io_submit` of `beam` (4) 4 KiB direct reads, waited for in
-full. Without a node cache a query's first round is one read of an entry point's sector and its
+dependent rounds: each round one `io_submit` of `beam` (4) direct reads, each a 4 KiB
+sector or a larger node whole, waited for in full. Without a node cache a query's first round is one read of an entry point's sector and its
 second `beam` reads near it; then `hops` rounds (24 to 30 on SIFT1M), then the query's CPU
 (0.5 ms). At most `threads × beam` reads are in flight; no metadata after the load. Small random
 reads, latency-bound; a fifth or more of the bytes read are re-reads of sectors read before. What scales
