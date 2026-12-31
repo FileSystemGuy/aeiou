@@ -242,3 +242,14 @@ published number is not here until the user has accepted it.
 - **Fix:** Only the opens that moved data are judged, and those that read or made an empty file;
   an fsync by a later open is counted for the open that wrote the file.
 - **Evidence:** trace_tool::an_open_that_moved_no_data_is_no_save_and_no_read.
+
+## 17. A log appended to by a shell's >> was called overwritten
+
+- **Level:** S1, rare
+- **Where:** runner/aeiou/src/digest.rs Digester::data
+- **Found by:** Round 5's trace review, its programs traced and digested; reproduced on v0.10.2.
+- **Defect:** The shell opens the file and its child writes it, so an append to a file of
+  unknown size is exported with offsets from 0, and each open's bytes were written again.
+- **Fix:** An APPEND open's write to a file whose size the trace does not show is an append
+  whatever its offset.
+- **Evidence:** trace_tool::a_log_appended_by_another_lane_than_opened_it_is_not_rewritten.

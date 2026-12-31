@@ -1183,7 +1183,7 @@ first files within `SIMULTANEOUS` (a quarter) of its length, `one_writer`, `stag
 `mixed`, with their lanes, spread, length, and interval; every field over the part's paths
 (`fields_of`), `varies`, `constant` over two saves or more, else undecided; `rewrite`,
 whose paths written again are evidence against a checkpoint (*since 2026-12-17, register G19:*
-a byte written again, over a truncate or an unlink, never several opens' disjoint ranges; since 2026-12-30, RC4, `replaced` where each save took another
+a byte written again, over a truncate or an unlink, never several opens' disjoint ranges, nor an `APPEND` open's writes to a file whose size the trace does not show, whatever offset the export gave them; since 2026-12-30, RC4, `replaced` where each save took another
 name and was renamed over the one before it, its `replaced_paths` and how often, `replaced`,
 which is no such evidence, and its retention `keeps` 1); `sync`; `retention_of` from
 the template's successful unlinks and the renames over a file of it the trace wrote or sized

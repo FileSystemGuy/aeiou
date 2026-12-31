@@ -1320,8 +1320,11 @@ impl Digester {
         if kind == 1 && n > 0 {
             tp.space.written.insert(path);
             tp.space.wrote(path, off + n);
-            let appended = e.offset.is_none() && self.opens.get(&oid).is_some_and(|u| u.append);
+            let append = self.opens.get(&oid).is_some_and(|u| u.append);
             let tp = &mut self.by_id[tpl];
+            // an append to a file of unknown size is exported with offsets from 0 where two lanes
+            // share its open: no place in the file, and never over a byte (RC6)
+            let appended = append && (e.offset.is_none() || !tp.space.size.contains_key(&path));
             if !appended && !tp.untracked.contains(&path) {
                 let w = tp.written.entry(path).or_default();
                 let again = w.add(off, off + n);

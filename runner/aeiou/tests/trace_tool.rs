@@ -994,6 +994,30 @@ fn an_open_that_moved_no_data_is_no_save_and_no_read() {
     assert_eq!(site(&calls)["touches"], 20);
 }
 
+/// A log appended to by a shell's `>>`, opened by the shell and written by its child, was
+/// `overwrite` (RC6): with its size unknown its writes are exported from 0, each open's again.
+#[test]
+fn a_log_appended_by_another_lane_than_opened_it_is_not_rewritten() {
+    let d = tmp("append-lanes");
+    let appends = |first: Option<&str>| {
+        let mut calls: Vec<(u32, u64, String)> = first.map(|c| (7, 0, c.to_string())).into_iter().collect();
+        for i in 0..5u32 {
+            let (ms, child) = (100 * (1 + i as u64), 10 + i);
+            calls.push((7, ms, "openat(AT_FDCWD</d>, \"/d/log\", O_WRONLY|O_CREAT|O_APPEND, 0666) = 1</d/log>".into()));
+            calls.push((7, ms + 1, format!("clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|SIGCHLD, child_tidptr=0x7f) = {child}")));
+            calls.push((7, ms + 2, "close(1</d/log>) = 0".into()));
+            calls.push((child, ms + 3, "write(1</d/log>, \"\"..., 3000) = 3000".into()));
+            calls.push((child, ms + 4, "close(1</d/log>) = 0".into()));
+        }
+        digest_of(&d, &timed_strace(&calls), &[])["sites"][0].clone()
+    };
+    for first in [None, Some("truncate(\"/d/log\", 0) = 0")] {
+        let s = appends(first);
+        assert_eq!((&s["kind"], &s["rewrite"]["verdict"], &s["rewrite"]["rewritten_paths"]), (&json!("bulk_write"), &json!("new_names"), &json!(0)), "{first:?}: {s}");
+        assert_eq!(s["label"]["verdict"], "undecided", "{s}");
+    }
+}
+
 /// G28 (brief item 88, addition 4, 2026-12-17): in a capture whose record says the command was
 /// `aeiou run`, a lane whose every call is on the root or a `.aeiou` name is the runner's own
 /// (its empty check, its manifest and the root's fsync), set aside before the analysis and
