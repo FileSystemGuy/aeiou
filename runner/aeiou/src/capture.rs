@@ -127,7 +127,7 @@ pub const NOT_SEEN_PAIO: [&str; 2] = [
 pub const NOT_SEEN_EBPF: [&str; 4] = [
     "the lengths of vectored AIO requests (IOCB_CMD_PREADV, IOCB_CMD_PWRITEV): their iovec arrays are not copied, the requests are left out of trace.txt and counted (conversion.vectored_aio_left_out)",
     "execve's arguments and environment: not copied (the path is), so no secret in them reaches the trace",
-    "the descriptors a recvmsg receives (SCM_RIGHTS), whose calls show no path, and which pipe or socket a descriptor is, whose calls show its kind alone",
+    "the files of the descriptors a recvmsg receives (SCM_RIGHTS), whose calls show no path (the calls that moved data on them: conversion.files_unnamed and calls_unnamed), and which pipe or socket a descriptor is, whose calls show its kind alone",
     "the paths of descriptors as the kernel named them: they are resolved from the recorded opens, their symbolic links as they are when the capture is converted (an open through a link changed since keeps the link's name, counted, conversion.links_changed_since_opened; one through a link removed since keeps it uncounted)",
 ];
 
@@ -2311,6 +2311,9 @@ fn capture(o: Opts, ended: &mut End) -> Result<()> {
             Some((l, _, _, _)) => crate::ebpf::loss_box(l, &because),
             None => crate::ebpf::incomplete_box(&because, &[], &["-o on a disk with room for the trace, and strace left to end by itself".to_string()]),
         });
+    }
+    if let Some((_, _, s, _)) = ebpf_rec.as_ref().filter(|r| r.2.calls_unnamed > 0) {
+        say(&format!("{} read(s), write(s), or map(s) on descriptors the trace saw no open of (received over a socket): a pipe's or shared memory's count nowhere, a file's should and do not; --source strace names them", s.calls_unnamed));
     }
     say(&format!("written: {}", out.display()));
 

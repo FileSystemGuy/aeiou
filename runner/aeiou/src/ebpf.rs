@@ -1157,6 +1157,8 @@ pub fn incomplete_because(losses: &Value, conversion: &Value) -> Vec<String> {
     say(a, format!("{a} element(s) of the calls' arrays not copied: past {MAX_IOCBS} requests of an io_submit, {MAX_EVENTS} events of an io_getevents, {MAX_FILES} files registered with io_uring, {MAX_ELEMS} entries of a lio_listio or aio_suspend, or unreadable at the call"));
     let c = n(conversion, "aio_completions_lost");
     say(c, format!("{c} libaio request(s) whose completion was not recorded: their results and end times are not known"));
+    let f = n(conversion, "files_unnamed");
+    say(f, format!("{f} call(s) that only a file takes (lseek, pread, ...) on descriptors the trace saw no open of (received over a socket): which files is not known, and what was read or written through them is in no number"));
     let v = n(conversion, "vectored_aio_left_out");
     say(v, format!("{v} vectored libaio request(s) (IOCB_CMD_PREADV, IOCB_CMD_PWRITEV) left out: their iovec arrays are not copied"));
     why

@@ -334,6 +334,8 @@ struct Pending {
     /// The POSIX AIO request this call serves (a glibc helper's), by its key in `paio_reqs`.
     serves: Option<(u32, u64)>,
     silent: bool,
+    /// Its descriptor had no name at the entry (`unnamed`): whether only a file takes the call.
+    unnamed: Option<bool>,
     /// The entry's text, `TID TIME NAME(ARGS`, a string the probe could not read yet a
     /// placeholder (`hole`) filled when the line is written.
     line: String,
@@ -341,6 +343,25 @@ struct Pending {
 
 /// The records of POSIX AIO (DESIGN_REVIEW.md §3.98 "Phase 4 step 4"), as the header lists them.
 pub const PAIO_RECORDS: [&str; 9] = ["aeiou_aio_read", "aeiou_aio_write", "aeiou_aio_fsync", "aeiou_lio_listio", "aeiou_aio_serve", "aeiou_aio_suspend", "aeiou_aio_return", "aeiou_aio_cancel", "aeiou_aio_refused"];
+
+/// The descriptor a call moves data through, and whether only a file (or a block device) takes the
+/// call: a pipe or a socket refuses an offset and has no directory entries.
+fn moves_data(name: &str, a: &[u64; 6]) -> Option<(u64, bool)> {
+    match name {
+        "read" | "readv" | "write" | "writev" => Some((a[0], false)),
+        "mmap" if a[3] & libc::MAP_ANONYMOUS as u64 == 0 => Some((a[4], false)),
+        "lseek" | "pread64" | "pwrite64" | "preadv" | "pwritev" | "getdents" | "getdents64" | "copy_file_range" => Some((a[0], true)),
+        // an offset of -1 is the descriptor's own, which a pipe takes
+        "preadv2" | "pwritev2" => Some((a[0], a[3] != u64::MAX)),
+        "sendfile" => Some((a[1], true)),
+        _ => None,
+    }
+}
+
+fn unnamed_fd(task: &Task, raw: u64) -> bool {
+    let fd = raw as i32 as i64;
+    fd >= 0 && task.files.borrow().get(&fd).is_none_or(|f| f.path.is_none())
+}
 
 /// Where a string argument the entry could not read goes in its line, until the return reads it.
 fn hole(arg: usize) -> String {
@@ -387,6 +408,10 @@ pub struct Stats {
     pub uring_requests: u64,
     pub uring_completions_unmatched: u64,
     pub uring_in_flight_at_end: u64,
+    /// Calls that moved data on a descriptor the trace has no name for, most often one received
+    /// over a socket: those only a file takes, and those a pipe, a socket, or shared memory does.
+    pub files_unnamed: u64,
+    pub calls_unnamed: u64,
     /// Faults on mappings: in all, those that read the disk, the records they were written as,
     /// those on no mapping of a file the trace showed (the program's own, mapped at its `exec`),
     /// those that failed (`SIGBUS`, `SIGSEGV`), and attempts retried and summed with their retry.
@@ -439,6 +464,8 @@ impl Stats {
             "uring_requests": self.uring_requests,
             "uring_completions_unmatched": self.uring_completions_unmatched,
             "uring_in_flight_at_end": self.uring_in_flight_at_end,
+            "files_unnamed": self.files_unnamed,
+            "calls_unnamed": self.calls_unnamed,
             "faults": self.faults,
             "faults_major": self.faults_major,
             "fault_records": self.fault_records,
@@ -969,12 +996,13 @@ impl<W: Write> Text<W> {
         }
         let silent = self.silent(h.tid) || c.quiet;
         let mut line = String::new();
-        let mut serves = None;
+        let (mut serves, mut unnamed) = (None, None);
         if !silent {
             self.cut()?;
             self.stats.calls += 1;
             serves = self.paio_serve(h, c.name, &args)?;
             let task = self.task(h.tid);
+            unnamed = moves_data(c.name, &args).filter(|(fd, _)| unnamed_fd(&task, *fd)).map(|(_, file)| file);
             let (head, _) = self.args(&c, &args, &blobs, &task, None);
             line = format!("{} {} {}({head}", h.tid, self.when(h.ts), c.name);
             self.open = Some(h.tid);
@@ -991,7 +1019,7 @@ impl<W: Write> Text<W> {
             // as close: at its start
             self.close_range(h.tid, args[0] as u32, args[1] as u32, args[2] as u32);
         }
-        if let Some(old) = self.pending.insert(h.tid, Pending { nr, ts: h.ts, args, blobs, unfinished: false, serves, silent, line }) {
+        if let Some(old) = self.pending.insert(h.tid, Pending { nr, ts: h.ts, args, blobs, unfinished: false, serves, silent, unnamed, line }) {
             // an entry whose exit was lost
             if !old.silent {
                 self.stats.entries_without_exit += 1;
@@ -1065,6 +1093,13 @@ impl<W: Write> Text<W> {
             }
         }
         let ret_path = self.apply(h.pid, h.tid, &c, &p, ret, &task, &xblobs);
+        if ret > 0 || ret == 0 && c.name == "lseek" {
+            match p.unnamed {
+                Some(true) => self.stats.files_unnamed += 1,
+                Some(false) => self.stats.calls_unnamed += 1,
+                None => {}
+            }
+        }
         if !p.silent {
             self.stats.array_elements_not_copied += elements_not_copied(&c, &p, ret, &xblobs);
             let (_, tail) = self.args(&c, &p.args, &p.blobs, &task, Some((ret, &xblobs)));
@@ -1613,6 +1648,12 @@ impl<W: Write> Text<W> {
         match opcode {
             // the reads and writes, vectored (a count of iovecs, `iovcnt`) or not
             1 | 2 | 4 | 5 | 22 | 23 | 49 | 60 | 61 => {
+                let named = if fixed { self.rings.get(&ring).and_then(|r| r.fixed.get(&(fd as u32))).is_some_and(|f| f.1.is_some()) } else { !unnamed_fd(&task, fd as i64 as u64) };
+                if !named {
+                    // a pipe's or a socket's offset is 0 or -1
+                    let file = u64c(at("rw", "pos")) as i64 > 0;
+                    *(if file { &mut self.stats.files_unnamed } else { &mut self.stats.calls_unnamed }) += 1;
+                }
                 a.push(self.uring_file(&task, ring, fixed, fd));
                 a.push(format!("off={}", u64c(at("rw", "pos")) as i64));
                 let n = u32_at(cmd, at("rw", "len").min(CMD_SIZE - 4));
@@ -1887,6 +1928,9 @@ impl<W: Write> Text<W> {
                 }
                 _ => "",
             };
+            if op < 2 && unnamed_fd(task, fd as u64) {
+                self.stats.files_unnamed += 1;
+            }
             let mut s = format!("{{aio_data={data:#x}");
             if rw != 0 {
                 s += &format!(", aio_rw_flags={}", bits(rw as u64, &RWF));
@@ -2034,7 +2078,12 @@ impl<W: Write> Text<W> {
                 task.maps.borrow_mut().remap(a[0], a[1], ret as u64, a[2]);
                 None
             }
-            "socket" | "eventfd" | "eventfd2" | "epoll_create" | "epoll_create1" | "accept" | "accept4" | "memfd_create" | "timerfd_create" | "signalfd" | "signalfd4" | "inotify_init" | "inotify_init1" | "io_uring_setup" | "userfaultfd" | "perf_event_open" | "fanotify_init" | "pidfd_open" | "pidfd_getfd" | "bpf" | "memfd_secret" | "fsopen" | "fsmount" | "fspick" | "open_tree" | "landlock_create_ruleset" | "mq_open" => {
+            "pidfd_getfd" => {
+                // another process's descriptor: of what is not known
+                self.takes(task, ret, Fd { path: None, cloexec: true, ring: None, gone: false });
+                None
+            }
+            "socket" | "eventfd" | "eventfd2" | "epoll_create" | "epoll_create1" | "accept" | "accept4" | "memfd_create" | "timerfd_create" | "signalfd" | "signalfd4" | "inotify_init" | "inotify_init1" | "io_uring_setup" | "userfaultfd" | "perf_event_open" | "fanotify_init" | "pidfd_open" | "bpf" | "memfd_secret" | "fsopen" | "fsmount" | "fspick" | "open_tree" | "landlock_create_ruleset" | "mq_open" => {
                 // a descriptor that names no path
                 if c.name != "bpf" {
                     let kind = if matches!(c.name, "socket" | "accept" | "accept4") { SOCKET } else { ANON_INODE };
@@ -3655,6 +3704,65 @@ mod tests {
         assert_eq!(st.paths_not_copied, 0);
         let lost = of(3, &[]);
         assert!(lost.len() == 1 && lost[0].starts_with("1 path(s) not copied"), "{lost:?}");
+    }
+
+    /// What a capture of io_uring requests says it lost (`incomplete_because`), its
+    /// `calls_unnamed`, and its trace: `/w/d/a` open as 7, and `rings` rings, 20 and 21.
+    fn of_rings(recs: &[Vec<u8>], rings: usize) -> (String, u64, String) {
+        let mut r = exec(1);
+        r.extend([enter(S + 5, 10, 10, "openat", [AT_FDCWD as u64, 1, 0, 0, 0, 0], &[(1, STR, b"/w/d/a")]), exit(S + 6, 10, 10, "openat", 7, &[])]);
+        for (i, ring) in [0xaa00u64, 0xbb00].into_iter().take(rings).enumerate() {
+            r.push(uring_call(S + 7 + i as u64, NR_IO_URING_SETUP, 20 + i as i64, [8, 0xa000, 0, 0, 0, 0], &[(0, BYTES, &ring.to_le_bytes())]));
+        }
+        r.extend_from_slice(recs);
+        let (t, st) = text_of(&r, layout());
+        (crate::ebpf::incomplete_because(&json!({}), &st.json()).join("; "), st.calls_unnamed, t)
+    }
+
+    /// A read of 10 bytes on the ring 20, its request at `req`.
+    fn read_of(t: u64, req: u64, ud: u64, flags: u64, fd: i32, off: i64) -> Vec<u8> {
+        sqe(S + t, 10, 10, 0xaa00, req, ud, flags, fd, 22, cmd(&[(8, off, 8), (56, 10, 4)]), None)
+    }
+
+    /// A request on a descriptor of no name (RC7): past offset 0 a file's, at 0 perhaps a pipe's.
+    #[test]
+    fn an_io_uring_read_of_a_descriptor_of_no_name() {
+        assert!(of_rings(&[read_of(10, 1, 1, 0, 9, 4096)], 1).0.starts_with("1 call(s) that only a file takes"));
+        for (flags, fd) in [(0, 9), (1, 3)] {
+            let (why, n, _) = of_rings(&[read_of(10, 1, 1, flags, fd, 0)], 1);
+            assert_eq!((why.as_str(), n), ("", 1));
+        }
+    }
+
+    /// Calls that moved data on a descriptor of no name (RC7): those only a file takes make the
+    /// capture incomplete, the others are counted; one refused, or of a file with a name, neither.
+    #[test]
+    fn a_call_on_a_descriptor_of_no_name_is_counted_by_what_takes_it() {
+        let us = |n: u64| S + n * 1000;
+        let of = |name: &str, args: [u64; 6], ret: i64| {
+            let mut r = exec(1);
+            r.extend([enter(us(5), 10, 10, "openat", [AT_FDCWD as u64, 1, 0, 0, 0, 0], &[(1, STR, b"/w/d/a")]), exit(us(6), 10, 10, "openat", 7, &[])]);
+            // another process's descriptor, and a copy of it
+            r.extend([enter(us(7), 10, 10, "pidfd_getfd", [7, 1, 0, 0, 0, 0], &[]), exit(us(8), 10, 10, "pidfd_getfd", 8, &[])]);
+            r.extend([enter(us(9), 10, 10, "dup", [8, 0, 0, 0, 0, 0], &[]), exit(us(10), 10, 10, "dup", 9, &[])]);
+            r.extend([enter(us(20), 10, 10, name, args, &[]), exit(us(21), 10, 10, name, ret, &[])]);
+            let (_, st) = text(&r);
+            (st.files_unnamed, st.calls_unnamed)
+        };
+        const OWN: u64 = u64::MAX;
+        for fd in [8, 9, 30] {
+            assert_eq!(of("pread64", [fd, 0, 10, 0, 0, 0], 10), (1, 0));
+            assert_eq!(of("lseek", [fd, 0, 1, 0, 0, 0], 0), (1, 0));
+            assert_eq!(of("read", [fd, 0, 10, 0, 0, 0], 10), (0, 1));
+        }
+        assert_eq!((of("preadv2", [8, 0, 1, 0, 0, 0], 10), of("preadv2", [8, 0, 1, OWN, OWN, 0], 10)), ((1, 0), (0, 1)));
+        assert_eq!((of("sendfile", [1, 8, 0, 10, 0, 0], 10), of("sendfile", [8, 7, 0, 10, 0, 0], 10)), ((1, 0), (0, 0)));
+        assert_eq!(of("mmap", [0, 4096, 1, 1, 8, 0], 0x7000_0000), (0, 1));
+        // refused (a pipe has no offset), at the end, anonymous, or named
+        assert_eq!(of("lseek", [8, 0, 1, 0, 0, 0], -29), (0, 0));
+        assert_eq!(of("read", [8, 0, 10, 0, 0, 0], 0), (0, 0));
+        assert_eq!(of("mmap", [0, 4096, 3, 0x22, OWN, 0], 0x7000_0000), (0, 0));
+        assert_eq!(of("pread64", [7, 0, 10, 0, 0, 0], 10), (0, 0));
     }
 
     /// A completion the probes missed is counted, and the capture is not complete: seen where the

@@ -465,6 +465,24 @@ fn note_incomplete(notes: &mut Value, why: &Option<String>) {
     }
 }
 
+/// The calls that moved data on descriptors an eBPF capture has no name for (`Stats`'s
+/// `calls_unnamed`): a pipe's or shared memory's are in no number anyway, a file's should be, and
+/// the trace does not say which they are, so the document does.
+fn note_unnamed(notes: &mut Value, trace: &str, set: Option<&capset::Set>) {
+    let of = |t: &std::path::Path| -> Option<u64> {
+        let rec: Value = serde_json::from_str(&std::fs::read_to_string(t.parent()?.join("capture.json")).ok()?).ok()?;
+        let n = rec["conversion"]["calls_unnamed"].as_u64().filter(|n| *n > 0)?;
+        capture_of(t.to_str()?, None).map(|_| n)
+    };
+    let n: u64 = match set {
+        Some(s) => s.nodes.iter().filter_map(|n| of(&n.trace)).sum(),
+        None => of(std::path::Path::new(trace)).unwrap_or(0),
+    };
+    if n > 0 {
+        notes["calls_on_unnamed_descriptors"] = json!(n);
+    }
+}
+
 /// The record of the capture `trace` is the trace of: the `capture.json` beside it, when its
 /// `trace` names this file and this content (`sha` its sha256, made when the record exists);
 /// its source's name and the checks it waived. A record of another trace says nothing of it.
@@ -644,6 +662,7 @@ fn metrics(a: MetricsArgs) -> Result<()> {
         }
     }
     note_incomplete(&mut doc["notes"], &short);
+    note_unnamed(&mut doc["notes"], &trace, input.set.as_ref());
     let held = doc["notes"]["descriptors_without_open"].as_u64().unwrap_or(0);
     if let Some(roots) = doc["notes"][strace::ROOTS_UNMET].as_str() {
         aeiou::eprintln_or_drop!("aeiou-trace metrics: WARNING: no path of the trace is under --root {roots}: nothing is counted of it");
@@ -982,6 +1001,7 @@ fn digest_cmd(a: DigestArgs) -> Result<()> {
     }
     note_incomplete(&mut doc["notes"], &short);
     note_incomplete(&mut doc["metrics"]["notes"], &short);
+    note_unnamed(&mut doc["notes"], &trace, input.set.as_ref());
     let report = digest::render(&doc);
     if let Some(out) = &a.out {
         write_out(out, &(serde_json::to_string_pretty(&doc)? + "\n"))?;

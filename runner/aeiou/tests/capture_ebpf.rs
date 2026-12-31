@@ -682,6 +682,37 @@ assert f >= 0 and sys32(3, f, at + 8192, 5000) == 5000
     assert!(said.contains("a 32-bit program ran under the command"), "{said}");
 }
 
+/// Descriptors received over a socket: a file read at an offset makes the capture incomplete; a
+/// pipe's and shared memory's, which a pool of processes passes, are noted alone.
+#[test]
+fn reads_of_a_received_descriptor_are_said() {
+    let prog = r#"
+import mmap, os, socket, sys
+a, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
+r, w = os.pipe(); os.write(w, b"hello")
+f = os.open(sys.argv[1] + "/a", os.O_RDONLY)
+if sys.argv[2] != "file":
+    f = os.memfd_create("m")
+    os.write(f, b"z" * 4096)
+if os.fork() == 0:
+    _, fds, _, _ = socket.recv_fds(b, 10, 2)
+    if sys.argv[2] == "file":
+        assert len(os.pread(fds[0], 1000, 0)) == 1000
+    else:
+        assert mmap.mmap(fds[0], 4096)[0] == 122
+    assert os.read(fds[1], 100) == b"hello"
+    os._exit(0)
+socket.send_fds(a, [b"x"], [f, r])
+assert os.wait()[1] == 0
+"#;
+    let (rec, m, said) = of_python("scm", prog, &["file"]);
+    assert_eq!((&rec["complete"], &rec["conversion"]["files_unnamed"], &rec["conversion"]["calls_unnamed"]), (&Value::Bool(false), &1.into(), &1.into()), "{}", rec["conversion"]);
+    assert!(said.contains("received over a socket") && m["notes"]["calls_on_unnamed_descriptors"] == 1, "{said} {}", m["notes"]);
+    let (rec, m, _) = of_python("scm", prog, &["shared"]);
+    assert_eq!((&rec["complete"], &rec["conversion"]["files_unnamed"]), (&Value::Bool(true), &0.into()), "{}", rec["incomplete_because"]);
+    assert_eq!(m["notes"]["calls_on_unnamed_descriptors"], 2, "{}", m["notes"]);
+}
+
 #[test]
 fn without_privilege_the_source_check_says_why_and_auto_takes_strace() {
     let t = tmp("unpriv");
