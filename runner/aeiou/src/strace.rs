@@ -1228,6 +1228,8 @@ pub struct Tracer {
     nodes: HashSet<i64>,
     /// The tasks whose clone the trace has shown return, until they end.
     cloned: HashSet<i64>,
+    /// Tasks that share their table with one that has ended and no clone was shown for (`forget`).
+    heirs: HashSet<i64>,
     /// Tasks that ended before the trace showed the clone that made them return, each with the
     /// tasks whose clones were unfinished then: that return makes no task (`ended`).
     unborn: HashMap<i64, Vec<i64>>,
@@ -1329,6 +1331,7 @@ impl Tracer {
             cwds: HashMap::new(),
             nodes: HashSet::new(),
             cloned: HashSet::new(),
+            heirs: HashSet::new(),
             unborn: HashMap::new(),
             ending: HashSet::new(),
             kept: 0,
@@ -1847,8 +1850,12 @@ impl Tracer {
     fn forget(&mut self, tid: i64) {
         self.ending.remove(&tid);
         self.cwds.remove(&tid);
+        let heir = self.heirs.remove(&tid);
         if let Some(t) = self.tables.remove(&tid) {
             self.order.retain(|x| *x != tid);
+            if heir || !self.parent.contains_key(&tid) {
+                self.heirs.extend(self.order.iter().find(|x| Rc::ptr_eq(&self.tables[x], &t)));
+            }
             if !self.parent.contains_key(&tid) && Rc::strong_count(&t) == 1 && !t.borrow().is_empty() {
                 self.kept += 1;
                 let k = -(node(tid) * crate::capset::PIDS_A_RANK + self.kept);
@@ -1995,9 +2002,12 @@ impl Tracer {
     }
 
     /// Whether the trace shows whose child `tid` is, or may once a clone it has begun returns: its
-    /// table is then what that clone made it, its parent's own or a copy.
-    fn origin_shown(&self, tid: i64) -> bool {
-        self.parent.contains_key(&tid) || self.pending.iter().any(|(p, c)| CLONES.contains(&c.0.as_str()) && *p != tid && node(*p) == node(tid))
+    /// table is then what that clone made it, its parent's own or a copy. An unfinished clone is
+    /// its own only if its first descriptor `fd`, of `g`, can be the caller's: one held from before
+    /// the trace, or one the caller has.
+    fn origin_shown(&self, tid: i64, fd: i64, g: &FileRef) -> bool {
+        let has = |p: &i64| self.tables.get(p).is_some_and(|t| t.borrow().get(&fd).is_some_and(|f| Rc::ptr_eq(f, g)));
+        self.cloned.contains(&tid) || self.pending.iter().any(|(p, c)| CLONES.contains(&c.0.as_str()) && *p != tid && node(*p) == node(tid) && (g.borrow().held || has(p)))
     }
 
     /// The open file behind `fd` as `tid` sees it. The `-yy` path wins over a stale table.
@@ -2027,8 +2037,8 @@ impl Tracer {
             let g = other.borrow().get(&fd).cloned();
             if let Some(g) = g {
                 if g.borrow().name.as_ref().is_some_and(|n| *n.borrow().path == *path) && !Rc::ptr_eq(&other, &table) {
-                    let unshown = |t2: &i64| Rc::ptr_eq(&self.tables[t2], &other) && !self.parent.contains_key(t2);
-                    if table.borrow().is_empty() && !self.origin_shown(tid) && self.order.iter().any(unshown) {
+                    let unshown = |t2: &i64| Rc::ptr_eq(&self.tables[t2], &other) && (!self.cloned.contains(t2) || self.heirs.contains(t2));
+                    if table.borrow().is_empty() && !self.origin_shown(tid, fd, &g) && self.order.iter().any(unshown) {
                         for t2 in self.order.clone() {
                             if Rc::ptr_eq(&self.tables[&t2], &table) {
                                 self.tables.insert(t2, other.clone());
@@ -3733,6 +3743,22 @@ mod tests {
         for by in [String::new(), format!("10 1.000000 clone({THREAD}) = 11 <0.000010>\n")] {
             let (reads, opened, _) = reads_of(&thread(&by));
             assert_eq!((reads, opened.len()), (vec![(1, 0), (0, 1)], 2), "{by}");
+        }
+        // a thread attached to, no clone shown, shares the table where the thread that made the
+        // one it shares with has ended, and where a clone that cannot be its own is unfinished:
+        // a descriptor closed and opened again under its number is the second open's
+        let again = "12 3.000000 close(3</data/f>) = 0 <0.000010>\n12 3.100000 openat(AT_FDCWD</data>, \"f\", O_RDONLY) = 3</data/f> <0.000010>\n11 3.200000 read(3</data/f>, \"\"..., 4096) = 4096 <0.000010>\n";
+        let open = "12 2.000000 openat(AT_FDCWD</data>, \"f\", O_RDONLY) = 3</data/f> <0.000010>\n";
+        let read = "11 2.200000 read(3</data/f>, \"\"..., 4096) = 4096 <0.000010>\n";
+        let made = |by: i64, t: i64, c: i64| format!("{by} {t}.000000 clone({THREAD}) = {c} <0.000010>\n");
+        for (what, text) in [
+            ("its creator ended", made(13, 1, 12) + "13 1.200000 +++ exited with 0 +++\n" + open + read + again),
+            ("its creator's creator too", made(14, 1, 13) + "14 1.100000 +++ exited with 0 +++\n" + &made(13, 1, 12) + "13 1.200000 +++ exited with 0 +++\n" + open + read + again),
+            ("another's vfork unfinished", format!("{open}30 2.100000 {vfork}\n{read}30 2.300000 <... vfork resumed>) = 31 <0.200000>\n{again}")),
+            ("two others'", format!("{open}30 2.100000 {vfork}\n40 2.150000 {vfork}\n{read}30 2.300000 <... vfork resumed>) = 31 <0.200000>\n40 2.400000 <... vfork resumed>) = 41 <0.200000>\n{again}")),
+        ] {
+            let (reads, opened, notes) = reads_of(&text);
+            assert_eq!((reads.iter().map(|r| r.1).collect::<Vec<_>>(), opened.len()), (vec![0, 1], 2), "{what}: {notes}");
         }
         // a vfork's child has a table of its own, with what its parent held
         let (reads, opened, _) = reads_of(&(String::from("10 1.000000 openat(AT_FDCWD</data>, \"f\", O_RDONLY) = 3</data/f> <0.000010>\n10 1.100000 vfork( <unfinished ...>\n11 1.200000 read(3</data/f>, \"\"..., 4096) = 4096 <0.000010>\n11 1.300000 close(3</data/f>) = 0 <0.000010>\n10 1.400000 <... vfork resumed>) = 11 <0.300000>\n10 1.500000 read(3</data/f>, \"\"..., 4096) = 4096 <0.000010>\n")));
