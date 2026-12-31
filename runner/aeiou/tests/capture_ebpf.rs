@@ -791,9 +791,10 @@ assert os.wait()[1] == 0
     let (rec, m, said) = of_python("scm", prog, &["file"]);
     assert_eq!((&rec["complete"], &rec["conversion"]["files_unnamed"], &rec["conversion"]["calls_unnamed"]), (&Value::Bool(false), &1.into(), &1.into()), "{}", rec["conversion"]);
     assert!(said.contains("received over a socket") && m["notes"]["calls_on_unnamed_descriptors"] == 1, "{said} {}", m["notes"]);
-    let (rec, m, _) = of_python("scm", prog, &["shared"]);
+    let (rec, m, said) = of_python("scm", prog, &["shared"]);
     assert_eq!((&rec["complete"], &rec["conversion"]["files_unnamed"]), (&Value::Bool(true), &0.into()), "{}", rec["incomplete_because"]);
     assert_eq!(m["notes"]["calls_on_unnamed_descriptors"], 2, "{}", m["notes"]);
+    assert!(said.contains("WARNING: 2 read(s), write(s), or map(s) on descriptors"), "metrics says it on stderr too: {said}");
 }
 
 #[test]

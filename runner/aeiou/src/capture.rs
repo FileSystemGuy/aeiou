@@ -2313,7 +2313,7 @@ fn capture(o: Opts, ended: &mut End) -> Result<()> {
         });
     }
     if let Some((_, _, s, _)) = ebpf_rec.as_ref().filter(|r| r.2.calls_unnamed > 0) {
-        say(&format!("{} read(s), write(s), or map(s) on descriptors the trace saw no open of (received over a socket): a pipe's or shared memory's count nowhere, a file's should and do not; --source strace names them", s.calls_unnamed));
+        say(&crate::ebpf::unnamed_calls(s.calls_unnamed));
     }
     say(&format!("written: {}", out.display()));
 

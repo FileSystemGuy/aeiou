@@ -739,6 +739,11 @@ fn uring_programs(c: &Config) -> Vec<&'static str> {
     v
 }
 
+/// What a capture and `metrics` say of `Stats`' `calls_unnamed`.
+pub fn unnamed_calls(n: u64) -> String {
+    format!("{n} read(s), write(s), or map(s) on descriptors the trace saw no open of (received over a socket): a pipe's or shared memory's count nowhere, a file's should and do not; --source strace names them")
+}
+
 /// The tracepoint a program attaches to.
 fn tracepoint_of(program: &str) -> &str {
     match program {
