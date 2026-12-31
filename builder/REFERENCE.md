@@ -532,7 +532,9 @@ the shape is published once and its parameter sets separately. `aeiou-params` is
 takes as parameters, from real `.npz` files with the standard library alone, and compares
 them with the abstract's defaults: it prints both, ~~exits 2~~ exits 1 (2026-10-04; 2 is the
 suite's usage-error status, `runner/REFERENCE.md` §15) when they differ and no `-o` was given, and writes them as a parameter file with `-o`. It refuses archives that disagree with
-each other, a compressed member, a member that is not first, and a zip64 end record, since
+each other, a compressed member, a member that is not first, a zip64 end record, and other
+members of more than 4 KiB and a hundredth of the archive (a mask beside its image: the
+application stops at the member's end, the abstract at the archive's; 2026-12-31), since
 the abstract reads none of those shapes. Run it on a few files of any corpus before fitting
 an abstract to a trace over it. `tests/test_formats.py` runs the same comparison against an
 archive written in memory by the installed NumPy (`DESIGN_REVIEW.md` §3.53, §3.54).

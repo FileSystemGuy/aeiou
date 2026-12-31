@@ -345,6 +345,15 @@ def test_npz_framing_is_read_from_real_archives_and_compared_with_the_abstract(t
     np.savez(s, y=np.array([0]), x=x)
     r = _run(["npz", ast, s])
     assert r.returncode == 1 and "not the first member" in r.stderr
+    # `np.load(f)["x"]` stops at x's end, and the abstract reads to the archive's: a mask beside the image was read too (RC8)
+    m = tmp_path / "m.npz"
+    np.savez(m, x=x, mask=np.zeros((64, 64, 40), np.uint8), spacing=np.zeros(3))
+    r = _run(["npz", ast, m, "-o", tmp_path / "m.params.json"])
+    assert r.returncode == 1 and "mask.npy 163,968 bytes, spacing.npy 152 bytes" in r.stderr and not (tmp_path / "m.params.json").exists(), r.stdout + r.stderr
+    big, small = np.zeros((128, 128, 128), np.uint8), np.zeros(15_000, np.uint8)       # under a hundredth of the archive: accepted
+    np.savez(m, x=big, y=small)
+    r = _run(["npz", ast, m, "-o", tmp_path / "m.params.json"])
+    assert r.returncode == 0, r.stdout + r.stderr
 
 
 def _one_line_failure(r, code=1):

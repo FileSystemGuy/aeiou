@@ -433,8 +433,16 @@ def npz_framing(path, member: str = "x") -> dict:
         with open(path, "rb") as f:                          # a zip64 end record would sit between the directory and the end record
             f.seek(size - 22)
             eocd = f.read(22)
+            f.seek(info.header_offset + 26)
+            end = info.header_offset + 30 + sum(struct.unpack("<HH", f.read(4))) + info.file_size    # the local header, its name and extra field, the member
         if eocd[:4] != b"PK\x05\x06" or struct.unpack("<I", eocd[12:16])[0] != cd_len:
             raise BuildError(f"{path.name}: the central directory does not end at the end record (a zip64 end record: an archive of 4 GiB or more, or 65,535 members)")
+        after = size - end                                   # np.load reads to the member's end, the abstract to the archive's
+        if after > max(4096, size // 100):
+            more = sorted((i for i in z.infolist() if i is not info), key=lambda i: -i.file_size)
+            others = ", ".join(f"{i.filename} {i.file_size:,} bytes" for i in more[:5]) + (f", and {len(more) - 5} more" if len(more) > 5 else "")
+            raise BuildError(f"{path.name}: {after:,} of its {size:,} bytes lie after `{member}.npy` (the other members: {others}); a load of `{member}` alone "
+                             "does not read them, and the abstract reads the archive to its end")
         return {"framing": size - (info.file_size - hlen), "cd_len": cd_len, "members": names, "bytes": size, "data": info.file_size - hlen}
 
 
