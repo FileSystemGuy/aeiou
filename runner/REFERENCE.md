@@ -1918,7 +1918,8 @@ Brief item 88, stage A1 (`DESIGN_REVIEW.md` §3.100, "Contract 0.41 proposed" an
   at one root both succeeded, and the manifest said `complete` over files the other had removed.) It
   is written under a name of its own and given its real one by `link`, which fails where the name is
   taken and which an NFS server decides whatever its clients have cached (`O_EXCL` on a file system
-  without links); in an object store by a `GET` and then a `PUT` with `If-None-Match: *`, and taken over by one with
+  without links, where a claim is empty until it is filled: an empty one is taken over once it has stayed so for 1 s, and
+  one's own is read back); in an object store by a `GET` and then a `PUT` with `If-None-Match: *`, and taken over by one with
   `If-Match`. *Not held:* a store that has no conditional `PUT` (it answers 501, or passes the condition over,
   or `AWS_CONDITIONAL_PUT=disabled`) refuses a second command by the `GET`, but not one begun in the same instant. The hosts of one datagen are one owner under one token, the fill's id: rank 0
   claims what they share, each host a root of its own. A second command is refused and changes

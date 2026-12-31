@@ -1864,3 +1864,17 @@ A fix that moves a published number is not here until the user has accepted it.
   the first command answered 'holds a corpus a datagen did not finish ... or remove it first';
   passes with it. The far-host half checked by hand with the binary before and after.
   a_corpus_being_resumed_is_not_taken_up_again now expects the claim's words.
+
+## 160. On a file system without links, two commands could both take one root's claim
+
+- **Where:** runner/aeiou/src/claim.rs (At::make, take)
+- **Found by:** Second reading: the question whether two can win an empty claim
+- **Defect:** Without links a claim is made with O_EXCL and is empty until it is written, and an
+  empty claim is one given up: a command that looked in between took it over, and the first
+  never looked again.
+- **Fix:** An empty claim in a directory is left 1 s to be filled before it is taken over, and
+  one made with O_EXCL is read back. REFERENCE.md says so.
+- **Evidence:** claim::tests::a_claim_being_filled_is_its_makers: with the wait disabled the
+  second command took a claim filled 0.2 s later; refused ('in use by') with it, and one that
+  stays empty is still taken. Not reproduced with whole processes (24 rounds of three runs, 12
+  of two datagens, links refused by an LD_PRELOAD shim: one winner each, before the fix).

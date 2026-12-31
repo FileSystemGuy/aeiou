@@ -10,7 +10,8 @@
 //!
 //! **Taking one.** On a file system the claim is written whole under a name of its own and then
 //! given its real one by `link`, which fails where that name is and which an NFS server decides,
-//! whatever a client has cached; a file system without links gets `O_EXCL`. On an object store it
+//! whatever a client has cached; a file system without links gets `O_EXCL`, whose claim is empty
+//! until it is filled, so an empty one is nobody's only once it has stayed so for `FILLING`. On an object store it
 //! is a `PUT` with `If-None-Match: *`; on a store that has no conditional `PUT` it is a look and then
 //! a plain one, which refuses a second command but not one begun in the same instant. Several hosts are one owner: rank 0 claims what they share
 //! and each host what is its own, under one token.
@@ -33,6 +34,9 @@ use crate::object::Store;
 
 /// A datagen's claim of a dataset's or a state's root, and a run's of a state's.
 pub const CLAIM: &str = ".aeiou-claim";
+
+/// How long an empty claim is left to whoever may be about to fill it (a file system without links).
+const FILLING: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Where a claim is: a directory, or a key of a store below its endpoint's prefix.
 #[derive(Clone)]
@@ -108,7 +112,12 @@ impl At {
             // no links here: the name made alone, then its content
             Err(e) if matches!(e.raw_os_error(), Some(libc::EPERM | libc::EOPNOTSUPP | libc::ENOSYS)) => {
                 match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
-                    Ok(mut f) => std::io::Write::write_all(&mut f, body).with_context(what).map(|_| true),
+                    // (one slower than `FILLING` may have been taken for nobody's: read again)
+                    Ok(mut f) => {
+                        std::io::Write::write_all(&mut f, body).with_context(what)?;
+                        drop(f);
+                        Ok(self.read(name)?.is_some_and(|s| s.raw == body))
+                    }
                     Err(e) if e.kind() == ErrorKind::AlreadyExists => Ok(false),
                     Err(e) => Err(e).with_context(what),
                 }
@@ -305,6 +314,7 @@ pub fn take(at: At, name: &'static str, owner: Value, more: Value, over: &dyn Fn
     }
     let body = (serde_json::to_string_pretty(&doc)? + "\n").into_bytes();
     let claim = |before: Option<Vec<u8>>| Claim { at: at.clone(), name, body: body.clone(), before, leave: Leave::Nothing, held: true };
+    let mut waited = matches!(at, At::Key(..));
     for _ in 0..16 {
         if at.make(name, &body)? {
             return Ok(claim(None));
@@ -314,6 +324,11 @@ pub fn take(at: At, name: &'static str, owner: Value, more: Value, over: &dyn Fn
         // made, and the answer lost: an NFS server's or a store's second try found the first's
         if seen.raw == body {
             return Ok(claim(None));
+        }
+        // given up, or made an instant ago where there are no links
+        if seen.raw.is_empty() && !std::mem::replace(&mut waited, true) {
+            std::thread::sleep(FILLING);
+            continue;
         }
         if let Some((life, no)) = refusal(&at, name, &seen.raw) {
             if life == Life::Live || !over(&owner_of(&seen.raw)) {
@@ -402,7 +417,7 @@ mod tests {
         let d = dir("many");
         for round in 0..60 {
             if round % 3 > 0 {
-                std::fs::write(d.join(CLAIM), b"").unwrap();
+                std::fs::write(d.join(CLAIM), b"{}").unwrap();
             }
             // one killed as it took a dead one over
             if round % 3 > 1 {
@@ -427,6 +442,25 @@ mod tests {
             drop(won);
             assert_eq!(std::fs::read_dir(&d).unwrap().count(), 0, "round {round}: nothing is left");
         }
+        std::fs::remove_dir(&d).unwrap();
+    }
+
+    /// A claim made where there are no links is empty until it is filled, and is not taken for one
+    /// given up meanwhile (RC5: it was, and both had it); one that stays empty is nobody's.
+    #[test]
+    fn a_claim_being_filled_is_its_makers() {
+        let d = dir("filling");
+        let mut f = std::fs::File::create_new(d.join(CLAIM)).unwrap();
+        let e = std::thread::scope(|s| {
+            s.spawn(|| {
+                std::thread::sleep(FILLING / 5);
+                std::io::Write::write_all(&mut f, json!({"owner": owner("a", "aeiou datagen")}).to_string().as_bytes()).unwrap();
+            });
+            take_it(&d, owner("b", "aeiou run")).err().map(|e| e.to_string())
+        });
+        assert!(e.as_ref().is_some_and(|e| e.contains("in use by `aeiou datagen`")), "{e:?}");
+        std::fs::write(d.join(CLAIM), b"").unwrap();
+        drop(take_it(&d, owner("b", "aeiou run")).unwrap());
         std::fs::remove_dir(&d).unwrap();
     }
 
