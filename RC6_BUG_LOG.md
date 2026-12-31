@@ -343,3 +343,17 @@ published number is not here until the user has accepted it.
   save's. Older than this round.
 - **Fix:** An unsafe retention in a trace with such links is undecided, and says why.
 - **Evidence:** trace_tool::a_temporary_name_linked_and_removed_is_no_save_deleted.
+
+## 25. A secret in a list, a call, SQL, or a list of variables was still in capture.json
+
+- **Level:** S1, rare
+- **Where:** runner/aeiou/src/capture.rs one_value, bracket_ends, value_at, value_of, scrub_text
+- **Found by:** Round 5's second reading of the trace fixes (findings/trace2.md, 2); reproduced
+  with its captures.
+- **Defect:** Mends 6f7fa554, unpushed: an unquoted value ended at its first blank, also inside
+  its brackets, and of "name": "HF_TOKEN", "value": "X" the word value was redacted.
+- **Fix:** A value goes to its closing bracket or the text's end, and over a + that adds to it;
+  the value after "value": is the name's; NAME 'X' is read too. CAPTURE.md lists what is not
+  recognized. A list of variables may have other members between a name and its value, or call
+  the name `key`.
+- **Evidence:** capture::tests::a_secret_in_a_text_is_redacted, 14 strings more.

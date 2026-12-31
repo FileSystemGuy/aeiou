@@ -207,8 +207,13 @@ option or variable named as a secret (`--password=...`, `--token ...`,
 `AWS_SECRET_ACCESS_KEY=...`, Hydra's `+wandb.api_key=...`), also inside a script's text
 (`bash -c "export HF_TOKEN=..."`), a connection string, or a JSON argument, every URL's
 password, and a presigned URL's signature replaced by `<redacted>`. A secret goes by its name
-alone: one your command takes by position (`login MYSECRET`, `-u USER:PASSWORD`, `-pPASSWORD`),
-or under a name that says nothing (`--pat ...`), is not recognized. Capture that with
+alone. Not recognized: one your command takes by position (`login MYSECRET`,
+`-u USER:PASSWORD`, `-pPASSWORD`); one under a name that says nothing (`--pat ...`); one that
+begins with `-` after an option (`--token -X`); a bare word after a bare name
+(`configure set aws_secret_access_key X`, a netrc's `password X`); one before its name
+(`{"value": "X", "name": "HF_TOKEN"}`); a second string of an expression that no `+` joins
+(`token = 'a' if x else 'X'`); and in YAML, one on the lines below its name, unless as
+`value: X`. Capture those with
 `--argv none`, and the record keeps the program's name alone. Look at `capture.json` before you send it. A trace you took by hand
 with another line may print all of these, and `aeiou-trace metrics` and `digest` warn when it
 does: send its digest, not the trace.

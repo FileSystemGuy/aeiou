@@ -447,8 +447,11 @@ whose last word is pass, pwd, passphrase, passcode, cred, creds, sig, hmac, or b
 SAS's `sig`, and any parameter so named) replaced by `<redacted>`, the places listed. Such a name is found inside an argument too, a
 script's text (`bash -c "export HF_TOKEN=X; run"`), a connection string
 (`host=h password=X`), or a document (`{"password": "X"}`), its value replaced and the name
-kept; where the text can be read two ways, more is replaced than less. A secret passed by
-position (`login X`, `-u USER:X`, `-pX`), or under a name that says nothing (an option `pat`), is not
+kept; where the text can be read two ways, more is replaced than less: a list, a call, or `$(...)` to
+its closing bracket, and a `"name": "HF_TOKEN", "value": "X"` in its value. A secret passed by
+position (`login X`, `-u USER:X`, `-pX`), under a name that says nothing (an option `pat`),
+beginning with `-` after an option, as a bare word after a bare name (`password X`), or before
+its name, is not
 recognized: `--argv none` keeps the program's name alone. `--convert DIR` writes `trace.txt` again from `syscalls.bin`
 (and `requests.jsonl` from `requests.bin`). It needs
 root, or the file capabilities `cap_bpf,cap_perfmon` (`cap_sys_admin` before Linux 5.8) granted

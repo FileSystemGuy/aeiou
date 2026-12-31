@@ -196,30 +196,79 @@ fn quote_ends(t: &str, i: usize, q: &str) -> usize {
     t[i..].match_indices(q).map(|(j, _)| i + j).find(|&j| !escaped(j)).unwrap_or(t.len())
 }
 
-/// The value that begins at `t[i..]`, what of it to replace: a quoted one's text; else to the
-/// blank or the quote that ends it, a quote inside it (`a"b c"`) and an escaped blank its own, less
-/// what closes a list or a command after it.
-fn value_at(t: &str, i: usize) -> std::ops::Range<usize> {
-    if let Some(n) = quote_at(t, i) {
-        return i + n..quote_ends(t, i + n, &t[i..i + n]);
-    }
+/// Past the bracket that closes the one at `t[i..]`, the quoted text between them whole, or the
+/// text's end.
+fn bracket_ends(t: &str, i: usize) -> usize {
     let b = t.as_bytes();
-    let mut j = i;
+    let (mut j, mut depth) = (i, 0);
+    while j < b.len() {
+        if let Some(n) = quote_at(t, j) {
+            j = quote_ends(t, j + n, &t[j..j + n]) + n;
+            continue;
+        }
+        match b[j] {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth -= 1,
+            b'\\' => j += 1,
+            _ => {}
+        }
+        j += 1;
+        if depth == 0 {
+            return j;
+        }
+    }
+    b.len()
+}
+
+/// The value that begins at `t[i..]`, what of it to replace: a quoted one's text; else to the
+/// blank or the quote that ends it, a quote inside it (`a"b c"`), an escaped blank, and what
+/// brackets hold (`$(cat f)`, `["a", "b"]`) its own, less what closes a list or a command after it.
+fn one_value(t: &str, i: usize) -> std::ops::Range<usize> {
+    let b = t.as_bytes();
+    let ends = |k: usize| b.get(k).is_none_or(|c| c.is_ascii_whitespace() || b",;:)]}|&".contains(c));
+    let (mut start, mut j) = (i, i);
+    if let Some(n) = quote_at(t, i) {
+        start = i + n;
+        let text = if t[start..].starts_with("$(") { bracket_ends(t, start + 1) } else { start };
+        let end = quote_ends(t, text, &t[i..start]);
+        j = end + n;
+        if ends(j) || quote_at(t, j).is_some_and(|m| ends(j + m)) {
+            return start..end;
+        }
+    }
+    let mut whole = j;
     while j < b.len() && !b[j].is_ascii_whitespace() {
         match quote_at(t, j) {
-            Some(n) if b.get(j + n).is_none_or(|c| c.is_ascii_whitespace() || b",;:)]}|&".contains(c)) => break,
+            Some(n) if ends(j + n) => break,
             Some(n) => j = (quote_ends(t, j + n, &t[j..j + n]) + n).min(b.len()),
+            None if b"([{".contains(&b[j]) => (j, whole) = (bracket_ends(t, j), bracket_ends(t, j)),
             None => j += if b[j] == b'\\' { 2 } else { 1 },
         }
     }
     // an escape before a character of several bytes, or at the text's end
     j = (j.min(b.len())..=b.len()).find(|&j| t.is_char_boundary(j)).unwrap_or(b.len());
-    i..i + t[i..j].trim_end_matches([';', ',', ')', ']', '}']).len()
+    let whole = whole.min(j);
+    start..whole + t[whole..j].trim_end_matches([';', ',', ')', ']', '}']).len()
+}
+
+/// `one_value`, and those a program adds to it (`"Bearer " + "X"`).
+fn value_at(t: &str, i: usize) -> std::ops::Range<usize> {
+    let b = t.as_bytes();
+    let blank = |i: usize| (i..b.len()).find(|&j| !b[j].is_ascii_whitespace()).unwrap_or(b.len());
+    let mut v = one_value(t, i);
+    loop {
+        let plus = blank(v.end + quote_at(t, v.end).unwrap_or(0));
+        if b.get(plus) != Some(&b'+') || !(b.get(plus + 1).is_some_and(u8::is_ascii_whitespace) || quote_at(t, plus + 1).is_some()) {
+            return v;
+        }
+        v.end = one_value(t, blank(plus + 1)).end;
+    }
 }
 
 /// Where the value of the secret's name `t[at..end]` is in a text, or nothing where none follows:
 /// `NAME=value`, `NAME: value`, `"NAME": "value"`, `["NAME"] = "value"`, and, for an option, a
-/// `setenv`, or a quoted name before a quoted value in a list, the next word.
+/// `setenv`, or a quoted name before a quoted value in a list, the next word; `NAME 'value'`
+/// (SQL's); and a list of variables' `"name": "NAME", "value": "value"`.
 fn value_of(t: &str, at: usize, end: usize) -> Option<std::ops::Range<usize>> {
     let b = t.as_bytes();
     let blank = |mut i: usize| {
@@ -237,6 +286,15 @@ fn value_of(t: &str, at: usize, end: usize) -> Option<std::ops::Range<usize>> {
     if quoted && b.get(i) == Some(&b']') {
         i = blank(i + 1);
     }
+    let line_end = |from: usize| t[from..].find('\n').map_or(t.len(), |n| from + n);
+    // a list may go on past its line
+    let past = |from: usize, to: usize| if b.get(from).is_some_and(|c| b"([{$".contains(c)) { to.max(value_at(t, from).end) } else { to };
+    let next = if b.get(i) == Some(&b',') { blank(i + 1) } else { i };
+    if next > end && t[next..].starts_with("value:") {
+        // YAML's `value: X`, of a `name: NAME`
+        let from = blank(next + 6);
+        return Some(if quote_at(t, from).is_some() { value_at(t, from) } else { from..past(from, line_end(from)) });
+    }
     if t[i..].starts_with("+=") {
         i += 1;
     }
@@ -248,25 +306,61 @@ fn value_of(t: &str, at: usize, end: usize) -> Option<std::ops::Range<usize>> {
         // `NAME= command` sets nothing
         let from = if sign > after || b[sign] == b':' || quoted { blank(i) } else { i };
         let name = t[at..end].to_ascii_lowercase();
+        // `"key": "NAME", "value": "X"`: the name of a variable, whose turn comes
+        if name == "key" && quoted {
+            let v = value_at(t, from);
+            let comma = blank((v.end + quote_at(t, v.end).unwrap_or(0)).min(b.len()));
+            let word = blank((comma + 1).min(b.len()));
+            if b.get(comma) == Some(&b',') && quote_at(t, word).is_some() && t[value_at(t, word)].eq_ignore_ascii_case("value") && secret_name(&t[v]) {
+                return None;
+            }
+        }
         let scheme = t[from..].split(|c: char| !c.is_ascii_alphanumeric()).next().unwrap_or("").to_ascii_lowercase();
         let words = name.contains("auth") || name.contains("cookie") || ["bearer", "basic", "digest", "token", "apikey", "negotiate"].contains(&scheme.as_str());
-        if words && !quoted && quote_at(t, from).is_none() {
+        // a line of its own, `password: X Y`
+        let line_of_its_own = || b[sign] == b':' && t[..at].bytes().rev().take_while(|c| *c != b'\n').all(|c| b" \t-".contains(&c));
+        let whole_line = !quoted && around.is_none() && line_of_its_own();
+        if (words || whole_line || b[sign] == b':' && around.is_some()) && !quoted && quote_at(t, from).is_none() {
             // a header's value is of several words, to the end of its quotes or its line
-            let line = t[from..].find('\n').map_or(t.len(), |n| from + n);
+            let line = line_end(from);
             let to = match around {
                 Some(q) => quote_ends(t, from, q),
+                None if whole_line => line,
                 None => (from..line).find(|&j| t.is_char_boundary(j) && quote_at(t, j).is_some()).unwrap_or(line),
             };
-            return Some(from..to);
+            return Some(from..past(from, to));
         }
         return Some(value_at(t, from));
     }
     if quoted && b.get(i) == Some(&b',') {
         let from = blank(i + 1);
-        return quote_at(t, from).map(|_| value_at(t, from));
+        let n = quote_at(t, from)?;
+        let mut v = value_at(t, from);
+        // the name's own value where the next word is the name of it (`"value": "X"`), past the
+        // members before it; the first's where there is none
+        let (mut n, mut first) = (n, None);
+        loop {
+            let colon = blank((v.end + n).min(b.len()));
+            if b.get(colon) != Some(&b':') {
+                return Some(first.unwrap_or(v));
+            }
+            let of = value_at(t, blank(colon + 1));
+            if t[v.clone()].eq_ignore_ascii_case("value") {
+                return Some(of);
+            }
+            let end = (of.end + quote_at(t, of.end).unwrap_or(0)).min(b.len());
+            first.get_or_insert(of);
+            let comma = blank(end);
+            let word = blank((comma + 1).min(b.len()));
+            match quote_at(t, word).filter(|_| b.get(comma) == Some(&b',')) {
+                Some(q) => (v, n) = (value_at(t, word), q),
+                None => return first,
+            }
+        }
     }
     let option = b[at] == b'-' || t[..at].trim_end().ends_with("setenv");
-    (option && i > after && b.get(i) != Some(&b'-')).then(|| value_at(t, i))
+    let given = option && b.get(i) != Some(&b'-') || !quoted && quote_at(t, i).is_some();
+    (given && i > after).then(|| value_at(t, i))
 }
 
 /// `t`, a script's text, a connection string, a document in JSON, with the value of every option
@@ -276,15 +370,19 @@ fn value_of(t: &str, at: usize, end: usize) -> Option<std::ops::Range<usize>> {
 fn scrub_text(t: &str) -> String {
     let b = t.as_bytes();
     let (mut out, mut kept, mut i) = (String::with_capacity(t.len()), 0, 0);
+    // whether the word so far is a URL with parameters or its address, and how far that is read
+    let (mut url, mut read) = (false, 0);
     while i < b.len() {
         if !name_byte(b[i]) && b[i] != b'+' {
             i += 1;
             continue;
         }
         let end = (i..b.len()).find(|&j| !(name_byte(b[j]) || j < i + 2 && b[j] == b'+')).unwrap_or(b.len());
-        let word = t[..i].rfind(|c: char| c.is_ascii_whitespace() || "\"'`".contains(c)).map_or(0, |j| j + 1);
+        for j in std::mem::replace(&mut read, i)..i {
+            // a blank or a quote ends a word
+            url = !(b[j].is_ascii_whitespace() || b"\"'`".contains(&b[j])) && (url || b[j] == b'?' || b[j..].starts_with(b"://"));
+        }
         // a URL's parameters are `scrub_url`'s, and a path's parts are no names
-        let url = t[word..i].contains("://") || t[word..i].contains('?');
         let prev = i.checked_sub(1).map(|j| b[j]);
         let own = if url { matches!(prev, Some(b',' | b';')) } else { prev != Some(b'/') };
         let value = (own && secret_name(&t[i..end])).then(|| value_of(t, i, end)).flatten();
@@ -2799,6 +2897,23 @@ mod tests {
             ("{\"url\":\"http://h/x\",\"secret\":\"ZZ\"}", "{\"url\":\"http://h/x\",\"secret\":\"R\"}"),
             ("{password: ZZ, n: 1}", "{password: R, n: 1}"),
             ("--conf={\"a.secret\": \"ZZ\"}", "--conf={\"a.secret\": \"R\"}"),
+            // lists, a command's output, a program's expression: to what closes it, or the end
+            ("{\"api_keys\": [\"ZZ\", \"ZZ\"], \"n\": 1}", "{\"api_keys\": R, \"n\": 1}"),
+            ("f(token=(\"ZZ\"), secrets=[\"ZZ\", \"ZZ\"], n=1)", "f(token=R, secrets=R, n=1)"),
+            ("w; TOKEN=(ZZ ZZ) x; y", "w; TOKEN=R x; y"),
+            ("export HF_TOKEN=$(echo ZZ); y", "export HF_TOKEN=R; y"),
+            ("w; HF_TOKEN=\"$(printf \"%s\" \"ZZ ZZ\")\" y", "w; HF_TOKEN=\"R\" y"),
+            ("w; KEY='a'\"ZZ ZZ\"ZZ y", "w; KEY='R y"),
+            ("x; KEY=$(echo ZZ ZZ", "x; KEY=R"),
+            ("token = os.environ.get('HF_TOKEN', 'ZZ'); y", "token = R; y"),
+            ("h = {'Authorization': 'Bearer ' + 'ZZ', 'n': 1}", "h = {'Authorization': 'R', 'n': 1}"),
+            // SQL's, and a list of variables'
+            ("CREATE SECRET s (TYPE s3, KEY_ID 'ZZ', SECRET 'ZZ', REGION 'us'); SELECT 1", "CREATE SECRET s (TYPE s3, KEY_ID 'R', SECRET 'R', REGION 'us'); SELECT 1"),
+            ("{\"env\":[{\"name\":\"HF_TOKEN\",\"value\":\"ZZ\"},{\"name\": \"A\", \"value\": \"b\"}]}", "{\"env\":[{\"name\":\"HF_TOKEN\",\"value\":\"R\"},{\"name\": \"A\", \"value\": \"b\"}]}"),
+            ("{\"name\":\"HF_TOKEN\",\"type\":\"s\",\"value\":\"ZZ\"}", "{\"name\":\"HF_TOKEN\",\"type\":\"s\",\"value\":\"R\"}"),
+            ("[{\"key\":\"HF_TOKEN\",\"value\":\"ZZ\"},{\"key\": \"ZZ\", \"n\": 1}]", "[{\"key\":\"HF_TOKEN\",\"value\":\"R\"},{\"key\": \"R\", \"n\": 1}]"),
+            ("env:\n- name: HF_TOKEN\n  value: ZZ ZZ\n- name: A\n  value: b", "env:\n- name: HF_TOKEN\n  value: R\n- name: A\n  value: b"),
+            ("a: 1\npassword: it's ZZ\nb: 2", "a: 1\npassword: R\nb: 2"),
             // Hydra's
             ("+wandb.api_key=ZZ", "+wandb.api_key=R"),
             ("++trainer.hf_token=ZZ", "++trainer.hf_token=R"),
@@ -2818,7 +2933,7 @@ mod tests {
             assert!(!of(a).contains('é'), "{}", of(a));
         }
         // whatever the text, it is read to its end
-        let parts = ["KEY", "--token", "=", ":", " ", "\"", "'", "\\", "é", "://", "?", "&", ",", "]", "+", "\n", "x", "auth", "Bearer"];
+        let parts = ["KEY", "--token", "=", ":", " ", "\"", "'", "\\", "é", "://", "?", "&", ",", "]", "+", "\n", "x", "auth", "Bearer", "$(", "[", "}", "value:"];
         let mut x = 88172645463325252u64;
         for _ in 0..20_000 {
             let t: String = (0..12).map(|_| (x ^= x << 13, x ^= x >> 7, x ^= x << 17, parts[(x >> 16) as usize % parts.len()]).3).collect();
