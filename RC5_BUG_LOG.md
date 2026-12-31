@@ -1919,3 +1919,12 @@ A fix that moves a published number is not here until the user has accepted it.
 - **Evidence:** writers::a_file_made_again_holds_nothing_a_lane_wrote_to_the_one_before and the
   drawn documents, widened (names made again, writes of no bytes, fallocate, APPEND), failed
   before; the run of the document stopped before and completes now.
+
+## 164. An emitted trace gave a lane its sibling's open of a file, not the one it inherited.
+
+- **Where:** runner/aeiou/src/emit.rs, `open_of`; dryrun.rs, `new_lane`
+- **Found by:** Second reading of the round's fixes (after1): two fixes merged there
+- **Defect:** A lane with no open of its own on a path took the instance's latest, which may be
+  a sibling's, and its close ended that descriptor before the sibling's read.
+- **Fix:** The walk records which context forked each lane; the nearest one's open is taken.
+- **Evidence:** emit::a_lane_names_the_open_it_inherited_not_a_sibling_s, failed before.

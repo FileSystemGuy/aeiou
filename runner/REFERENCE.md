@@ -3437,7 +3437,9 @@ step 5) is written at its planned time in ns, on a lane of its executor lane's (
 from `Vm::next_at`), so a `compute` is a gap a digest reads as think time and the file runs as a
 `trace` node as the executor would issue it; the header's `clock` then says so. A file can hold
 both clocks when an abstract has a timeline in one actor and not in another. An open is numbered as it is written; an op
-on a path names the latest open of it on its own lane, else in its instance. A read or write
+on a path names the latest open of it on its own lane, else on the nearest of the contexts that
+forked it, ~~else in its instance~~ never a sibling lane's (2026-12-30, RC5: a lane beside one
+that had opened the file again closed that one's). A read or write
 that names its offset is written with it, one that does not without (but on an open with
 `APPEND` every one with the offset the walk put it at, as `export` writes a real trace's: a line
 without one is read at the open's position, and an append goes to the file's end; 2026-12-30,

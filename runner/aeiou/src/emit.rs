@@ -46,6 +46,8 @@ pub struct Walked {
     pub positioned: bool,
     /// A timeline's op: its planned time, ns (its lane is then its executor lane's).
     pub plan: Option<i64>,
+    /// The lanes of the contexts that forked its own, the nearest first.
+    pub above: Vec<usize>,
 }
 
 impl Walked {
@@ -61,6 +63,7 @@ impl Walked {
             aux: op.aux,
             positioned: op.positioned,
             plan: None,
+            above: Vec::new(),
         }
     }
 }
@@ -93,14 +96,17 @@ impl Emitter {
         *self.lanes.entry((inst, lane)).or_insert(n)
     }
 
-    /// The open an op on `path` names: its own lane's latest, else its instance's latest; a close
+    /// The open an op on `path` names: its own lane's latest, else that of the nearest context
+    /// above it that has one, never a sibling's (2026-12-30, RC5: the instance's latest); a close
     /// by the lane that opened it lets it go. A sub-actor's of a file it inherited ends its own use
     /// of it, and the lane that opened it holds it still: a close line of the one open, of which a
     /// trace may have several (`runner/REFERENCE.md` §13). With it, whether it appends.
     fn open_of(&mut self, inst: usize, w: &Walked) -> Result<(usize, bool)> {
         let held = self.held.get_mut(&(inst, w.path.clone())).filter(|h| !h.is_empty()).ok_or_else(|| anyhow!("{} of `{}` with no open of it", w.kind.name(), w.path))?;
-        let own = held.iter().rposition(|(l, ..)| *l == w.lane);
-        let (_, id, append) = held[own.unwrap_or(held.len() - 1)];
+        let of = |lane: usize| held.iter().rposition(|(l, ..)| *l == lane);
+        let own = of(w.lane);
+        let at = own.or_else(|| w.above.iter().find_map(|l| of(*l))).unwrap_or(held.len() - 1);
+        let (_, id, append) = held[at];
         if let Some(at) = own.filter(|_| w.kind == OpKind::Close) {
             held.remove(at);
         }
@@ -292,7 +298,7 @@ mod tests {
     use super::*;
 
     fn w(lane: usize, kind: OpKind, path: &str) -> Walked {
-        Walked { lane, kind, path: path.into(), path2: None, offset: 0, len: 0, bytes: 0, aux: 0, positioned: false, plan: None }
+        Walked { lane, kind, path: path.into(), path2: None, offset: 0, len: 0, bytes: 0, aux: 0, positioned: false, plan: None, above: Vec::new() }
     }
 
     /// Every kind of op the VM issues, written as a line the runner's trace loader reads back as

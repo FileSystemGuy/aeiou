@@ -111,7 +111,8 @@ pub struct DryRun {
     /// The lane of the context whose op comes next (`metrics.rs` sets it), and the next one
     /// to give out: an instance's contexts, numbered as the walk meets them.
     pub lane: usize,
-    next_lane: usize,
+    /// Of each lane given out, the one of the context that forked it.
+    forked: Vec<Option<usize>>,
     /// Under `--emit-trace`: the ops walked since the emitter last took them, with their lanes.
     pub emitted: Option<Vec<crate::emit::Walked>>,
     /// The planned time of the op that comes next, when it is a timeline's (`metrics.rs` sets
@@ -208,18 +209,18 @@ impl DryRun {
         }
     }
 
-    /// A new context's lane.
-    pub fn new_lane(&mut self) -> usize {
-        self.next_lane += 1;
-        self.next_lane - 1
+    /// The lane of a new context, `from` that of the one that forked it.
+    pub fn new_lane(&mut self, from: Option<usize>) -> usize {
+        self.forked.push(from);
+        self.forked.len() - 1
     }
 
-    /// The context lane of a timeline's executor lane, given out when first met.
-    pub fn tl_lane(&mut self, exec: crate::vm::Exec) -> usize {
+    /// The context lane of a timeline's executor lane, given out when first met; `from`, its actor's.
+    pub fn tl_lane(&mut self, exec: crate::vm::Exec, from: usize) -> usize {
         if let Some(&l) = self.tl_lanes.get(&exec) {
             return l;
         }
-        let l = self.new_lane();
+        let l = self.new_lane(Some(from));
         self.tl_lanes.insert(exec, l);
         l
     }
@@ -271,6 +272,7 @@ impl<'m, 'a> Sink<'m, 'a> for DryRun {
         if let Some(e) = &mut self.emitted {
             let mut w = crate::emit::Walked::of(self.lane, op);
             w.plan = self.plan;
+            w.above = std::iter::successors(self.forked.get(self.lane).copied().flatten(), |l| self.forked[*l]).collect();
             e.push(w);
         }
         if let Some(p) = ctx.phase {

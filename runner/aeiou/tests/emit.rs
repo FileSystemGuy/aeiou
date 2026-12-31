@@ -225,6 +225,33 @@ fn an_append_is_emitted_where_the_walk_put_it() {
     assert_eq!(offsets, [None, Some(1000), Some(1700)]);
 }
 
+/// A lane that did not open a file itself uses the open it inherited, whatever its sibling opened
+/// (RC5: it took the instance's latest, its sibling's, and closed it before the sibling's read).
+#[test]
+fn a_lane_names_the_open_it_inherited_not_a_sibling_s() {
+    let f = serde_json::json!({"ref": "f"});
+    let text = serde_json::json!({"ast": "0.36", "name": "t",
+        "namespaces": {"o": {"pattern": "o{k}", "fields": {"k": "int"}, "size": "as_written", "seed": 1}},
+        "actors": {"a": {"count": 1, "body": [
+            {"let": {"name": "f", "value": {"object": {"namespace": "o", "fields": {"k": 0}}}}},
+            {"open": {"file": f, "flags": ["RDWR", "CREAT", "TRUNC"]}}, {"write": {"file": f, "len": 4096, "offset": 0}},
+            {"parallel": {"index": "p", "width": 2, "body": [
+                {"cond": {"if": {"eq": [{"index": "p"}, 1]}, "then": [{"open": {"file": f, "flags": ["RDONLY"]}}]}},
+                {"read": {"file": f, "len": 4096, "offset": 0}}, {"close": {"file": f}}]}},
+            {"close": {"file": f}}]}}}).to_string();
+    let d = crate::common::tmpdir("emit", "sibling-open");
+    let (ast, out) = (d.join("t.ast.json"), d.join("t.jsonl"));
+    std::fs::write(&ast, text).unwrap();
+    aeiou(&["dry-run", s(&ast), "--replicas", "1", "--emit-trace", s(&out)]);
+    let text = std::fs::read_to_string(&out).unwrap();
+    let ops: Vec<Value> = text.lines().skip(1).map(|l| serde_json::from_str(l).unwrap()).collect();
+    // the lane that opened the file again has open 1, the other the actor's
+    let by = |fd: i64| ops.iter().filter(|o| o["fd"] == fd && o["op"] != "open").map(|o| (o["lane"].as_i64().unwrap(), o["op"].as_str().unwrap())).collect::<Vec<_>>();
+    let again = ops.iter().find(|o| o["op"] == "open" && o["fd"] == 1).unwrap()["lane"].as_i64().unwrap();
+    assert_eq!(by(1), [(again, "read"), (again, "close")], "{text}");
+    assert_eq!(by(0).len(), 4, "{text}");
+}
+
 /// A file its lanes write and close, and the lane that opened it uses after: each lane's close is
 /// its own use's end, a close line, and the open lives to its opener's (RC5: the second lane's
 /// close ended the emission, "no open of it").

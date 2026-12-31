@@ -1104,7 +1104,7 @@ impl<'m, 'a: 'm> Stream<'m, 'a> {
                 Some(Event::Op(op, ctx)) => {
                     // a timeline's op: its executor lane, at its planned time
                     sink.lane = match at {
-                        Some(a) => sink.tl_lane(a.exec),
+                        Some(a) => sink.tl_lane(a.exec, self.lane),
                         None => self.lane,
                     };
                     sink.plan = at.map(|a| a.plan);
@@ -1152,7 +1152,7 @@ impl<'m, 'a: 'm> Stream<'m, 'a> {
                                     kid.chain = 0;
                                     kid.files.clone_from(&self.files);
                                 } else {
-                                    let lane = sink.new_lane();
+                                    let lane = sink.new_lane(Some(self.lane));
                                     let mut kid = Stream::new(Vm::resume(snap.clone()), Role::Parallel, lane);
                                     kid.files.clone_from(&self.files);
                                     self.par.push(kid);
@@ -1164,7 +1164,7 @@ impl<'m, 'a: 'm> Stream<'m, 'a> {
                         }
                         ForkKind::Loader { workers, batches, .. } => {
                             for w in 0..workers.min(batches) {
-                                let lane = sink.new_lane();
+                                let lane = sink.new_lane(Some(self.lane));
                                 let mut kid = Stream::new(Vm::resume(snap.clone()), Role::Worker { b: w, workers, batches }, lane);
                                 kid.files.clone_from(&self.files);
                                 kid.vm.start_sub(w);
@@ -1187,7 +1187,7 @@ fn trace_walk(tf: &crate::trace::TraceFile, base: &crate::trace::OwnedCtx, sink:
     let mut runs: Vec<HashMap<(u64, usize), Run>> = (0..tf.lanes()).map(|_| HashMap::new()).collect();
     // the file's opens are the process's, every lane's
     let mut files: HashMap<u64, u64> = HashMap::new();
-    let lanes: Vec<usize> = (0..tf.lanes()).map(|_| sink.new_lane()).collect();
+    let lanes: Vec<usize> = (0..tf.lanes()).map(|_| sink.new_lane(None)).collect();
     crate::trace::walk(tf, &base.indices, |step| match step {
         Step::Gap { ns, .. } => {
             sink.compute_ns += ns as i128;
@@ -1219,7 +1219,7 @@ pub fn walk<'m, 'a: 'm>(model: &'m Model<'a>, template: &'a str, actor: i64, cou
     let mut m = sink.metrics.take().ok_or_else(|| anyhow!("metrics walk without metrics"))?;
     let mut vm = Vm::new(model, template, actor, count);
     vm.start(&a.body);
-    let lane = sink.new_lane();
+    let lane = sink.new_lane(None);
     let mut main = Stream::new(vm, Role::Main, lane);
     (|| -> Result<()> {
         while main.turn(&mut sink, &mut m)? {}
@@ -1247,7 +1247,7 @@ pub fn interleave<'m, 'a: 'm>(model: &'m Model<'a>, mut each: impl FnMut(usize, 
             sink.emitted = Some(Vec::new());
             let mut vm = Vm::new(model, template, actor, count);
             vm.start(&a.body);
-            let lane = sink.new_lane();
+            let lane = sink.new_lane(None);
             let m = Metrics::new(Opts { block: None });
             live.push((Stream::new(vm, Role::Main, lane), sink, m, template, actor));
         }
