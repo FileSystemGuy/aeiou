@@ -719,7 +719,7 @@ else:
 assert sum(total) == 1 << 20, total
 "#;
 
-/// `RING` in modes that are whole, then in one that is not complete, for `why`.
+/// `RING` in modes that are whole, then in one that is not complete, for `why` and nothing of a socket.
 fn ring(whole: &[&str], not: &str, why: &str) {
     for mode in whole {
         let (rec, m, _) = of_python("ring", RING, &[mode]);
@@ -728,7 +728,7 @@ fn ring(whole: &[&str], not: &str, why: &str) {
     let (rec, _, said) = of_python("ring", RING, &[not]);
     assert_eq!(rec["complete"], false, "{not}: {}", rec["conversion"]);
     let because = rec["incomplete_because"].to_string();
-    assert!(because.contains(why) && said.contains(why), "{not}: {because} {said}");
+    assert!(because.contains(why) && !because.contains("socket") && said.contains(why), "{not}: {because} {said}");
 }
 
 #[test]

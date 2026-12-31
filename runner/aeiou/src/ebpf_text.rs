@@ -418,6 +418,8 @@ pub struct Stats {
     pub uring_completions_lost: u64,
     /// Registrations of files with a ring named by its registered index, one of several rings.
     pub uring_registrations_unknown: u64,
+    /// Requests that moved data on a registered file the trace has no registration of.
+    pub uring_files_unknown: u64,
     /// Calls that moved data on a descriptor the trace has no name for, most often one received
     /// over a socket: those only a file takes, and those a pipe, a socket, or shared memory does.
     pub files_unnamed: u64,
@@ -476,6 +478,7 @@ impl Stats {
             "uring_in_flight_at_end": self.uring_in_flight_at_end,
             "uring_completions_lost": self.uring_completions_lost,
             "uring_registrations_unknown": self.uring_registrations_unknown,
+            "uring_files_unknown": self.uring_files_unknown,
             "files_unnamed": self.files_unnamed,
             "calls_unnamed": self.calls_unnamed,
             "faults": self.faults,
@@ -1677,10 +1680,13 @@ impl<W: Write> Text<W> {
         match opcode {
             // the reads and writes, vectored (a count of iovecs, `iovcnt`) or not
             1 | 2 | 4 | 5 | 22 | 23 | 49 | 60 | 61 => {
-                let named = if fixed { self.rings.get(&ring).and_then(|r| r.fixed.get(&(fd as u32))).is_some_and(|f| f.1.is_some()) } else { !unnamed_fd(&task, fd as i64 as u64) };
-                if !named {
-                    // a pipe's or a socket's offset is 0 or -1
-                    let file = u64c(at("rw", "pos")) as i64 > 0;
+                let slot = self.rings.get(&ring).and_then(|r| r.fixed.get(&(fd as u32))).filter(|_| fixed);
+                let named = if fixed { slot.is_some_and(|f| f.1.is_some()) } else { !unnamed_fd(&task, fd as i64 as u64) };
+                // a pipe's or a socket's offset is 0 or -1
+                let file = u64c(at("rw", "pos")) as i64 > 0;
+                if fixed && slot.is_none() && (file || self.stats.uring_registrations_unknown > 0) {
+                    self.stats.uring_files_unknown += 1;
+                } else if !named {
                     *(if file { &mut self.stats.files_unnamed } else { &mut self.stats.calls_unnamed }) += 1;
                 }
                 a.push(self.uring_file(&task, ring, fixed, fd));
@@ -3787,6 +3793,9 @@ mod tests {
         let reg = |fd: i32| uring_call(S + 10, NR_IO_URING_REGISTER, 0, [0, 2 | 0x8000_0000, 0xb000, 1, 0, 0], &[(2, BYTES, &fd.to_le_bytes())]);
         let (why, _, t) = of_rings(&[reg(7), read_of(11, 1, 1, 1, 0, 0)], 1);
         assert!(why.is_empty() && t.contains("fd=7</w/d/a>, fixed=0</w/d/a>"), "{why} {t}");
+        // the reads of a registration not known were of nothing received
+        let (why, n, _) = of_rings(&[reg(7), read_of(11, 1, 1, 1, 0, 0), read_of(12, 2, 2, 1, 0, 4096)], 2);
+        assert!(n == 0 && why.contains("2 io_uring request(s) on registered files") && !why.contains("socket"), "{n} {why}");
         assert!(of_rings(&[reg(7)], 2).0.starts_with("1 registration(s)"));
         assert_eq!((of_rings(&[reg(-1)], 2).0, of_rings(&[reg(20)], 2).0), (String::new(), String::new()));
     }
