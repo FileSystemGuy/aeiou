@@ -1883,8 +1883,15 @@ def test_dcp_load_params_from_a_checkpoint_s_metadata(monkeypatch):
     m.state_dict_metadata["step"] = Tensor(f32, [Chunk((), ())])
     m.storage_data[Index("step", ())] = Storage("__1_0.distcp", 40, 1000)
     m.storage_data[Index("lr", None)] = Storage("__1_0.distcp", 1040, 390)
-    assert dp.elsewhere(m).startswith("2 of the 7 items a rank reads, 19.9 % of its bytes,")
+    said = dp.elsewhere(m)
+    assert said.startswith("2 of the 7 items a rank reads, 19.9 % of its bytes,") and "or state of that rank's alone" in said
     assert values_of(dp.params(m, 777, 200, "d")) == p
+    # a writer of two threads gives each rank two files; the abstract's ranks read one, and half was left out without a word (RC7)
+    m.storage_data[Index("layer2.bias", (0,))] = Storage("__1_1.distcp", 0, 40)
+    assert values_of(dp.params(m, 777, 200, "d")) == p             # another rank's is not rank 0's to read
+    m.storage_data[Index("layer1.weight", (0,))] = Storage("__0_1.distcp", 0, 40)
+    with pytest.raises(SystemExit, match="rank 0 saved __0_1.distcp beside __0_0.distcp"):
+        dp.params(m, 777, 200, "d")
 
 
 # --- kit scripts run whole against the stand-ins of builder/tests/standins/ (test fakes) ---------
@@ -2014,6 +2021,11 @@ def test_dcp_load_params_reads_the_metadata_in_the_checkpoint_it_is_given(tmp_pa
     assert json.loads(r.stdout) == {"params_version": 2, "abstract": "dcp_load", "doc": "a doc", "params": {k: {"default": v} for k, v in {
         "items": 2, "item_bytes": [24, 8], "item_off": [0, 30], "read_order": [0, 1], "shard_readers": 1,
         "meta_bytes": (ckpt / ".metadata").stat().st_size, "restore_step": 200}.items()}} and r.stderr == ""
+    # rank 0's second file is refused by name, and not called another rank's first (RC7)
+    script.write_text(_DCP_METADATA.replace("__1_0.distcp", "__0_1.distcp"))
+    assert _standin_run(tmp_path, script, ckpt / ".metadata")[0].returncode == 0
+    r, _ = _standin_run(tmp_path, WL / "checkpointing/dcp-load/kit/params.py", "ckpt/step_000200", 200, "a doc", cwd=tmp_path)
+    assert (r.returncode, r.stdout) == (1, "") and r.stderr.startswith("params.py: rank 0 saved __0_1.distcp beside __0_0.distcp"), r.stderr
 
 
 def test_safetensors_kit_saves_the_case_s_model_and_loads_it(tmp_path):

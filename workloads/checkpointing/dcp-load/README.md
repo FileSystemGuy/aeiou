@@ -131,7 +131,8 @@ two processes that open `__0_0.distcp` and `__1_0.distcp`.
 
 `kit/params.py` reads the checkpoint's `.metadata` for the items of rank 0's shard in file order
 (storage bytes, offsets) and the order `dcp.load` takes them in, and says on stderr what a rank
-reads from other ranks' files, which the parameters do not hold (Limits).
+reads from other ranks' files, which the parameters do not hold (Limits). It refuses a checkpoint
+whose ranks saved several files each (`FileSystemWriter(thread_count=2)`): the abstract's read one.
 
 A cold read on the wire needs the checkpoint out of the client's page cache; without root,
 `posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED)` on each file after an `fsync` does it.

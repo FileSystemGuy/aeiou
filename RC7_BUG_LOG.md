@@ -165,3 +165,15 @@ moves a published number is not here until the user has accepted it.
 - **Evidence:** Real one-shard index, cache of 1,000: 1,001 queries, beam 32, node_cache 921
   before; 1,000, 4, 1,954 after, of 1,000 real queries.
   test_hops_counts_as_queries_what_follows_the_first_mark_and_nothing_before_it.
+
+## 12. dcp-load's params.py left out half of what a rank saved in several files, without a word
+
+- **Level:** S1, rare
+- **Where:** workloads/checkpointing/dcp-load/kit/params.py, README.md
+- **Found by:** The adversarial review of the fixes, round 6 (smallkits)
+- **Defect:** FileSystemWriter(thread_count=2) gives rank 0 __0_0 and __0_1; the kit read the
+  first alone, exit 0, or called the second another rank's.
+- **Fix:** Such a checkpoint is refused, its files named: the abstract's ranks read one file
+  each. The message on other ranks' files says some may be that rank's alone.
+- **Evidence:** Real torch 2.13 checkpoints of two threads on one and two ranks are refused, of
+  one thread taken. Both test_dcp_load_params tests fail before.

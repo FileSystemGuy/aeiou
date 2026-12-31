@@ -5,8 +5,9 @@ shard in file order (storage bytes, offsets), and the order `dcp.load` reads the
 An item that is no tensor (an epoch, an optimizer's `lr`) has its length in the file alone: it is kept as the
 tensor whose item is nearest that length (its reads are then right within a few, its seeks some 23 too many). State every rank holds alike is saved once, in one rank's file, and read by
 every rank from there; the abstract's ranks read their own file only, so what rank 0 reads elsewhere is
-left out, and said on stderr (2026-12-30)."""
-import json, math, os, pickle, sys
+left out, and said on stderr (2026-12-30). A rank that saved several files (FileSystemWriter's `thread_count`
+above 1) is refused: the abstract's ranks read one."""
+import json, math, os, pickle, re, sys
 
 OWN = "__0_0.distcp"
 FRAME = 704 + 873            # the abstract's `hdr` and `trailer`: what an item's length in the file has over its storage
@@ -14,6 +15,10 @@ FRAME = 704 + 873            # the abstract's `hdr` and `trailer`: what an item'
 
 def params(m, meta_bytes, step, doc):
     """The parameter file from the checkpoint's unpickled `Metadata` and the `.metadata` file's size."""
+    more = sorted({v.relative_path for v in m.storage_data.values() if re.match(r"__0_\d+\.", v.relative_path)} - {OWN})
+    if more:
+        raise SystemExit(f"params.py: rank 0 saved {', '.join(more)} beside {OWN}, and the abstract's ranks read one file each: "
+                         "save the checkpoint with FileSystemWriter's thread_count at 1, its default")
     items = sorted((v.offset, k.fqn, k.offset if k.offset is None else tuple(k.offset), v.length)
                    for k, v in m.storage_data.items() if v.relative_path == OWN)
 
@@ -38,8 +43,9 @@ def elsewhere(m):
     if not other:
         return None
     return (f"{len(other)} of the {len(own) + len(other)} items a rank reads, {100 * sum(other) / (sum(own) + sum(other)):.1f} % of its bytes, are state "
-            "every rank holds, saved once in another rank's file: every rank's load reads them there, and these parameters, whose ranks read their "
-            "own files alone, leave them out (of the load's reads, at most about the items' share)")
+            "every rank holds, saved once in another rank's file, or state of that rank's alone, which the metadata does not tell apart: every rank's "
+            "load reads the first there, and these parameters, whose ranks read their own files alone, leave them out (of the load's reads, at most "
+            "about the items' share)")
 
 
 def main():
@@ -47,9 +53,10 @@ def main():
     ckpt, step, doc = sys.argv[1], int(sys.argv[2]), sys.argv[3]
     with open(os.path.join(ckpt, ".metadata"), "rb") as f:
         m = pickle.load(f)
+    p = params(m, os.path.getsize(os.path.join(ckpt, ".metadata")), step, doc)
     if said := elsewhere(m):
         print(f"params.py: {said}", file=sys.stderr)
-    print(json.dumps(params(m, os.path.getsize(os.path.join(ckpt, ".metadata")), step, doc)))
+    print(json.dumps(p))
 
 
 if __name__ == "__main__":
