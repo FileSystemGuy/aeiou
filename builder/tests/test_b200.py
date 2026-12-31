@@ -1469,7 +1469,7 @@ def test_the_corpus_of_an_earlier_try_is_not_packed_and_no_run_is_left_out_for_o
     _sh(env, "pack")
     (tar,) = (tmp / "my-corpus" / "pack").glob("b200-results-*.tar.gz")
     held = subprocess.run(["tar", "tzf", str(tar)], capture_output=True, text=True).stdout
-    assert "trace" not in held and held.count("run.jsonl") == 3, held
+    assert "trace" not in held and held.count("run.jsonl") == 2, held       # the one at OUT's top is no phase's
 
 
 def test_results_on_the_storage_under_test_are_said_before_anything_runs(node):
@@ -2030,3 +2030,46 @@ def test_a_model_s_directory_is_traced_and_one_with_a_blank_refused_by_the_check
     r = _sh(dict(env, MODEL="scout", HF_HOME="hf"), "floor-1", cwd=tmp)
     log = (tmp / "out" / "floor-1" / "phase.log").read_text()
     assert "floor-1: done" in r.stderr and "--root %s/scout " % tmp in log and "--root %s/hf/hub " % tmp in log, r.stderr + log
+
+
+def _packed(tmp, out="out"):
+    """The results tarball's names, and what its files hold."""
+    (tar,) = (tmp / out / "pack").glob("b200-results-*.tar.gz")
+    held = subprocess.run(["tar", "tzf", str(tar)], capture_output=True, text=True).stdout.split()
+    return held, subprocess.run(["tar", "xzOf", str(tar)], capture_output=True).stdout.decode(errors="replace")
+
+
+def test_results_on_a_linked_directory_are_packed_and_not_the_link(node):
+    """OUT a link to a bigger disk: the tarball held the link alone, "results packed", its checksum OK."""
+    tmp, env = node
+    (tmp / "disk").mkdir()
+    (tmp / "out").symlink_to("disk")
+    r = _sh(env, "compute")
+    held, _ = _packed(tmp)
+    assert r.returncode == 0 and "disk/compute/compute.json" in held and "disk/b200.log" in held, (held, r.stderr)
+
+
+def test_only_what_the_script_made_is_packed_or_changed(node):
+    """With HF_HOME and b200.env in OUT, the model and its token went into the tarball to send, and the token's value was
+    taken out of b200.env itself, which the shell then refused: every later engine, `status`, and `stop` failed."""
+    tmp, env = node
+    out = tmp / "out"
+    mine = {"b200.env": "HF_TOKEN=hf_SecretSecret1\nSUITE=0\nCORPUS=0\nSEEDS=1\n", "hf/token": "hf_SecretSecret1", "hf/hub/weights": "weights",
+            ".netrc": "hf_SecretSecret1", "floor-plans/a": "hf_SecretSecret1", "other/cap/trace.txt": "not a phase's"}
+    for f, text in mine.items():
+        (out / f).parent.mkdir(parents=True, exist_ok=True)
+        (out / f).write_text(text)
+    env.update(B200_ENV=str(out / "b200.env"), HF_HOME=str(out / "hf"), SUITE="0", CORPUS="0", SEEDS="1")
+    r = _sh(env, "all")
+    assert r.returncode == 0 and "floor-g4-1: done" in r.stderr, r.stderr
+    assert {f: (out / f).read_text() for f in mine} == mine
+    held, text = _packed(tmp)
+    for d in ("compute/compute.json", "floor-1/run.jsonl", "floor-g4-1/g1.json", "check/node.txt", "b200.log", "started"):
+        assert "out/" + d in held, held
+    assert "hf_Secret" not in text and not [x for x in held if re.match(r"out/(hf|b200.env|\.netrc|floor-plans|other|pack)", x)], held
+    assert "hf_token=<redacted>" in text                                     # what the script made is still cleaned
+    said = re.search(r"not packed, being none of this script's: (.*)", r.stderr).group(1).split()
+    assert sorted(said) == [".netrc", "b200.env", "floor-plans", "hf", "other"], said
+    (traces,) = (out / "pack").glob("b200-traces-*.tar.*")
+    assert "other" not in subprocess.run(["tar", "tf", str(traces)], capture_output=True, text=True).stdout
+    assert _sh(env, "status").returncode == 0

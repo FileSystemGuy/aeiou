@@ -224,3 +224,25 @@ moves a published number is not here until the user has accepted it.
   a_run_says_before_its_gate_that_it_will_stop_at_such_a_read, failing before and passing after;
   a_file_the_storage_cut_is_not_laid_to_the_abstract, for what a first form of the fix, found in
   review, told the reader of a cut file.
+
+## 16. With OUT a link, b200.sh packed the link and none of the results
+
+- **Level:** S1, rare
+- **Where:** kit/b200.sh (pack_results)
+- **Found by:** Review, a stand-in node, round 6 (b200kit)
+- **Defect:** Tar was given the last part of OUT's name, so a linked OUT made a tarball of one
+  link, said to be packed, its checksum OK.
+- **Fix:** The files are packed by name from the directory OUT leads to.
+- **Evidence:** test_results_on_a_linked_directory_are_packed_and_not_the_link: the tarball held
+  `out` alone before; it holds compute/compute.json after.
+
+## 17. b200.sh rewrote b200.env in OUT, and no later engine, status, or stop worked
+
+- **Level:** S2, rare
+- **Where:** kit/b200.sh (redact)
+- **Found by:** Review, a stand-in node, round 6 (b200kit)
+- **Defect:** The token's value was replaced in every file under OUT; HF_TOKEN=<redacted> is a
+  syntax error to the shell that reads b200.env.
+- **Fix:** Only the files that are packed are cleaned.
+- **Evidence:** The same test: `all` ended with 1, both floors failed, before; exit 0 and the
+  person's files unchanged after.

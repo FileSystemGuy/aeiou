@@ -657,12 +657,31 @@ ph_suite() { # DIR: the case run by aeiou on this node's G3 directory, and acros
     return $rc
 }
 
-# HF_TOKEN's value taken out of every log and result, were a tool to print it; never on a command line
-redact() {
+# What this script makes in OUT and sends, by name, those that are there: OUT may be a disk's top, with a person's own
+# files, b200.env, or HF_HOME and its token in it
+is_ours() { # NAME
+    case "$1" in b200.log|started) return 0 ;; esac
+    phase=${1#try-[0-9]*-}
+    case "$phase" in
+        check|corpus|compute|suite) ;;
+        floor-corpus-*) is_seed "${phase#floor-corpus-}" ;;
+        floor-g4-*) is_seed "${phase#floor-g4-}" ;;
+        floor-*) is_seed "${phase#floor-}" ;;
+        *) return 1 ;;
+    esac
+}
+ours() { ( cd "$OUT" && for n in *; do [ ! -e "$n" ] || ! is_ours "$n" || echo "$n"; done ) }
+others() { ( cd "$OUT" && for n in * .[!.]*; do
+    case "$n" in pack|driver.pid*|work.pid*) continue ;; esac
+    [ ! -e "$n" ] && [ ! -L "$n" ] || is_ours "$n" || printf '%s ' "$n"
+done ) }
+
+# HF_TOKEN's value taken out of every log and result that is packed, were a tool to print it; never on a command line
+redact() { # NAME... in OUT
     [ -n "${HF_TOKEN:-}" ] || return 0
-    printf '%s\n' "$HF_TOKEN" | grep -rlIF --exclude=trace.txt --exclude-dir=pack --exclude='traces.jsonl' -f - "$OUT" | while IFS= read -r f; do
-        printf 's/%s/<redacted>/g\n' "$(printf '%s' "$HF_TOKEN" | sed 's/[][\/.*^$]/\\&/g')" | sed -i -f /dev/stdin "$f"
-        say "HF_TOKEN's value was in $f: taken out"
+    printf '%s\n' "$HF_TOKEN" | ( cd "$OUT" && grep -rlIF --exclude=trace.txt --exclude='traces.jsonl' --exclude='trace.jsonl*' -f - "$@" ) | while IFS= read -r f; do
+        printf 's/%s/<redacted>/g\n' "$(printf '%s' "$HF_TOKEN" | sed 's/[][\/.*^$]/\\&/g')" | sed -i -f /dev/stdin "$OUT/$f"
+        say "HF_TOKEN's value was in $OUT/$f: taken out"
     done
 }
 
@@ -685,10 +704,19 @@ no_parts() {
 pack_results() {
     mkdir -p "$OUT/pack"; no_parts
     part=$OUT/pack/b200-results-$HOST.tar.gz.part$$
-    redact
+    : >> "$OUT/b200.log"                            # so that there is something to pack
+    names=$(ours); rest=$(others)
+    [ -z "$rest" ] || say "in $OUT and not packed, being none of this script's: ${rest% }"
+    # shellcheck disable=SC2086
+    redact $names
     stamp=$(date -u +%Y%m%dT%H%M%SZ)
-    tar_results() { cd "$OUT/.." && packed tar czf "$part" --exclude=pack --exclude='*/cap/trace.txt' \
-        --exclude='*/cap/syscalls.bin' --exclude='*/cap/requests.bin' --exclude='traces.jsonl' --exclude='trace.jsonl*' "$(basename "$OUT")"; }
+    # each under the name of OUT's own directory, where a link leads: tar packs a link as a link
+    tar_results() {
+        top=$(cd "$OUT" && pwd -P) && cd "$top/.." && top=${top##*/} && set -- || return 2
+        for n in $names; do set -- "$@" "$top/$n"; done
+        packed tar czf "$part" --exclude='*/cap/trace.txt' --exclude='*/cap/syscalls.bin' --exclude='*/cap/requests.bin' \
+            --exclude='traces.jsonl' --exclude='trace.jsonl*' -- "$@"
+    }
     GROWS=$part; bound 1800 tar_results; r2=$?; GROWS=
     [ $r2 = 0 ] &&
         mv "$part" "$OUT/pack/b200-results-$HOST.tar.gz" && sum "b200-results-$HOST.tar.gz" &&
@@ -698,7 +726,7 @@ pack_results() {
 
 pack_traces() {
     mkdir -p "$OUT/pack"; no_parts
-    caps=$(cd "$OUT" && ls -d */cap 2>/dev/null)
+    caps=$(cd "$OUT" && for n in $(ours); do [ ! -d "$n/cap" ] || echo "$n/cap"; done)
     [ -n "$caps" ] || { say "no traces to pack"; return 0; }
     if command -v zstd > /dev/null; then z="zstd -T0 -10"; ext=zst; else z="gzip"; ext=gz; fi
     part=$OUT/pack/b200-traces-$HOST.tar.$ext.part$$
