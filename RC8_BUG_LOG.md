@@ -108,3 +108,17 @@ not here until the user has accepted it.
   what the metadata cannot tell apart.
 - **Evidence:** test_dcp_load_params_from_a_checkpoint_s_metadata, extended and failing before.
   Real saves on 2x2 meshes and over 3 ranks unevenly.
+
+## 9. diskann-build's params.py took a mips or pq_disk_bytes build for a plain one
+
+- **Level:** S1, rare
+- **Where:** diskann-build/kit/params.py
+- **Found by:** Review, round 7 (kits)
+- **Defect:** Such a build's disk index does not hold the base's vectors: the degree came out
+  one too high, below zero, or, with codes as many as the dimensions, plausible and wrong; exit
+  0.
+- **Fix:** Refused where the disk index's dimensions are not the base's, and where the trace
+  names the pivots file such a build writes.
+- **Evidence:** test_diskann_build_params_from_a_trace_and_the_files_the_build_left, extended
+  and failing before. Real builds of both refused; a plain build, over such a build's leftovers
+  too, gives the parameters it did.

@@ -34,8 +34,11 @@ if os.path.getsize(a.base) != 8 + n * dim * 4:       # a base of int8 or uint8 g
              f"{8 + n * dim * 4:,} as fp32, the only type diskann_build models")
 graph = re.compile(r" read\(\d+<[^>]*subshard-(\d+)_mem\.index>.*\) = (\d+)")
 merged = re.compile(r" writev\(\d+<[^>]*" + re.escape(a.prefix) + r"_mem\.index>.*\) = (\d+)")
-shard, index_bytes = {}, 0
+# written by a build with pq_disk_bytes alone; the trace tells, for a later build in the same directory leaves the file there
+pivots = re.compile(r"[/\"]" + re.escape(a.prefix) + r"_disk\.index_pq_pivots\.bin")
+shard, index_bytes, disk_pq = {}, 0, False
 for line in whole(open(a.trace, errors="replace")):
+    disk_pq = disk_pq or bool(pivots.search(line))
     m = graph.search(line)
     if m:
         shard[int(m.group(1))] = shard.get(int(m.group(1)), 0) + int(m.group(2))
@@ -53,8 +56,8 @@ with open(os.path.join(a.index, a.prefix + "_disk.index"), "rb") as f:
 if held != dim:                                      # the degree came out one too high for mips, and below zero for pq_disk_bytes
     sys.exit(f"params.py: {a.prefix}_disk.index holds vectors of {held} dimensions where the base's have {dim}: a build with the mips "
              "metric or with pq_disk_bytes, which diskann_build does not model (l2 with whole vectors is what it does)")
-if os.path.exists(os.path.join(a.index, a.prefix + "_disk.index_pq_pivots.bin")):     # codes as many as the dimensions pass the check above
-    sys.exit(f"params.py: {a.prefix}_disk.index_pq_pivots.bin is there: a build with pq_disk_bytes, which diskann_build does not model "
+if disk_pq:                                          # codes as many as the dimensions pass the check above
+    sys.exit(f"params.py: the trace names {a.prefix}_disk.index_pq_pivots.bin: a build with pq_disk_bytes, which diskann_build does not model "
              "(its disk index holds whole vectors)")
 sectors = 1 + -(-points // max(1, 4096 // node)) * -(-node // 4096)
 if size("_disk.index") // 4096 != sectors:

@@ -284,12 +284,17 @@ def test_diskann_build_params_from_a_trace_and_the_files_the_build_left(tmp_path
     (index / "ann_disk.index").write_bytes(disk[:16] + struct.pack("<Q", 17) + disk[24:32] + struct.pack("<Q", 104) + disk[40:] + bytes(4096 * 27 - len(disk)))
     r = _run(DISKANN_BUILD / "params.py", trace, base, index, "a doc")
     assert r.returncode == 1 and r.stdout == "" and "holds vectors of 17 dimensions where the base's have 16" in r.stderr, r.stdout + r.stderr
-    # codes as many as the dimensions pass that check; DiskANN leaves their pivots for such a build alone
+    # codes as many as the dimensions pass that check: a build that names their pivots is refused, and one over an earlier build's
+    # directory, whose pivots DiskANN leaves there and never names, is not (diskannpy 0.7.0, both traced)
     (index / "ann_disk.index").write_bytes(disk + bytes(4096 * 26 - len(disk)))
     (index / "ann_disk.index_pq_pivots.bin").write_bytes(b"")
     r = _run(DISKANN_BUILD / "params.py", trace, base, index, "a doc")
+    assert r.returncode == 0 and json.loads(r.stdout) == f, r.stdout + r.stderr
+    plain = trace.read_text()
+    trace.write_text('7 1.0 openat(AT_FDCWD</w>, "i/ann_disk.index_pq_pivots.bin", O_WRONLY|O_CREAT|O_TRUNC, 0666) = 4</w/i/ann_disk.index_pq_pivots.bin> <0.000010>\n' + plain)
+    r = _run(DISKANN_BUILD / "params.py", trace, base, index, "a doc")
     assert r.returncode == 1 and r.stdout == "" and "pq_disk_bytes" in r.stderr, r.stdout + r.stderr
-    (index / "ann_disk.index_pq_pivots.bin").unlink()
+    trace.write_text(plain)
     (index / "ann_disk.index").write_bytes(disk + bytes(4096 * 26 - len(disk)))
     r = _run(DISKANN_BUILD / "params.py", trace, base, index, "a doc", "--set", "pq_train=59000000000", "--set", "build_time=2")
     assert r.returncode == 0, r.stderr
