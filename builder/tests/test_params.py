@@ -4,6 +4,7 @@ reproduces the committed synthetic example."""
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 
@@ -12,7 +13,8 @@ import pytest
 HERE = pathlib.Path(__file__).resolve().parent
 BUILDER = HERE.parent
 ROOT = BUILDER.parent
-needs_runner = pytest.mark.skipif(not pathlib.Path(os.environ.get("AEIOU_RUNNER", ROOT / "runner" / "target" / "release" / "aeiou")).exists(), reason="runner binary not built")
+RUNNER_BIN = pathlib.Path(os.environ.get("AEIOU_RUNNER", ROOT / "runner" / "target" / "release" / "aeiou")).resolve()
+needs_runner = pytest.mark.skipif(not RUNNER_BIN.exists(), reason="runner binary not built")
 WORKLOADS = ROOT / "workloads"
 
 
@@ -345,15 +347,53 @@ def test_npz_framing_is_read_from_real_archives_and_compared_with_the_abstract(t
     np.savez(s, y=np.array([0]), x=x)
     r = _run(["npz", ast, s])
     assert r.returncode == 1 and "not the first member" in r.stderr
-    # `np.load(f)["x"]` stops at x's end, and the abstract reads to the archive's: a mask beside the image was read too (RC8)
+    big, small = np.zeros((128, 128, 128), np.uint8), np.zeros(15_000, np.uint8)       # under a hundredth of the archive: nothing to say
     m = tmp_path / "m.npz"
-    np.savez(m, x=x, mask=np.zeros((64, 64, 40), np.uint8), spacing=np.zeros(3))
-    r = _run(["npz", ast, m, "-o", tmp_path / "m.params.json"])
-    assert r.returncode == 1 and "mask.npy 163,968 bytes, spacing.npy 152 bytes" in r.stderr and not (tmp_path / "m.params.json").exists(), r.stdout + r.stderr
-    big, small = np.zeros((128, 128, 128), np.uint8), np.zeros(15_000, np.uint8)       # under a hundredth of the archive: accepted
     np.savez(m, x=big, y=small)
     r = _run(["npz", ast, m, "-o", tmp_path / "m.params.json"])
-    assert r.returncode == 0, r.stdout + r.stderr
+    assert r.returncode == 0 and r.stderr == "", r.stdout + r.stderr
+
+
+@needs_runner
+def test_npz_says_what_lies_past_the_member_and_writes_the_parameters(tmp_path):
+    """A mask beside its image: a loader of both reads the archive to its end, as `npy_per_sample` does, and a loader of
+    the image alone stops at the image's; the archive cannot say which, so the tool says what the plan holds (RC8).
+    NumPy's reads are counted under `open`'s BufferedReader at 1 MiB, both ways, against the dry run of the file written."""
+    import io
+    np = pytest.importorskip("numpy")
+    ast = ast_path("npy_per_sample")
+    m, out = tmp_path / "m.npz", tmp_path / "m.params.json"
+    np.savez(m, x=np.zeros((96, 96, 96), np.float32), mask=np.zeros((96, 96, 96), np.float32), spacing=np.zeros(3))
+    r = _run(["npz", ast, m, "-o", out])
+    size = m.stat().st_size
+    assert r.returncode == 0 and out.exists(), r.stdout + r.stderr
+    assert re.search(rf"3,53\d,\d+ of the {size:,} bytes of m\.npz lie past `x\.npy` \(mask\.npy 3,539,072 bytes, spacing\.npy 152 bytes\)", r.stderr), r.stderr
+    assert "loads those members too" in r.stderr and "`x` alone" in r.stderr
+
+    class Raw(io.FileIO):
+        got = 0
+
+        def readinto(self, b):
+            n = super().readinto(b)
+            self.got += n
+            return n
+
+    def load(*names):
+        raw = Raw(m)
+        d = np.load(io.BufferedReader(raw, 1 << 20))
+        for k in names:
+            d[k]
+        return raw.got
+
+    p = json.loads(out.read_text())
+    p["params"].update({k: {"default": v} for k, v in {"samples": 1, "batch": 1, "steps": 1, "workers": 1, "prefetch": 1, "step_time": 0, "walk": False,
+                                                       "sample_mean": size, "sample_sd": 0}.items()})
+    out.write_text(json.dumps(p))
+    d = subprocess.run([str(RUNNER_BIN), "dry-run", str(ast), "--params-file", str(out), "--replicas", "1", "--st-blksize", str(1 << 20), "--gpu", "0"], capture_output=True, text=True)
+    assert d.returncode == 0, d.stderr
+    planned = sum(int(n) for n in re.findall(r"\bread \S+\.npz .*-> (\d+)$", d.stdout, re.M))
+    assert load("x", "mask", "spacing") == planned
+    assert planned - 3_539_072 - 1000 <= load("x") < planned - (2 << 20)
 
 
 def _one_line_failure(r, code=1):

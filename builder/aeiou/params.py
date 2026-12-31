@@ -437,13 +437,23 @@ def npz_framing(path, member: str = "x") -> dict:
             end = info.header_offset + 30 + sum(struct.unpack("<HH", f.read(4))) + info.file_size    # the local header, its name and extra field, the member
         if eocd[:4] != b"PK\x05\x06" or struct.unpack("<I", eocd[12:16])[0] != cd_len:
             raise BuildError(f"{path.name}: the central directory does not end at the end record (a zip64 end record: an archive of 4 GiB or more, or 65,535 members)")
-        after = size - end                                   # np.load reads to the member's end, the abstract to the archive's
-        if after > max(4096, size // 100):
-            more = sorted((i for i in z.infolist() if i is not info), key=lambda i: -i.file_size)
-            others = ", ".join(f"{i.filename} {i.file_size:,} bytes" for i in more[:5]) + (f", and {len(more) - 5} more" if len(more) > 5 else "")
-            raise BuildError(f"{path.name}: {after:,} of its {size:,} bytes lie after `{member}.npy` (the other members: {others}); a load of `{member}` alone "
-                             "does not read them, and the abstract reads the archive to its end")
-        return {"framing": size - (info.file_size - hlen), "cd_len": cd_len, "members": names, "bytes": size, "data": info.file_size - hlen}
+        others = sorted(((i.file_size, i.filename) for i in z.infolist() if i is not info), reverse=True)
+        return {"framing": size - (info.file_size - hlen), "cd_len": cd_len, "members": names, "bytes": size, "data": info.file_size - hlen,
+                "after": size - end, "others": others}
+
+
+def npz_past_member(archives: list, recs: list, member: str) -> str | None:
+    """What lies past the member, in words, where it is more than 4 KiB and a hundredth of an archive: the abstract reads an
+    archive to its end, as a loader of every member does, and one of this member alone stops at the member's end."""
+    big = [(r["after"], p, r) for p, r in zip(archives, recs) if r["after"] > max(4096, r["bytes"] // 100)]
+    if not big:
+        return None
+    after, path, r = max(big, key=lambda b: b[0])
+    others = ", ".join(f"{name} {n:,} bytes" for n, name in r["others"][:5]) + (f", and {len(r['others']) - 5} more" if len(r["others"]) > 5 else "")
+    return (f"{after:,} of the {r['bytes']:,} bytes of {pathlib.Path(path).name} lie past `{member}.npy` ({others})"
+            + (f", the most of {len(big)} such archives" if len(big) > 1 else "")
+            + f": the plan reads the whole archive, which is right where the application loads those members too; a load of `{member}` alone "
+            f"reads less, by up to {after:,} bytes (its last buffer fill runs on past the member)")
 
 
 def npz_params(archives: list, member: str = "x") -> tuple[dict, list]:
@@ -615,6 +625,9 @@ def _main(a) -> int:
             print(f"DIFFERS {k}: the abstract's default is {was}, these archives have {now}")
         if not differs:
             print("the abstract's defaults describe these archives")
+        past = npz_past_member(a.archives, recs, a.member)
+        if past:
+            print(f"aeiou-params npz: {past}", file=sys.stderr)
         if a.out:
             pset = {"params_version": PARAMS_VERSION, "abstract": ast["name"]}
             if a.pin:
