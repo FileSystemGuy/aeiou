@@ -284,11 +284,24 @@ def generate(D, seed):
     return fl, sp, pre
 
 
+def of_blocks(doc, path):
+    """`doc`, a common prompt trace's header or a fit, when its blocks are of `BL` tokens: everything here counts a block as so many."""
+    if doc.get('block_tokens', BL) != BL:
+        raise ValueError('%s: its blocks are of %s tokens, and the kit replays blocks of %d' % (path, doc['block_tokens'], BL))
+    return doc
+
+
+def load_fit(path):
+    with open(path) as f:
+        return of_blocks(json.load(f), path)
+
+
 class Corpus:
     """The corpus read in place from its common prompt trace (`prompt_trace.py`; ~~`agentx`'s own file~~ until
     2026-12-19): each session's offset, and the main agent's cut (`agentx.most_kept`)."""
 
     def __init__(self, path):
+        of_blocks(prompt_trace.read(path)[0], path)
         self.path, self.off, kept = path, [], collections.Counter()
         for _, at, requests in prompt_trace.scan(path):
             self.off.append(at)
@@ -1089,7 +1102,7 @@ def session_lengths(fl):
 def _job(a):
     corpus, kw = a
     fit = kw.pop('fit', None)
-    return replay(Corpus(corpus), fit=json.load(open(fit)) if fit else None, **kw)
+    return replay(Corpus(corpus), fit=load_fit(fit) if fit else None, **kw)
 
 
 def check(a):
@@ -1223,7 +1236,7 @@ def main(argv=None):
         return 0 if v['ok'] else 1
     if a.what == 'tail':
         c = Corpus(a.corpus)
-        fit = json.load(open(a.fit))
+        fit = load_fit(a.fit)
         lc = [session_lengths(c.session(i)[0]) for i in range(len(c.off))]
         lg = [session_lengths(generate(fit, s)[0]) for s in range(a.sessions)]
         return print(json.dumps(dict(corpus=tail_index(lc), generator=tail_index(lg))))
@@ -1238,11 +1251,11 @@ def main(argv=None):
             ap.error("point: --match takes every session, the abstract's places, not a --half")
         if a.trace:
             return print(json.dumps(point(None, a.seed, corpus=Corpus(a.trace), detail=a.detail, half=a.half, match=a.match, **case)))
-        fit = json.load(open(a.fit))
+        fit = load_fit(a.fit)
         if a.match and 'aeiou_session_trees' not in fit:
             ap.error("point: --match needs a fit of trees (`trees.py fit`), its tree k the corpus's session k")
         return print(json.dumps(point(fit, a.seed, detail=a.detail, match=a.match, **case)))
-    fit = json.load(open(a.fit)) if a.fit else None
+    fit = load_fit(a.fit) if a.fit else None
     form = 'gen.' + os.path.basename(a.fit) if a.fit else 'table.' + (a.half or 'all')
     row = replay(Corpus(a.corpus), a.seed, a.streams, a.slots, [-1 if x == 'none' else int(x) for x in a.pools.split(',')], a.ramp, fit, a.half, form)
     print(json.dumps(row))

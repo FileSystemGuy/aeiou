@@ -443,8 +443,11 @@ def run(a):
         raise SystemExit('b200_load.py: --fit %s: no such file' % a.fit)
     if a.check:
         return 0
-    D = None if a.trace else json.load(open(a.fit))
-    corpus = heldout.Corpus(a.trace) if a.trace else None
+    try:
+        D = None if a.trace else heldout.load_fit(a.fit)
+        corpus = heldout.Corpus(a.trace) if a.trace else None
+    except ValueError as e:
+        raise SystemExit('b200_load.py: %s' % e) from None
     with open(a.out, 'w') as out:
         load = Load(a, P, D, corpus, out)
         stop, sampled, sampler = threading.Event(), {}, []

@@ -586,7 +586,9 @@ phase() { # NAME HOURS FUNC ARGS...
 
 ph_corpus() { # DIR
     # given up, and tried again, when it brings under 0.2 MB a second for NET_S seconds: --retry alone waits on one that stands still
-    x curl -fL --retry 3 --connect-timeout 30 --speed-limit 200000 --speed-time "${NET_S:-120}" -o "$1/traces.jsonl" "$CORPUS_URL" && x "$PY" "$KIT/read_agentx.py" "$1/traces.jsonl" -o "$1/trace.jsonl"
+    x curl -fL --retry 3 --connect-timeout 30 --speed-limit 200000 --speed-time "${NET_S:-120}" -o "$1/traces.jsonl" "$CORPUS_URL" && x "$PY" "$KIT/read_agentx.py" "$1/traces.jsonl" -o "$1/trace.jsonl" &&
+        # one the load would refuse (CORPUS_URL's own), refused here, before an engine is loaded for it
+        x "$PY" -c 'import sys; sys.path.insert(0, sys.argv[1]); import heldout; heldout.of_blocks(heldout.prompt_trace.read(sys.argv[2])[0], sys.argv[2])' "$KIT" "$1/trace.jsonl"
 }
 
 ph_compute() { # DIR

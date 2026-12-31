@@ -2118,3 +2118,26 @@ def test_a_model_whose_download_was_cut_short_is_not_held(node):
     assert _sh(small, "check").returncode == 1
     (repo / "model.safetensors").write_text("w")
     assert _sh(small, "check").returncode == 0
+
+
+def test_a_trace_or_a_fit_of_other_blocks_is_refused_and_not_sent_as_shorter_prompts(load, node, tmp_path):
+    """A corpus in blocks of 128 tokens: each block sent as 64, half of every prompt, with no word."""
+    def corpus(size):
+        q = dict(type="n", t=0.0, api_time=1.0, out=2, hash_ids=[1, 2], model="m", **{"in": 2 * size})
+        (tmp_path / "traces.jsonl").write_text(json.dumps(dict(id="a", hash_id_scope="local", block_size=size, requests=[q])) + "\n")
+        importlib.import_module("read_agentx").convert(tmp_path / "traces.jsonl", tmp_path / "trace.jsonl")
+        return ["run", "--params", *map(str, PARAMS), "--seed", "1", "--url", "http://127.0.0.1:1", "--set", "warmup_s=1",
+                "--set", "measured_s=1", "--drain-s", "1", "-o", str(tmp_path / "run.jsonl")]
+    args = corpus(128)
+    with pytest.raises(SystemExit, match="blocks are of 128 tokens.* 64"):
+        load.main(args + ["--trace", str(tmp_path / "trace.jsonl")])
+    fit = tmp_path / "fit.json"
+    fit.write_text(json.dumps(dict(json.loads((KV / "trees.fit.json").read_text()), block_tokens=128)))
+    with pytest.raises(SystemExit, match="blocks are of 128 tokens.* 64"):
+        load.main(args + ["--fit", str(fit)])
+    _, env = node
+    env["CORPUS_URL"] = "file://%s" % (tmp_path / "traces.jsonl")
+    r = _sh(env, "corpus")
+    assert r.returncode == 1 and "blocks are of 128 tokens" in (tmp_path / "out" / "corpus" / "phase.log").read_text(), r.stderr
+    corpus(64)
+    assert _sh(env, "corpus").returncode == 0 and load.heldout.Corpus(str(tmp_path / "trace.jsonl")).off
