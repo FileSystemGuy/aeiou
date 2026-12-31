@@ -112,20 +112,22 @@ impl Endpoints {
     pub fn parse(ast: &Ast, given: &[String]) -> Result<Endpoints> {
         let mut placed: Vec<Placed> = Vec::new();
         for g in given {
-            let Some((name, dir)) = g.split_once('=') else {
-                crate::usage!("--endpoint {}: expected NAME=DIR", crate::capture::scrub_url(g));
+            let Some((name, dir)) = g.split_once('=').filter(|(n, _)| !n.contains([':', '@'])) else {
+                crate::usage!("--endpoint{}: expected NAME=DIR", if g.contains([':', '@']) { String::new() } else { format!(" {g}") });
             };
-            // as the messages say it
-            let g = crate::capture::scrub_url(g);
+            let uri = crate::object::is_uri(dir);
+            // a place that may hold a password (its user before an `@`), or is none, is not repeated
+            let fits = if uri { crate::object::check_uri(dir) } else { Ok(()) };
+            let g = if fits.is_err() || dir.contains('@') { name } else { g };
             let Some((protocol, root)) = lookup(ast, name)? else {
                 crate::usage!("--endpoint {g}: the abstract has no dataset or namespace `{name}`");
             };
-            let uri = crate::object::is_uri(dir);
             match protocol {
                 Protocol::Posix if uri => crate::usage!("--endpoint {g}: `{name}` is a `posix` dataset or namespace; its endpoint is a directory"),
                 Protocol::S3 if !uri => crate::usage!("--endpoint {g}: `{name}` is declared `protocol: s3`; its endpoint is s3://BUCKET[/PREFIX]"),
                 _ => {}
             }
+            fits.map_err(|e| crate::usage::err(format!("--endpoint {g}: {e}")))?;
             if dir.is_empty() {
                 crate::usage!("--endpoint {g}: no directory");
             }

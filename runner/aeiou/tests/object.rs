@@ -1849,20 +1849,6 @@ fn a_report_names_the_server_of_its_objects() {
     assert_eq!((e["uri"].as_str(), e["server"].as_str(), e["region"].as_str()), (Some("s3://bench/server"), Some(m.url.as_str()), Some("us-east-1")), "{e}");
 }
 
-/// Every file under `dir` that holds `what`.
-fn files_with(dir: &Path, what: &str) -> Vec<PathBuf> {
-    let mut found = Vec::new();
-    for e in std::fs::read_dir(dir).unwrap() {
-        let p = e.unwrap().path();
-        if p.is_dir() {
-            found.extend(files_with(&p, what));
-        } else if String::from_utf8_lossy(&std::fs::read(&p).unwrap()).contains(what) {
-            found.push(p);
-        }
-    }
-    found
-}
-
 /// A request that fails is reported by its URL, which begins with the environment's: without the
 /// user and the password that URL may carry, on the terminal and in every file of a run's
 /// directory, whether the run fails before its first op or in one (RC7 review: `report.json`,
@@ -1892,8 +1878,8 @@ fn a_failed_request_is_reported_without_the_servers_password() {
                     t.spawn(move || {
                         let (o, res) = run_at(m, &with(server), dir, ast, &format!("password{i}{s3}"), &["--replicas", "1", "--s3", s3]);
                         clean(&o, server);
-                        assert_eq!(files_with(&res.run(), &format!(" {server}/bench")), [res.report()], "the error is in the report");
-                        assert_eq!(files_with(&res.run(), "ter2"), [PathBuf::new(); 0]);
+                        assert_eq!(crate::common::files_with(&res.run(), &format!(" {server}/bench")), [res.report()], "the error is in the report");
+                        assert_eq!(crate::common::files_with(&res.run(), "ter2"), [PathBuf::new(); 0]);
                     });
                 }
             }
@@ -1908,22 +1894,92 @@ fn a_failed_request_is_reported_without_the_servers_password() {
     });
 }
 
-/// Credentials in an endpoint (`s3://KEY:SECRET@BUCKET`, as other tools take them) are refused
-/// with the variables to use, and neither the refusal, the options, nor the report repeats them.
+/// Credentials in an endpoint or a root (`s3://KEY:SECRET@BUCKET`, as other tools take them, a
+/// secret key with a `/` in it too) and an endpoint of another scheme are refused, and neither the
+/// refusal, the options, nor the report repeats them. A prefix may hold a `:` and an `@`.
 #[test]
 fn credentials_in_an_endpoint_are_refused_and_not_repeated() {
     let dir = tmpdir("keyed");
     let ast = on_objects(&dir, "keyed", &put_object(4096));
     let res = crate::common::results("object", "keyed");
-    let prefix = res.prefix();
-    let run = ["run", ast.to_str().unwrap(), "--replicas", "1", "--root", "r", "--results", prefix.to_str().unwrap(), "--endpoint", "o=s3://joe:hunter2@bench/x"];
-    for args in [&run[..], &["datagen", "--resume", "s3://joe:hunter2@bench/x"]] {
-        let o = Command::new(env!("CARGO_BIN_EXE_aeiou")).args(args).current_dir(&*dir).env_remove("AEIOU_CONFIG").env("AWS_ENDPOINT_URL", "http://127.0.0.1:1").env("AWS_ALLOW_HTTP", "true").output().unwrap();
-        refused(&o, "a bucket's name has no `@`; credentials are read from AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY");
+    let (prefix, ast) = (res.prefix(), ast.to_str().unwrap());
+    let prefix = prefix.to_str().unwrap();
+    let aeiou = |args: &[&str]| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_aeiou"));
+        c.args(args).current_dir(&*dir).env_remove("AEIOU_CONFIG").env("AWS_ENDPOINT_URL", "http://127.0.0.1:1").env("AWS_ALLOW_HTTP", "true").env("AWS_ACCESS_KEY_ID", USER).env("AWS_SECRET_ACCESS_KEY", "x");
+        c.output().unwrap()
+    };
+    let run = |at: &str, results: &str, endpoint: &str| aeiou(&["run", ast, "--replicas", "1", "--root", at, "--results", results, "--endpoint", endpoint]);
+    let held = "credentials are read from AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY";
+    let only = "the object engine knows `s3://BUCKET[/PREFIX]` only";
+    let check = |o: Output, what: &str| {
         let said = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
-        assert!(!said.contains("hunter2"), "{said}");
+        assert!(!said.contains("S3CR"), "{said}");
+        refused(&o, what);
+        assert_eq!(o.status.code(), Some(2), "a usage error");
+    };
+    for (uri, what) in [
+        ("s3://joe:S3CR@bench/x", held),
+        ("s3://AKIAX:abS3CR/zzz@bench/x", held),
+        ("s3://AKIAX:12/S3CR@bench/x", held),
+        ("s3://S3CR@bench/x", held),
+        ("https://joe:S3CR@h/bench/x", "only, not `https://`"),
+        ("https://joe:p/S3CR@h/bench/x", "only, not `https://`"),
+        ("https://h/bench?X-Amz-Signature=S3CR", "only, not `https://`"),
+        ("S3://joe:S3CR@bench/x", "only, not `S3://`"),
+        ("joe:S3CR@s3://bench/x", only),
+        ("s3:///joe:S3CR@bench/x", "no bucket"),
+    ] {
+        check(run("r", prefix, &format!("o={uri}")), what);
+        for change in [&["--resume", uri][..], &["--settle", uri], &["--grow", "9", uri], &["--shrink", "9", uri]] {
+            check(aeiou(&[&["datagen"], change].concat()), what);
+        }
     }
-    assert_eq!(files_with(&res.run(), "hunter2"), [PathBuf::new(); 0]);
+    for (value, what) in [
+        ("o=joe:S3CR@bench/x", "its endpoint is s3://BUCKET[/PREFIX]"),
+        ("p=s3://joe:p/S3CR@bench/x", "no dataset or namespace `p`"),
+        ("s3://joe:p/S3CR@bench/x", "--endpoint: expected NAME=DIR"),
+        ("s3://joe:p/S3CR=@bench/x", "--endpoint: expected NAME=DIR"),
+    ] {
+        check(run("r", prefix, value), what);
+    }
+    for at in ["s3://joe:p/S3CR@bench/x", "https://joe:12/S3CR@h/x"] {
+        check(run(at, prefix, "o=s3://bench/x"), held);
+        check(run("r", at, "o=s3://bench/x"), held);
+        check(aeiou(&["datagen", ast, "--root", at]), held);
+    }
+    assert_eq!(crate::common::files_with(&dir, "S3CR").len() + res.runs().iter().map(|r| crate::common::files_with(r, "S3CR").len()).sum::<usize>(), 0);
+    // a prefix is the person's own, shown as given: refused by no more than the server's absence
+    let o = run("r", prefix, "o=s3://bench/a@b/c:d@e?key=2");
+    refused(&o, "Error performing");
+    let said = String::from_utf8_lossy(&o.stdout).into_owned();
+    assert!(said.contains("  endpoint = o=s3://bench/a@b/c:d@e?key=2 "), "{said}");
+}
+
+/// A URL of the environment that can be read two ways, an unescaped `/` in its password, is
+/// refused with its variable named and its value not: `joe:12` was taken for the host and the
+/// rest, repeated in the report, for a path. One that does not parse panicked in the library.
+#[test]
+fn a_url_of_the_environment_that_does_not_parse_cleanly_is_refused_and_not_repeated() {
+    let dir = tmpdir("unclean");
+    let ast = on_objects(&dir, "unclean", &put_object(4096));
+    let vars = ["AWS_ENDPOINT_URL", "AWS_ENDPOINT_URL_S3", "AWS_PROXY_URL", "AWS_METADATA_ENDPOINT", "AWS_CONTAINER_CREDENTIALS_FULL_URI", "AWS_ENDPOINT_URL_STS"];
+    for var in vars {
+        for url in ["http://joe:12/S3CR@127.0.0.1:1", "http://joe:S3CR/x@127.0.0.1:1", "http://joe:S3CR x@127.0.0.1:1", "http://joe:S3CRé@127.0.0.1:1"] {
+            let res = crate::common::results("object", "unclean");
+            let prefix = res.prefix();
+            for args in [vec!["run", ast.to_str().unwrap(), "--replicas", "1", "--root", "r", "--endpoint", "o=s3://bench/x", "--results", prefix.to_str().unwrap()], vec!["datagen", "--resume", "s3://bench/x"]] {
+                let mut c = Command::new(env!("CARGO_BIN_EXE_aeiou"));
+                c.args(args).current_dir(&*dir).env_remove("AEIOU_CONFIG").env("AWS_ENDPOINT_URL", "http://127.0.0.1:1").env("AWS_ALLOW_HTTP", "true").env("AWS_ACCESS_KEY_ID", USER).env("AWS_SECRET_ACCESS_KEY", "x").env(var, url);
+                let o = c.output().unwrap();
+                refused(&o, &format!("{var} is not a URL the engine can use"));
+                assert_ne!(o.status.code(), Some(101), "a panic");
+                let said = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+                assert!(!said.contains("S3CR"), "{said}");
+            }
+            assert_eq!(res.runs().iter().map(|r| crate::common::files_with(r, "S3CR").len()).sum::<usize>(), 0);
+        }
+    }
 }
 
 /// Two servers started at once never answer for each other: MinIO looks at its port and then

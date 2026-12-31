@@ -1032,6 +1032,7 @@ fn resolve_run(mut a: RunCmd, config: Option<&Path>) -> Result<(RunOptions, Laye
     l.fixed("hook", &a.hooks, !a.hooks.is_empty())?;
     let r = usage::root("run");
     let root = miss.want(l.layered::<PathBuf>("root", a.root, None)?, r.0, r.1, Some(&r.2));
+    aeiou::object::check_dir("--root", root.as_deref().unwrap_or(Path::new("")))?;
     let endpoints = l.layered::<Vec<String>>("endpoint", (!a.endpoints.is_empty()).then_some(a.endpoints), None)?.unwrap_or_default();
     let mut o = RunOptions {
         root: root.unwrap_or_default(),
@@ -1133,6 +1134,7 @@ fn resolve_run(mut a: RunCmd, config: Option<&Path>) -> Result<(RunOptions, Laye
         aeiou::usage!("--rank {} of --ranks {}: rank must be in [0, ranks){}", o.rank, o.ranks, l.from(&["rank", "ranks"]));
     }
     check_coordinator(&mut o.coordinator, &mut l)?;
+    aeiou::object::check_dir("--results", o.results.as_deref().unwrap_or(Path::new("")))?;
     if let Some(p) = o.results.as_ref().filter(|p| o.ranks > 1 && p.to_str().is_none()) {
         aeiou::usage!("--results {p:?}: not UTF-8, and rank 0 gives the run's directory to the other hosts as text{}", l.from(&["results"]));
     }
@@ -1392,6 +1394,11 @@ fn datagen_on(mut a: DatagenArgs, config: Option<&Path>, server: &mut Option<Ser
     }
     let case = if a.resume.is_some() || a.settle.is_some() || a.grow.is_some() || a.shrink.is_some() { None } else { resolve_case(&mut a.shape)? };
     // --resume, --grow, --shrink: the dataset at ROOT, from its manifest
+    for (flag, at) in [("--resume", a.resume.as_ref()), ("--settle", a.settle.as_ref()), ("--grow", a.grow.as_ref().map(|v| &v[1])), ("--shrink", a.shrink.as_ref().map(|v| &v[1]))] {
+        if let Some(at) = at.filter(|at| aeiou::object::is_uri(at)) {
+            aeiou::object::check_uri(at).map_err(|e| usage::err(format!("{flag}: {e}")))?;
+        }
+    }
     let mut ops: Vec<(&str, Option<i64>, String)> = Vec::new();
     if let Some(r) = &a.resume {
         ops.push(("--resume", None, r.clone()));
@@ -1467,6 +1474,7 @@ fn datagen_on(mut a: DatagenArgs, config: Option<&Path>, server: &mut Option<Ser
         }
         None => miss.want(l.layered::<PathBuf>("root", a.root, None)?, r.0, r.1, Some(&r.2)),
     };
+    aeiou::object::check_dir("--root", root.as_deref().unwrap_or(Path::new("")))?;
     let endpoints = match &op {
         Some(_) => Vec::new(),
         None => l.layered::<Vec<String>>("endpoint", (!a.endpoints.is_empty()).then_some(a.endpoints.clone()), None)?.unwrap_or_default(),

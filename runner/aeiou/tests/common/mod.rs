@@ -294,6 +294,20 @@ pub fn results(module: &str, tag: &str) -> Results {
     Results(TempDir(d))
 }
 
+/// Every file under `dir` that holds `what`.
+pub fn files_with(dir: &Path, what: &str) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for e in std::fs::read_dir(dir).unwrap() {
+        let p = e.unwrap().path();
+        if p.is_dir() {
+            found.extend(files_with(&p, what));
+        } else if String::from_utf8_lossy(&std::fs::read(&p).unwrap()).contains(what) {
+            found.push(p);
+        }
+    }
+    found
+}
+
 impl Results {
     /// The prefix to give `--results`.
     pub fn prefix(&self) -> PathBuf {
