@@ -414,6 +414,38 @@ fn a_trace_that_writes_to_what_was_there_says_so() {
     }
 }
 
+/// A file the export could not tell was made by an append or found by it (`in_doubt`) is run
+/// where it is absent, and never removed: where it is there, refused as perhaps the person's (RC8).
+#[test]
+fn a_file_in_doubt_is_never_removed() {
+    let d = tmpdir("doubt");
+    let p = abstract_with(&d, r#"{"aeiou_trace":1,"lanes":1,"creates":["n"],"in_doubt":["log"]}
+{"lane":0,"op":"open","fd":0,"path":"log","flags":["WRONLY","CREAT","APPEND"],"mode":420}
+{"lane":0,"op":"write","fd":0,"len":5,"ret":5}
+{"lane":0,"op":"close","fd":0}
+{"lane":0,"op":"mkdir","path":"n","mode":493}
+"#, Some(1));
+    let root = d.join("root");
+    std::fs::create_dir_all(&root).unwrap();
+    let run = || {
+        let o = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou"))
+            .args(["run", p.to_str().unwrap(), "--replicas", "1", "--root", root.to_str().unwrap(), "--clean-namespaces", "--no-drop-caches", "--time-scale", "0"])
+            .env_remove("AEIOU_CONFIG").output().unwrap();
+        (o.status.success(), String::from_utf8_lossy(&o.stderr).to_string())
+    };
+    std::fs::write(root.join("log"), b"mine").unwrap();
+    let (ok, e) = run();
+    assert!(!ok && e.contains("may be your own") && e.contains("--clean-namespaces does not remove it"), "{e}");
+    assert_eq!(std::fs::read(root.join("log")).unwrap(), b"mine");
+    std::fs::remove_file(root.join("log")).unwrap();
+    let (ok, e) = run();
+    assert!(ok && !e.contains("WARNING: trace"), "{e}");
+    assert_eq!(std::fs::metadata(root.join("log")).unwrap().len(), 5);
+    let two = abstract_with(&d, "{\"aeiou_trace\":1,\"lanes\":1,\"creates\":[],\"in_doubt\":[\"log\"]}\n{\"lane\":0,\"op\":\"stat\",\"path\":\"x\"}\n", Some(2));
+    let (loaded, _) = leaked(&two, 1);
+    assert!(aeiou::trace::check_counts(&loaded.ast, &loaded.traces, &[("app", 2)]).is_err());
+}
+
 /// A file of v0.10.3 that left out `mv`'s renames is to be exported again, never cleaned for
 /// (RC7); the note of a refused one, which made nothing, is another. And a directory the trace made
 /// above one it renamed there carries the hint too.

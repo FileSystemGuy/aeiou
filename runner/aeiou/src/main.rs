@@ -2426,10 +2426,10 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
         let counts = aeiou::vm::actor_counts(model)?;
         aeiou::trace::check_counts(&loaded.ast, &loaded.traces, &counts)?;
         for t in &traces {
-            writeln!(out, "trace {}: {} line(s) on {} lane(s), {} open(s), {} path(s) created; sha256 {}; never CLOSED", t.name, t.lines.len(), t.lanes(), t.opens.len(), t.header.creates.len(), &t.sha256[..16])?;
+            writeln!(out, "trace {}: {} line(s) on {} lane(s), {} open(s), {} path(s) created; sha256 {}; never CLOSED", t.name, t.lines.len(), t.lanes(), t.opens.len(), t.header.made(), &t.sha256[..16])?;
         }
     }
-    doc.set("traces", serde_json::json!(traces.iter().map(|t| serde_json::json!({"file": t.name, "sha256": t.sha256, "lanes": t.lanes(), "lines": t.lines.len(), "ops": t.ops, "opens": t.opens.len(), "creates": t.header.creates.len(), "notes": t.header.notes})).collect::<Vec<_>>()));
+    doc.set("traces", serde_json::json!(traces.iter().map(|t| serde_json::json!({"file": t.name, "sha256": t.sha256, "lanes": t.lanes(), "lines": t.lines.len(), "ops": t.ops, "opens": t.opens.len(), "creates": t.header.made(), "notes": t.header.notes})).collect::<Vec<_>>()));
     // the measured groups one instance of the whole run has: a window of one is lost with it
     let counts: std::collections::BTreeMap<&str, i64> = aeiou::vm::actor_counts(model)?.into_iter().collect();
     let alone = |m: &str| a.ranks == 1 && loaded.ast.measurers(m, &|k| counts.get(k).copied().unwrap_or(0)) == (1, true);

@@ -304,6 +304,67 @@ fn the_creates_are_the_paths_not_seen_to_exist_before() {
     assert_eq!((&h["creates"], &h["moved_to"]), (&json!([]), &json!(["b"])));
 }
 
+/// A file an open would have made or found (`O_CREAT`, no `O_EXCL` or `O_TRUNC`) was there before
+/// where the open that is taken to have made it then finds bytes in it no call had put there; one
+/// opened to append with nothing to tell by is said to be in doubt (RC8: a person's log was listed
+/// under `creates`, and `--clean-namespaces` deleted it).
+#[test]
+fn a_file_appended_to_is_the_traces_only_where_it_shows_so() {
+    let app = r#"1 openat(AT_FDCWD</d>, "/d/a", O_WRONLY|O_CREAT|O_APPEND, 0644) = 3</d/a>"#;
+    let app2 = r#"2 openat(AT_FDCWD</d>, "/d/a", O_WRONLY|O_CREAT|O_APPEND, 0644) = 3</d/a>"#;
+    let rdwr = r#"1 openat(AT_FDCWD</d>, "/d/a", O_RDWR|O_CREAT, 0644) = 3</d/a>"#;
+    let write = r#"1 write(3</d/a>, ""..., 10) = 10"#;
+    let end = |n: i64| format!("1 lseek(3</d/a>, 0, SEEK_END) = {n}");
+    let (e0, e10, e13) = (end(0), end(10), end(3893));
+    let clone = "1 clone(child_stack=0x7f0000000000, flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD) = 2";
+    let (a, none) = (json!(["a"]), json!([]));
+    for (tag, calls, creates, doubt) in [
+        ("python's log there before", vec![app, &e13, write], &none, &none),
+        ("python's log made", vec![app, &e0, write, &e10], &none, &a),
+        ("a shell's >>", vec![app, write], &none, &a),
+        ("exclusive", vec![r#"openat(AT_FDCWD</d>, "/d/a", O_WRONLY|O_CREAT|O_EXCL|O_APPEND, 0644) = 3</d/a>"#, write], &a, &none),
+        ("truncated", vec![r#"openat(AT_FDCWD</d>, "/d/a", O_WRONLY|O_CREAT|O_TRUNC|O_APPEND, 0644) = 3</d/a>"#, write], &a, &none),
+        ("a database there before", vec![rdwr, r#"1 pread64(3</d/a>, ""..., 100, 0) = 100"#, write], &none, &none),
+        ("a database made", vec![rdwr, r#"1 pread64(3</d/a>, "", 100, 0) = 0"#, write, r#"1 pread64(3</d/a>, ""..., 100, 0) = 10"#], &a, &none),
+        ("grown, then read", vec![rdwr, r#"1 ftruncate(3</d/a>, 4096) = 0"#, r#"1 read(3</d/a>, ""..., 100) = 100"#], &a, &none),
+        // what another process appended is the trace's too
+        ("two appending", vec![app, app2, r#"2 write(3</d/a>, ""..., 10) = 10"#, &e10], &none, &a),
+        ("two, one of them read-write", vec![rdwr, app2, r#"2 write(3</d/a>, ""..., 10) = 10"#, &e10], &none, &a),
+        // and what a thread is still writing
+        ("a write not shown done", vec![clone, rdwr, r#"2 write(3</d/a>, ""..., 10 <unfinished ...>"#, &e10, "2 <... write resumed>) = 10"], &a, &none),
+        ("a copy into it", vec![rdwr, r#"1 sendfile(3</d/a>, 5</x/b>, NULL, 10) = 10"#, &e10], &a, &none),
+        ("a copy out of it", vec![rdwr, r#"1 sendfile(5</x/b>, 3</d/a>, NULL, 10) = 10"#], &none, &none),
+        ("a write of another file's not shown done", vec![clone, rdwr, r#"2 write(4</d/b>, ""..., 10 <unfinished ...>"#, &e10, "2 <... write resumed>) = 10"], &none, &none),
+        ("linked", vec![r#"link("/d/b", "/d/a") = 0"#, rdwr, &e10], &a, &none),
+        ("touched and appended to", vec![rdwr, "1 close(3</d/a>) = 0", app, write], &none, &a),
+        ("events lost", vec!["--- aeiou: 3 event(s) lost", rdwr, &e10], &a, &none),
+    ] {
+        let t = strace(&calls).replace(" --- aeiou: 3 event(s) lost <0.000010>", " --- aeiou: 3 event(s) lost");
+        let h = exported_only(tag, &t);
+        assert_eq!((&h["creates"], h.get("in_doubt").unwrap_or(&none)), (creates, doubt), "{tag}: {h}");
+    }
+    // the doubt goes with the file: its rotated name holds what it held
+    let h = exported_only("rotated", &strace(&[app, write, r#"1 rename("/d/a", "/d/a.1") = 0"#]));
+    assert_eq!((&h["creates"], &h["in_doubt"]), (&none, &json!(["a", "a.1"])), "{h}");
+}
+
+/// The header of `input`'s export under `/d`.
+fn exported_only(tag: &str, input: &str) -> Value {
+    exported_and_said(tag, input).0
+}
+
+/// The header and lines of `input`'s export under `/d`, and what it said.
+fn exported_and_said(tag: &str, input: &str) -> (Value, Vec<Value>, String) {
+    let d = crate::common::tmpdir("trace-state", &tag.replace([' ', '\'', '>', '/', ','], "-"));
+    let (t, out) = (d.join("t.txt"), d.join("t.jsonl"));
+    std::fs::write(&t, input).unwrap();
+    let o = tool(&["export", s(&t), "--root", "/d", "-o", s(&out)]);
+    let e = String::from_utf8_lossy(&o.stderr).to_string();
+    assert_eq!(o.status.code(), Some(0), "{tag}: {e}");
+    let mut l: Vec<Value> = std::fs::read_to_string(&out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    (l.remove(0), l, e)
+}
+
 const HEAD: &str = r#"{"aeiou_requests":1}"#;
 
 fn request(at: f64, method: &str, target: &str) -> String {

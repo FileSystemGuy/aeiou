@@ -212,6 +212,9 @@ struct Open {
     late: bool,
     /// Its open's line.
     line: usize,
+    /// It may have made its file or found it, and no call through it has changed the file since
+    /// (`Exporter::fresh`).
+    fresh: bool,
 }
 
 /// The calls refused (`EEXIST`) for a path no line has yet shown made: their lines, when the first
@@ -332,6 +335,14 @@ pub struct Exporter {
     gone: HashSet<String>,
     /// The paths it renamed there and did not make, in order, for the header.
     moved_to: Vec<String>,
+    /// Of `creates`, the paths an open would have made or found (`CREAT`, no `EXCL` or `TRUNC`),
+    /// with that open, while nothing the trace shows may have put a byte there: bytes found through
+    /// it were there before (`held`).
+    fresh: BTreeMap<String, usize>,
+    /// Of `creates`, those such an open made, and of them those opened to append, whatever name a
+    /// rename gave them since: a person's log looks the same, so the header lists them apart.
+    unsure: HashSet<String>,
+    in_doubt: BTreeMap<String, ()>,
     rets: HashMap<(usize, usize), Value>,
     ats: HashMap<(usize, usize), i64>,
     dropped: HashSet<(usize, usize)>,
@@ -391,6 +402,9 @@ impl Exporter {
             brought: BTreeMap::new(),
             gone: HashSet::new(),
             moved_to: Vec::new(),
+            fresh: BTreeMap::new(),
+            unsure: HashSet::new(),
+            in_doubt: BTreeMap::new(),
             rets: HashMap::new(),
             ats: HashMap::new(),
             dropped: HashSet::new(),
@@ -685,10 +699,26 @@ impl Exporter {
             e.path.iter().chain(&e.to).for_each(|p| f.see(p));
         }
         let p = e.path.as_deref().unwrap_or_default();
+        let has = |f| e.flags.as_ref().is_some_and(|l| l.contains(&f));
+        if ok && !matches!(e.op, "stat" | "access") && !(e.op == "open" && has("RDONLY")) {
+            e.path.iter().chain(&e.to).for_each(|p| forget_under(&mut self.fresh, p));
+        }
+        if let (Some(fd), "write") = (e.fd, e.op) {
+            self.opens[fd].fresh = false;
+        }
         match e.op {
             "open" if ok => {
-                if self.opens[e.fd.unwrap()].creat {
-                    self.make(p, end, e.flags.as_ref().is_some_and(|f| f.contains(&"EXCL")));
+                let (fd, n) = (e.fd.unwrap(), self.listed);
+                if self.opens[fd].creat {
+                    self.make(p, end, has("EXCL"));
+                }
+                if self.listed > n && !has("EXCL") && !has("TRUNC") {
+                    self.unsure.insert(p.to_string());
+                    self.opens[fd].fresh = true;
+                    self.fresh.insert(p.to_string(), fd);
+                }
+                if has("APPEND") && !has("TRUNC") && self.unsure.contains(p) {
+                    self.in_doubt.insert(p.to_string(), ());
                 }
                 self.found(p, issued, e.lane);
             }
@@ -720,6 +750,24 @@ impl Exporter {
             self.doubt(p, issued, lane);
         }
         self.shown(p);
+    }
+
+    /// A call found bytes through open `oid` in its file, `path`, that no call of the trace put
+    /// there: where the open is the one taken to have made it, it found it there. Not once a rename
+    /// was left out, which may have.
+    pub fn held(&mut self, oid: usize, path: &str) {
+        let Ok(p) = self.rel(path) else { return };
+        if self.first_pass() && self.opens[oid].fresh && self.fresh.get(&p) == Some(&oid) && !self.notes.keys().any(|k| k.starts_with("not_exported:rename")) {
+            self.creates.remove(&p);
+            self.own.remove(&p);
+            self.fresh.remove(&p);
+            self.seen.insert(p);
+        }
+    }
+
+    /// The file of open `oid` may have been changed by a call no line covers.
+    pub fn changed(&mut self, oid: usize) {
+        self.opens[oid].fresh = false;
     }
 
     /// `path`, absolute, shown by a call no op covers.
@@ -787,6 +835,7 @@ impl Exporter {
             self.gone.insert(p.to_string());
         }
         let at = |k: &str| format!("{to}{}", &k[p.len()..]);
+        let doubtful: Vec<String> = under(&self.in_doubt, p).iter().filter(|k| self.own.contains_key(*k)).map(|k| at(k)).collect();
         let own: Vec<(String, End)> = under(&self.own, p).into_iter().map(|k| (at(&k), self.own.remove(&k).unwrap())).filter(|(_, made)| !before(issued, end.1, *made)).collect();
         let brought: Vec<String> = under(&self.brought, p).iter().map(|k| at(k)).collect();
         for k in [p, to] {
@@ -804,6 +853,9 @@ impl Exporter {
                 self.moved_to.push(to.to_string());
             }
             self.brought.insert(to.to_string(), ());
+        }
+        for k in doubtful {
+            self.in_doubt.insert(k, ());
         }
         for (k, _) in own {
             self.list(&k, end, true);
@@ -898,6 +950,7 @@ impl Exporter {
                 o.reads = true;
             } else {
                 o.writes = true;
+                o.fresh = false;
             }
             match o.first_lane {
                 None => o.first_lane = Some(lane),
@@ -941,6 +994,9 @@ impl Exporter {
     #[allow(clippy::too_many_arguments)]
     pub fn fd_op(&mut self, when: When, kind: &'static str, call: &str, oid: usize, a: &[String], ret: i64, err: Option<&str>) {
         let int = |i: usize| a.get(i).and_then(|x| int0(x));
+        if matches!(kind, "ftruncate" | "fallocate" | "ioctl") {
+            self.changed(oid); // one left out below too
+        }
         let mut fields: Vec<(&str, Value)> = Vec::new();
         let unparsed = |s: &mut Self| {
             s.note("calls_not_exported", 1);
@@ -1092,6 +1148,7 @@ impl Exporter {
         let plan = Plan { t0: self.t0, positioned: self.opens.iter().map(|o| o.multi || o.pinned).collect(), rets: self.rets.clone(), ats: self.ats.clone(), dropped: self.dropped.clone(), synth, beside, moved: self.moves.keys().copied().collect(), ids: self.ids() };
         let mut creates: Vec<(&String, usize)> = self.creates.iter().map(|(p, c)| (p, c.0)).collect();
         creates.sort_unstable_by_key(|c| c.1);
+        let (doubt, sure): (Vec<_>, Vec<_>) = creates.into_iter().partition(|c| self.in_doubt.contains_key(c.0));
         let header = json!({
             "aeiou_trace": TRACE_FORMAT,
             "source": source,
@@ -1099,7 +1156,7 @@ impl Exporter {
             "lanes": self.nlanes,
             "lines": self.events - self.submits.iter().filter(|(i, n)| (0..**n).all(|j| self.dropped.contains(&(**i, j)))).count(),
             "opens": self.opens.len(),
-            "creates": creates.iter().map(|c| c.0).collect::<Vec<_>>(),
+            "creates": sure.iter().map(|c| c.0).collect::<Vec<_>>(),
             "notes": notes,
         });
         let mut header = header;
@@ -1108,6 +1165,9 @@ impl Exporter {
         }
         if !self.moved_to.is_empty() {
             header["moved_to"] = json!(self.moved_to);
+        }
+        if !doubt.is_empty() {
+            header["in_doubt"] = json!(doubt.iter().map(|c| c.0).collect::<Vec<_>>());
         }
         if !self.missing.is_empty() {
             header["missing_opens"] = json!(self.missing);

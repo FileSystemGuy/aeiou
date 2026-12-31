@@ -753,7 +753,7 @@ fn export_cmd(a: ExportArgs) -> Result<()> {
         h["lines"],
         h["lanes"],
         h["opens"],
-        h["creates"].as_array().map_or(0, Vec::len),
+        ["creates", "in_doubt"].iter().filter_map(|k| h[*k].as_array()).map(Vec::len).sum::<usize>(),
         h["root"].as_str().unwrap_or(""),
         out.display(),
         s.sha256,

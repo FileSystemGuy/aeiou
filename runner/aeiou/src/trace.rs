@@ -179,6 +179,10 @@ pub struct Header {
     pub opens: usize,
     #[serde(default)]
     pub creates: Vec<String>,
+    /// The paths it made, or found and appended to, the trace not saying which (RC8): absent before
+    /// the run as those of `creates`, and never removed. A file of v0.10.4 or before has them there.
+    #[serde(default)]
+    pub in_doubt: Vec<String>,
     /// The paths the trace renamed what it had not made to: absent before the run, never removed.
     #[serde(default)]
     pub moved_to: Vec<String>,
@@ -187,6 +191,13 @@ pub struct Header {
     /// The opens the trace did not show, which the exporter synthesized: `{path, lane, first}`.
     #[serde(default)]
     pub missing_opens: Vec<serde_json::Value>,
+}
+
+impl Header {
+    /// How many paths the trace made, those it may have found among them.
+    pub fn made(&self) -> usize {
+        self.creates.len() + self.in_doubt.len()
+    }
 }
 
 /// How a note of a call that was refused, and left out, ends.
@@ -411,7 +422,7 @@ impl TraceFile {
         if header.aeiou_trace != FORMAT {
             bail!("trace `{name}`: aeiou_trace {} is not {FORMAT}", header.aeiou_trace);
         }
-        for p in header.creates.iter().chain(&header.moved_to) {
+        for p in header.creates.iter().chain(&header.in_doubt).chain(&header.moved_to) {
             check_path(name, h + 1, p, false)?;
         }
         // the header's count is a hint, never trusted for an allocation
@@ -465,8 +476,8 @@ impl TraceFile {
         // is known to be one only if an op named it (`false`)
         let mut lost: Vec<(String, bool)> = Vec::new();
         // per open id, the path there before that it holds, one its `CREAT` found there included
-        // (`creates` has those it made), until the first op that changes what is in it
-        let listed: HashSet<&str> = self.header.creates.iter().map(String::as_str).collect();
+        // (`creates` and `in_doubt` have those it may have made), until the first op that changes what is in it
+        let listed: HashSet<&str> = self.header.creates.iter().chain(&self.header.in_doubt).map(String::as_str).collect();
         let mut holds: Vec<Option<String>> = Vec::new();
         // per open id, the ordinal of the last op that names it, whether any closes it, and its
         // lane: its descriptor lives until then, or, never closed or let go by another lane,
@@ -1168,6 +1179,11 @@ pub fn check_root(tf: &TraceFile, place: &(impl Place + ?Sized), creates: bool) 
             bail!("trace `{}`: {} ({at}) is written and left open to the application's exit, with no close after its last op, and an object is sent by its close: replay it under a directory", tf.name, o.path);
         }
     }
+    for p in tf.header.in_doubt.iter().filter(|_| creates) {
+        if let (at, Ok(Some(_))) = found(place, p) {
+            bail!("trace `{}`: {} ({at}) exists, and the trace appends to a file it found there or made, which it does not show: it may be your own, so --clean-namespaces does not remove it. Remove it if a replay left it; else move it aside, or replay on a copy without it", tf.name, p);
+        }
+    }
     for p in tf.made().filter(|_| creates) {
         if let (at, Ok(Some(_))) = found(place, p) {
             let again = if tf.lines.iter().any(|l| matches!(&l.op, LineOp::Rename { to, .. } if to == p || to.strip_prefix(p.as_str()).is_some_and(|r| r.starts_with('/')))) { " (or export the trace again: a file of v0.10.3 or before does not list what is in a directory it renamed)" } else { "" };
@@ -1177,7 +1193,7 @@ pub fn check_root(tf: &TraceFile, place: &(impl Place + ?Sized), creates: bool) 
             bail!("trace `{}`: {} ({at}) exists, and the trace creates it: remove it or pass --clean-namespaces, which leaves a directory that holds what the trace did not make{again}", tf.name, p);
         }
     }
-    Ok(RootCheck { file: tf.name.clone(), inputs: tf.inputs.len(), creates: tf.made().count() })
+    Ok(RootCheck { file: tf.name.clone(), inputs: tf.inputs.len(), creates: tf.made().count() + tf.header.in_doubt.len() })
 }
 
 /// `--clean-namespaces` for a trace: remove what the trace creates, what is in a directory before
@@ -1218,7 +1234,7 @@ pub fn check_counts(ast: &Ast, traces: &HashMap<String, Arc<TraceFile>>, counts:
     for (file, _, template) in refs(ast) {
         let Some(tf) = traces.get(file) else { continue };
         let count = counts.iter().find(|(t, _)| *t == template).map(|(_, c)| *c).unwrap_or(0);
-        let creates = tf.header.creates.len() + tf.header.moved_to.len();
+        let creates = tf.header.made() + tf.header.moved_to.len();
         if count > 1 && creates > 0 {
             bail!("V16: trace `{file}` creates {} path(s) and actor `{template}` has {count} instances; a trace that writes runs in one instance (set the actor's count to 1)", creates);
         }

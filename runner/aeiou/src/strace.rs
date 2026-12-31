@@ -1408,6 +1408,25 @@ impl Tracer {
         }
     }
 
+    /// A call found bytes in `f`, printed as `path`, through its open: they were there before the
+    /// trace where nothing in it may have put them there (`Exporter::held`). A call begun and not yet
+    /// shown to return may have, unless it only looks or names other paths; so may one the trace
+    /// cannot show, and one through a hard link's other name.
+    fn held_bytes(&mut self, f: Option<&FileRef>, path: Option<&str>) {
+        let (Some(oid), Some(p)) = (f.and_then(|f| f.borrow().oid), self.under(path)) else { return };
+        let plain = p.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._-+=".contains(&b));
+        let begun = |(name, head, _): &(String, String, Option<f64>)| {
+            let looks = READS.contains(&name.as_str()) || OPENS.contains(&name.as_str()) || CLONES.contains(&name.as_str()) || matches!(name.as_str(), "lseek" | "close" | "fsync" | "fdatasync");
+            !looks && !(plain && head.contains('<') && !path.is_some_and(|p| head.contains(p)))
+        };
+        let unseen = [EVENTS_LOST, "not_counted:io_uring_setup", "aio_requests_truncated", "not_counted:link", "not_counted:linkat"].iter().any(|k| self.notes.contains_key(*k));
+        if !unseen && self.uring.of.is_empty() && !self.pending.values().any(begun) {
+            if let Some(ex) = &mut self.export {
+                ex.held(oid, &p);
+            }
+        }
+    }
+
     // ---- paths
 
     /// The path as counted (normalized), or `None` when it is outside the roots or excluded.
@@ -1517,7 +1536,12 @@ impl Tracer {
                 None => Some(f.borrow().pos),
                 Some(x) => x.strip_prefix('[').and_then(|x| x.split(']').next()).and_then(int0),
             };
-            if k == 1 {
+            if k == 0 {
+                self.held_bytes(Some(&f), path.as_deref());
+            } else {
+                if let (Some(oid), Some(ex)) = (f.borrow().oid, self.export.as_mut()) {
+                    ex.changed(oid);
+                }
                 match at {
                     Some(at) => grown(&f.borrow().size(), at, n),
                     None => f.borrow().size().iter().for_each(|s| s.set(None)),
@@ -3014,6 +3038,10 @@ impl Tracer {
                 }
             }
             let fp = path.clone().or_else(|| f.as_ref().and_then(|f| f.borrow().path()));
+            let past_end = a.get(1).and_then(|x| int0(x));
+            if a.get(2).is_some_and(|w| w == "SEEK_END") && past_end.is_some_and(|o| ret > o.max(0)) {
+                self.held_bytes(f.as_ref(), fp.as_deref());
+            }
             if inst.is_some() && self.under(fp.as_deref()).is_some() {
                 self.count(tid, "lseek");
                 if let Some(oid) = self.oid_or_note(f.as_ref(), "lseek", when)? {
@@ -3106,6 +3134,9 @@ impl Tracer {
                         ex.appended(oid);
                     }
                     ex.data(when, KINDS[kind], oid, offset, length, positioned, ret, err);
+                }
+                if kind == R && ret > 0 {
+                    self.held_bytes(f.as_ref(), path.as_deref());
                 }
             }
             return Ok(());

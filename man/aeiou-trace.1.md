@@ -1266,7 +1266,10 @@ of each node's trace and offset. A set's requests are not read as one: read a no
   may remove;
   where a lane is another's thread or its process ended, `"processes"`, each lane's
   `[process, when it had ended or null]`, which `digest` reads and a run does not;
-  and, where it renamed what was there before it, `"moved_to"`, those new names,
+  where an open that would have made or found its file (`O_CREAT`, no `O_EXCL` or
+  `O_TRUNC`) then found bytes in it that no call had written, the file was there before and is not
+  listed, and where it was opened to append and nothing tells, it is in `"in_doubt"` instead, which
+  must not exist before a run either and is never removed; and, where it renamed what was there before it, `"moved_to"`, those new names,
   which must not exist before a run and are never removed; a trace that writes to, cuts, removes, renames,
   or renames over what it did not make does so at each replay, so replay it on a copy), then lines `{"lane", "t", "dur", "op", "fd", "path", ...}` with the
   schema's field names and enum words, `t` the call's start in nanoseconds from the

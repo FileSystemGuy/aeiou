@@ -59,7 +59,7 @@ impl<R: BufRead> Excluding<R> {
         if std::mem::take(&mut self.header) {
             let mut h: Value = serde_json::from_slice(line).ok()?;
             let root = format!("{}/", h["root"].as_str().unwrap_or("").trim_end_matches('/'));
-            for list in ["creates", "moved_to", "missing_opens"] {
+            for list in ["creates", "in_doubt", "moved_to", "missing_opens"] {
                 if let Some(l) = h.get_mut(list).and_then(Value::as_array_mut) {
                     l.retain(|x| x.as_str().or(x["path"].as_str()).is_none_or(|p| !matches(p.strip_prefix(root.as_str()).unwrap_or(p), &self.globs)));
                 }
