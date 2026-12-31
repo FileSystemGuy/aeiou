@@ -22,8 +22,11 @@ Read-only, once. Every rank (one actor a GPU, `replicas × tp × pp`) reads the 
 then its shard file `__{rank div shard_readers}_0.distcp` (`shard_readers` ranks to a file; 1,
 every rank its own, when fully sharded), one `torch.load` per item through one Python
 `BufferedReader` of `buf`, the shard file system's `st_blksize` (1 MiB on the traced mount,
-read from the storage under test by `aeiou run`). The items are taken in the sorted order of
-their names (`read_order`: `layer10` before `layer2`), not the order they lie in the file.
+read from the storage under test by `aeiou run`). The items are taken in the order of the state
+dict, its top-level keys sorted and what each holds as it stands (`read_order`): `layer10` before
+`layer2` in a flat one, as the three traced are, and layer 2 before layer 10 in the `{"model": …,
+"optim": …}` a trainer saves (2026-12-31: torch 2.13 traced; the same in the source of 2.5 to 2.14,
+but that 2.5's `no_dist` load sorts nothing). Neither is the order they lie in the file.
 
 - Per item 26 tells (`lseek(0, SEEK_CUR)`), and the seeks and fills of `buf` bytes that depend
   on where the previous item left the buffer (`bst @ k-1`): an item wholly inside the buffer
@@ -32,7 +35,7 @@ their names (`read_order`: `layer10` before `layer2`), not the order they lie in
   more) and one direct read of the rest of its storage; the item at the end of the file six
   short fills more, and at a `buf` of 4,096 or less every item longer than it up to six whole ones.
 - So 82 % to 94 % of the calls are `lseek` (the cases' shapes), the reads are `buf`-sized fills and one large read
-  per large item, the offsets go back and forth within each item and jump with the name
+  per large item, the offsets go back and forth within each item and jump with the read
   order, and some bytes are read twice (`reread` 16 % to 22 % in the cases' shapes).
 - No writes. The namespaces are inputs (V14): the files a `dcp_save` run wrote, with the
   `.aeiou-namespace.json` it left; the run may not modify them. One barrier at the end; the

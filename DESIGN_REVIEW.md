@@ -2222,7 +2222,8 @@ when its library changes.
   `pread` or a mapping are set when rows 5 to 7 are traced.
 - **The restore carries the buffer, and reads in name order.** Before building the chain a
   third trace was taken to see what a run of small items longer than the buffer does. It
-  showed more than that: `dcp.load` sorts the state dict's keys, so items are read in the
+  showed more than that: `dcp.load` sorts the state dict's keys (its top-level keys alone: what a nested one holds is
+  read as it stands, found 2026-12-31 with torch 2.13 and FSDP2; the three traced were flat), so items are read in the
   sorted order of their names (`layer1`, `layer10`, …, `layer2`), while `dcp.save` wrote
   them in the state dict's order. On a real model (`layers.0` … `layers.31`) the restore
   jumps about the shard file. The four conditions of §3.47 could not express that; the

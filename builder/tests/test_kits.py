@@ -1940,6 +1940,28 @@ def test_dcp_load_params_from_a_checkpoint_s_metadata(monkeypatch):
         dp.params(m, 777, 200, "d")
 
 
+def test_dcp_load_params_reads_a_nested_state_dict_in_its_own_order(monkeypatch):
+    """`dcp.load` sorts the state dict's top-level keys alone and takes what each holds as it stands (torch's
+    `flatten_state_dict`): the `.metadata`'s `planner_data` has the paths, in that order (RC8)."""
+    import collections
+    dp = _load(monkeypatch, ROOT / "workloads/checkpointing/dcp-load/kit/params.py", "dcp_order")
+    Index = collections.namedtuple("MetadataIndex", "fqn offset")
+    Storage = collections.namedtuple("StorageInfo", "relative_path offset length")
+    Metadata = collections.namedtuple("Metadata", "storage_data state_dict_metadata planner_data")
+
+    def order(paths, planner=dict):
+        names = {".".join(map(str, p)): p for p in paths}
+        m = Metadata({Index(n, None): Storage("__0_0.distcp", 2000 * i, 1700) for i, n in enumerate(names)}, {}, planner and planner(names))
+        return [list(names)[i] for i in values_of(dp.params(m, 1, 1, "d"))["read_order"]]
+    # saved as {"optim": [...], "model": {...}, "epoch": 3, "b.10": ..., "b.2": ...}
+    nested = [("optim", i) for i in range(11)] + [("model", "layers.2.w"), ("model", "layers.10.w"), ("model", "embed"), ("epoch",), ("b.10",), ("b.2",)]
+    want = ["b.10", "b.2", "epoch", "model.layers.2.w", "model.layers.10.w", "model.embed"] + [f"optim.{i}" for i in range(11)]
+    assert order(nested) == want
+    assert order(nested, None) == sorted(want)                     # no planner_data: a planner that flattens nothing, whose keys are all top-level
+    flat = [("layer2.w",), ("layer10.w",), ("layer1.w",)]
+    assert order(flat) == order(flat, None) == ["layer1.w", "layer10.w", "layer2.w"]
+
+
 # --- kit scripts run whole against the stand-ins of builder/tests/standins/ (test fakes) ---------
 # Each test runs the script as its README does, the stand-ins first on its path, and checks what it
 # asked of the library against the kit's README and the committed case it was traced for.

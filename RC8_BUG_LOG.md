@@ -82,3 +82,17 @@ not here until the user has accepted it.
   words; no interval where a draw is 0.
 - **Evidence:** test_heldout_judge_of_a_reference_that_loads_nothing: ZeroDivisionError before;
   after, ok for a side of no loads and OUTSIDE for one of a single load, under either band.
+
+## 7. dcp-load's params.py ordered a nested state dict's items by name
+
+- **Level:** S1, common
+- **Where:** dcp-load/kit/params.py
+- **Found by:** Review, round 7 (kits)
+- **Defect:** `dcp.load` sorts a state dict's top-level keys alone; the kit sorted every name,
+  which is right for a flat one only. An FSDP2 model of `{"model": …}` was planned at 72 reads
+  of 67.1 MB for the 61 of 55.6 MB a real load makes.
+- **Fix:** The order is the checkpoint's `planner_data`, its top-level keys sorted; without it
+  the names are sorted as before.
+- **Evidence:** test_dcp_load_params_reads_a_nested_state_dict_in_its_own_order, failing before.
+  Real torch 2.13 loads: 61 of 61, 136 of 136, and 72 of 72 reads at 1 MiB; a mix of lists and
+  dotted names visited in the planned order.

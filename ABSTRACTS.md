@@ -576,7 +576,7 @@ with `bst @ k-1`, §9.5).
 ```
 workload ckpt_restore {
   param items = 900, item_bytes = [ … ], item_off = [ … ]      # [config], in file order, as §3 writes them
-  param read_order = [ … ]                                    # [config] place in the file of the k-th item read (names sorted)
+  param read_order = [ … ]                                    # [config] place in the file of the k-th item read (top-level keys sorted)
   param replicas = 1                                          # ranks reading the same shard file
   param meta_bytes = 2MiB, restore_step = 100
   param hdr = 704, trailer = 873, buf = 1MiB                  # as §3 writes; BufferedReader = st_blksize
@@ -634,7 +634,8 @@ longer than the buffer. Reasoning in `DESIGN_REVIEW.md` §3.47 and §3.48.
   in all three** (both ranks; `mixed`: 62 reads, 548 seeks, 182,478,566 bytes; `small-last`:
   70 reads, 404 seeks, bytes within 88; `name-order`: 50 reads, 964 seeks, 77,624,078
   bytes). Largest distance 0.004, the share of `stat`.
-- **The read order is the sorted names.** In `name-order` the reader goes from the second
+- **The read order is the sorted names** (of a flat state dict, as these three are; of a nested one, `{"model": …}`,
+  the top-level keys are sorted and the rest is read as it stands; 2026-12-31). In `name-order` the reader goes from the second
   item to the eleventh, on to the end of the file, and back to the third. ~~The abstract
   read in file order with four conditions (`held`, `far`, `last`) that looked only at the
   item before~~; the first version of the rewrite matched two traces and could not have

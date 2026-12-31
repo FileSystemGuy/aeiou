@@ -8,8 +8,8 @@ table: prefix sums of §3's item sizes plus the per-item header and trailer.
 
 The item loop is the trace of `torch.distributed.checkpoint.load` (2026-10-01, torch 2.14,
 workloads/checkpointing/dcp-load): one `torch.load` per item on a view of the shard file, through one
-Python BufferedReader of `buf` bytes, the items taken in the sorted order of their names
-(`read_order`), which is not the order they lie in the file. Every `tell` is an `lseek(0, CUR)`,
+Python BufferedReader of `buf` bytes, the items taken in the order of the state dict, its top-level
+keys sorted and what each holds as it stands (`read_order`; a flat one's names sorted, as traced), which is not the order they lie in the file. Every `tell` is an `lseek(0, CUR)`,
 26 per item. A seek to a target inside the buffer costs nothing; one outside it is an `lseek` and
 empties the buffer, and the next read fills it with `buf` bytes from there (short at EOF). So what
 an item costs depends on where the buffer was left: `bst` carries its start from item to item

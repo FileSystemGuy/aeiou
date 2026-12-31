@@ -966,7 +966,8 @@ at the fitted parameters to that document. Findings in `ABSTRACTS.md` §1, reaso
 on two ranks, whose trace rewrote the restore's item loop, and safetensors `from_pretrained`,
 which maps the shards and issues no `read` (`ABSTRACTS.md` §4, `DESIGN_REVIEW.md` §3.47, not
 yet confirmed). A third `dcp.load` trace (`name-order`) showed that the reader takes the
-items in the sorted order of their names and that an item's cost depends on where the
+items in the sorted order of their names (a flat state dict's; of a nested one the top-level
+keys alone are sorted, 2026-12-31) and that an item's cost depends on where the
 buffer was left; the restore carries the buffer's start as a chain since (§3.48, decided
 2026-10-01), and `dcp_load`'s `kit/params.py` makes the parameter file from a real
 checkpoint's `.metadata`.

@@ -1,5 +1,6 @@
 """The `dcp_load` parameters of a real DCP checkpoint, from its `.metadata`: the items of rank 0's
-shard in file order (storage bytes, offsets), and the order `dcp.load` reads them in (sorted names).
+shard in file order (storage bytes, offsets), and the order `dcp.load` reads them in (the state dict's top-level
+keys sorted, what each holds as it stands, which `planner_data` records: `model.layers.2` before `model.layers.10`).
 `shard_readers` is 1: every rank of the kit's save wrote a shard file of its own.
 
 An item that is no tensor (an epoch, an optimizer's `lr`) has its length in the file alone: it is kept as the
@@ -28,10 +29,12 @@ def params(m, meta_bytes, step, doc):
         t = m.state_dict_metadata[fqn]
         c = next(c for c in t.chunks if tuple(c.offsets) == off)
         return math.prod(c.sizes) * t.properties.dtype.itemsize
-    by_name = sorted(range(len(items)), key=lambda i: items[i][1])
+    paths = getattr(m, "planner_data", None) or {}          # {name: its path in the state dict}, in the state dict's order; none: every name a key
+    place = {fqn: i for i, fqn in enumerate(paths)}
+    order = sorted(range(len(items)), key=lambda i: (str(paths.get(items[i][1], (items[i][1],))[0]), place.get(items[i][1], -1)))
     return {"params_version": 2, "abstract": "dcp_load", "doc": doc, "params": {k: {"default": v} for k, v in {
         "items": len(items), "item_bytes": [nbytes(f, o, n) for _, f, o, n in items], "item_off": [o for o, _, _, _ in items],
-        "read_order": by_name, "shard_readers": 1, "meta_bytes": meta_bytes, "restore_step": step}.items()}}
+        "read_order": order, "shard_readers": 1, "meta_bytes": meta_bytes, "restore_step": step}.items()}}
 
 
 def elsewhere(m):
