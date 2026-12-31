@@ -1847,12 +1847,19 @@ def test_dcp_load_params_from_a_checkpoint_s_metadata(monkeypatch):
          "layer2.weight": Tensor(f32, [Chunk((0,), (2,))])})
     assert dp.params(m, 777, 200, "d") == {"params_version": 2, "abstract": "dcp_load", "doc": "d", "params": {k: {"default": v} for k, v in {
         "items": 3, "item_bytes": [32, 8, 16], "item_off": [0, 50, 100], "read_order": [0, 2, 1], "shard_readers": 1, "meta_bytes": 777, "restore_step": 200}.items()}}
+    assert dp.elsewhere(m) is None                                 # layer0's other half is the other rank's to read
     # an item that is no tensor has no offset and no chunk: kept by its length in the file (RC7)
     m.storage_data[Index("epoch", None)] = Storage("__0_0.distcp", 124, 1261)
     m.storage_data[Index("note", None)] = Storage("__0_0.distcp", 1385, 4269)
     p = values_of(dp.params(m, 777, 200, "d"))
     assert (p["items"], p["item_bytes"], p["item_off"], p["read_order"]) == (5, [32, 8, 16, 0, 2688], [0, 50, 100, 124, 1385], [3, 0, 2, 1, 4])
     assert all(abs(704 + n + 873 - n % 64 - length) < 64 for n, length in ((2688, 4269),))
+    # state every rank holds, saved once, in another rank's file: every rank reads it there (RC7)
+    m.state_dict_metadata["step"] = Tensor(f32, [Chunk((), ())])
+    m.storage_data[Index("step", ())] = Storage("__1_0.distcp", 40, 1000)
+    m.storage_data[Index("lr", None)] = Storage("__1_0.distcp", 1040, 390)
+    assert dp.elsewhere(m).startswith("2 of the 7 items a rank reads, 19.9 % of its bytes,")
+    assert values_of(dp.params(m, 777, 200, "d")) == p
 
 
 # --- kit scripts run whole against the stand-ins of builder/tests/standins/ (test fakes) ---------
@@ -1981,7 +1988,7 @@ def test_dcp_load_params_reads_the_metadata_in_the_checkpoint_it_is_given(tmp_pa
     assert r.returncode == 0, r.stderr
     assert json.loads(r.stdout) == {"params_version": 2, "abstract": "dcp_load", "doc": "a doc", "params": {k: {"default": v} for k, v in {
         "items": 2, "item_bytes": [24, 8], "item_off": [0, 30], "read_order": [0, 1], "shard_readers": 1,
-        "meta_bytes": (ckpt / ".metadata").stat().st_size, "restore_step": 200}.items()}}
+        "meta_bytes": (ckpt / ".metadata").stat().st_size, "restore_step": 200}.items()}} and r.stderr == ""
 
 
 def test_safetensors_kit_saves_the_case_s_model_and_loads_it(tmp_path):

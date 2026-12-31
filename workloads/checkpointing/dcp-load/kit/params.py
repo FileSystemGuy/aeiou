@@ -3,7 +3,9 @@ shard in file order (storage bytes, offsets), and the order `dcp.load` reads the
 `shard_readers` is 1: every rank of the kit's save wrote a shard file of its own.
 
 An item that is no tensor (an epoch, an optimizer's `lr`) has its length in the file alone: it is kept as the
-tensor whose item is nearest that length (its reads are then right within a few, its seeks some 23 too many). (2026-12-30)"""
+tensor whose item is nearest that length (its reads are then right within a few, its seeks some 23 too many). State every rank holds alike is saved once, in one rank's file, and read by
+every rank from there; the abstract's ranks read their own file only, so what rank 0 reads elsewhere is
+left out, and said on stderr (2026-12-30)."""
 import json, math, os, pickle, sys
 
 OWN = "__0_0.distcp"
@@ -27,11 +29,26 @@ def params(m, meta_bytes, step, doc):
         "read_order": by_name, "shard_readers": 1, "meta_bytes": meta_bytes, "restore_step": step}.items()}}
 
 
+def elsewhere(m):
+    """What rank 0 reads from other ranks' files, in words, or None: the items no rank has a part of its own of, an
+    object or a tensor saved in one chunk."""
+    own = [v.length for v in m.storage_data.values() if v.relative_path == OWN]
+    other = [v.length for k, v in m.storage_data.items() if v.relative_path != OWN
+             and (k.offset is None or len(m.state_dict_metadata[k.fqn].chunks) == 1)]
+    if not other:
+        return None
+    return (f"{len(other)} of the {len(own) + len(other)} items a rank reads, {100 * sum(other) / (sum(own) + sum(other)):.1f} % of its bytes, are state "
+            "every rank holds, saved once in another rank's file: every rank's load reads them there, and these parameters, whose ranks read their "
+            "own files alone, leave them out (of the load's reads, at most about the items' share)")
+
+
 def main():
     import torch.distributed.checkpoint  # noqa: F401  (the classes the pickle names)
     ckpt, step, doc = sys.argv[1], int(sys.argv[2]), sys.argv[3]
     with open(os.path.join(ckpt, ".metadata"), "rb") as f:
         m = pickle.load(f)
+    if said := elsewhere(m):
+        print(f"params.py: {said}", file=sys.stderr)
     print(json.dumps(params(m, os.path.getsize(os.path.join(ckpt, ".metadata")), step, doc)))
 
 

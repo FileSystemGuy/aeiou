@@ -127,3 +127,15 @@ moves a published number is not here until the user has accepted it.
   file is nearest that length.
 - **Evidence:** Real torch 2.13 checkpoints with an epoch first, and a one-rank optimizer's, now
   fit; the kit's test holds a non-tensor item.
+
+## 9. dcp-load's params.py left out what a rank reads from other ranks' files, without a word
+
+- **Level:** S1, common
+- **Where:** workloads/checkpointing/dcp-load/kit/params.py, README.md
+- **Found by:** Review, the real application, round 6 (smallkits)
+- **Defect:** Replicated state is saved once, in one rank's file, and every rank reads it there;
+  the abstract's ranks read their own file only.
+- **Fix:** A warning on stderr names the items and their share of a rank's bytes and reads; the
+  parameters are still printed; the README's Limits say so. The abstract is not extended.
+- **Evidence:** DDP: 3 of 4 items, 33.4 % of the bytes; FSDP2 with AdamW: 16 of 28, 0.1 %; an
+  FSDP2 model alone: no warning.

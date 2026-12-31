@@ -87,11 +87,16 @@ is what a `dcp_save` run wrote, checked by its namespace manifest.
 
 - Traced at 2 ranks, at most 17 items, CPU tensors, one NFS mount with a 1 MiB buffer, and
   only with `shard_readers` 1: the fan-in of replicated state saved once is not traced.
-- An item that is no tensor (an epoch, an `lr`) is kept as the tensor whose item is nearest its
-  length: the real load issues about three seeks for one where the abstract issues 26.
   `hdr`, `trailer`, `rec2`, `eocd_scan`, and `tail_back` are torch 2.14's archive layout and its
   zip reader's; another version changes the numbers. A small last item has its records 44
   bytes nearer its ends than `rec2` and `tail_back` say (the 88 bytes above).
+- State every rank holds alike (an optimizer's `step`s and `param_groups`, a model under DDP) is
+  saved once, in one rank's file, and every rank's load reads it there. The abstract's ranks read
+  their own file only, so those reads are left out: `kit/params.py` says on stderr how many items
+  and what share of a rank's bytes they are (2026-12-30: 16 of 28 items and 0.1 % for a small
+  model and AdamW under FSDP2 on two ranks, 3 of 4 and 33.4 % for one under DDP).
+- An item that is no tensor (an epoch, an `lr`) is kept as the tensor whose item is nearest its
+  length: the real load issues about three seeks for one where the abstract issues 26.
 - `.metadata` was traced only below one buffer; its reads above one are an extrapolation.
 - Not modelled: the `stat` and `access` of the checkpoint directory's parent per rank (no
   handle for a namespace's parent; `access` is an op since contract 0.42, not added here).
@@ -125,7 +130,8 @@ Each rank is one instance (`--instance-root`), as in `../dcp-save`. The rank pid
 two processes that open `__0_0.distcp` and `__1_0.distcp`.
 
 `kit/params.py` reads the checkpoint's `.metadata` for the items of rank 0's shard in file order
-(storage bytes, offsets) and the order `dcp.load` takes them in.
+(storage bytes, offsets) and the order `dcp.load` takes them in, and says on stderr what a rank
+reads from other ranks' files, which the parameters do not hold (Limits).
 
 A cold read on the wire needs the checkpoint out of the client's page cache; without root,
 `posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED)` on each file after an `fsync` does it.
