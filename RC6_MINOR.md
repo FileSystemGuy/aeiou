@@ -94,5 +94,6 @@ or rare. One that is fixed is struck through, with its commit.
 - S4 rare: `hops.py` on a trace with no query ends in a `TypeError`, not in words.
 - S3 rare, **fixed** since it failed a run of the checks: `aeiou-datagen` over several hosts, rank 0 refused by
   its own server for differing from the first host to connect, could end before the others were told why, and
-  they reported `Connection reset by peer`. Nothing was written. The runner's coordinator was fixed for the
+  they reported `Connection reset by peer`. Nothing was written. Not fixed: a host that connects only after
+  the refusal still waits out the connect window (120 s) or hears no reason. The runner's coordinator was fixed for the
   same race on 2026-10-14.

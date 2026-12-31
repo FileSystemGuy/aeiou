@@ -140,9 +140,13 @@ def test_rank_0_refused_by_its_own_server_tells_the_others_before_it_ends(tmp_pa
         cmd = _cmd(tmp_path / "root", "--writers", 2, "--ranks", 2, "--rank", r, "--coordinator", addr, *extra)
         cmd[1:3] = ["-c", slow] if r == 0 else cmd[1:3]
         procs.append(subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=str(BUILDER), env=_env()))
-    for p in procs:
-        o, e = p.communicate(timeout=60)
-        assert p.returncode == 1 and "dedupe 1 differs from rank 1's 2" in e, o + e
+    try:
+        for p in procs:
+            o, e = p.communicate(timeout=60)
+            assert p.returncode == 1 and "dedupe 1 differs from rank 1's 2" in e, o + e
+    finally:
+        for p in procs:
+            p.kill()
 
 
 def test_the_coordinator_in_process():
