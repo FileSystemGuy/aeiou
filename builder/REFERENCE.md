@@ -784,7 +784,9 @@ addresses no reader uses and cost milliseconds a connection, though its traces r
 which is how a call is known to be on the storage under test), `%process` (the `clone`s,
 so descriptor tables and process trees are followed; without it a thread that uses a
 descriptor it did not open is attached to the table that has that descriptor and path, and
-the document notes `threads_without_clone`). `-ttt -T` are needed only for `--chain-gap-us`.
+the document notes `threads_without_clone`; since 2026-12-30 (RC7) only within one node of a
+capture set, and never a process whose `clone` the trace shows, whose table is what that call
+made it). `-ttt -T` are needed only for `--chain-gap-us`.
 The AIO calls are named (`io_setup`, `io_submit`, `io_getevents`, `io_pgetevents`,
 `io_destroy`): `strace` classes none of them in `%desc`, and a trace without them loses
 every libaio read and write with nothing to show for it. A context the trace shows

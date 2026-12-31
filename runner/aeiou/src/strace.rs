@@ -1299,9 +1299,10 @@ pub struct Tracer {
 }
 
 /// The node a task is of: a capture set's pids are numbered from their rank times
-/// `capset::PIDS_A_RANK`; one trace's are all one node's.
+/// `capset::PIDS_A_RANK`; one trace's are all one node's. A kept table's (`Tracer::forget`) is
+/// numbered so too, below 0.
 fn node(tid: i64) -> i64 {
-    tid / crate::capset::PIDS_A_RANK
+    tid.abs() / crate::capset::PIDS_A_RANK
 }
 
 impl Tracer {
@@ -1850,8 +1851,9 @@ impl Tracer {
             self.order.retain(|x| *x != tid);
             if !self.parent.contains_key(&tid) && Rc::strong_count(&t) == 1 && !t.borrow().is_empty() {
                 self.kept += 1;
-                self.tables.insert(-self.kept, t);
-                self.order.push(-self.kept);
+                let k = -(node(tid) * crate::capset::PIDS_A_RANK + self.kept);
+                self.tables.insert(k, t);
+                self.order.push(k);
             }
         }
         if self.instance_roots.is_empty() {
@@ -1992,6 +1994,12 @@ impl Tracer {
         f
     }
 
+    /// Whether the trace shows whose child `tid` is, or may once a clone it has begun returns: its
+    /// table is then what that clone made it, its parent's own or a copy.
+    fn origin_shown(&self, tid: i64) -> bool {
+        self.parent.contains_key(&tid) || self.pending.iter().any(|(p, c)| CLONES.contains(&c.0.as_str()) && *p != tid && node(*p) == node(tid))
+    }
+
     /// The open file behind `fd` as `tid` sees it. The `-yy` path wins over a stale table.
     fn file(&mut self, tid: i64, fd: Option<i64>, path: Option<&str>) -> Option<FileRef> {
         let fd = fd?;
@@ -2008,13 +2016,19 @@ impl Tracer {
             }
         }
         let path = path?;
-        // not this thread's open: a thread sharing another's table, traced without `clone`
+        // not this thread's open: a thread sharing another's table, traced without `clone`; the
+        // whole table is one where neither's clone is shown, and only the file where one's is, for
+        // two processes may hold one descriptor (RC7: Python's `fstat` of its standard input)
         for t in self.order.clone() {
+            if node(t) != node(tid) {
+                continue;
+            }
             let other = self.tables[&t].clone();
             let g = other.borrow().get(&fd).cloned();
             if let Some(g) = g {
                 if g.borrow().name.as_ref().is_some_and(|n| *n.borrow().path == *path) && !Rc::ptr_eq(&other, &table) {
-                    if table.borrow().is_empty() {
+                    let unshown = |t2: &i64| Rc::ptr_eq(&self.tables[t2], &other) && !self.parent.contains_key(t2);
+                    if table.borrow().is_empty() && !self.origin_shown(tid) && self.order.iter().any(unshown) {
                         for t2 in self.order.clone() {
                             if Rc::ptr_eq(&self.tables[&t2], &table) {
                                 self.tables.insert(t2, other.clone());
@@ -3656,6 +3670,73 @@ mod tests {
         t.line("100 1.000001 clone(child_stack=NULL, flags=SIGCHLD <unfinished ...>\n");
         t.line("101 1.000002 openat(AT_FDCWD</d>, \"/d/b\", O_RDONLY) = 3</d/b> <0.000010>\n");
         assert_eq!(t.parent.get(&101), Some(&100));
+    }
+
+    /// The files each lane's reads are of, by an export of `text` under `/data`: `(lane, open id)` a
+    /// read, the lane that made each open, and the notes.
+    fn reads_of(text: &str) -> (Vec<(i64, i64)>, HashMap<i64, i64>, Value) {
+        let mut out = Vec::new();
+        crate::export::strace(&|| Ok(Box::new(text.as_bytes())), "/data", &[], Some("/data"), &mut out).unwrap();
+        let docs: Vec<Value> = String::from_utf8(out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let n = |v: &Value, k: &str| v[k].as_i64().unwrap();
+        let opened = docs[1..].iter().filter(|v| v["op"] == "open").map(|v| (n(v, "fd"), n(v, "lane"))).collect();
+        (docs[1..].iter().filter(|v| v["op"] == "read").map(|v| (n(v, "lane"), n(v, "fd"))).collect(), opened, docs[0]["notes"].clone())
+    }
+
+    /// RC7 (2026-12-30): a task whose first descriptor was one another held too (Python's `fstat`
+    /// of its standard input) was given the other's whole table, though the trace shows whose child
+    /// each is, or they are two nodes': one's open then took the other's of the same number.
+    #[test]
+    fn two_processes_that_hold_the_same_descriptor_keep_a_table_each() {
+        const NULL: &str = "fstat(0</dev/null>, {st_mode=S_IFCHR|0666, ...}) = 0 <0.000010>";
+        let set = crate::capset::PIDS_A_RANK;
+        let vfork = "vfork( <unfinished ...>";
+        // each `who` in turn: its standard input, its open, then reads of all of them in turn
+        let work = |who: &[i64]| {
+            let mut s = String::new();
+            for (k, p) in who.iter().enumerate() {
+                s += &format!("{p} 2.{k:03}000 {NULL}\n");
+            }
+            for (k, p) in who.iter().enumerate() {
+                s += &format!("{p} 3.{k:03}000 openat(AT_FDCWD</data>, \"f\", O_RDONLY) = 3</data/f> <0.000010>\n");
+            }
+            for i in 0..3 {
+                for (k, p) in who.iter().enumerate() {
+                    s += &format!("{p} 4.{i}{k:02}000 read(3</data/f>, \"\"..., 4096) = 4096 <0.000010>\n");
+                }
+            }
+            s
+        };
+        let fork = |p: i64, c: i64| format!("{p} 1.000000 clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|SIGCHLD, child_tidptr=0x7f) = {c} <0.000010>\n");
+        for (what, text, tasks) in [
+            ("two children", fork(10, 11) + &fork(10, 12) + &work(&[11, 12]), 2),
+            ("the first process after its child", fork(10, 11) + &work(&[11, 10]), 2),
+            ("a child of each of two, neither clone returned", fork(10, 11) + &format!("10 1.100000 {vfork}\n11 1.100000 {vfork}\n") + &work(&[12, 13]) + "10 5.000000 <... vfork resumed>) = 12 <3.900000>\n11 5.000000 <... vfork resumed>) = 13 <3.900000>\n", 2),
+            ("three nodes", work(&[10, set + 10, 2 * set + 10]), 3),
+            // the first node's process has ended, what it left open is no other node's
+            ("a node after another", work(&[10]) + "10 5.000000 +++ exited with 0 +++\n" + &work(&[set + 10]), 2),
+        ] {
+            let (reads, opened, notes) = reads_of(&text);
+            assert_eq!((reads.len(), opened.len()), (3 * tasks, tasks), "{what}: {notes}");
+            for (lane, fd) in &reads {
+                assert_eq!(opened[fd], *lane, "{what}: lane {lane} reads the open {fd} of another: {reads:?}");
+            }
+            assert_eq!(notes.get("descriptors_without_open"), None, "{what}");
+        }
+        // what one node left open is not another's, though it reads a descriptor of the same
+        let held = format!("10 1.000000 openat(AT_FDCWD</data>, \"f\", O_RDONLY) = 3</data/f> <0.000010>\n10 1.100000 +++ exited with 0 +++\n{} 2.000000 read(3</data/f>, \"\"..., 4096) = 4096 <0.000010>\n", set + 10);
+        let (reads, opened, notes) = reads_of(&held);
+        assert_eq!((reads, opened.len(), notes["opens_synthesized"].as_i64()), (vec![(1, 1)], 2, Some(1)));
+
+        // threads still share: by their clone, or, no clone shown, by the descriptor they use
+        let thread = |by: &str| format!("{by}10 2.000000 openat(AT_FDCWD</data>, \"f\", O_RDONLY) = 3</data/f> <0.000010>\n11 2.100000 read(3</data/f>, \"\"..., 4096) = 4096 <0.000010>\n11 2.200000 openat(AT_FDCWD</data>, \"g\", O_RDONLY) = 4</data/g> <0.000010>\n10 2.300000 read(4</data/g>, \"\"..., 4096) = 4096 <0.000010>\n");
+        for by in [String::new(), format!("10 1.000000 clone({THREAD}) = 11 <0.000010>\n")] {
+            let (reads, opened, _) = reads_of(&thread(&by));
+            assert_eq!((reads, opened.len()), (vec![(1, 0), (0, 1)], 2), "{by}");
+        }
+        // a vfork's child has a table of its own, with what its parent held
+        let (reads, opened, _) = reads_of(&(String::from("10 1.000000 openat(AT_FDCWD</data>, \"f\", O_RDONLY) = 3</data/f> <0.000010>\n10 1.100000 vfork( <unfinished ...>\n11 1.200000 read(3</data/f>, \"\"..., 4096) = 4096 <0.000010>\n11 1.300000 close(3</data/f>) = 0 <0.000010>\n10 1.400000 <... vfork resumed>) = 11 <0.300000>\n10 1.500000 read(3</data/f>, \"\"..., 4096) = 4096 <0.000010>\n")));
+        assert_eq!((reads, opened.len()), (vec![(1, 0), (0, 0)], 1));
     }
 
     /// The ops an export of `text` under `/data` writes, `[op, path, to]` each, and its lanes.
