@@ -376,3 +376,17 @@ moves a published number is not here until the user has accepted it.
 - **Fix:** A trace's files are kept by open id, as the trace's own metrics keep them.
 - **Evidence:** a_dry_run_of_a_trace_knows_a_file_by_its_open: the two documents differed (12488
   distinct bytes against 8392), now equal; dl.py deleted now equal.
+
+## 28. Two processes that held the same descriptor were given one descriptor table
+
+- **Level:** S1, common
+- **Where:** runner/aeiou/src/strace.rs `Tracer::file`, `forget`
+- **Found by:** Round 6 finder (trace), finding 1
+- **Defect:** A task whose first descriptor another task held too (Python's fstat of its
+  standard input) took that task's whole table, though the trace shows whose child each is, or
+  they are two nodes of a capture set.
+- **Fix:** Tables are joined only within a node and where neither task's clone is shown; a kept
+  table remembers its node.
+- **Evidence:** two_processes_that_hold_the_same_descriptor_keep_a_table_each (9 layouts); a
+  three-node set 716 descriptors_without_open to none; par2 32 runs of 1 op to 2 of 16; no
+  committed or published trace moves.

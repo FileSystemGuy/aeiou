@@ -2001,13 +2001,18 @@ impl Tracer {
         f
     }
 
-    /// Whether the trace shows whose child `tid` is, or may once a clone it has begun returns: its
-    /// table is then what that clone made it, its parent's own or a copy. An unfinished clone is
-    /// its own only if its first descriptor `fd`, of `g`, can be the caller's: one held from before
-    /// the trace, or one the caller has.
-    fn origin_shown(&self, tid: i64, fd: i64, g: &FileRef) -> bool {
+    /// Whether `tid`, its table empty, whose first descriptor is `fd` of `g`, a file of the table
+    /// `of`, is a thread that shares it, its clone not shown. Not where the trace shows whose child
+    /// it is, or may once a clone that can be its own returns (the caller has `g`): its table is then
+    /// what that clone made it. A file held from before the trace may be two processes', so then
+    /// no unfinished clone may be, and one that shares `of` must have no clone shown either.
+    fn shares_unshown(&self, tid: i64, fd: i64, g: &FileRef, of: &Table) -> bool {
+        let held = g.borrow().held;
         let has = |p: &i64| self.tables.get(p).is_some_and(|t| t.borrow().get(&fd).is_some_and(|f| Rc::ptr_eq(f, g)));
-        self.cloned.contains(&tid) || self.pending.iter().any(|(p, c)| CLONES.contains(&c.0.as_str()) && *p != tid && node(*p) == node(tid) && (g.borrow().held || has(p)))
+        let unshown = |t: &i64| Rc::ptr_eq(&self.tables[t], of) && (!self.cloned.contains(t) || self.heirs.contains(t));
+        !self.cloned.contains(&tid)
+            && !self.pending.iter().any(|(p, c)| CLONES.contains(&c.0.as_str()) && *p != tid && node(*p) == node(tid) && (held || has(p)))
+            && (!held || self.order.iter().any(unshown))
     }
 
     /// The open file behind `fd` as `tid` sees it. The `-yy` path wins over a stale table.
@@ -2027,8 +2032,8 @@ impl Tracer {
         }
         let path = path?;
         // not this thread's open: a thread sharing another's table, traced without `clone`; the
-        // whole table is one where neither's clone is shown, and only the file where one's is, for
-        // two processes may hold one descriptor (RC7: Python's `fstat` of its standard input)
+        // whole table is one where that is so (`shares_unshown`), and only the file else, for two
+        // processes may hold one descriptor (RC7: Python's `fstat` of its standard input)
         for t in self.order.clone() {
             if node(t) != node(tid) {
                 continue;
@@ -2037,8 +2042,7 @@ impl Tracer {
             let g = other.borrow().get(&fd).cloned();
             if let Some(g) = g {
                 if g.borrow().name.as_ref().is_some_and(|n| *n.borrow().path == *path) && !Rc::ptr_eq(&other, &table) {
-                    let unshown = |t2: &i64| Rc::ptr_eq(&self.tables[t2], &other) && (!self.cloned.contains(t2) || self.heirs.contains(t2));
-                    if table.borrow().is_empty() && !self.origin_shown(tid, fd, &g) && self.order.iter().any(unshown) {
+                    if table.borrow().is_empty() && self.shares_unshown(tid, fd, &g, &other) {
                         for t2 in self.order.clone() {
                             if Rc::ptr_eq(&self.tables[&t2], &table) {
                                 self.tables.insert(t2, other.clone());
@@ -3752,13 +3756,15 @@ mod tests {
         let read = "11 2.200000 read(3</data/f>, \"\"..., 4096) = 4096 <0.000010>\n";
         let made = |by: i64, t: i64, c: i64| format!("{by} {t}.000000 clone({THREAD}) = {c} <0.000010>\n");
         for (what, text) in [
-            ("its creator ended", made(13, 1, 12) + "13 1.200000 +++ exited with 0 +++\n" + open + read + again),
-            ("its creator's creator too", made(14, 1, 13) + "14 1.100000 +++ exited with 0 +++\n" + &made(13, 1, 12) + "13 1.200000 +++ exited with 0 +++\n" + open + read + again),
+            ("its creator ended", made(13, 1, 12) + "13 1.200000 +++ exited with 0 +++\n" + open + read + &again),
+            ("the same, the first open before the trace", made(13, 1, 12) + "13 1.200000 +++ exited with 0 +++\n" + &read.replace("11 2.2", "12 2.1") + read + &again),
+            ("its creator's creator too", made(14, 1, 13) + "14 1.100000 +++ exited with 0 +++\n" + &made(13, 1, 12) + "13 1.200000 +++ exited with 0 +++\n" + open + read + &again),
+            ("of a process whose clone is shown", fork(13, 12) + open + read + &again),
             ("another's vfork unfinished", format!("{open}30 2.100000 {vfork}\n{read}30 2.300000 <... vfork resumed>) = 31 <0.200000>\n{again}")),
             ("two others'", format!("{open}30 2.100000 {vfork}\n40 2.150000 {vfork}\n{read}30 2.300000 <... vfork resumed>) = 31 <0.200000>\n40 2.400000 <... vfork resumed>) = 41 <0.200000>\n{again}")),
         ] {
             let (reads, opened, notes) = reads_of(&text);
-            assert_eq!((reads.iter().map(|r| r.1).collect::<Vec<_>>(), opened.len()), (vec![0, 1], 2), "{what}: {notes}");
+            assert_eq!((reads.iter().map(|r| r.1).collect::<Vec<_>>(), opened.len()), (if what.contains("before") { vec![0, 0, 1] } else { vec![0, 1] }, 2), "{what}: {notes}");
         }
         // a vfork's child has a table of its own, with what its parent held
         let (reads, opened, _) = reads_of(&(String::from("10 1.000000 openat(AT_FDCWD</data>, \"f\", O_RDONLY) = 3</data/f> <0.000010>\n10 1.100000 vfork( <unfinished ...>\n11 1.200000 read(3</data/f>, \"\"..., 4096) = 4096 <0.000010>\n11 1.300000 close(3</data/f>) = 0 <0.000010>\n10 1.400000 <... vfork resumed>) = 11 <0.300000>\n10 1.500000 read(3</data/f>, \"\"..., 4096) = 4096 <0.000010>\n")));
