@@ -86,3 +86,18 @@ published number is not here until the user has accepted it.
   the time to first token, where the old number says 0.00 % of both. An independent reading then
   found that what was late before a submission could be counted (37 for 30, up to 0.9 % of the
   sum in a fuzz); mended before the push, with a test of its own.
+
+## 6. Under mmap every read faulted in a buffer it never used, inside the phase's time
+
+- **Level:** S1, common
+- **Where:** runner/aeiou/src/run.rs ring_need, issue_blocking, lane_moves; backend.rs Mmap
+- **Found by:** Round 5's review of the run (findings/run.md); reproduced on v0.10.2's code.
+- **Defect:** A read that only touches the mapping's pages was handed a slice of the read ring
+  as long as itself, so the ring grew to the largest read inside the phase; the limits check
+  counted it too and refused 300 replicas of gpt2-random for 36 GiB.
+- **Fix:** Such a read is Backend::touch, which takes a length and no buffer; ring_need and a
+  timeline's lanes take nothing for it. --mmap-consume copy and an object's read are as they
+  were.
+- **Evidence:** run::tests::a_read_that_touches_a_mapping_takes_no_buffer. gpt2-random warm, 6
+  alternated pairs: wall 0.062-0.069 s before, 0.024-0.025 after; resident 263 MiB before, 138
+  after; --replicas 300 runs.

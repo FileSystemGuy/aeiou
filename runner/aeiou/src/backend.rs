@@ -317,6 +317,11 @@ pub trait Backend: Send {
     fn open(&mut self, path: &CStr, flags: u64, mode: u32) -> io::Result<OpenFile>;
     /// `read(2)` at the file position, or `pread(2)` at `offset`.
     fn read(&mut self, file: &OpenFile, buf: &mut [u8], offset: Option<i64>) -> io::Result<usize>;
+    /// `mmap`'s read of `len` bytes at `offset` that touches the pages and copies nothing, so takes
+    /// no buffer (`RunOpts::touches`); no other API has one.
+    fn touch(&mut self, _file: &OpenFile, _len: usize, _offset: i64) -> io::Result<usize> {
+        Err(io::Error::from_raw_os_error(libc::EOPNOTSUPP))
+    }
     fn write(&mut self, file: &OpenFile, buf: &[u8], offset: Option<i64>) -> io::Result<usize>;
     fn lseek(&mut self, file: &OpenFile, offset: i64, whence: Whence) -> io::Result<i64>;
     fn ioctl(&mut self, file: &OpenFile, request: IoctlRequest) -> io::Result<()>;
@@ -958,25 +963,16 @@ impl Mmap {
             None => file.size.store(-1, Ordering::Release),
         }
     }
-}
 
-impl Backend for Mmap {
-    fn positional(&self) -> bool {
-        true
-    }
-
-    fn open(&mut self, path: &CStr, flags: u64, mode: u32) -> io::Result<OpenFile> {
-        self.sync.open(path, flags, mode)
-    }
-
-    fn read(&mut self, file: &OpenFile, buf: &mut [u8], offset: Option<i64>) -> io::Result<usize> {
-        let Some(off) = offset else { return self.sync.read(file, buf, None) };
+    /// A read of `want` bytes at `off`: its pages made resident and mapped, and copied `into` a
+    /// buffer as long, or touched where they are.
+    fn fetch(&mut self, file: &OpenFile, want: usize, off: i64, into: Option<&mut [u8]>) -> io::Result<usize> {
         let off = off as usize;
         let (ptr, len) = self.mapping(file)?;
         if off >= len {
             return Ok(0);
         }
-        let n = buf.len().min(len - off);
+        let n = want.min(len - off);
         if n == 0 {
             return Ok(0);
         }
@@ -991,15 +987,15 @@ impl Backend for Mmap {
             check_int(unsafe { libc::madvise(ptr.add(lo) as *mut libc::c_void, off + n - lo, advice) })?;
             self.stats.advised.fetch_add(1, Ordering::Relaxed);
         }
-        match self.consume {
-            MmapConsume::Copy => {
-                // SAFETY: `[off, off + n)` is inside the mapping, and `buf` is the actor's own buffer
+        match into {
+            Some(buf) => {
+                // SAFETY: `[off, off + n)` is inside the mapping, and `buf` is the actor's own buffer of `want`
                 unsafe { std::ptr::copy_nonoverlapping(ptr.add(off), buf.as_mut_ptr(), n) };
                 self.stats.copied_bytes.fetch_add(n as u64, Ordering::Relaxed);
             }
             // populated: the range is resident and mapped already
-            MmapConsume::Touch if self.mode == MmapMode::Populate => {}
-            MmapConsume::Touch => {
+            None if self.mode == MmapMode::Populate => {}
+            None => {
                 // one byte of each page: the first byte of the range, then every page start
                 let mut at = off;
                 let mut pages = 0u64;
@@ -1013,6 +1009,25 @@ impl Backend for Mmap {
             }
         }
         Ok(n)
+    }
+}
+
+impl Backend for Mmap {
+    fn positional(&self) -> bool {
+        true
+    }
+
+    fn open(&mut self, path: &CStr, flags: u64, mode: u32) -> io::Result<OpenFile> {
+        self.sync.open(path, flags, mode)
+    }
+
+    fn read(&mut self, file: &OpenFile, buf: &mut [u8], offset: Option<i64>) -> io::Result<usize> {
+        let Some(off) = offset else { return self.sync.read(file, buf, None) };
+        self.fetch(file, buf.len(), off, (self.consume == MmapConsume::Copy).then_some(buf))
+    }
+
+    fn touch(&mut self, file: &OpenFile, len: usize, offset: i64) -> io::Result<usize> {
+        self.fetch(file, len, offset, None)
     }
 
     fn write(&mut self, file: &OpenFile, buf: &[u8], offset: Option<i64>) -> io::Result<usize> {

@@ -446,7 +446,7 @@ pub fn estimate(model: &Model<'_>, opts: &RunOpts) -> Result<Need> {
                 p.threads += crate::run::SPARE_LANES as u64;
             }
             if let (Ok(p), false) = (&p, opts.event_loop()) {
-                need.lane_buffers += (p.threads - 1) * n * crate::run::lane_buffer_bytes(body, opts.buffer_bytes);
+                need.lane_buffers += (p.threads - 1) * n * crate::run::lane_buffer_bytes(body, opts);
             }
             p
         } else {

@@ -2517,8 +2517,9 @@ the event loop of §8. The choices and what they leave open are `DESIGN_REVIEW.m
   other op are the `sync` calls. Two options, both part of the configuration the
   coordinator compares (`--aio-depth`, like `--threads`, is a host's tuning and is not):
   - `--mmap-consume touch` (default) reads one byte of every page of the range and copies
-    nothing; `copy` copies the range into the actor's buffer (a loader that copies out of
-    the mapping). Either way the read returns only when every page has arrived, because a
+    nothing, so a thread takes no read ring (§4; 2026-12-30, RC6: one as large as the read was
+    faulted in, inside the phase's time, and counted by §11's check); `copy` copies the range into
+    the actor's buffer (a loader that copies out of the mapping). Either way the read returns only when every page has arrived, because a
     fault does not return before its page is read. The default charges `mmap` what the API
     costs and no more: under `read(2)` the kernel's copy out of the page cache is part of
     the call, under `O_DIRECT` and `mmap` there is none, and what the application then
@@ -2892,7 +2893,7 @@ host: tasks peak 36  open files peak 31  io-wq workers peak 0  …
 - **The other threads' memory** (2026-12-30, RC5: 400 sub-actors of a `parallel` took 6.3 GiB, and
   no line said so, whatever the host had). Under a thread-per-actor backend every thread that
   reads holds a read ring, and every one that writes a write ring, of `--buffer-mib` or its largest
-  op, to its end (§4). The walk above adds them up as they are held: a `parallel`'s
+  op, to its end (§4); a read that only touches a mapping (§9) takes none. The walk above adds them up as they are held: a `parallel`'s
   threads are kept between forks, so two forks one after the other hold the wider's; a loader's
   workers to its end; a trace's lanes together, and the widest `submit`'s members beside them, of
   their op's size; an object's write none (its part buffers, below). A thread that only stats holds

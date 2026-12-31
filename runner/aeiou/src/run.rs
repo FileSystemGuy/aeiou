@@ -302,6 +302,11 @@ impl RunOpts {
         self.backend.event_loop() || self.s3.event_loop()
     }
 
+    /// A read of a POSIX name touches a mapping's pages and copies nothing: it takes no buffer.
+    pub(crate) fn touches(&self) -> bool {
+        self.backend.mmap() && self.mmap_consume == MmapConsume::Touch
+    }
+
     /// Where the abstract's path `rel` lives: under its endpoint, or under `--root`.
     pub fn path(&self, rel: &str) -> PathBuf {
         self.endpoints.path(&self.root, rel)
@@ -2200,6 +2205,9 @@ pub(crate) fn issue_blocking(be: &mut dyn Backend, sh: &Shared, a: &mut ActorSta
             let fd = a.fd(op.path)?;
             let al = ALIGN as i64;
             let len = op.issue_len();
+            if sh.opts.touches() {
+                return be.touch(&fd, len as usize, op.offset).map(|n| n as i64);
+            }
             if sh.opts.backend.direct() && (op.offset % al != 0 || len % al != 0) {
                 // round out; O_DIRECT needs the offset, length, and buffer aligned
                 let (lo, hi) = round_out(op.offset, len);
@@ -2327,6 +2335,8 @@ fn reserve(sh: &Shared, rbuf: &mut Ring, wbuf: &mut Ring, op: &Op) -> std::io::R
 /// The bytes `op` takes of its thread's read ring, and of its write ring.
 pub(crate) fn ring_need(opts: &RunOpts, op: &Op) -> (usize, usize) {
     match op.kind {
+        // the pages of a mapping, touched where they are (`Backend::touch`)
+        OpKind::Read if opts.touches() && opts.endpoints.object(op.path).is_none() => (0, 0),
         OpKind::Read => {
             let len = op.issue_len();
             // what `issue_blocking` asks for (an object read's is not rounded: at most a page more)
@@ -2881,7 +2891,7 @@ impl Runner {
     /// wrong in the look is the run's to meet and say where it stands.
     fn ready(&mut self, model: &'static Model<'static>, template: &'static str, actor: i64, count: i64) {
         let body = &model.ast.actors[template].body;
-        let wants = lane_moves(body);
+        let wants = lane_moves(body, &self.sh.opts);
         // a timeline's lanes take theirs ahead of their first ops (`lane_thread`)
         if wants == (false, false) || crate::ast::body_has_timeline(body) || self.sh.aborted.load(Ordering::Relaxed) {
             return;
@@ -5127,16 +5137,17 @@ impl Runner {
 pub(crate) const BIND_LEAD_NS: i64 = 250_000_000;
 
 /// The buffers a timeline lane's thread allocates before its first op: a read's, a write's,
-/// each only where the body has such an op.
-fn lane_moves(body: &[crate::ast::Node]) -> (bool, bool) {
+/// each only where the body has such an op that takes one.
+fn lane_moves(body: &[crate::ast::Node], opts: &RunOpts) -> (bool, bool) {
     use crate::ast::{any_node, Node};
-    (any_node(body, &|n| matches!(n, Node::Read { .. })), any_node(body, &|n| matches!(n, Node::Write { .. })))
+    let reads = !opts.touches() || opts.endpoints.any_object();
+    (reads && any_node(body, &|n| matches!(n, Node::Read { .. })), any_node(body, &|n| matches!(n, Node::Write { .. })))
 }
 
 /// Their bytes a thread.
-pub(crate) fn lane_buffer_bytes(body: &[crate::ast::Node], buffer: usize) -> u64 {
-    let (reads, writes) = lane_moves(body);
-    (reads as u64 + writes as u64) * buffer as u64
+pub(crate) fn lane_buffer_bytes(body: &[crate::ast::Node], opts: &RunOpts) -> u64 {
+    let (reads, writes) = lane_moves(body, opts);
+    (reads as u64 + writes as u64) * opts.buffer_bytes as u64
 }
 
 /// The lane threads a timeline of run order keeps ready beyond those its lanes hold: its lanes
@@ -5325,7 +5336,7 @@ impl Runner {
         let topts = self.sh.opts.timeline.clone();
         let body = &model.ast.actors[template].body;
         let fed = crate::ast::body_has_run_order(body);
-        let (moves, lane_bytes) = (lane_moves(body), lane_buffer_bytes(body, self.sh.opts.buffer_bytes));
+        let (moves, lane_bytes) = (lane_moves(body, &self.sh.opts), lane_buffer_bytes(body, &self.sh.opts));
         let mut stopping = false;
         let label = format!("{template}#{actor}");
         loop {
@@ -5667,6 +5678,37 @@ mod tests {
             })
             .collect();
         assert_eq!(got, [(0, 1), (1, 1), (0, 1), (0, 0), (1, 0), (0, 1)]);
+    }
+
+    /// A read under `mmap` that touches its pages takes no buffer (RC6: a ring as large as the read
+    /// was faulted in for it, inside the phase's time, and a run refused for the memory); one that
+    /// copies does. The limits check counts what is taken.
+    #[test]
+    fn a_read_that_touches_a_mapping_takes_no_buffer() {
+        use crate::backend::{BackendKind, MmapConsume};
+        let dir = crate::testing::Gone::dir("touch");
+        std::fs::File::create(dir.join("f0")).unwrap().set_len(64 << 20).unwrap();
+        let f = r#"{"file":{"dataset":"d","id":0}}"#;
+        let m = crate::testing::model(&format!(r#"{{"ast":"0.36","name":"t","datasets":{{"d":{{"pattern":"f{{id}}","layout":"whole","access":"indexed","count":1,"size":{{"const":{0}}},"seed":7}}}},
+            "actors":{{"a":{{"count":1,"body":[{{"open":{{"file":{f},"flags":["RDONLY"]}}}},{{"read":{{"file":{f},"len":{0}}}}},{{"close":{{"file":{f}}}}}]}}}}}}"#, 64 << 20), 1);
+        for (consume, held) in [(MmapConsume::Touch, 0), (MmapConsume::Copy, 64 << 20)] {
+            let mut sh = crate::testing::shared(&dir, BackendKind::Mmap);
+            Arc::get_mut(&mut sh).unwrap().opts.mmap_consume = consume;
+            let mut r = Runner::new(sh.clone(), instance(), "a", 0, true, None);
+            r.ready(m, "a", 0, 1);
+            let mut vm = Vm::new(m, "a", 0, 1);
+            vm.start(&m.ast.actors["a"].body);
+            drive(&mut vm, &mut r).unwrap();
+            assert_eq!((r.rbuf.cap, r.a.st.bytes_read), (held, 64 << 20), "{consume:?}");
+            let need = crate::limits::estimate(m, &sh.opts).unwrap();
+            assert_eq!(need.thread_buffers, held as u64, "{consume:?}");
+            // a timeline's lanes likewise
+            assert_eq!(lane_buffer_bytes(&m.ast.actors["a"].body, &sh.opts), if held == 0 { 0 } else { 1 << 20 }, "{consume:?}");
+        }
+    }
+
+    fn instance() -> Arc<Instance> {
+        Arc::new(Instance { channels: Mutex::new(HashMap::new()), fork: AtomicU64::new(0), loaders: Mutex::new(Vec::new()), watch: Arc::new(Watch::new("a#0".into())) })
     }
 
     /// A lane's thread started as the run is aborted takes no buffers: with hundreds of lanes a
