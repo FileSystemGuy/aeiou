@@ -2202,6 +2202,14 @@ def test_faiss_kit_builds_searches_fits_and_faults_the_case_s_index(tmp_path):
         r, _ = fit(*args)
         assert r.returncode == 1 and why in r.stderr, r.stderr
     assert fit("--queries", 40, "--batch", 20, "--threads", 8, "--set", "threads=5", "--set", "batch=4")[1] == {"threads": 5, "batch": 4, "calls": 2}
+    # one of the two by --set was taken for both, the threads' multiple again; both are the caller's
+    r, _ = fit("--queries", 40, "--batch", 8, "--set", "threads=4")
+    assert r.returncode == 1 and "--threads is needed with --batch above 1" in r.stderr, r.stdout
+    assert fit("--queries", 40, "--batch", 8, "--set", "threads=4", "--set", "batch=2")[1] == {"threads": 4, "batch": 2, "calls": 5}
+    # a call has no more queries than there are: 1,000 were counted for 40, and equal slices of 40 refused
+    r, got = fit("--queries", 40, "--threads", 2, "--batch", 1000)
+    assert got == {"threads": 2, "batch": 20, "calls": 1} and r.stderr == ""
+    assert fit("--queries", 40, "--threads", 8, "--batch", 1001)[1] == {"threads": 8, "batch": 5, "calls": 1}
 
     r, calls = _standin_run(tmp_path, kit / "faults.py", "out", "sift/sift_query.fvecs", "--queries", 1, "--threads", 1, cwd=tmp_path)
     assert r.returncode == 0, r.stderr

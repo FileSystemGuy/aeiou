@@ -177,3 +177,20 @@ moves a published number is not here until the user has accepted it.
   each. The message on other ranks' files says some may be that rank's alone.
 - **Evidence:** Real torch 2.13 checkpoints of two threads on one and two ranks are refused, of
   one thread taken. Both test_dcp_load_params tests fail before.
+
+## 13. FAISS's params.py planned the threads' multiple of a search's reads
+
+- **Level:** S1, common
+- **Where:** workloads/vector-search/faiss-ivf-ondisk/kit/params.py
+- **Found by:** Review, the real application, round 6 (smallkits)
+- **Defect:** The abstract's threads each issue their own calls, and the kit took search.py's
+  --threads and --batch as if they were the abstract's: a search of 4 threads was planned at 4
+  times its reads (40,966 for 10,246).
+- **Fix:** The kit takes search.py's own --threads, --batch and --queries and converts them to
+  the slices faiss makes; --calls is gone; slices of unequal length are refused unless given by
+  --set. After the review: --set stands in for --threads only if it gives both threads and
+  batch, and a call has no more queries than there are.
+- **Evidence:** Real faiss-cpu 1.15.1 touches 10,240 lists for 320 queries, planned 10,246 with
+  the index's 6 reads. test_faiss_kit_builds_searches_fits_and_faults_the_case_s_index fails
+  before. The review's two cases, 2,560 and 16,000 list reads planned for 640, are in the same
+  test and fail before 6ceeb2cf.

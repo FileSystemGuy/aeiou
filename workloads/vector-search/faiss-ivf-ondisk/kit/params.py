@@ -35,7 +35,8 @@ def whole(lines):
 def load(threads, batch, queries, given=()):
     """The abstract's load of search.py's: `threads` the slices FAISS cuts a call of `batch` queries into, `batch` the
     queries of one slice, `calls` the calls `queries` make. `given` are the names --set gives, not judged here."""
-    if threads < 1 and batch > 1 and "threads" not in given:
+    batch = min(batch, queries)                       # search.py's last call, and here its only one, has what there is
+    if threads < 1 and batch > 1 and not {"threads", "batch"} <= set(given):
         raise SystemExit("params.py: --threads is needed with --batch above 1: the OpenMP threads the traced search had (search.py's default "
                          "is every CPU of its host)")
     slices = max(1, min(threads, batch))
