@@ -2796,3 +2796,22 @@ fn a_save_pruned_by_a_link_s_name_in_the_root_is_not_called_kept() {
     let err = text(&tool(&["metrics", s(&d.join("t.strace")), "--root", "/d"])).1;
     assert!(!err.contains("link"), "{err}");
 }
+
+/// A rotation whose files are all of one template, `ckpt.0` to `ckpt.2`: each save lost, the one
+/// the oldest name gave up, is counted deleted once (RC6: twice).
+#[test]
+fn a_rotation_s_deletions_are_counted_once() {
+    let d = tmp("rotated");
+    let mut calls = vec![];
+    for n in 0..6u64 {
+        for k in [2, 1] {
+            if n >= k {
+                calls.push((7, 1000 * n + 2 - k, format!("rename(\"/d/ckpt.{}\", \"/d/ckpt.{k}\") = 0", k - 1)));
+            }
+        }
+        calls.extend(saved(1000 * n + 10, "ckpt.0"));
+    }
+    let doc = digest_of(&d, &timed_strace(&calls), &[]);
+    let site = doc["sites"].as_array().unwrap().iter().find(|s| s["kind"] == "bulk_write").unwrap();
+    assert_eq!(site["retention"], json!({"verdict": "keeps", "n": 2, "deleted": 3, "unsafe": 0}));
+}

@@ -1216,11 +1216,15 @@ impl Digester {
             if written {
                 self.by_id[tpl].over.push((p, (t2, p2)));
             }
-            self.by_id[t2].removes.push((t, p2));
             // a save under a name it was given goes as another takes the name; one written for
             // that name is `over`'s
-            if let Some((w, i)) = before.filter(|&b| self.moved(b, (t2, p2)) && !by.is_some_and(|by| by.0 == b.0 && !self.moved(by, (tpl, p)))) {
+            let its = before.filter(|&b| self.moved(b, (t2, p2)) && !by.is_some_and(|by| by.0 == b.0 && !self.moved(by, (tpl, p))));
+            if let Some((w, i)) = its {
                 self.by_id[w].gone.push((t, i));
+            }
+            // once, as an unlink's (RC6: a rotation's were counted by both)
+            if its.is_none_or(|b| b.0 != t2) {
+                self.by_id[t2].removes.push((t, p2));
             }
         }
     }

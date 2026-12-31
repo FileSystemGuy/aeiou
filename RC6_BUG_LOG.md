@@ -309,3 +309,14 @@ published number is not here until the user has accepted it.
 - **Fix:** Noted and warned of (opens_linked_within_root); where such an open may write, a
   retention of kept is undecided.
 - **Evidence:** trace_tool::a_save_pruned_by_a_link_s_name_in_the_root_is_not_called_kept.
+
+## 22. A rotation's deletions were counted twice in the digest
+
+- **Level:** S1, rare
+- **Where:** runner/aeiou/src/digest.rs Digester::renamed
+- **Found by:** Round 5's second reading of the trace fixes (findings/trace2.md, 4); reproduced
+  with its captures.
+- **Defect:** Mends 7a5b94c3, unpushed: a rename over a save counted it by the open that wrote
+  it and by its name, 6 for 3.
+- **Fix:** Counted once where both are of one template, as an unlink's is.
+- **Evidence:** trace_tool::a_rotation_s_deletions_are_counted_once.
