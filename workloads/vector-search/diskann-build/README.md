@@ -59,7 +59,7 @@ build's calls are plain `read` and `write`.
 s a shard as an upper bound; the untraced build took 161 s in all), not fitted. Shards are
 modeled at one size (traced 52 to 111 MB); streams the builder interleaves are issued in turn;
 the files' small headers and probes are not modeled; the unsharded build is not modeled, nor a base
-that is not fp32 (`kit/params.py` refuses one). The two
+that is not fp32, nor the `mips` metric or `pq_disk_bytes` (`kit/params.py` refuses each). The two
 `lseek`s a row of the last partial block are counted by the stream's fill, `ceil(8,191 ÷ row)`
 rows each, not by the rows themselves: 165,024 a pass for 164,992 in the case (512-byte rows),
 but more where a row is a large part of a fill, 480 for 316 at 1,536 dimensions (500 points, a 1

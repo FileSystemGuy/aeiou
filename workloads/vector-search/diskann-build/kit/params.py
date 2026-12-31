@@ -49,7 +49,10 @@ size = lambda name: os.path.getsize(os.path.join(a.index, a.prefix + name))
 # the disk index's header is DiskANN's save_bin of u64s: points, dimensions, medoid, a node's bytes (its vector,
 # its neighbour count, and `degree` neighbours, as the layout read it from the merged graph), ...
 with open(os.path.join(a.index, a.prefix + "_disk.index"), "rb") as f:
-    points, _, _, node = struct.unpack("<8x4Q", f.read(40))
+    points, held, _, node = struct.unpack("<8x4Q", f.read(40))
+if held != dim:                                      # the degree came out one too high for mips, and below zero for pq_disk_bytes
+    sys.exit(f"params.py: {a.prefix}_disk.index holds vectors of {held} dimensions where the base's have {dim}: a build with the mips "
+             "metric or with pq_disk_bytes, which diskann_build does not model (l2 with whole vectors is what it does)")
 sectors = 1 + -(-points // max(1, 4096 // node)) * -(-node // 4096)
 if size("_disk.index") // 4096 != sectors:
     sys.exit(f"params.py: {a.prefix}_disk.index is {size('_disk.index') // 4096} sectors where its header's "

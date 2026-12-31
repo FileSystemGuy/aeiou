@@ -280,6 +280,10 @@ def test_diskann_build_params_from_a_trace_and_the_files_the_build_left(tmp_path
     r = _run(DISKANN_BUILD / "params.py", trace, base, index, "a doc")
     assert r.returncode == 1 and r.stderr.strip() == ("params.py: ann_disk.index is 30 sectors where its header's 1,000 points of "
                                                       "100 bytes take 26"), r.stderr
+    # a build with mips writes 17 dimensions a node, one with pq_disk_bytes its codes: a wrong degree, 9 or below zero (RC8)
+    (index / "ann_disk.index").write_bytes(disk[:16] + struct.pack("<Q", 17) + disk[24:32] + struct.pack("<Q", 104) + disk[40:] + bytes(4096 * 27 - len(disk)))
+    r = _run(DISKANN_BUILD / "params.py", trace, base, index, "a doc")
+    assert r.returncode == 1 and r.stdout == "" and "holds vectors of 17 dimensions where the base's have 16" in r.stderr, r.stdout + r.stderr
     (index / "ann_disk.index").write_bytes(disk + bytes(4096 * 26 - len(disk)))
     r = _run(DISKANN_BUILD / "params.py", trace, base, index, "a doc", "--set", "pq_train=59000000000", "--set", "build_time=2")
     assert r.returncode == 0, r.stderr
