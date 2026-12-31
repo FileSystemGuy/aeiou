@@ -368,3 +368,15 @@ published number is not here until the user has accepted it.
   u:PASSWORD@h. Older than this round.
 - **Fix:** A Host's part before its @ is dropped.
 - **Evidence:** aeiou-capture-shim tests::a_host_loses_its_user_and_password.
+
+## 27. aeiou-catalog write recorded another plan of ior-easy and ior-hard under AEIOU_RANKS, with no word
+
+- **Level:** S1, rare
+- **Where:** builder/aeiou/catalog.py (_dry_run)
+- **Found by:** Round 5's review of the builder: the catalog written with each AEIOU_ option set
+- **Defect:** The plans of IO500's phases follow the number of hosts, and the catalog's dry run
+  took it from the environment or a configuration file: with AEIOU_RANKS=2 ior-hard's recorded
+  fingerprint became 06135901 for d138c62e, exit 0.
+- **Fix:** The dry run is told --ranks 1.
+- **Evidence:** The new test (AEIOU_RANKS=2, ior-hard's recorded fingerprint) fails on the old
+  code and passes.

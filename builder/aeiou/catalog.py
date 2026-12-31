@@ -630,7 +630,8 @@ def runner_args(ast: pathlib.Path, name: str, params: pathlib.Path | None) -> li
 def _dry_run(runner: str, run: dict, gpus: int, seed: int, length: tuple | None, tmp: pathlib.Path, instances: bool = False) -> dict:
     out = tmp / f"{run['abstract']['doc']['name']}.{seed}.{length[1] if length else 'case'}.json"
     cmd = [runner, "dry-run", *runner_args(run["abstract"]["path"], run.get("ast"), run["params"]), "--replicas", str(gpus), "--seed", str(seed),
-           "--metrics-json", str(out)]
+           # said, or AEIOU_RANKS or a configuration file would: IO500's plans follow the hosts
+           "--ranks", "1", "--metrics-json", str(out)]
     if length:
         cmd += ["--param", f"{length[0]}={length[1]}"]
     if instances:

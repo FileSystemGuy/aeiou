@@ -174,6 +174,17 @@ def test_capture_records_are_refused(tree, old, new, message):
     assert any(message in p for p in problems(tree)), problems(tree)
 
 
+@pytest.mark.skipif(not RUNNER.exists(), reason="needs the runner binary")
+def test_a_shape_is_measured_on_one_host_whatever_the_environment_says(tmp_path, monkeypatch):
+    """RC6: with AEIOU_RANKS=2 in the environment `write` recorded another plan of ior-hard, with no word."""
+    c = WORKLOADS / "benchmarks" / "io500" / "ior-hard" / "cases" / "toy-4-ranks"
+    recorded = json.loads((c / "shape.json").read_text())["runs"][0]
+    monkeypatch.setenv("AEIOU_RANKS", "2")
+    run = {"ast": "ior_hard", "params": c / "case.lock.json", "abstract": {"path": c.parents[1] / "ior_hard.ast.json", "doc": {"name": "ior_hard"}}}
+    doc = catalog._dry_run(str(RUNNER), run, recorded["replicas"], 1, None, tmp_path)
+    assert doc["fingerprint"] in json.dumps(recorded)
+
+
 def test_a_trace_without_a_pair(tree):
     shutil.copy(tree / CASE / "captures" / "2026-10-01" / "trace.metrics.json", tree / CASE / "captures" / "2026-10-01" / "second.metrics.json")
     assert any("second.metrics.json: a trace no [[pair]]" in p for p in problems(tree))
@@ -786,7 +797,7 @@ def test_the_defaults_of_a_mechanism_without_cases(tree, defaults, message):
 
 def test_a_dry_run_that_fails_names_its_command(tmp_path):
     run = {"abstract": {"path": tmp_path / "x.ast.json", "doc": {"name": "x"}}, "params": None}
-    with pytest.raises(catalog.BuildError, match=r"^false dry-run .*x\.ast\.json --replicas 2 --seed 1 --metrics-json .*: exit 1"):
+    with pytest.raises(catalog.BuildError, match=r"^false dry-run .*x\.ast\.json --replicas 2 --seed 1 --ranks 1 --metrics-json .*: exit 1"):
         catalog._dry_run("false", run, 2, 1, None, tmp_path)
 
 
