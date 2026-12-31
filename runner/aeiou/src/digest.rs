@@ -355,9 +355,21 @@ fn is_tmp(c: u8) -> bool {
     c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_'
 }
 
+/// Whether `comp` is a name Rust's `tempfile` makes, safetensors' among them: `.tmp` and six
+/// letters or digits (RC7).
+fn is_rust_tmp(comp: &str) -> bool {
+    comp.len() == 10 && comp.strip_prefix(".tmp").is_some_and(|r| r.bytes().all(|c| c.is_ascii_alphanumeric()))
+}
+
+/// Whether such a name in `path` may be a word (`.tmpfolder`): two of these confirm nothing.
+fn may_be_word(path: &str) -> bool {
+    path.split('/').any(|c| is_rust_tmp(c) && c.bytes().skip(4).all(|c| c.is_ascii_lowercase()))
+}
+
 /// `path` split as `split` splits it, but with the eight characters after `tmp` a field of any
 /// letters (`text`, the fields that are) in each component that is `tmp`, them, and a suffix from
-/// a `.` or nothing. `None` where no component is.
+/// a `.` or nothing, and the six after `.tmp` in each that `is_rust_tmp`. `None` where no
+/// component is.
 fn split_tmp(path: &str) -> Option<(String, Vec<(bool, &str)>, Vec<bool>)> {
     let (mut key, mut fields, mut text) = (String::new(), Vec::new(), Vec::new());
     let (mut from, mut at) = (0, 0);
@@ -370,9 +382,10 @@ fn split_tmp(path: &str) -> Option<(String, Vec<(bool, &str)>, Vec<bool>)> {
         key.push_str(TEXT_MARK);
     };
     for comp in path.split('/') {
-        let (t, end) = (at + 3, at + 3 + TMP);
+        let rust = is_rust_tmp(comp);
+        let (t, end) = if rust { (at + 4, at + 10) } else { (at + 3, at + 3 + TMP) };
         at += comp.len() + 1;
-        if comp.starts_with("tmp") && comp.len() >= 3 + TMP && b[t..end].iter().all(|&c| is_tmp(c)) && b.get(end).is_none_or(|c| matches!(c, b'.' | b'/')) {
+        if rust || comp.starts_with("tmp") && comp.len() >= 3 + TMP && b[t..end].iter().all(|&c| is_tmp(c)) && b.get(end).is_none_or(|c| matches!(c, b'.' | b'/')) {
             piece(t, from, &mut fields, &mut text);
             fields.push((true, &path[t..end]));
             text.push(true);
@@ -1105,7 +1118,8 @@ impl Digester {
     }
 
     /// The template of `path`: its key and its fields, `split`'s, or `split_tmp`'s once the trace
-    /// has shown two names that differ in what follows `tmp` and nowhere else but in numbers. The
+    /// has shown two names that differ in what follows `tmp` and nowhere else but in numbers, not
+    /// both words by their look (`may_be_word`). The
     /// first such name's template, its paths all of that shape, becomes the template of them all.
     fn split_seen<'p>(&mut self, path: &'p str) -> (String, Vec<(bool, &'p str)>, Vec<bool>) {
         let (key, values) = split(path);
@@ -1115,7 +1129,7 @@ impl Digester {
                 self.tmp_seen.insert(tmp, Some(key.clone()));
                 return (key, values, Vec::new());
             }
-            Some(Some(first)) if *first == key => return (key, values, Vec::new()),
+            Some(Some(first)) if *first == key || may_be_word(first) && may_be_word(path) => return (key, values, Vec::new()),
             Some(Some(first)) => {
                 if let Some(&id) = self.templates.get(first) {
                     let t = &mut self.by_id[id];
@@ -4833,6 +4847,50 @@ mod tests {
         assert_eq!((f["kind"].as_str(), f["width"].as_i64(), f["values"].as_i64()), (Some("text"), Some(8), Some(200)), "{f}");
     }
 
+    /// RC7: the temporary names of Rust's `tempfile` (`.tmp` and six letters or digits), under
+    /// which safetensors writes a file before its rename, made a template a file and no save, so
+    /// two runs of one program were judged unlike. A name is a word until a second shows it is not.
+    #[test]
+    fn a_rust_temporary_name_is_one_field_once_a_second_is_seen() {
+        const A: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+        let mut x = 11u64;
+        let mut random = || {
+            let c = |_| {
+                x = x.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(0x1405_7b7e_f767_814f);
+                A[(x >> 33) as usize % A.len()] as char
+            };
+            (0..6).map(c).collect::<String>()
+        };
+        let mut calls = vec![];
+        for i in 0..40 {
+            let (tmp, to) = (format!("m/.tmp{}", random()), format!("m/step-{i:03}.safetensors"));
+            calls.push((1, format!("openat(AT_FDCWD</d>, \"/d/{tmp}\", O_RDWR|O_CREAT|O_EXCL|O_CLOEXEC, 0600) = 3</d/{tmp}>")));
+            calls.push((1, format!("write(3</d/{tmp}>, \"\"..., 4096) = 4096")));
+            calls.push((1, format!("close(3</d/{tmp}>) = 0")));
+            calls.push((1, format!("rename(\"/d/{tmp}\", \"/d/{to}\") = 0")));
+        }
+        let d = doc_of_calls(&calls);
+        let t: Vec<(&str, i64)> = d["templates"].as_array().unwrap().iter().map(|t| (t["template"].as_str().unwrap(), t["paths"].as_i64().unwrap())).collect();
+        assert_eq!(t, [("m/.tmp{a:s6}", 40), ("m/step-{a:03}.safetensors", 40)]);
+        assert_eq!(d["sites"].as_array().unwrap().iter().filter(|s| s["kind"] == "bulk_write").count(), 1, "{}", d["sites"]);
+
+        for (names, want) in [
+            (".tmpfile .tmpfiles .tmp .tmp1 .tmpaB3xYz.bin .tmpqR7tUv.bin", ".tmp{a}=1 .tmpaB{a}xYz.bin=1 .tmpfile=1 .tmpfiles=1 .tmp=1 .tmpqR{a}tUv.bin=1"),
+            // two of the length, both words; a name of the shape beside them
+            (".tmpfolder/a .tmpbackup/a .tmpfolder/a", ".tmpbackup/a=1 .tmpfolder/a=1"),
+            (".tmpfolder/a .tmpaB3xYz/a .tmpQrStUv/a", ".tmp{a:s6}/a=3"),
+            // only digits: a number, as any run of them
+            (".tmp123456 .tmp234567", ".tmp{a:06}=2"),
+            (".tmpaB3xYz/tmpk3j9x_2a .tmpQ8StUv/tmpq8w7e6r5", ".tmp{a:s6}/tmp{b:s8}=2"),
+        ] {
+            let names: Vec<String> = names.split(' ').map(String::from).collect();
+            let mut got: Vec<String> = templates_of(&names).into_iter().map(|(t, p)| format!("{t}={}", p.len())).collect();
+            let mut want: Vec<String> = want.split(' ').map(String::from).collect();
+            (got.sort(), want.sort());
+            assert_eq!(got, want, "{names:?}");
+        }
+    }
+
     /// The templates a digest makes of `names`, each opened and closed in order; every path is of
     /// one template, the one its own key names.
     fn templates_of(names: &[String]) -> Vec<(String, Vec<String>)> {
@@ -4876,7 +4934,7 @@ mod tests {
     #[test]
     fn every_path_is_of_its_template() {
         const PARTS: &[&str] = &["tmp1", "tmp7", "tmp12", "tmpabcdefgh", "tmpxyzwvuts", "tmpk3j9x_2a", "tmpq8w7e6r5", "tmpk4j9x_2a", "tmp12345678", "tmp23456789", "tmp1234567", "tmpdownloads",
-            "tmp_shard_1", "tmp_train_1", "tmp", "part-3", "part-04", "a", "b", "0123456789abcdef0", "tmp0123456789abcdef", "DEADBEEFDEADBEEF", "3f2a9c0e-1b7d-4e6f-8a9b-0c1d2e3f4a5b", "tmp________"];
+            "tmp_shard_1", "tmp_train_1", "tmp", ".tmpaB3xYz", ".tmpQrStUv", ".tmpfolder", ".tmpbackup", ".tmp123456", ".tmpfile", "part-3", "part-04", "a", "b", "0123456789abcdef0", "tmp0123456789abcdef", "DEADBEEFDEADBEEF", "3f2a9c0e-1b7d-4e6f-8a9b-0c1d2e3f4a5b", "tmp________"];
         const ENDS: &[&str] = &["", "", ".pt", ".7", ".incomplete", "x", "-1"];
         const MIXES: usize = 1500;
         let mut x = 11u64;

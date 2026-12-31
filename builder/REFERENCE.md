@@ -1099,7 +1099,10 @@ or more hex digits with a letter, `{a:x32}`, and *since 2026-12-29* uppercase on
 with its dashes, `{a:x36}`; *since 2026-12-30* the eight characters after `tmp` in a name Python's
 `tempfile` makes, `tmp{a:s8}.incomplete`, a field of kind `text`: a component that is `tmp`, eight
 of `[a-z0-9_]`, and nothing or a suffix from a `.`, once the trace shows a second name that differs
-from the first there in more than its numbers, so one `tmpdownload/` stays as written; `mktemp`'s
+from the first there in more than its numbers, so one `tmpdownload/` stays as written; and (RC7) the six after `.tmp` in a name Rust's `tempfile`
+makes, `.tmp{a:s6}`, safetensors' own while it writes, a whole component of `.tmp` and six letters
+or digits, confirmed the same way, though not by two names of lowercase letters alone, which may be
+words (`.tmpfolder`, `.tmpbackup`); `mktemp`'s
 `tmp.XXXXXXXXXX` and `mkstemp`'s suffix are of any letters and cannot be told from a word, and
 stay a template a name), with each field's value count and range, the
 op mix, bytes, request sizes, and per open how it moved through its file (`whole`,
