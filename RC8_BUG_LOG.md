@@ -58,3 +58,15 @@ not here until the user has accepted it.
   guide says so.
 - **Evidence:** test_a_classifier_of_another_boundary_is_refused: no refusal by name before,
   refused after for a lower, a higher, and no boundary.
+
+## 5. two_servers.py merge passed over every call of a process id under 10000
+
+- **Level:** S1, rare
+- **Where:** kit/two_servers.py (merge)
+- **Found by:** Review, round 7 (kv)
+- **Defect:** Strace pads the id to five columns and the patterns wanted one space: a
+  container's calls were all dropped, with exit 0.
+- **Fix:** Any number of spaces is read; a trace with no call in it, or none on the directories
+  named, is refused.
+- **Evidence:** test_two_servers_merge_reads_the_padded_ids_of_a_container: no call before, the
+  unpadded trace's counts after; a real capture in a pid namespace gives its 10 calls.

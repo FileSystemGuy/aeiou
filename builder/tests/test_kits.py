@@ -2482,6 +2482,32 @@ def test_two_servers_merge_joins_the_servers_calls_on_their_directories_into_one
     assert sum(counts.values()) == 10
 
 
+def test_two_servers_merge_reads_the_padded_ids_of_a_container(monkeypatch, tmp_path):
+    """strace pads a process id to five columns, so a container's small ids stand before several spaces: every call was
+    passed over, and the merge ended well with none (RC8). A trace none of whose lines is a call is refused, and so is a
+    merge that finds no call on the directories named."""
+    ts = _kit(monkeypatch, "two_servers")
+    for d in ("cap-a", "cap-b"):
+        (tmp_path / d).mkdir()
+    (tmp_path / "scenario.log").write_text("10.000 STEP 1 P1 to A\n")
+    calls = ['{} 10.100000 stat("/x/d4/k.data",  <unfinished ...>', '{} 10.150000 stat("/x/d4/j.data", 0x7) = 0 <0.1>',
+             '{} 10.200000 <... stat resumed>0x7ffd) = -1 ENOENT (No such file or directory) <0.1>']
+    out = []
+    for ids in ("12345 12346 12345", "15    16    15   "):
+        ids = [ids[i:i + 6].rstrip() + " " * (6 - len(ids[i:i + 6].rstrip())) for i in (0, 6, 12)]
+        (tmp_path / "cap-a" / "trace.txt").write_text("".join(c.format(i[:-1]) + "\n" for c, i in zip(calls, ids)))
+        (tmp_path / "cap-b" / "trace.txt").write_text("")                   # a server that made no call
+        out.append((ts.merge(tmp_path, ["d4"]), (tmp_path / "merged.txt").read_text()))
+    assert out[0] == out[1] and out[0][0] == {("d4", "1", "A", "stat", "ENOENT"): 1, ("d4", "1", "A", "stat", "ok"): 1}
+    (tmp_path / "merged.txt").unlink()
+    with pytest.raises(SystemExit, match="no call on a directory named d5"):
+        ts.merge(tmp_path, ["d5"])
+    (tmp_path / "cap-b" / "trace.txt").write_text('10:00:01 stat("/x/d4/k.data", 0x7) = 0\n')     # strace -t, no -f
+    with pytest.raises(SystemExit, match="cap-b/trace.txt: no line of it is a call"):
+        ts.merge(tmp_path, ["d4"])
+    assert not (tmp_path / "merged.txt").exists()
+
+
 def _two_servers_fake(monkeypatch, ts):
     """`two_servers`'s engines faked: each request answered with its usage, every sleep at once, the clock fixed;
     returns the list each request appends to, (engine's port, prompt's tag, the prompt's words)."""

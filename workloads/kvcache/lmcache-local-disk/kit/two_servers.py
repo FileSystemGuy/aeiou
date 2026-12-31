@@ -90,9 +90,10 @@ def scenario(run):
     step("end")
 
 
-CALL = re.compile(r"(\d+) (\d+\.\d+) (\w+)\((.*)\) = (-?\d+)(?: (\w+))?")
-BEGUN = re.compile(r"(\d+) (\d+\.\d+) (\w+)\((.*) <unfinished \.\.\.>")
-RESUMED = re.compile(r"(\d+) (\d+\.\d+) <\.\.\. (\w+) resumed>(.*)\) = (-?\d+)(?: (\w+))?")
+# strace pads a process id to five columns: a container's small ones stand before several spaces
+CALL = re.compile(r"(\d+) +(\d+\.\d+) (\w+)\((.*)\) = (-?\d+)(?: (\w+))?")
+BEGUN = re.compile(r"(\d+) +(\d+\.\d+) (\w+)\((.*) <unfinished \.\.\.>")
+RESUMED = re.compile(r"(\d+) +(\d+\.\d+) <\.\.\. (\w+) resumed>(.*)\) = (-?\d+)(?: (\w+))?")
 
 
 def merge(run_dir, names):
@@ -101,9 +102,10 @@ def merge(run_dir, names):
     under = re.compile(r"/(%s)/([^\">,)]+)" % "|".join(map(re.escape, names)))
     ev = []
     for s in "ab":
-        begun = {}
-        with open(run_dir / ("cap-%s" % s) / "trace.txt", errors="replace") as f:
+        begun, trace, line, calls = {}, run_dir / ("cap-%s" % s) / "trace.txt", "", False
+        with open(trace, errors="replace") as f:
             for line in f:
+                calls = calls or bool(BEGUN.match(line) or RESUMED.match(line) or CALL.match(line))
                 m = BEGUN.match(line)
                 if m:
                     if under.search(line):
@@ -122,6 +124,10 @@ def merge(run_dir, names):
                     t, call, args, ret, err = float(m.group(2)), m.group(3), m.group(4), m.group(5), m.group(6)
                 if call != "close":
                     ev.append((t, s.upper(), call, under.findall(args), err or ret, args))
+        if line and not calls:
+            sys.exit("two_servers.py: %s: no line of it is a call as `strace -f -ttt` writes one" % trace)
+    if not ev:
+        sys.exit("two_servers.py: %s: no call on a directory named %s in either trace" % (run_dir, " or ".join(names)))
     for line in open(run_dir / "scenario.log"):
         p = line.split(None, 2)
         if len(p) > 2 and p[1] == "STEP":
