@@ -1170,6 +1170,10 @@ pub fn incomplete_because(losses: &Value, conversion: &Value) -> Vec<String> {
     say(c, format!("{c} libaio request(s) whose completion was not recorded: their results and end times are not known"));
     let c = n(conversion, "uring_completions_lost");
     say(c, format!("{c} io_uring request(s) whose completion was not recorded, or not told from another's: their results are not known"));
+    let s = n(conversion, "uring_skipped");
+    let v = n(conversion, "uring_skipped_vectored");
+    let and = if v > 0 { format!(", beside {v} vectored one(s), whose lengths are not copied") } else { String::new() };
+    say(s, format!("{s} io_uring read(s) or write(s) of files that asked for no completion where they succeed (IOSQE_CQE_SKIP_SUCCESS) and posted none: they asked for {} bytes{and}; what they moved is not known, and is in no number", n(conversion, "uring_skipped_bytes")));
     let r = n(conversion, "uring_registrations_unknown");
     say(r, format!("{r} registration(s) of files with an io_uring ring the call named by its registered index, the thread having several rings, or none the trace knows: the requests on those files name none, or another"));
     let f = n(conversion, "uring_files_unknown");

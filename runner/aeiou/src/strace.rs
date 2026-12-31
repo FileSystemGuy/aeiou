@@ -3475,11 +3475,14 @@ impl Tracer {
             self.flush_uring(t);
         }
         // `io_uring` requests whose completion the trace does not show (the capture ended first,
-        // or its record was lost): taken as complete, as AIO's are
+        // or its record was lost): taken as complete, as AIO's are, but one that asked for no
+        // completion, whose capture says so and is not whole
         let mut left: Vec<((String, String), Uring)> = self.uring.of.drain().collect();
         left.sort_by(|a, b| a.0.cmp(&b.0));
         for (_, u) in left {
-            if let Some(w) = u.data {
+            if u.args.contains_key("sqe_flags") {
+                self.note("uring_submissions_without_completion", 1);
+            } else if let Some(w) = u.data {
                 self.note("uring_results_assumed_complete", 1);
                 self.data(w.kind, w.inst, w.tid, &w.path, w.file, w.off, w.nbytes, w.nbytes)?;
             }

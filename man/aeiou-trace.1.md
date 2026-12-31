@@ -1203,7 +1203,7 @@ of each node's trace and offset. A set's requests are not read as one: read a no
   `exits_without_entry`, `entries_without_exit`, `descriptors_unresolved`,
   `files_unnamed` and `calls_unnamed` (calls that moved data on descriptors the trace saw no open of, received over a
   socket: those only a file takes, which make the capture incomplete, and those a pipe or shared memory takes too, which
-  `metrics` and `digest` note as `calls_on_unnamed_descriptors`, `metrics` with a warning too), `uring_completions_lost`, `uring_registrations_unknown`, `uring_files_unknown`,
+  `metrics` and `digest` note as `calls_on_unnamed_descriptors`, `metrics` with a warning too), `uring_completions_lost`, `uring_skipped` (reads and writes of files that asked for no completion and posted none, which make the capture incomplete), `uring_skipped_bytes` (what they asked for), `uring_skipped_vectored`, `uring_registrations_unknown`, `uring_files_unknown`,
   `links_changed_since_opened`, `vectored_aio_left_out`, `array_elements_not_copied`, `aio_completions_lost`, `bytes_not_read`, `error`), and after `--convert`, `converted_again`; `not_seen`, what the source cannot see; `mountstats`, never from a traced
   run; `clock` (the start's state, the end's, and `offset_to_rank_0`, `offset_s` and
   `bound_s`); `checks` (every check's `name`, `node`, `ok`, `waived`, `detail`, of every node

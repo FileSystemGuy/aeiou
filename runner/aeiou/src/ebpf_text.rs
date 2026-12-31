@@ -178,8 +178,8 @@ struct Ring {
 }
 
 /// An `io_uring` request in flight: the number its records carry, the thread that submitted it,
-/// its opcode, the application's own number for it and whether it asked for no completion
-/// (`IOSQE_CQE_SKIP_SUCCESS`, or one before it in its chain did and failed), and what its completion changes (an open's path, flags, and slot; a close's).
+/// its opcode, the application's own number for it, whether it asked for no completion where it
+/// succeeds (`IOSQE_CQE_SKIP_SUCCESS`), and what its completion changes (an open's path, flags, and slot; a close's).
 struct Req {
     id: u64,
     tid: u32,
@@ -187,8 +187,16 @@ struct Req {
     opcode: u8,
     user_data: u64,
     skips: bool,
-    /// Its chain (`IOSQE_IO_LINK`), a number of its own for a request in none.
+    /// Its place among all requests, and its chain (`IOSQE_IO_LINK`), a number of its own for a
+    /// request in none; whether it is linked hard, going on where one before it fails.
+    seq: u64,
     chain: u64,
+    hard: bool,
+    /// One before it in its chain asked for no completion and failed: it was not done, unsaid.
+    cut: bool,
+    /// A read or a write of a file that asked for no completion: the bytes, or none for a vectored
+    /// one, whose lengths are not copied.
+    asks: Option<Option<u64>>,
     open: Option<(Option<String>, u64, u32)>,
     close: Option<(i64, u32)>,
 }
@@ -419,6 +427,11 @@ pub struct Stats {
     /// Reads, writes, and syncs whose completion was not recorded (the kernel gave the request's
     /// address to another), or was told by a `user_data` several in flight had.
     pub uring_completions_lost: u64,
+    /// Reads and writes of files that asked for no completion and posted none, the bytes they asked
+    /// for, and those of them that are vectored, whose lengths are not copied.
+    pub uring_skipped: u64,
+    pub uring_skipped_bytes: u64,
+    pub uring_skipped_vectored: u64,
     /// Registrations of files with a ring named by its registered index, the calling thread having
     /// several rings (or none known).
     pub uring_registrations_unknown: u64,
@@ -481,6 +494,9 @@ impl Stats {
             "uring_completions_unmatched": self.uring_completions_unmatched,
             "uring_in_flight_at_end": self.uring_in_flight_at_end,
             "uring_completions_lost": self.uring_completions_lost,
+            "uring_skipped": self.uring_skipped,
+            "uring_skipped_bytes": self.uring_skipped_bytes,
+            "uring_skipped_vectored": self.uring_skipped_vectored,
             "uring_registrations_unknown": self.uring_registrations_unknown,
             "uring_files_unknown": self.uring_files_unknown,
             "files_unnamed": self.files_unnamed,
@@ -1448,6 +1464,9 @@ impl<W: Write> Text<W> {
         self.flush_runs()?;
         self.cut()?;
         self.stats.uring_in_flight_at_end += self.reqs.len() as u64;
+        for r in std::mem::take(&mut self.reqs).values() {
+            self.skipped(r);
+        }
         if self.tasks.keys().all(|t| self.gone.contains(t)) {
             // a process ends once the kernel has completed its requests
             self.stats.aio_completions_lost += self.aios.values().filter(|r| !r.quiet).count() as u64;
@@ -1695,12 +1714,14 @@ impl<W: Write> Text<W> {
             self.chains.insert(ring, (chain, h.tid, call));
         }
         let mut a = vec![format!("ring={}", self.ring_name(ring)), format!("id={id}"), format!("op={}", uring_op(opcode))];
-        let (mut open, mut close) = (None, None);
+        let (mut open, mut close, mut asks) = (None, None, None);
+        let skips = flags & 1 << 6 != 0;
         match opcode {
             // the reads and writes, vectored (a count of iovecs, `iovcnt`) or not
             1 | 2 | 4 | 5 | 22 | 23 | 49 | 60 | 61 => {
                 let slot = self.rings.get(&ring).and_then(|r| r.fixed.get(&(fd as u32))).filter(|_| fixed);
                 let named = if fixed { slot.is_some_and(|f| f.1.is_some()) } else { !unnamed_fd(&task, fd as i64 as u64) };
+                let slot_path = slot.and_then(|f| f.1.clone());
                 // a pipe's or a socket's offset is 0 or -1
                 let file = u64c(at("rw", "pos")) as i64 > 0;
                 if fixed && slot.is_none() && (file || self.stats.uring_registrations_unknown > 0) {
@@ -1711,7 +1732,15 @@ impl<W: Write> Text<W> {
                 a.push(self.uring_file(&task, ring, fixed, fd));
                 a.push(format!("off={}", u64c(at("rw", "pos")) as i64));
                 let n = u32_at(cmd, at("rw", "len").min(CMD_SIZE - 4));
-                a.push(if matches!(opcode, 1 | 2 | 60 | 61) { format!("iovcnt={n}") } else { format!("len={n}") });
+                let vectored = matches!(opcode, 1 | 2 | 60 | 61);
+                // a pipe's or a socket's bytes are in no number; one of no name is counted above;
+                // one of no length asks for none, but where the kernel picks the buffer
+                // (IOSQE_BUFFER_SELECT)
+                let path = if fixed { slot_path } else { task.files.borrow().get(&(fd as i64)).and_then(|f| f.path.clone()) };
+                if skips && path.is_some_and(|p| p.starts_with('/')) && (n > 0 || flags & 1 << 5 != 0) {
+                    asks = Some((!vectored).then_some(n as u64));
+                }
+                a.push(if vectored { format!("iovcnt={n}") } else { format!("len={n}") });
                 let rwf = u32_at(cmd, at("rw", "flags").min(CMD_SIZE - 4)) as u64;
                 if rwf != 0 {
                     a.push(format!("rw_flags={}", bits(rwf, &RWF)));
@@ -1765,15 +1794,29 @@ impl<W: Write> Text<W> {
             _ => {}
         }
         a.push(format!("user_data={user_data:#x}"));
+        if asks.is_some() {
+            a.push("sqe_flags=IOSQE_CQE_SKIP_SUCCESS".into());
+        }
         self.cut()?;
         self.w.write_all(format!("{} {} aeiou_uring_sqe({}) = 0\n", h.tid, self.when(h.ts), a.join(", ")).as_bytes())?;
-        if let Some(old) = self.reqs.insert(req, Req { id, tid: h.tid, ring, opcode, user_data, skips: flags & 1 << 6 != 0, chain, open, close }) {
+        if let Some(old) = self.reqs.insert(req, Req { id, tid: h.tid, ring, opcode, user_data, skips, seq: self.stats.uring_requests, chain, hard: flags & 1 << 3 != 0, cut: false, asks, open, close }) {
             // its completion lost, but where it asked for none (IOSQE_CQE_SKIP_SUCCESS): the
             // number is free again
-            self.stats.uring_completions_lost += (matches!(old.opcode, 1..=5 | 22 | 23 | 60 | 61) && !old.skips) as u64;
+            self.stats.uring_completions_lost += (matches!(old.opcode, 1..=5 | 22 | 23 | 60 | 61) && !old.skips && !old.cut) as u64;
+            self.skipped(&old);
             self.free_ids.push(Reverse(old.id));
         }
         Ok(())
+    }
+
+    /// A request that is over with no completion: what a read or a write that asked for none moved
+    /// is not known (one that fails, or moves less than it asked, posts one).
+    fn skipped(&mut self, r: &Req) {
+        if let Some(n) = r.asks.filter(|_| !r.cut) {
+            self.stats.uring_skipped += 1;
+            self.stats.uring_skipped_bytes += n.unwrap_or(0);
+            self.stats.uring_skipped_vectored += n.is_none() as u64;
+        }
     }
 
     /// `fd` of `task` is `f` from here on: a close of the number still in flight, its completion
@@ -1804,10 +1847,11 @@ impl<W: Write> Text<W> {
             return Ok(());
         };
         let (id, tid, opcode, open, close) = (rq.id, rq.tid, rq.opcode, rq.open.clone(), rq.close);
-        if rq.skips {
-            // it failed, having asked for no completion otherwise: the rest of its chain has none
-            let chain = rq.chain;
-            self.reqs.values_mut().filter(|r| r.ring == ring && r.chain == chain).for_each(|r| r.skips = true);
+        // it failed, having asked for no completion otherwise: the rest of its chain is not done and
+        // has none, but after a hard link, unless the chain was refused whole (ECANCELED)
+        if rq.skips && (!rq.hard || res == -libc::ECANCELED) {
+            let (chain, seq) = (rq.chain, rq.seq);
+            self.reqs.values_mut().filter(|r| r.ring == ring && r.chain == chain && r.seq > seq).for_each(|r| r.cut = true);
         }
         // IORING_CQE_F_MORE: the request goes on (a multishot's)
         if cflags & 2 == 0 {
@@ -3799,7 +3843,7 @@ mod tests {
         let done = |t: u64, req: u64, ud: u64, res: i32| cqe(S + t, 0xaa00, req, ud, res, 0);
         assert_eq!(of_rings(&[read_of(10, 1, 1, 0, 7, 0), done(11, 1, 1, 10), read_of(12, 1, 2, 0, 7, 0)], 1).0, "");
         assert!(of_rings(&[read_of(10, 1, 1, 0, 7, 0), read_of(12, 1, 2, 0, 7, 0)], 1).0.starts_with("1 io_uring request(s) whose completion"));
-        assert_eq!(of_rings(&[read_of(10, 1, 1, 1 << 6, 7, 0), read_of(12, 1, 2, 0, 7, 0)], 1).0, "");
+        assert!(!of_rings(&[read_of(10, 1, 1, 1 << 6, 7, 0), read_of(12, 1, 2, 0, 7, 0)], 1).0.contains("not recorded"));
         let (why, _, t) = of_rings(&[read_of(10, 1, 1, 0, 7, 0), read_of(11, 2, 2, 0, 7, 0), done(12, OVERFLOWED, 2, 9), done(13, 1, 1, 8)], 1);
         assert!(why.is_empty() && t.contains("id=2, user_data=0x2, flags=0) = 9") && t.contains("id=1, user_data=0x1, flags=0) = 8"), "{why} {t}");
         assert!(of_rings(&[read_of(10, 1, 5, 0, 7, 0), read_of(11, 2, 5, 0, 7, 0), done(12, OVERFLOWED, 5, 9)], 1).0.contains("not told from another's"));
@@ -3817,6 +3861,33 @@ mod tests {
         assert!(n == 0 && why.contains("2 io_uring request(s) on registered files") && !why.contains("socket"), "{n} {why}");
         assert!(of_rings(&[reg(7)], 2).0.starts_with("1 registration(s)"));
         assert_eq!((of_rings(&[reg(-1)], 2).0, of_rings(&[reg(20)], 2).0), (String::new(), String::new()));
+    }
+
+    /// Reads and writes of files that asked for no completion and posted none (RC7): what they moved
+    /// is not known, so the capture is not complete and nothing is counted of them. Not so one that
+    /// moves no data, one of a pipe, one whose completion came, or the rest of a chain cut.
+    #[test]
+    fn a_read_that_skips_its_completion_is_said_not_counted() {
+        const LINK: u64 = 1 << 2;
+        const HARD: u64 = 1 << 3;
+        const SKIP: u64 = 1 << 6;
+        const SAID: &str = "io_uring read(s) or write(s) of files that asked for no completion";
+        let op = |t: u64, req: u64, flags: u64, fd: i32, op: u8, len: i64| sqe(S + t, 10, 10, 0xaa00, req, 1, flags, fd, op, cmd(&[(8, 0, 8), (56, len, 4)]), None);
+        let done = |t: u64, req: u64, res: i32| cqe(S + t, 0xaa00, req, 1, res, 0);
+        // two reads, one's address used again, and a vectored write, whose length is not copied
+        let (why, _, t) = of_rings(&[op(10, 1, SKIP, 7, 22, 10), op(11, 1, SKIP, 7, 22, 30), op(12, 2, SKIP, 7, 2, 4), op(13, 3, 0, 7, 22, 5), done(14, 3, 5)], 1);
+        assert!(why.starts_with(&format!("3 {SAID}")) && why.contains("40 bytes") && why.contains("1 vectored"), "{why}");
+        let o = crate::strace::Opts { roots: vec!["/w/d".into()], ..Default::default() };
+        assert_eq!(crate::strace::metrics(t.as_bytes(), &o).unwrap().0["total"]["bytes_read"], 5, "no estimate is counted: {t}");
+        // no data moved, a pipe or a socket, no bytes asked for, and one that failed or was short
+        for r in [vec![op(10, 1, SKIP, 7, 0, 0)], vec![op(10, 1, SKIP, 7, 3, 0)], vec![op(10, 1, SKIP, 7, 19, 0)], vec![op(10, 1, SKIP, 20, 22, 10)], vec![op(10, 1, SKIP, 7, 22, 0)], vec![op(10, 1, SKIP, 7, 22, 10), done(11, 1, 4)]] {
+            assert_eq!(of_rings(&r, 1).0, "");
+        }
+        // a chain whose first succeeded in silence and whose second failed: the first alone
+        let chain = |hard: u64, res: i32| of_rings(&[op(10, 1, SKIP | LINK, 7, 22, 10), op(11, 2, SKIP | LINK | hard, 7, 22, 20), op(12, 3, SKIP, 7, 22, 40), done(13, 2, res)], 1).0;
+        assert!(chain(0, 0).starts_with(&format!("1 {SAID}")) && chain(0, 0).contains("10 bytes"), "{}", chain(0, 0));
+        // a hard link goes on after a failure, but not where the chain was refused whole
+        assert!(chain(HARD, 0).starts_with("2 ") && chain(HARD, -libc::ECANCELED).starts_with("1 "));
     }
 
     /// Which ring a registered index means (RC7): the one the calling thread can have named, not the

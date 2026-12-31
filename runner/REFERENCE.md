@@ -3550,7 +3550,7 @@ than its own (`trace_format_newer`). Format 1's kinds, written by the eBPF sourc
 kernel has `io_uring`'s tracepoints (`capture.json`'s `uring`):
 
 ```
-TID TIME aeiou_uring_sqe(ring=R, id=N, op=IORING_OP_NAME, FIELDS..., user_data=0xU) = 0
+TID TIME aeiou_uring_sqe(ring=R, id=N, op=IORING_OP_NAME, FIELDS..., user_data=0xU[, sqe_flags=IOSQE_CQE_SKIP_SUCCESS]) = 0
 TID TIME aeiou_uring_cqe(ring=R, id=N, user_data=0xU, flags=IORING_CQE_F_...) = RES
 ```
 
@@ -3558,7 +3558,9 @@ TID TIME aeiou_uring_cqe(ring=R, id=N, user_data=0xU, flags=IORING_CQE_F_...) = 
   trace did not see. `id` pairs a completion with its submission: a number the converter
   gives a request while it is in flight, the smallest free, and frees at its last completion
   (one without `IORING_CQE_F_MORE`); the kernel's address of the request is never printed, and
-  `user_data` (the application's, often reused) does not pair them.
+  `user_data` (the application's, often reused) does not pair them. `sqe_flags` is there for a
+  read or a write of a file that asked for no completion where it succeeds: with none, the
+  readers count nothing of it, and the capture is not complete (since 2026-12-31).
 - A submission is the thread's that submitted it: the caller of `io_uring_enter`, or under
   SQPOLL the kernel's submission thread, which the trace shows no fork of
   (`threads_without_clone`). A completion is printed under its submission's thread, whatever

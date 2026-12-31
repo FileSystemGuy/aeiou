@@ -493,3 +493,15 @@ moves a published number is not here until the user has accepted it.
   user_data, or a request lost, make the capture incomplete.
 - **Evidence:** io_uring_completions_past_a_full_ring_are_whole_or_not_complete: 409,600 of
   1,048,576 bytes and complete before; all of them after.
+
+## 37. io_uring reads and writes that skip their completions were in no number, unsaid
+
+- **Level:** S1, rare
+- **Where:** ebpf_text.rs (sqe, skipped), ebpf.rs (incomplete_because), strace.rs (finish)
+- **Found by:** Checking the mended fixes, round 6 (ebpf)
+- **Defect:** One that succeeds under IOSQE_CQE_SKIP_SUCCESS posts no completion, and bytes are
+  counted at the completion; those last in flight were taken as done.
+- **Fix:** They and the bytes they asked for are counted as uring_skipped, which makes the
+  capture incomplete; none of their bytes is counted.
+- **Evidence:** A program of 256 such reads and others: complete with 163,840 of 1,048,576 bytes
+  before; not complete, 131,072 counted and 917,504 said, after. Two tests, failing before.

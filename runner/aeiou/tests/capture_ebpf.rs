@@ -661,7 +661,8 @@ fn of_python(tag: &str, prog: &str, args: &[&str]) -> (Value, Value, String) {
 /// `io_uring` by its calls alone: `reg`, a file registered through the ring's registered index,
 /// 16 reads of 64 KiB of it (`regtwo`, with a second ring made before; `regclosed`, that one closed;
 /// `regagain`, `reg` in another process while a ring is open here); `skipfail`, a linked read that
-/// fails and asked for no completion, then `over`; `over`, 64 reads of
+/// fails and asked for no completion, `skipread`, eight that succeed so, or `skipnone`, a nop, an
+/// fsync, and a close that do, then `over`; `over`, 64 reads of
 /// 16 KiB submitted before any completion is taken, a completion ring of 16 (`oversame`, all of
 /// one `user_data`).
 const RING: &str = r#"
@@ -686,9 +687,9 @@ sq, cq = struct.unpack_from("7I", p, 40), struct.unpack_from("7I", p, 80)
 m = mmap.mmap(ring, max(sq[6] + 4 * sqn, cq[5] + 16 * cqn), mmap.MAP_SHARED)
 e = mmap.mmap(ring, 64 * sqn, mmap.MAP_SHARED, offset=0x10000000)
 u32 = lambda o: struct.unpack_from("I", m, o)[0]
-def put(fd, flags, off, n, ud):
+def put(fd, flags, off, n, ud, op=22):
     t = u32(sq[1]); k = t & (sqn - 1)
-    e[64 * k:64 * k + 64] = struct.pack("BBHiQQIIQ24x", 22, flags, 0, fd, off, ctypes.addressof(buf), n, 0, ud)
+    e[64 * k:64 * k + 64] = struct.pack("BBHiQQIIQ24x", op, flags, 0, fd, off, ctypes.addressof(buf) if n else 0, n, 0, ud)
     struct.pack_into("I", m, sq[6] + 4 * k, k); struct.pack_into("I", m, sq[1], t + 1)
 def take():
     h = u32(cq[0]); got = []
@@ -710,6 +711,13 @@ else:
     if mode == "skipfail":
         put(f, 64 | 4, 1 << 40, 4096, 100); put(f, 0, 0, 4096, 101)
         call(426, ring, 2, 1, 1, 0, 0); assert take() == [0]
+    if mode == "skipread":
+        for i in range(8):
+            put(f, 64, 16384 * i, 16384, 100)
+        call(426, ring, 8, 0, 0, 0, 0)
+    if mode == "skipnone":
+        put(-1, 64, 0, 0, 100, 0); put(f, 64, 0, 0, 101, 3); put(os.dup(f), 64, 0, 0, 102, 19)
+        call(426, ring, 3, 0, 0, 0, 0)
     for i in range(64):
         put(f, 0, 16384 * i, 16384, 0 if mode == "oversame" else i + 1)
         if i % 8 == 7:
@@ -733,7 +741,27 @@ fn ring(whole: &[&str], not: &str, why: &str) {
 
 #[test]
 fn io_uring_completions_past_a_full_ring_are_whole_or_not_complete() {
-    ring(&["over", "skipfail"], "oversame", "completion was not recorded");
+    ring(&["over", "skipfail", "skipnone"], "oversame", "completion was not recorded");
+}
+
+/// Reads that succeeded with no completion, as they asked (IOSQE_CQE_SKIP_SUCCESS): the capture and
+/// `metrics` say them, and count none of their bytes.
+#[test]
+fn io_uring_reads_that_skip_their_completions_are_said_not_counted() {
+    let exe = privileged();
+    let t = tmp("skipread");
+    let root = t.join("data");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("a"), vec![7u8; 1 << 20]).unwrap();
+    let out = t.join("cap");
+    let o = capture(&exe, &["--source", "ebpf", "--root", s(&root), "-o", s(&out), "--", "python3", "-c", RING, s(&root), "skipread"]);
+    let m = Command::new(bin()).args(["metrics", "--root", s(&root), s(&out)]).output().unwrap();
+    let rec = record(&out);
+    assert_eq!(rec["complete"], false, "{}", rec["conversion"]);
+    for said in [text(&o), String::from_utf8_lossy(&m.stderr).into_owned()] {
+        assert!(said.contains("8 io_uring read(s) or write(s) of files that asked for no completion") && said.contains("131072 bytes"), "{said}");
+    }
+    assert_eq!(serde_json::from_slice::<Value>(&m.stdout).unwrap()["total"]["bytes_read"], 1 << 20);
 }
 
 #[test]
