@@ -1029,7 +1029,7 @@ fn resolve_run(mut a: RunCmd, config: Option<&Path>) -> Result<(RunOptions, Laye
     l.fixed("clean-namespaces", &a.clean_namespaces, a.clean_namespaces || a.no_clean_namespaces)?;
     l.fixed("ignore-limits", &a.ignore_limits, a.ignore_limits || a.no_ignore_limits)?;
     l.fixed("ignore-space", &a.ignore_space, a.ignore_space || a.no_ignore_space)?;
-    l.fixed("hook", &a.hooks, !a.hooks.is_empty())?;
+    l.fixed("hook", &a.hooks.iter().map(|h| aeiou::hook::shown(h)).collect::<Vec<_>>(), !a.hooks.is_empty())?;
     let r = usage::root("run");
     let root = miss.want(l.layered::<PathBuf>("root", a.root, None)?, r.0, r.1, Some(&r.2));
     aeiou::object::check_dir("--root", root.as_deref().unwrap_or(Path::new("")))?;

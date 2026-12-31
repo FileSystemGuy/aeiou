@@ -1399,7 +1399,8 @@ Brief item 88, stage A1 (`DESIGN_REVIEW.md` §3.100, "Contract 0.41 proposed" an
   place, with `AEIOU_HOOK`, `AEIOU_HOOK_INSTANCE`, `AEIOU_HOOK_RANK`, and `AEIOU_HOOK_RUN_DIR`
   (with `--results`); a failing command fails the run. Each hook's calls and their time are
   the report's `hooks` and the text's `hook NAME calls=N time=T`. A binding is in the identity
-  the hosts compare (`hooks`, each command and its SHA-256) only where one is given, so no
+  the hosts compare (`hooks`, each command, its secrets redacted as a capture has a script's, and the
+  command's own SHA-256) only where one is given, so no
   other run's identity moves.
 - **A run's wall clock** (`clock::wall_ns`, since 2026-12-16): the wall clock read once in a
   process and advanced from then by the monotonic clock. The run's clock, the gate's times of

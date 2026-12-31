@@ -28,10 +28,10 @@ pub fn parse(given: &[String]) -> Result<BTreeMap<String, String>> {
     let mut out = BTreeMap::new();
     for g in given {
         let Some((name, cmd)) = g.split_once('=').filter(|(n, c)| !n.is_empty() && !c.trim().is_empty()) else {
-            bail!("--hook {g}: expected NAME=COMMAND");
+            bail!("--hook {}: expected NAME=COMMAND", shown(g));
         };
         if !crate::validate::HOOKS.contains(&name) {
-            bail!("--hook {g}: no hook `{name}`; there are {}", crate::validate::HOOKS.iter().map(|h| format!("`{h}`")).collect::<Vec<_>>().join(", "));
+            bail!("--hook {}: no hook `{}`; there are {}", shown(g), shown(name), crate::validate::HOOKS.iter().map(|h| format!("`{h}`")).collect::<Vec<_>>().join(", "));
         }
         if out.insert(name.to_string(), cmd.to_string()).is_some() {
             bail!("--hook {name}: bound twice");
@@ -40,9 +40,16 @@ pub fn parse(given: &[String]) -> Result<BTreeMap<String, String>> {
     Ok(out)
 }
 
-/// What the run's identity and report record of the bindings: each command and its SHA-256.
+/// A command, or a `--hook`'s NAME=COMMAND, as a message or a report shows it: its secrets
+/// redacted as a capture has a script's (`capture::scrub_text`: by name and pattern).
+pub fn shown(cmd: &str) -> String {
+    crate::capture::scrub_text(cmd)
+}
+
+/// What the run's identity and report record of the bindings: each command as shown, and the
+/// SHA-256 of the command itself, by which hosts whose commands differ in a secret alone differ.
 pub fn identity(bound: &BTreeMap<String, String>) -> serde_json::Value {
-    serde_json::Value::Object(bound.iter().map(|(n, c)| (n.clone(), serde_json::json!({"command": c, "sha256": crate::canon::sha256_hex(&serde_json::json!(c))}))).collect())
+    serde_json::Value::Object(bound.iter().map(|(n, c)| (n.clone(), serde_json::json!({"command": shown(c), "sha256": crate::canon::sha256_hex(&serde_json::json!(c))}))).collect())
 }
 
 /// The run's directory (`--results`), given to a bound command.
@@ -100,9 +107,9 @@ pub fn call(name: &str, place: &Place) -> Result<Duration> {
             if let Some(d) = RUN_DIR.get() {
                 c.env("AEIOU_HOOK_RUN_DIR", d);
             }
-            let st = c.status().with_context(|| format!("hook `{name}`: running `{cmd}`"))?;
+            let st = c.status().with_context(|| format!("hook `{name}`: running `{}`", shown(cmd)))?;
             if !st.success() {
-                bail!("hook `{name}`: `{cmd}` ended {st}");
+                bail!("hook `{name}`: `{}` ended {st}", shown(cmd));
             }
         }
         None => match name {

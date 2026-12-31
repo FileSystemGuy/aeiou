@@ -902,7 +902,8 @@ turns it off, and the last one on the line wins.
   called once a host, between two barriers of its instances; one of `run` scope once, on
   the host of instance 0 (rank 0, but under **--rank-rotate**), between two barriers of every instance. A name the abstract never calls out is
   refused. Repeatable. An identity option, from the command line alone: the report records
-  each command and its SHA-256, and every host must bind the same. Whether, where, and on what
+  each command, a secret in it redacted where its name or its place in a URL tells it, and the
+  command's SHA-256, and every host must bind the same. Whether, where, and on what
   terms a submission may bind a hook is a benchmark's rules' (`WGRulesToDo.md` item 53).
 
 **Report**

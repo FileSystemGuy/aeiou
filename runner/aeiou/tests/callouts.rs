@@ -171,6 +171,55 @@ fn two_hosts_call_out_a_run_hook_on_rank_0_and_put_instants_on_its_clock() {
     }
 }
 
+/// A hook's command is shown without its secrets, in a run that passes, in one it fails, and where
+/// two hosts' differ: by the secret alone too, which the SHA-256 beside each tells (RC7).
+#[test]
+fn a_hooks_command_is_shown_without_its_secrets() {
+    let t = crate::common::tmpdir("callouts", "secret");
+    let root = t.join("root");
+    let ast = write(&t, &doc(&[("sync", "instance")]));
+    let host = |res: &crate::common::Results, hook: &str, more: &[&str]| {
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let mut c = aeiou();
+        c.args(["run", ast.to_str().unwrap(), "--replicas", "2", "--no-drop-caches", "--root"]).arg(&root).arg("--results").arg(res.prefix()).args(["--hook", hook]).args(more);
+        c.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap()
+    };
+    let clean = |o: &std::process::Output, res: &crate::common::Results| {
+        assert!(!out(o).contains("S3CR"), "{}", out(o));
+        assert_eq!(res.runs().iter().map(|r| crate::common::files_with(r, "S3CR").len()).sum::<usize>(), 0);
+    };
+    for (cmd, shown) in [
+        ("true http://u:S3CR@h/", "true http://u:<redacted>@h/"),
+        ("true http://u:p/S3CR@h/", "true http://u:<redacted>@h/"),
+        ("API_KEY=S3CR true", "API_KEY=<redacted> true"),
+        ("true --password S3CR", "true --password <redacted>"),
+    ] {
+        let res = crate::common::results("callouts", "secret");
+        let o = host(&res, &format!("sync={cmd}"), &[]).wait_with_output().unwrap();
+        assert!(o.status.success(), "{}", out(&o));
+        clean(&o, &res);
+        assert_eq!(res.json()["options"]["hooks"]["sync"]["command"], json!(shown));
+        assert!(out(&o).contains(&format!("  hook = sync={shown} ")), "{}", out(&o));
+        let res = crate::common::results("callouts", "secret-fails");
+        let o = host(&res, &format!("sync={cmd}; false"), &[]).wait_with_output().unwrap();
+        assert!(!o.status.success() && out(&o).contains("ended exit status: 1"), "{}", out(&o));
+        clean(&o, &res);
+        let o = host(&res, &format!("synk={cmd}"), &[]).wait_with_output().unwrap();
+        assert!(out(&o).contains("no hook `synk`"), "{}", out(&o));
+        clean(&o, &res);
+    }
+    let res = crate::common::results("callouts", "secret-two");
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port().to_string();
+    let at = format!("127.0.0.1:{port}");
+    let hosts = ["0", "1"].map(|r| host(&res, &format!("sync=true http://u:{r}S3CR@h/"), &["--ranks", "2", "--rank", r, "--coordinator", &at]));
+    for c in hosts {
+        let o = c.wait_with_output().unwrap();
+        assert!(!o.status.success() && out(&o).contains("not the same run: hooks {") && out(&o).contains("differs from rank"), "{}", out(&o));
+        clean(&o, &res);
+    }
+}
+
 /// A `run` hook is called out once whichever hosts hold the instances: under `--rank-rotate`, with
 /// more hosts than instances, rank 0 holds none (RC5: nobody called it, and nothing said so).
 #[test]

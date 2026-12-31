@@ -367,7 +367,7 @@ fn value_of(t: &str, at: usize, end: usize) -> Option<std::ops::Range<usize>> {
 /// and variable in it named as a secret replaced, and its URLs scrubbed (`scrub_url`). Where the
 /// text can be read two ways, more is replaced (RC6; before, a text's names were left alone, and
 /// a secret after one with them).
-fn scrub_text(t: &str) -> String {
+pub fn scrub_text(t: &str) -> String {
     let b = t.as_bytes();
     let (mut out, mut kept, mut i) = (String::with_capacity(t.len()), 0, 0);
     // whether the word so far is a URL with parameters or its address, and how far that is read
