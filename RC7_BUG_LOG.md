@@ -73,3 +73,16 @@ moves a published number is not here until the user has accepted it.
   a_url_of_the_environment_that_does_not_parse_cleanly_is_refused_and_not_repeated: seven
   variables, six URLs; and a_url_of_the_environment_that_works_or_is_not_used_is_left_alone:
   what the first form of the fix had stopped, now passing against MinIO.
+
+## 5. A --hook's command was shown with its secrets in the report and in its failure
+
+- **Level:** S1, rare
+- **Where:** runner/aeiou/src/hook.rs (shown, identity, call, parse), main.rs
+- **Found by:** Adversarial review of the first fix, round 6 (data)
+- **Defect:** options.hooks, the options, a failing or unbound hook's message and the refusal of
+  two hosts whose hooks differ held the command as given.
+- **Fix:** It is shown as a capture keeps a script, and without its SHA-256 where anything was
+  redacted; hosts compare by the SHA-256 over the coordinator, and a difference in the hidden
+  part alone is said.
+- **Evidence:** a_hooks_command_is_shown_without_its_secrets: passing, failing, misnamed, two
+  hosts alike, and two that differ in the secret alone; red before, green after.

@@ -3,7 +3,7 @@
 //! runner's: `sync` is sync(2), `drop_caches` what `--drop-caches` does (`cold::drop_caches`).
 //! The person running may bind a name to a command in its place (`aeiou run --hook
 //! NAME=COMMAND`), run by `sh -c` with the callout's place in its environment; a binding is
-//! part of the run's identity, recorded with the command's SHA-256.
+//! part of the run's identity, recorded with the command's SHA-256 (but for one with a secret).
 //!
 //! A hook of `instance` scope is called by each instance where it stands. One of `host` or
 //! `run` scope stands between two barriers of its scope (`vm::hook_barrier`), and between them
@@ -46,10 +46,25 @@ pub fn shown(cmd: &str) -> String {
     crate::capture::scrub_text(cmd)
 }
 
-/// What the run's identity and report record of the bindings: each command as shown, and the
-/// SHA-256 of the command itself, by which hosts whose commands differ in a secret alone differ.
+/// The bindings in the identity the hosts compare over the coordinator: each command as shown,
+/// `redacted` where that is not all of it, and the SHA-256 of the command itself. A report or a
+/// message takes `public` of it.
 pub fn identity(bound: &BTreeMap<String, String>) -> serde_json::Value {
-    serde_json::Value::Object(bound.iter().map(|(n, c)| (n.clone(), serde_json::json!({"command": shown(c), "sha256": crate::canon::sha256_hex(&serde_json::json!(c))}))).collect())
+    serde_json::Value::Object(bound.iter().map(|(n, c)| (n.clone(), serde_json::json!({"command": shown(c), "redacted": shown(c) != *c, "sha256": crate::canon::sha256_hex(&serde_json::json!(c))}))).collect())
+}
+
+/// `identity`'s value as a report or a message says it: without the SHA-256 of a command shown
+/// redacted, against which a short secret could be guessed.
+pub fn public(identity: &serde_json::Value) -> serde_json::Value {
+    let mut v = identity.clone();
+    for h in v.as_object_mut().into_iter().flat_map(|o| o.values_mut()).filter_map(|h| h.as_object_mut()) {
+        if h.get("redacted").is_some_and(|r| r == true) {
+            h.remove("sha256");
+        } else {
+            h.remove("redacted");
+        }
+    }
+    v
 }
 
 /// The run's directory (`--results`), given to a bound command.
@@ -135,6 +150,9 @@ mod tests {
         let id = identity(&b);
         assert_eq!(id["sync"]["command"], "true");
         assert_eq!(id["sync"]["sha256"].as_str().unwrap().len(), 64);
+        assert_eq!(public(&id)["sync"], serde_json::json!({"command": "true", "sha256": id["sync"]["sha256"]}));
+        let id = public(&identity(&parse(&["sync=x http://u:p@h".into()]).unwrap()));
+        assert_eq!(id["sync"], serde_json::json!({"command": "x http://u:<redacted>@h", "redacted": true}));
         for (g, want) in [("sync", "expected NAME=COMMAND"), ("=x", "expected NAME=COMMAND"), ("sync= ", "expected NAME=COMMAND"), ("fsync=x", "no hook `fsync`")] {
             let e = format!("{:#}", parse(&[g.into()]).unwrap_err());
             assert!(e.contains(want), "{g}: {e}");

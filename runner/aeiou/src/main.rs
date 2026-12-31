@@ -2491,7 +2491,7 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
             "write_compress": opts.write_compress,
             "time_scale": opts.time_scale,
             "stale_window": a.stale_window,
-            "hooks": (!a.hooks.is_empty()).then(|| aeiou::hook::identity(&a.hooks)),
+            "hooks": (!a.hooks.is_empty()).then(|| aeiou::hook::public(&aeiou::hook::identity(&a.hooks))),
             "io_uring": backend.uring().then_some(&opts.uring),
             "aio_depth": a.aio_depth,
             "mmap_mode": (backend.mmap()).then(|| mmap.name()),
@@ -2563,7 +2563,12 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
             if !a.hooks.is_empty() {
                 identity["hooks"] = aeiou::hook::identity(&a.hooks);
             }
-            let hash = aeiou::canon::sha256_hex(&identity);
+            // the hash shown is of what may be shown: no secret can be guessed against it
+            let mut shown = identity.clone();
+            if !a.hooks.is_empty() {
+                shown["hooks"] = aeiou::hook::public(&identity["hooks"]);
+            }
+            let hash = aeiou::canon::sha256_hex(&shown);
             let t = Arc::new(Tcp::connect(addr, a.rank, a.ranks, &run::hostname(), &identity, &layers.json(), &participants, aborted.clone()).inspect_err(|e| server.iter().for_each(|s| refuse(s, e)))?);
             writeln!(out, "coordinator {}: connected as rank {} of {}  identity {}…", t.addr, a.rank, a.ranks, &hash[..16])?;
             (t.clone(), Some(t))

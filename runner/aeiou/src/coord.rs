@@ -1781,6 +1781,9 @@ fn identity_differences(mine: &Value, theirs: &Value, r0: i64, name0: &str) -> V
                     out.push(format!("params.{n} {} differs from rank {r0}'s {}", a[n], b[n]));
                 }
             }
+        } else if k == "hooks" {
+            let (a, b) = (crate::hook::public(a), crate::hook::public(b));
+            out.push(if a == b { format!("hooks {a} differs from rank {r0}'s only in what is redacted there") } else { format!("hooks {a} differs from rank {r0}'s {b}") });
         } else {
             out.push(format!("{k} {a} differs from rank {r0}'s {b}"));
         }
