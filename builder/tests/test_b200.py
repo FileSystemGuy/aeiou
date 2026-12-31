@@ -730,18 +730,32 @@ shift; exec sh -c "$*"
 '''
 
 
+PORTS = iter(())
+
+
 def _free_port():
     """A port nothing listens on by IPv4 or IPv6: the kit's check looks at both, and an NFS client's helpers listen by
-    IPv6 alone on ports an IPv4 bind still gets."""
+    IPv6 alone on ports an IPv4 bind still gets. Each is given once, from numbers of this test process alone, below
+    those the kernel gives to whoever asks for any: of three of these, two were now and then the same, which the kit refuses."""
     import socket
-    if not socket.has_dualstack_ipv6():
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            return s.getsockname()[1]
-    with socket.socket(socket.AF_INET6) as s:
-        s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
-        s.bind(("::", 0))
-        return s.getsockname()[1]
+    global PORTS
+    low = int(pathlib.Path("/proc/sys/net/ipv4/ip_local_port_range").read_text().split()[0])
+    six = socket.has_dualstack_ipv6()
+    while True:
+        port = next(PORTS, None)
+        if port is None:
+            span = max((min(low, 32768) - 12000) // 16, 1)
+            first = 12000 + span * (int(re.sub(r"\D", "", os.environ.get("PYTEST_XDIST_WORKER", "0")) or 0) % 16)
+            PORTS = iter(range(first, first + span))
+            continue
+        with socket.socket(socket.AF_INET6 if six else socket.AF_INET) as s:
+            if six:
+                s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+            try:
+                s.bind(("::" if six else "127.0.0.1", port))
+            except OSError:
+                continue
+            return port
 
 
 @pytest.fixture
@@ -1697,6 +1711,7 @@ def test_a_floor_with_a_few_failed_requests_is_done_and_says_so(node, bad):
         t.write_text(head + "\n" + ("case \"$1\" in metrics) exit 1 ;; esac\n" if head.endswith("sh") else "import sys\nif sys.argv[1] == 'metrics': sys.exit(1)\n") + rest)
     r = _sh(dict(env, FEW_DIES="1") if bad == "engine" else env, "floor-1")
     d = tmp / "out" / "floor-1"
+    assert (d / "phase.log").exists(), r.stderr
     log = (d / "phase.log").read_text()
     if bad:
         assert r.returncode == 1 and "floor-1: FAILED" in r.stderr and not (d / "DONE").exists(), r.stderr + log
