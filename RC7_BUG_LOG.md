@@ -26,3 +26,16 @@ moves a published number is not here until the user has accepted it.
 - **Evidence:** header_tool_output_is_split_and_checked with stand-ins exiting 1, 2, 127, 255:
   red before, green after; by hand the release's tool on a noexec tmpfs and tmpfs of 1 and 60
   MiB (said) and 100 to 200 MiB (written).
+
+## 2. aeiou-trace capture kept a URL's password that has a / in it
+
+- **Level:** S1, rare
+- **Where:** runner/interpose/src/secret.rs (passwords)
+- **Found by:** Adversarial review of the first fix, round 6 (data)
+- **Defect:** The host was ended at the first /, so s3://KEY:SEC/RET@BUCKET and
+  http://user:p/w@host were kept whole in capture.json.
+- **Fix:** What stands before that / is no host unless it reads as a port; then all up to the
+  last @ is the password.
+- **Evidence:** New cases of a_signed_url_keeps_its_object_and_loses_what_signs_it (the old code
+  not run on them; the adversary showed v0.10.3 keeping both); by hand, a capture's argv and
+  endpoint.

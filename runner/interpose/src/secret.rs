@@ -49,12 +49,19 @@ fn secret_param(name: &[u8], value: &[u8]) -> bool {
         || ((value.contains(&b'=') || holds(value, "%3d") || holds(value, "%253d")) && NESTED.iter().any(|w| holds(value, w)))
 }
 
-/// `u` into `put`, the password of every `scheme://user:password@host` in it as `with`.
+/// `u` into `put`, the password of every `scheme://user:password@host` in it as `with`: a password
+/// with a `/` in it, not escaped, too, unless what stands before that `/` reads as a port.
 fn passwords(mut u: &[u8], with: &[u8], put: &mut impl FnMut(&[u8])) {
     while let Some(s) = u.windows(3).position(|w| w == b"://") {
         let (scheme, rest) = u.split_at(s + 3);
         put(scheme);
-        let end = rest.iter().position(|c| b"/?#".contains(c)).unwrap_or(rest.len());
+        let mut end = rest.iter().position(|c| b"/?#".contains(c)).unwrap_or(rest.len());
+        let host = &rest[..end];
+        let port = host.iter().rposition(|&c| c == b':').map_or(host, |i| &host[i + 1..]);
+        if !host.contains(&b'@') && !host.starts_with(b"[") && host.contains(&b':') && !port.iter().all(u8::is_ascii_digit) {
+            // no host: the user and the start of the password
+            end = rest.windows(3).position(|w| w == b"://").unwrap_or(rest.len());
+        }
         u = rest;
         if let Some(at) = rest[..end].iter().rposition(|&c| c == b'@') {
             if let Some(colon) = rest[..at].iter().position(|&c| c == b':') {
@@ -111,6 +118,11 @@ mod tests {
             ("https://u:p@h/x?proxy=http://v:q@h2/", "https://u:R@h/x?proxy=http://v:R@h2/"),
             ("http://u:p@a:1,http://u:p@b:2", "http://u:R@a:1,http://u:R@b:2"),
             ("http://user@h:80/a", "http://user@h:80/a"),
+            ("s3://AK:abS3CR/zz@b/x", "s3://AK:R@b/x"),
+            ("http://u:p/S3/CR@h,http://v:q@h", "http://u:R@h,http://v:R@h"),
+            ("http://h:9000/a:b/c@d", "http://h:9000/a:b/c@d"),
+            ("http://[::1]/a@b", "http://[::1]/a@b"),
+            ("s3://b/a@b/c:d@e", "s3://b/a@b/c:d@e"),
             ("/plain", "/plain"),
             ("/b?&sig", "/b?&sig"),
         ] {
