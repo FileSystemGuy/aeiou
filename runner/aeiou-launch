@@ -15,7 +15,7 @@
 # exit status is non-zero if any rank's is (3 when the only one is a run that did not pass,
 # rank 0's verdict on a lock's constraint). Ctrl-C (SIGINT) or SIGTERM here is sent to every
 # rank's command over its ssh session's stdin (below); then the ranks are waited for and the
-# exit status is 130 or 143. A terminal that closes (SIGHUP) or SIGQUIT is sent as TERM, 129 or 131. AEIOU_RSH replaces `ssh` (it is called as
+# exit status is 130 or 143; a third signal ends this script without the ranks still out. A terminal that closes (SIGHUP) or SIGQUIT is sent as TERM, 129 or 131. AEIOU_RSH replaces `ssh` (it is called as
 # `$AEIOU_RSH HOST COMMAND`, and must pass its stdin to COMMAND).
 #
 # Usage errors are printed in the suite's frame (runner/REFERENCE.md §15): the command, what is
@@ -52,7 +52,8 @@ Options:
 
 Each host's output is prefixed with its rank; the exit status is non-zero if any rank's is (3: the run did not pass). Ctrl-C (SIGINT) or
 SIGTERM is sent to every rank, which are then waited for; the exit status is 130 or 143 (SIGHUP, a terminal
-closed, and SIGQUIT are sent as SIGTERM: 129, 131). AEIOU_RSH replaces
+closed, and SIGQUIT are sent as SIGTERM: 129, 131); the third such signal ends the launcher without the ranks
+that have not ended, and names them. AEIOU_RSH replaces
 \`ssh\` (it is called as \$AEIOU_RSH HOST COMMAND and must pass its stdin to COMMAND, which is how the signal
 travels).
 EOT
@@ -214,14 +215,55 @@ tmp=$(mktemp -d) || exit 1
 holder="trap '' PIPE TERM HUP; trap 'echo INT 2>/dev/null' USR1; trap 'echo TERM 2>/dev/null' USR2; trap 'kill -s KILL \$p 2>/dev/null; exit 0' ALRM
 p=; while kill -0 $$ 2>/dev/null; do kill -0 \"\$p\" 2>/dev/null || { sleep 60 >/dev/null 2>&1 & p=\$!; }; wait \$p; done; kill -s KILL \$p 2>/dev/null"
 stopping=
+signals=0
 holders=
+# the ranks started that have not ended (each one's ssh in ssh$r, its status in $r)
+out() {
+    r=0
+    o=
+    for x in $hosts; do
+        [ ! -s "$tmp/ssh$r" ] || [ -e "$tmp/$r" ] || o="$o${o:+, }rank $r ($x)"
+        r=$((r + 1))
+    done
+    printf %s "$o"
+}
+by_signal() {
+    case $stopping in
+    INT) exit 130 ;;
+    TERM) exit 143 ;;
+    HUP) exit 129 ;;
+    QUIT) exit 131 ;;
+    esac
+}
 stop() {
-    [ -n "$stopping" ] || echo "aeiou-launch: SIG$1: stopping every rank" >&2
+    signals=$((signals + 1))
     stopping=$1
+    still=$(out)
+    case $signals in
+    1) echo "aeiou-launch: SIG$1: stopping every rank" >&2 ;;
+    2) [ -z "$still" ] || echo "aeiou-launch: SIG$1: telling every rank again, still waiting for $still; the next signal ends this launcher without them" >&2 ;;
+    *) [ -z "$still" ] || leave "$1" ;;
+    esac
     case $1 in INT) u=USR1 ;; *) u=USR2 ;; esac
     for hp in $holders; do
         kill -s $u "$hp" 2>/dev/null
     done
+}
+# a host that hangs, or is gone, never ends its ssh: the third signal does not wait for it
+leave() {
+    trap '' INT TERM HUP QUIT USR1
+    echo "aeiou-launch: SIG$1: ended without $still: look there for what still runs" >&2
+    for hp in $holders; do
+        kill -s ALRM "$hp" 2>/dev/null
+    done
+    r=0
+    for x in $hosts; do
+        [ ! -s "$tmp/ssh$r" ] || [ -e "$tmp/$r" ] || kill -s KILL "$(cat "$tmp/ssh$r")" 2>/dev/null
+        r=$((r + 1))
+    done
+    sleep 1                                                   # their last lines, and their files in $tmp
+    rm -rf "$tmp"
+    by_signal
 }
 trap 'stop INT' INT
 trap 'stop TERM' TERM
@@ -240,9 +282,11 @@ for h in "$@"; do
     # in a file or a pipe
     (
         trap '' TERM HUP
-        $rsh "$h" "$cmd --ranks $ranks --rank $rank --coordinator $host0:$port$tail" < "$tmp/in$rank" 2>&1
+        $rsh "$h" "$cmd --ranks $ranks --rank $rank --coordinator $host0:$port$tail" < "$tmp/in$rank" 2>&1 &
+        echo $! > "$tmp/ssh$rank"
+        wait $!
         echo $? > "$tmp/$rank"
-    ) | {
+    ) 2>/dev/null | {
         trap '' TERM HUP
         while IFS= read -r line || [ -n "$line" ]; do
             printf '[%s %s] %s\n' "$rank" "$h" "$line"
@@ -255,12 +299,29 @@ for h in "$@"; do
     rank=$((rank + 1))
 done
 started=$rank
+# rank 0 ends last or nearly so: a rank still out some seconds later is named (the timer holds none of
+# this script's output, and goes with $tmp)
+trap 'still=$(out); [ -z "$still" ] || echo "aeiou-launch: rank 0 ($1) has ended; still waiting for $still" >&2' USR1
+timer() {
+    trap '' TERM HUP
+    n=0
+    while [ -d "$tmp" ]; do
+        [ $n -lt 10 ] || { kill -s USR1 $$; break; }
+        sleep 1
+        n=$((n + 1))
+    done
+}
+timed=
 # a trapped signal ends a `wait` early: wait again while the rank's pipeline is there
 for p in $pids; do
     while :; do
         wait "$p" && break
         kill -0 "$p" 2>/dev/null || break
     done
+    if [ -z "$timed" ]; then
+        timed=yes
+        timer > /dev/null 2>&1 &
+    fi
 done
 for hp in $holders; do
     kill -s ALRM "$hp" 2>/dev/null
@@ -289,10 +350,5 @@ if [ $status = 0 ] && [ $passed = no ]; then
     status=3
 fi
 rm -rf "$tmp"
-case $stopping in
-INT) exit 130 ;;
-TERM) exit 143 ;;
-HUP) exit 129 ;;
-QUIT) exit 131 ;;
-esac
+by_signal
 exit $status

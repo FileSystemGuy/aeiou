@@ -76,7 +76,11 @@ Ctrl-C (`SIGINT`) on **aeiou-launch** stops every host: it sends `SIGINT` to the
 each host, prints `aeiou-launch: SIGINT: stopping every rank`, waits for every rank, names
 each rank that exited non-zero or was not started, and exits 130; what each command does on `SIGINT` is its own
 (**aeiou**(1): a `datagen` stops every host and leaves its manifests `stopped`). A second
-Ctrl-C sends a second `SIGINT`, which makes an `aeiou` exit at once. `SIGTERM` is forwarded
+Ctrl-C sends a second `SIGINT`, which makes an `aeiou` exit at once, and names the ranks still waited for. A
+third ends **aeiou-launch** without them: it names them, kills their ssh, and exits; what still runs on those hosts
+is left there. A host that hangs or has gone never ends its ssh on its own, or only once TCP gives it up, which may
+take hours (`AEIOU_RSH="ssh -o ServerAliveInterval=30"` gives it up after some 90 s); so 10 s after rank 0 has ended, the ranks still out are
+named too: `aeiou-launch: rank 0 (n1) has ended; still waiting for rank 3 (n4)`. `SIGTERM` is forwarded
 the same way, and the exit status is then 143. A closed terminal or a dropped login (`SIGHUP`)
 and `SIGQUIT` reach the ranks as `SIGTERM`, and the exit status is 129 or 131; under **nohup**(1)
 a closed terminal stops nothing. A rank not yet started when the signal came
@@ -123,7 +127,7 @@ allows `aeiou` alone without a password, allow **kill**(1) too, or the signal do
   rank 0 exited 3 and no rank failed otherwise (**aeiou**(1), EXIT STATUS).
 - **130**, **143**, **129**, **131**
 
-  Stopped by `SIGINT` (Ctrl-C), `SIGTERM`, `SIGHUP`, or `SIGQUIT`, every rank stopped first (SIGNALS).
+  Stopped by `SIGINT` (Ctrl-C), `SIGTERM`, `SIGHUP`, or `SIGQUIT`, every rank stopped first, but at a third signal (SIGNALS).
 
 ## EXAMPLES
 

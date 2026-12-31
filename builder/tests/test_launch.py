@@ -446,3 +446,43 @@ def test_ctrl_c_stops_ranks_under_sudo(tmp_path):
             if p.poll() is None:
                 os.killpg(p.pid, signal.SIGKILL)
     assert all(f"[{r} {h}] by INT" in out.read_text() for r, h in ((0, "a"), (1, "b"))), out.read_text()
+
+
+@pytest.mark.parametrize("sig,code", [(signal.SIGINT, 130), (signal.SIGTERM, 143)])
+def test_a_rank_that_never_ends_is_named_and_a_third_signal_ends_the_launch(tmp_path, sig, code):
+    """RC6: a host that hung, or was gone, held the launcher until its ssh gave up, no signal ended it, and
+    nothing said which rank was out."""
+    rsh = shim(tmp_path, "case $1 in b) echo up; exec sleep 1000;; esac\necho done\n")
+    tmpdir = tmp_path / "tmpdir"
+    tmpdir.mkdir()
+    mark = f"AEIOU_TEST={tmp_path}"
+    out = tmp_path / "out"
+    with open(out, "w") as f:
+        p = subprocess.Popen([str(LAUNCH), "a", "b", "c", "--", "x"], stdout=f, stderr=subprocess.STDOUT, start_new_session=True,
+                             env={**os.environ, "AEIOU_RSH": str(rsh), "TMPDIR": str(tmpdir), "AEIOU_TEST": str(tmp_path)})
+    try:
+        until(lambda: "aeiou-launch: rank 0 (a) has ended; still waiting for rank 1 (b)\n" in out.read_text(), 30)
+        os.killpg(p.pid, sig)
+        until(lambda: "stopping every rank" in out.read_text())
+        time.sleep(1)
+        assert p.poll() is None, out.read_text()
+        os.killpg(p.pid, sig)
+        until(lambda: "still waiting for rank 1 (b); the next signal ends" in out.read_text())
+        assert p.poll() is None, out.read_text()
+        os.killpg(p.pid, sig)
+        assert p.wait(timeout=10) == code, out.read_text()
+        assert "ended without rank 1 (b): look there" in out.read_text()
+        assert list(tmpdir.iterdir()) == []
+        until(lambda: not marked(mark), 5)
+    finally:
+        for pid in marked(mark):
+            os.kill(pid, signal.SIGKILL)
+    assert not [l for l in out.read_text().splitlines() if not re.match(r"aeiou-launch: |\[\d [abc]\] ", l)], out.read_text()
+
+
+def test_nothing_is_left_here_after_a_launch(tmp_path):
+    """The holders and the timer end with it, and a launch whose ranks end together says nothing of waiting."""
+    env = {**os.environ, "AEIOU_RSH": str(shim(tmp_path)), "AEIOU_TEST": str(tmp_path)}
+    r = subprocess.run([str(LAUNCH), "a", "b", "--", "x"], capture_output=True, text=True, env=env)
+    assert r.returncode == 0 and r.stderr == ""
+    until(lambda: not marked(f"AEIOU_TEST={tmp_path}"), 5)

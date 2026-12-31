@@ -148,3 +148,17 @@ published number is not here until the user has accepted it.
 - **Evidence:** test_launch.py::test_the_remote_command_is_signalled_and_leaves_nothing (30
   cases), test_ctrl_c_stops_ranks_under_sudo; 7 fail with the old launcher. The machine's sudo
   1.9.15p5: both ranks stopped within a second.
+
+## 10. aeiou-launch waited without end for a host that hung or was gone, and no signal ended it
+
+- **Level:** S2, rare
+- **Where:** runner/aeiou-launch, stop() and the wait loop
+- **Found by:** Round 5's review of several hosts, one rank stopped with SIGSTOP.
+- **Defect:** It waits for every rank's ssh and trapped every signal but SIGKILL; nothing said
+  which rank was out.
+- **Fix:** The third signal names the ranks still out, kills their ssh, and exits; the second
+  names them too. Ten seconds after rank 0 has ended the ranks still out are named.
+- **Evidence:**
+  test_launch.py::test_a_rank_that_never_ends_is_named_and_a_third_signal_ends_the_launch (INT
+  and TERM) fails with the old launcher; the whole file also passes with the launcher under bash
+  --posix.
