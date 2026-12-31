@@ -189,6 +189,9 @@ pub struct Header {
     pub missing_opens: Vec<serde_json::Value>,
 }
 
+/// How a note of a call that was refused, and left out, ends.
+pub(crate) const REFUSED: &str = " refused";
+
 /// The warning that a trace file is incomplete (`DESIGN_REVIEW.md` §3.92): the opens it was
 /// missing, synthesized by its export, named. `None` for a complete one.
 pub fn incomplete(t: &TraceFile) -> Option<String> {
@@ -205,6 +208,13 @@ pub fn incomplete(t: &TraceFile) -> Option<String> {
         out += &format!("  {} (first used by {} in lane {})\n", o["path"].as_str().unwrap_or(""), o["first"].as_str().unwrap_or(""), o["lane"]);
     }
     Some(out)
+}
+
+/// The warning that a replay changes data the trace did not make (RC7): how many paths the trace
+/// removes, renames away, or renames another over, and the first. `None` where it does not.
+pub fn changes(t: &TraceFile) -> Option<String> {
+    let (n, first) = t.loses.as_ref()?;
+    Some(format!("WARNING: trace `{}` removes, renames, or renames over {n} path(s) it did not make, `{first}` the first: each replay changes them as the program did, so replay on a copy, or put the tree back before the next\n", t.name))
 }
 
 /// What the file says about one open id.
@@ -358,6 +368,8 @@ pub struct TraceFile {
     brought: BTreeSet<String>,
     /// The names it renames one from.
     taken: BTreeSet<String>,
+    /// The inputs the trace removes, renames, or renames over: how many, and the first.
+    loses: Option<(usize, String)>,
     /// A bound on the descriptors live at once: each lane's most, summed, however the lanes keep
     /// pace (2026-12-30, RC5: the most in line order, which a replay passes).
     pub peak_open: u64,
@@ -411,7 +423,7 @@ impl TraceFile {
         if let Some(l) = lines.iter().find(|l| l.lane >= most) {
             bail!("trace `{name}`: line {}: lane {} out of range ({} lane(s){})", l.no, l.lane, most, if header.lanes != 0 { " in the header" } else { ", one per line at most" });
         }
-        let mut tf = TraceFile { name: name.to_string(), path: path.to_path_buf(), sha256: got, header, lines, lanes: Vec::new(), opens: Vec::new(), read_extent: HashMap::new(), reads: Vec::new(), inputs: Vec::new(), brought: BTreeSet::new(), taken: BTreeSet::new(), peak_open: 0, ops: 0, deps: Vec::new(), dep_at: Vec::new(), changed: Vec::new() };
+        let mut tf = TraceFile { name: name.to_string(), path: path.to_path_buf(), sha256: got, header, lines, lanes: Vec::new(), opens: Vec::new(), read_extent: HashMap::new(), reads: Vec::new(), inputs: Vec::new(), brought: BTreeSet::new(), taken: BTreeSet::new(), loses: None, peak_open: 0, ops: 0, deps: Vec::new(), dep_at: Vec::new(), changed: Vec::new() };
         tf.index()?;
         tf.path_order();
         Ok(tf)
@@ -443,6 +455,9 @@ impl TraceFile {
                 }
             }
         };
+        // what was there before that an op takes away, by its name then; what a rename replaces
+        // is known to be one only if an op named it (`false`)
+        let mut lost: Vec<(String, bool)> = Vec::new();
         // per open id, the ordinal of the last op that names it, whether any closes it, and its
         // lane: its descriptor lives until then, or, never closed or let go by another lane,
         // which may come to it at any time, to the end
@@ -562,6 +577,9 @@ impl TraceFile {
                                 let e = wrote.entry(o).or_insert(0);
                                 *e = (*e).max(*len);
                             }
+                            if let LineOp::Unlink { .. } | LineOp::Rmdir { .. } = op {
+                                lost.extend(names.input(path).map(|o| (o, true)));
+                            }
                         }
                     }
                     LineOp::Mkdir { path, ret, .. } => {
@@ -575,6 +593,10 @@ impl TraceFile {
                             if names.input(path).is_some() && path != to {
                                 self.brought.insert(to.clone());
                                 self.taken.insert(path.clone());
+                            }
+                            if path != to {
+                                lost.extend(names.input(path).map(|o| (o, true)));
+                                lost.extend(names.input(to).map(|o| (o, false)));
                             }
                             names.rename(path, to);
                         }
@@ -590,6 +612,10 @@ impl TraceFile {
         self.opens = opens;
         self.read_extent = extent;
         self.reads = reads.into_iter().collect();
+        lost.retain(|(p, known)| *known || seen_input.contains(p));
+        let mut each = HashSet::new();
+        lost.retain(|(p, _)| each.insert(p.clone()));
+        self.loses = lost.first().map(|(p, _)| (lost.len(), p.clone()));
         self.inputs = inputs;
         self.peak_open = live.iter().map(|l| l.1).sum();
         self.ops = ops;
@@ -1082,14 +1108,16 @@ pub fn check_root(tf: &TraceFile, place: &(impl Place + ?Sized), creates: bool) 
         }
     }
     // the calls the file leaves out that give a file a name, which the trace may then have used
-    let left: Vec<String> = tf.header.notes.iter().filter(|(k, _)| matches!(k.as_str(), "not_counted:link" | "not_counted:linkat" | "not_counted:symlink" | "not_counted:symlinkat") || k.starts_with("not_exported:rename")).map(|(k, n)| format!("{} ({n})", k.split_once(':').map_or("", |x| x.1))).collect();
-    let left = if left.is_empty() { String::new() } else { format!("; or a call the trace file leaves out made it, of {}, and it cannot be replayed", left.join(", ")) };
+    let left: Vec<String> = tf.header.notes.iter().filter(|(k, _)| matches!(k.as_str(), "not_counted:link" | "not_counted:linkat" | "not_counted:symlink" | "not_counted:symlinkat") || k.starts_with("not_exported:rename") && !k.ends_with(REFUSED)).map(|(k, n)| format!("{} ({n})", k.split_once(':').map_or("", |x| x.1))).collect();
+    // `mv`'s renames, which an export before 2026-12-31 left out: neither the inputs nor `creates` are right
+    let mv = tf.header.notes.contains_key("not_exported:renameat2:RENAME_NOREPLACE");
+    let left = if mv { "; or a rename of `mv`'s made it, which this file, of v0.10.3 or before, leaves out: export the trace again".to_string() } else if left.is_empty() { String::new() } else { format!("; or a call the trace file leaves out made it, of {}, and it cannot be replayed", left.join(", ")) };
     for p in &tf.inputs {
         let (at, r) = found(place, p);
         let missing = |e: String| {
             // one the trace takes away is missing after a replay, whatever the file leaves out
             let taken = tf.lines.iter().flat_map(|l| l.op.members()).any(|op| matches!(op, LineOp::Rename { path, ret, .. } | LineOp::Unlink { path, ret } | LineOp::Rmdir { path, ret } if !matches!(ret, Ret::Err(_)) && p.strip_prefix(path.as_str()).is_some_and(|r| r.is_empty() || r.starts_with('/'))));
-            let left = if taken { "; the trace renames or removes it, so an earlier replay may have: put the tree back as it was" } else { &left };
+            let left = if taken && !mv { "; the trace renames or removes it, so an earlier replay may have: put the tree back as it was" } else { &left };
             anyhow!("trace `{}`: {} ({at}): {e}: the application's data must be under --root (or the endpoint of the name it falls under){left}", tf.name, p)
         };
         let (is_file, len) = r.map_err(|e| missing(e.to_string()))?.ok_or_else(|| missing(std::io::Error::from_raw_os_error(libc::ENOENT).to_string()))?;
@@ -1117,7 +1145,10 @@ pub fn check_root(tf: &TraceFile, place: &(impl Place + ?Sized), creates: bool) 
     }
     for p in tf.made().filter(|_| creates) {
         if let (at, Ok(Some(_))) = found(place, p) {
-            let again = if tf.lines.iter().any(|l| matches!(&l.op, LineOp::Rename { to, .. } if to == p)) { " (or export the trace again: a file of v0.10.3 or before does not list what is in a directory it renamed)" } else { "" };
+            let again = if tf.lines.iter().any(|l| matches!(&l.op, LineOp::Rename { to, .. } if to == p || to.strip_prefix(p.as_str()).is_some_and(|r| r.starts_with('/')))) { " (or export the trace again: a file of v0.10.3 or before does not list what is in a directory it renamed)" } else { "" };
+            if mv {
+                bail!("trace `{}`: {} ({at}) exists, and the file says the trace creates it, but it leaves out renames of `mv`'s, as v0.10.3 and before did, and {} may be the application's own data: export the trace again", tf.name, p, p);
+            }
             bail!("trace `{}`: {} ({at}) exists, and the trace creates it: remove it or pass --clean-namespaces, which leaves a directory that holds what the trace did not make{again}", tf.name, p);
         }
     }

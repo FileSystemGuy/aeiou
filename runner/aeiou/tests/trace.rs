@@ -348,6 +348,61 @@ fn a_missing_input_is_said_to_be_perhaps_a_links() {
     }
 }
 
+/// A trace that takes away what it did not make says so before the dry run and the run, once, with
+/// how many such paths and the first (RC7); one that takes only its own says nothing.
+#[test]
+fn a_trace_that_changes_what_was_there_says_so() {
+    let d = tmpdir("changes");
+    let take = r#"{"lane":0,"op":"stat","path":"prev"}
+{"lane":0,"op":"rename","path":"latest","to":"prev"}
+{"lane":0,"op":"unlink","path":"old/x"}
+{"lane":0,"op":"unlink","path":"gone","ret":"ENOENT"}
+{"lane":0,"op":"unlink","path":"prev"}
+"#;
+    let own = r#"{"lane":0,"op":"mkdir","path":"t","mode":493}
+{"lane":0,"op":"rename","path":"t","to":"u"}
+{"lane":0,"op":"rmdir","path":"u"}
+"#;
+    for (tag, ops, want) in [("take", take, 1), ("own", own, 0)] {
+        let p = abstract_with(&d, &format!("{{\"aeiou_trace\":1,\"lanes\":1,\"creates\":[]}}\n{ops}"), Some(1));
+        let root = d.join(tag);
+        std::fs::create_dir_all(root.join("old")).unwrap();
+        for f in ["latest", "prev", "old/x"] {
+            std::fs::write(root.join(f), b"mine").unwrap();
+        }
+        for args in [vec!["dry-run", p.to_str().unwrap()], vec!["run", p.to_str().unwrap(), "--root", root.to_str().unwrap(), "--no-drop-caches"]] {
+            let o = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou")).args(&args).args(["--replicas", "1"]).env_remove("AEIOU_CONFIG").output().unwrap();
+            let e = String::from_utf8_lossy(&o.stderr);
+            assert!(o.status.success(), "{tag} {}: {e}", args[0]);
+            assert_eq!(e.matches("it did not make").count(), want, "{tag} {}: {e}", args[0]);
+            assert!(want == 0 || e.contains("renames over 3 path(s) it did not make, `latest` the first") && e.contains("replay on a copy"), "{e}");
+        }
+    }
+}
+
+/// A file of v0.10.3 that left out `mv`'s renames is to be exported again, never cleaned for
+/// (RC7); the note of a refused one, which made nothing, is another. And a directory the trace made
+/// above one it renamed there carries the hint too.
+#[test]
+fn an_old_export_is_to_be_made_again() {
+    let d = tmpdir("again");
+    std::fs::create_dir_all(d.join("ck/step1")).unwrap();
+    let mk = r#"{"lane":0,"op":"mkdir","path":"ck","mode":493}
+{"lane":0,"op":"mkdir","path":"ck/t","mode":493}
+{"lane":0,"op":"rename","path":"ck/t","to":"ck/step1"}
+"#;
+    let stat = r#"{"lane":0,"op":"stat","path":"x"}
+"#;
+    let (note, refused) = ("not_exported:renameat2:RENAME_NOREPLACE", "not_exported:renameat2:RENAME_NOREPLACE refused");
+    for (note, ops, clean, again) in [(note, mk, false, true), (refused, mk, true, true), (note, stat, false, true), (refused, stat, false, false)] {
+        let creates = if ops == mk { r#"["ck","ck/t","ck/step1"]"# } else { "[]" };
+        let p = abstract_with(&d, &format!("{{\"aeiou_trace\":1,\"lanes\":1,\"creates\":{creates},\"notes\":{{\"{note}\":1}}}}\n{ops}"), Some(1));
+        let (loaded, _) = leaked(&p, 1);
+        let e = aeiou::trace::check_root(loaded.traces.get("t.jsonl").unwrap(), &d, true).unwrap_err().to_string();
+        assert_eq!((e.contains("--clean-namespaces"), e.contains("export the trace again")), (clean, again), "{note}: {e}");
+    }
+}
+
 #[test]
 fn v16_a_writing_trace_needs_one_instance() {
     let d = tmpdir("v16");

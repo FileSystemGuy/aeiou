@@ -429,3 +429,25 @@ moves a published number is not here until the user has accepted it.
   the refusal names the calls left out.
 - **Evidence:** export_notes_and_leaves_out_what_the_trace_file_cannot_say,
   a_missing_input_is_said_to_be_perhaps_a_links; a real mv script replayed, v0.10.3 refuses it.
+
+## 32. `--clean-namespaces` removed what was there before the trace, where the trace had renamed it
+
+- **Level:** S1, rare
+- **Where:** runner/aeiou/src/export.rs `renamed`, `shown`; trace.rs `made`, `check_root`,
+  `clean`
+- **Found by:** The fixer, beside the review of rc7-trace; decided 2026-12-31
+- **Defect:** `mv out out.old; mkdir out`: the export listed `out.old` in `creates`, so after
+  one replay a second with the option deleted the person's data; and a listed directory was
+  removed with all that was in it. And where the trace then wrote the same names in the
+  directory made again (`out/model.pt`), they were listed: the first replay of a faithful tree
+  was refused, and the option deleted the person's file.
+- **Fix:** A rename's destination is listed only where the trace made its source, with each path
+  it made below; another is in the header's new `moved_to`, needed absent and never removed. A
+  listed directory is removed only when empty. An older file's renamed inputs are kept too. A
+  second replay may need the tree put back (DESIGN_REVIEW.md §3.58). Nothing at or below a path
+  renamed away that the trace had not made is listed, nor cleaned from an older file's list.
+- **Evidence:** clean_namespaces_keeps_what_the_trace_did_not_make (v0.10.3's header too),
+  a_path_a_call_showed_there_is_not_created; 10,000 random traces, one listing a person's item
+  (two racing renames of one name, a stated limit). The reviewer's 39 programs and 5 more, three
+  replays each: 8e93d9f3's export loses nothing by --clean-namespaces but a file opened with
+  O_CREAT alone that no call shows (stated).

@@ -3799,12 +3799,12 @@ mod tests {
     }
 }
 
-/// Each `trace` node's file that is incomplete, named on stderr before the run goes on.
+/// Each `trace` node's file that is incomplete, or changes what it did not make, named on stderr before the run goes on.
 fn warn_incomplete(loaded: &aeiou::Loaded) {
     let mut v: Vec<_> = loaded.traces.values().collect();
     v.sort_by(|x, y| x.name.cmp(&y.name));
     for t in v {
-        if let Some(w) = aeiou::trace::incomplete(t) {
+        for w in aeiou::trace::incomplete(t).into_iter().chain(aeiou::trace::changes(t)) {
             aeiou::eprint_or_drop!("aeiou: {w}");
         }
     }

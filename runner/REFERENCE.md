@@ -3289,6 +3289,10 @@ the one that did. Where its lane had a line since, or its directory was made sin
 that are still their lane's last are written after it instead, so every lane's lines keep their order.
 Not mended: an `unlink`, an `rmdir`, or a `stat` that returned on the other side of the call it raced
 with (a lock file taken and removed by several processes in a loop), whose replay can fail with `EEXIST`.
+Nor the second replay with `--clean-namespaces` of a trace that puts a directory aside, makes it again
+with a new name in it, and removes the one put aside (`rmdir bak`: `ENOTEMPTY`), or moves it back after making a
+file in it (`EEXIST`): what was below the name before is not known, so that file is not in `creates`. Put the tree
+back before the second.
 
 ```
 {"aeiou_trace":1,"source":"strace","root":"/mnt/data","lanes":4,"lines":390,"opens":49,"creates":[],"notes":{}}
@@ -3336,7 +3340,7 @@ with (a lock file taken and removed by several processes in a loop), whose repla
   (`not_exported:fallocate:mode …`), never written as another. A `renameat2` with `RENAME_NOREPLACE`,
   today's `mv`, is a `rename` line (2026-12-31, RC7: it was left out, and the names it made were taken for
   inputs), but where it was refused for what is there (`EEXIST`, which a plain one would replace) or for the flag
-  (`EINVAL`); with another flag it is left out and noted (`not_exported:renameat2:…`). A
+  (`EINVAL`), noted `not_exported:renameat2:RENAME_NOREPLACE refused`; with another flag it is left out and noted (`not_exported:renameat2:…`). A
   `link` is left out too (`not_counted:link`): a trace that uses the name it makes, git's, cannot be replayed,
   and the refusal before the gate names the calls. Nothing that frees or moves a
   file's space is dropped: the filesystem's work of taking a file's extents apart and
@@ -3471,7 +3475,12 @@ by its name; until then all that was in it went too. A path of `moved_to` that e
 file lists in `creates` though the trace renames there what was there before the run, is refused with
 the option too: after a replay it is the application's data under its new name, and the tree is to be put back as it was
 before a second one. One that was there before the trace, which the application's rename replaced and no call showed,
-is to be moved aside by hand: the run cannot tell the two apart. **V16:** a
+is to be moved aside by hand: the run cannot tell the two apart. A trace that removes, renames, or renames
+over what it did not make is run, and `aeiou run` and `aeiou dry-run` say so on standard error, with
+how many such paths and the first: a second replay on the same tree does it to what the first left (`rm -rf out.old;
+mv out out.old`: the person's own output), as running the program twice would. A file of v0.10.3 or before that left out
+`mv`'s renames (`not_exported:renameat2:RENAME_NOREPLACE`) is to be exported again, and the refusal says so in place of
+offering the option. **V16:** a
 trace with a nonempty `creates` or `moved_to` in an actor template whose resolved instance count exceeds
 one is refused (the copies would write the same files);
 one with no creates may run in `G` instances, which is `G` clients replaying one

@@ -821,7 +821,9 @@ turns it off, and the last one on the line wins.
   the files a `trace` node creates, instead of refusing: never what was there before the trace,
   so a directory it made that holds anything else, and data it renamed (`mv out out.old`), are
   still refused, for you to put back as they were (or, where a file was there before the trace and
-  the trace replaced it by a rename, to move aside). A directory inside one that is, or
+  the trace replaced it by a rename, to move aside). A replay does to the tree what the program
+  did: a trace that removes, renames, or renames over what it did not make says so before the run
+  (and before a dry run), so replay it on a copy, or put the tree back before the next. A directory inside one that is, or
   leads to, the root of this workload's own dataset or input namespace is left alone. A root
   that holds another workload's dataset or state, at any depth, and one with no sign that a
   run has written there (`.aeiou-namespace.json`, or the `.aeiou-namespace.started` a run that

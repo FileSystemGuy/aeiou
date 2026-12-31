@@ -2129,7 +2129,7 @@ fn export_notes_and_leaves_out_what_the_trace_file_cannot_say() {
         ("not_exported:lseek:SEEK_DATA", 1),
         ("not_exported:lseek:SEEK_HOLE", 1),
         ("not_exported:renameat2:RENAME_EXCHANGE", 1),
-        ("not_exported:renameat2:RENAME_NOREPLACE", 1),
+        ("not_exported:renameat2:RENAME_NOREPLACE refused", 1),
         ("not_exported:rename:source outside the root", 1),
         ("calls_not_exported", 5),
     ] {

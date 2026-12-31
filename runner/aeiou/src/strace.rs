@@ -3424,7 +3424,8 @@ impl Tracer {
                 let refused = if flags.is_some() && err == Some("EEXIST") { self.rename_target(tid, a, di, pi) } else { None };
                 if let (Some(f), Some(ex)) = (flags, self.export.as_mut()) {
                     ex.note("calls_not_exported", 1);
-                    ex.note(&format!("not_exported:renameat2:{f}"), 1);
+                    // told from one that was done, which a file of v0.10.3 left out
+                    ex.note(&format!("not_exported:renameat2:{f}{}", if err.is_some() { crate::trace::REFUSED } else { "" }), 1);
                     if let Some(to) = refused {
                         (ex.shown_at(p), ex.shown_at(&to));
                     }
