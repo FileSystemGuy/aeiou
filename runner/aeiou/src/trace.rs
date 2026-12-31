@@ -834,7 +834,8 @@ pub enum Step<'c> {
     Gap { lane: usize, ns: i64 },
     /// A group of `n` ops issued together follows (the members come as `Op`s).
     Group { lane: usize, n: usize },
-    Op { lane: usize, op: Op<'c>, indices: &'c [i64] },
+    /// `oid`: the open id the op names, an open its own.
+    Op { lane: usize, op: Op<'c>, oid: Option<usize>, indices: &'c [i64] },
 }
 
 /// Walk the file in line order (the order the calls returned), tracking positions per open
@@ -868,7 +869,7 @@ pub fn walk(tf: &TraceFile, base: &[i64], mut f: impl FnMut(Step<'_>) -> Result<
             if let (Some(fd), Some(p)) = (b.oid, b.pos_after) {
                 pos[fd] = p;
             }
-            f(Step::Op { lane, op: b.op, indices: &idx })?;
+            f(Step::Op { lane, op: b.op, oid: b.oid, indices: &idx })?;
         }
     }
     Ok(())

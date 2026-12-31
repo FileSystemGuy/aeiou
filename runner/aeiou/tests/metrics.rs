@@ -342,6 +342,54 @@ fn a_traces_renames_move_history_and_failed_calls_change_nothing() {
     assert_eq!(r["read_after_read"]["n"], json!(4096 + 1024 + 4096), "{r}");
 }
 
+/// RC7 (2026-12-30): the dry run of a `trace` node knew an open's file by its path, so an open of
+/// a file unlinked and made again under its name went on as the new file's; the trace's own
+/// metrics know it by the open.
+#[test]
+fn a_dry_run_of_a_trace_knows_a_file_by_its_open() {
+    use serde_json::json;
+    let dir = crate::common::tmpdir("metrics", "by-open");
+    let open = |fd: i64| json!({"op": "open", "fd": fd, "path": "u", "flags": ["RDWR", "CREAT"], "mode": 420});
+    let io = |op: &str, fd: i64, at: i64, n: i64| json!({"op": op, "fd": fd, "offset": at, "len": n, "ret": n});
+    let ops = [
+        open(0),
+        io("write", 0, 0, 8192),
+        json!({"op": "unlink", "path": "u"}),
+        open(1),
+        io("write", 1, 0, 100),
+        // the unlinked file still, by its open, and its close ends nothing of the other's
+        io("write", 0, 0, 50),
+        io("read", 0, 4096, 4096),
+        json!({"op": "close", "fd": 0}),
+        io("read", 1, 0, 100),
+        json!({"op": "ftruncate", "fd": 1, "len": 0}),
+        io("read", 1, 0, 100),
+        json!({"op": "close", "fd": 1}),
+    ];
+    let mut t = json!({"aeiou_trace": 1, "source": "strace", "root": "/d", "lanes": 1, "lines": ops.len(), "opens": 2, "creates": ["u"], "notes": {}}).to_string() + "\n";
+    for (i, o) in ops.iter().enumerate() {
+        let mut o = o.clone();
+        (o["lane"], o["t"], o["dur"]) = (json!(0), json!(i * 1000), json!(10));
+        t += &format!("{o}\n");
+    }
+    std::fs::write(dir.join("t.jsonl"), &t).unwrap();
+    let sha: String = <sha2::Sha256 as sha2::Digest>::digest(t.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+    let ast = dir.join("a.ast.json");
+    std::fs::write(&ast, json!({"ast": "0.36", "name": "rep", "actors": {"app": {"count": 1, "body": [{"trace": {"file": "t.jsonl", "sha256": sha}}]}}}).to_string()).unwrap();
+    let doc = |bin: &str, args: &[&str]| -> serde_json::Value {
+        let o = std::process::Command::new(bin).args(args).env_remove("AEIOU_CONFIG").output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        serde_json::from_slice(&std::fs::read(dir.join("m.json")).unwrap()).unwrap()
+    };
+    let m = dir.join("m.json").to_str().unwrap().to_string();
+    let a = doc(env!("CARGO_BIN_EXE_aeiou"), &["dry-run", ast.to_str().unwrap(), "--replicas", "1", "--metrics-json", &m]);
+    let b = doc(env!("CARGO_BIN_EXE_aeiou-trace"), &["metrics", dir.join("t.jsonl").to_str().unwrap(), "-o", &m]);
+    assert_eq!(a["total"], b["total"]);
+    // 8 K and 100 bytes written; 50 again, 4 K read, of the first; 100 read of the second, and
+    // 100 more once it was emptied, first touched
+    assert_eq!(a["total"]["reuse_extents"]["first_touch"], json!({"read": 100, "write": 8292}), "{}", a["total"]["reuse_extents"]);
+}
+
 /// Under `--metrics-block`, a truncate ends the blocks wholly past its length, and the last
 /// block the data ended inside: a file of 6000 bytes truncated to 4096 and written to 6000
 /// again touches its second 4 KiB block for the first time twice, its first never.

@@ -941,15 +941,17 @@ impl<'m, 'a: 'm> Stream<'m, 'a> {
 
     /// One op: its data, and what it does to what a path holds. `files` holds the file each
     /// open path of the context is (`Metrics::names`), a sub-actor's starting as its parent's
-    /// at the fork, and a path opened by another context reaching the file its name is.
-    fn record(runs: &mut HashMap<(u64, usize), Run>, files: &mut HashMap<u64, u64>, m: &mut Metrics, op: &Op) -> Result<()> {
+    /// at the fork, and a path opened by another context reaching the file its name is. `oid`: the
+    /// open a trace's op names, whose file it is whatever its path names by then (RC7).
+    fn record(runs: &mut HashMap<(u64, usize), Run>, files: &mut HashMap<u64, u64>, m: &mut Metrics, op: &Op, oid: Option<usize>) -> Result<()> {
         let path = xxh3_64(op.path.as_bytes());
-        let file = |m: &mut Metrics| files.get(&path).copied().unwrap_or_else(|| m.file(op.path));
+        let held = oid.map_or(path, |o| o as u64);
+        let file = |m: &mut Metrics| files.get(&held).copied().unwrap_or_else(|| m.file(op.path));
         let kind = match op.kind {
             OpKind::Read => R,
             OpKind::Write => W,
             OpKind::Close => {
-                files.remove(&path);
+                files.remove(&held);
                 for k in 0..2 {
                     if let Some(r) = runs.remove(&(path, k)) {
                         m.run_done(k, &r);
@@ -962,7 +964,7 @@ impl<'m, 'a: 'm> Stream<'m, 'a> {
             _ if !op.expect.is_empty() => return Ok(()),
             OpKind::Open => {
                 let f = m.file(op.path);
-                files.insert(path, f);
+                files.insert(held, f);
                 if op.aux & crate::vm::flag_bits(&[crate::ast::OpenFlag::TRUNC]) != 0 {
                     m.ended(f, 0, None);
                 }
@@ -1112,12 +1114,12 @@ impl<'m, 'a: 'm> Stream<'m, 'a> {
                     match at {
                         Some(a) => {
                             let (runs, files) = self.lanes.entry(a.exec).or_insert_with(|| (HashMap::new(), self.files.clone()));
-                            Self::record(runs, files, m, &op)?;
+                            Self::record(runs, files, m, &op, None)?;
                             if runs.is_empty() && files.is_empty() {
                                 self.lanes.remove(&a.exec);
                             }
                         }
-                        None => Self::record(&mut self.runs, &mut self.files, m, &op)?,
+                        None => Self::record(&mut self.runs, &mut self.files, m, &op, None)?,
                     }
                     self.end_chain(m);
                     return Ok(true);
@@ -1185,7 +1187,7 @@ impl<'m, 'a: 'm> Stream<'m, 'a> {
 fn trace_walk(tf: &crate::trace::TraceFile, base: &crate::trace::OwnedCtx, sink: &mut DryRun, m: &mut Metrics) -> Result<()> {
     use crate::trace::Step;
     let mut runs: Vec<HashMap<(u64, usize), Run>> = (0..tf.lanes()).map(|_| HashMap::new()).collect();
-    // the file's opens are the process's, every lane's
+    // the file's opens are the process's, every lane's, each by its id
     let mut files: HashMap<u64, u64> = HashMap::new();
     let lanes: Vec<usize> = (0..tf.lanes()).map(|_| sink.new_lane(None)).collect();
     crate::trace::walk(tf, &base.indices, |step| match step {
@@ -1197,10 +1199,10 @@ fn trace_walk(tf: &crate::trace::TraceFile, base: &crate::trace::OwnedCtx, sink:
             *m.fan_out.entry(n as u64).or_insert(0) += 1;
             Ok(())
         }
-        Step::Op { lane, op, indices } => {
+        Step::Op { lane, op, oid, indices } => {
             sink.lane = lanes[lane];
             sink.op(&op, &base.ctx(indices))?;
-            Stream::record(&mut runs[lane], &mut files, m, &op)
+            Stream::record(&mut runs[lane], &mut files, m, &op, oid)
         }
     })?;
     for r in runs.iter_mut() {
