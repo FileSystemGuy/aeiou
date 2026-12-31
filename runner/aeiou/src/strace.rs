@@ -1923,6 +1923,9 @@ impl Tracer {
             t.borrow_mut().extend(entries);
         }
         self.set_table(child, t.clone());
+        if let Some(ex) = &mut self.export {
+            ex.cloned(child, parent, shares(name, args, "CLONE_THREAD"));
+        }
         if !self.instance_roots.is_empty() && self.parent.contains_key(&child) {
             // another task had this number: its children's instances are told by it, not by this one
             let its: Vec<i64> = self.parent.iter().filter(|(_, p)| **p == child).map(|(t, _)| *t).collect();

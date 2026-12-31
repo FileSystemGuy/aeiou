@@ -239,6 +239,8 @@ pub type Late = HashMap<i64, u64>;
 pub struct Ahead {
     pub late: Late,
     pub(crate) fans: crate::digest::Fans,
+    /// The process each lane is a thread of (`Exporter::cloned`).
+    pub(crate) processes: Vec<usize>,
 }
 
 impl Open {
@@ -301,6 +303,10 @@ pub struct Exporter {
     /// number is a lane of its own (`lane_ended`).
     lanes: HashMap<i64, usize>,
     nlanes: usize,
+    /// The process each task there now is of, how many there have been, and each lane's.
+    process_of: HashMap<i64, usize>,
+    nprocesses: usize,
+    processes: Vec<usize>,
     opens: Vec<Open>,
     t0: Option<f64>,
     pub(crate) notes: BTreeMap<String, Value>,
@@ -363,6 +369,9 @@ impl Exporter {
             plan: None,
             lanes: HashMap::new(),
             nlanes: 0,
+            process_of: HashMap::new(),
+            nprocesses: 0,
+            processes: Vec::new(),
             opens: Vec::new(),
             t0: None,
             notes: BTreeMap::new(),
@@ -444,15 +453,41 @@ impl Exporter {
     }
 
     fn lane(&mut self, tid: i64) -> usize {
-        *self.lanes.entry(tid).or_insert_with(|| {
-            self.nlanes += 1;
-            self.nlanes - 1
+        if let Some(&l) = self.lanes.get(&tid) {
+            return l;
+        }
+        let process = self.process(tid);
+        self.processes.push(process);
+        self.lanes.insert(tid, self.nlanes);
+        self.nlanes += 1;
+        self.nlanes - 1
+    }
+
+    /// The process `tid` is of: its own, but where a `clone` made it another's thread.
+    fn process(&mut self, tid: i64) -> usize {
+        *self.process_of.entry(tid).or_insert_with(|| {
+            self.nprocesses += 1;
+            self.nprocesses - 1
         })
+    }
+
+    /// `child` was made by `parent`, its thread or a process: said of a lane that has begun too,
+    /// for a child's calls may come before its `clone` returned.
+    pub fn cloned(&mut self, child: i64, parent: i64, thread: bool) {
+        if !thread {
+            return;
+        }
+        let process = self.process(parent);
+        self.process_of.insert(child, process);
+        if let Some(&l) = self.lanes.get(&child) {
+            self.processes[l] = process;
+        }
     }
 
     /// The task `tid` has ended.
     pub fn lane_ended(&mut self, tid: i64) {
         self.lanes.remove(&tid);
+        self.process_of.remove(&tid);
     }
 
     /// The path below the root (the root itself is `.`): never absolute, never empty, no `..`,
@@ -1015,7 +1050,7 @@ impl Exporter {
     pub(crate) fn ahead(&mut self) -> Ahead {
         let ids = self.ids();
         let late = self.opens.iter().enumerate().filter(|(_, o)| o.late).map(|(i, o)| (ids.get(i).copied().unwrap_or(i) as i64, o.named)).collect();
-        Ahead { late, fans: self.fans.take().map(crate::digest::FansSeen::fans).unwrap_or_default() }
+        Ahead { late, processes: std::mem::take(&mut self.processes), fans: self.fans.take().map(crate::digest::FansSeen::fans).unwrap_or_default() }
     }
 
     /// The end of the first pass: the plan of the second, and the header.

@@ -1202,7 +1202,10 @@ from the first call of any lane to the last), a `restore` part (later, a `set` p
 `bulk_write` part; `bulk_write` (opened twice or more and only written: `bulk_of` finds
 the saves, `saves_of`'s bursts, an open beginning the next once it starts later after the
 burst than the burst has lasted, judged `simultaneous` when each save's lanes open their
-first files within `SIMULTANEOUS` (a quarter) of its length, `one_writer`, `staggered`, or
+first files within `SIMULTANEOUS` (a quarter) of its length, `one_writer` (one process,
+one lane a save; since 2026-12-31, RC8, several processes that each write a save alone are
+`staggered`, as they are where two of their writes overlap; a lane is of the process its `clone`
+shows, `Exporter::cloned`, else its own), `staggered`, or
 `mixed`, with their lanes, spread, length, and interval; every field over the part's paths
 (`fields_of`), `varies`, `constant` over two saves or more, else undecided; `rewrite`,
 whose paths written again are evidence against a checkpoint (*since 2026-12-17, register G19:*

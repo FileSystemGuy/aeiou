@@ -304,9 +304,11 @@ writes, starting in the trace's first quarter (from its first call to its last),
 model) and the writes after it a bulk write; starting later, they are a reader. A *bulk write* site, opened at least twice and only written (a checkpoint, an index
 build), finds its *saves*: bursts of opens, each starting within the burst's own length of
 the one before, `simultaneous` when every save's lanes open their first files within a
-quarter of its length (a distributed checkpoint), `one_writer` when one lane writes them
-all (plain DDP's rank 0, whose writer count at scale is asked), `staggered` or `mixed`
-otherwise, and their interval; every field of its name, `varies`, `constant` once a second
+quarter of its length (a distributed checkpoint), `one_writer` when one process writes them
+all, one lane a save (plain DDP's rank 0, whose writer count at scale is asked; a thread started
+for each save is of its process where the trace shows the `clone` that made it, which an exported
+file does not), `staggered` when a save's lanes start apart or several processes write a save each,
+`mixed` otherwise, and their interval; every field of its name, `varies`, `constant` once a second
 save keeps it, else undecided until one; its *rewrite* (a checkpoint is never overwritten,
 so a byte of a path written again, by any later open, truncated or unlinked between or not, is
 evidence against one; several opens writing apart, `writers`, are not; and a save written under

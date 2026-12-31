@@ -530,6 +530,8 @@ struct Touch {
     t: i64,
     path: u32,
     lane: i64,
+    /// The process its lane is of (`Digester::process`).
+    process: i64,
     first: i64,
     last: i64,
     bytes: [i64; 2],
@@ -1181,6 +1183,8 @@ struct Digester {
     /// The hash directories, known from every path before the first call is read.
     fans: Rc<Fans>,
     lanes: BTreeMap<i64, Lane>,
+    /// The process each lane is of, where the trace tells it (`export::Ahead`).
+    processes: Vec<usize>,
     /// The first start and the last end of a unit.
     span: Option<(i64, i64)>,
     lane_ops: BTreeMap<i64, u64>,
@@ -1232,7 +1236,12 @@ impl Ev {
 impl Digester {
     /// What the pass before learned, before the first call.
     fn reads_after(&mut self, a: export::Ahead) {
-        (self.late, self.fans) = (a.late, Rc::new(a.fans));
+        (self.late, self.fans, self.processes) = (a.late, Rc::new(a.fans), a.processes);
+    }
+
+    /// The process a lane is of; one no process is known of is its own.
+    fn process(&self, lane: i64) -> i64 {
+        self.processes.get(lane as usize).map_or(-1 - lane, |&p| p as i64)
     }
 
     fn op_id(&mut self, name: &str) -> u16 {
@@ -1542,11 +1551,12 @@ impl Digester {
                 }
                 let open = self.op_id("open");
                 let slot = self.slot(lane);
+                let process = self.process(lane);
                 let tp = &mut self.by_id[tpl];
                 tp.opens += 1;
                 tp.count("open", t, self.now.1);
                 let makes = truncating || e.flags.as_ref().is_some_and(|f| f.iter().any(|x| x == "CREAT"));
-                tp.touches.push(Touch { t, path: p, lane, first: t, last: t + dur, makes, ..Default::default() });
+                tp.touches.push(Touch { t, path: p, lane, process, first: t, last: t + dur, makes, ..Default::default() });
                 let touch = tp.touches.len() - 1;
                 let append = e.flags.as_ref().is_some_and(|f| f.iter().any(|x| x == "APPEND"));
                 let o = Open { lane, slot, tpl, touch, path: p, ops: vec![open], first: t, last: t + dur, bytes: [0, 0], began: [0, 0], synced: false, pos: 0, data: Data::default(), append, rewrote: false, closed: false };
@@ -2693,6 +2703,8 @@ struct Save {
     first: i64,
     last: i64,
     lanes: Vec<(i64, i64)>, // lane -> its first open, in the order the lanes came
+    /// The processes those lanes are of.
+    processes: Vec<i64>,
     paths: Vec<u32>,
 }
 
@@ -2721,11 +2733,12 @@ fn saves_of(touches: &[&Touch]) -> Vec<Save> {
                 tests::LOOKED.with(|c| c.set(c.get() + 1));
                 if lanes.insert(u.lane) {
                     cur.lanes.push((u.lane, u.first));
+                    cur.processes.push(u.process);
                 }
                 cur.paths.push(u.path);
             }
             _ => {
-                out.push(Save { first: u.first, last: u.last, lanes: vec![(u.lane, u.first)], paths: vec![u.path] });
+                out.push(Save { first: u.first, last: u.last, lanes: vec![(u.lane, u.first)], processes: vec![u.process], paths: vec![u.path] });
                 lanes.clear();
                 lanes.insert(u.lane);
             }
@@ -2841,7 +2854,10 @@ fn bulk_of(tp: &Template, part: &Part) -> Value {
         })
         .collect();
     let multi: Vec<&Save> = saves.iter().filter(|s| s.lanes.len() >= 2).collect();
-    let verdict = if multi.iter().any(|s| !s.simultaneous()) {
+    // several processes, each a save alone (RC8): the staggered writers they are where two of their
+    // writes overlap, for whether two do is the run's
+    let alone: HashSet<i64> = saves.iter().filter(|s| s.lanes.len() == 1).map(|s| s.processes[0]).collect();
+    let verdict = if alone.len() > 1 || multi.iter().any(|s| !s.simultaneous()) {
         "staggered"
     } else if multi.is_empty() {
         "one_writer"
@@ -2890,7 +2906,8 @@ fn bulk_of(tp: &Template, part: &Part) -> Value {
     if verdict == "simultaneous" {
         supports.push("every save starts on all its lanes together".into());
     } else if verdict == "one_writer" {
-        supports.push("one writing lane, as plain DDP's rank 0".into());
+        let lane = if saves.iter().all(|s| s.lanes[0].0 == saves[0].lanes[0].0) { "lane" } else { "process, a thread of it a save" };
+        supports.push(format!("one writing {lane}, as plain DDP's rank 0"));
     }
     if synced == touches.len() {
         supports.push("every file fsynced".into());
@@ -3181,6 +3198,8 @@ struct Sink<'a> {
     err: Option<anyhow::Error>,
     /// Lanes whose lines are not read (G28).
     skip: HashSet<i64>,
+    /// The trace is `aeiou run`'s, whose threads are each a writer of the abstract, not one process's.
+    runner: bool,
     /// The export's, there once it writes.
     ahead: &'a RefCell<export::Ahead>,
 }
@@ -3227,7 +3246,7 @@ fn ahead_of(input: impl std::io::BufRead) -> Result<export::Ahead> {
         }
         Ok(())
     })?;
-    Ok(export::Ahead { late: opens.into_iter().filter(|(_, o)| o.2).map(|(fd, o)| (fd, o.0)).collect(), fans: fans.fans() })
+    Ok(export::Ahead { late: opens.into_iter().filter(|(_, o)| o.2).map(|(fd, o)| (fd, o.0)).collect(), fans: fans.fans(), processes: vec![] })
 }
 
 /// An exported line's lane, read without parsing the line: `{"lane":N,...`.
@@ -3357,7 +3376,11 @@ impl Write for Sink<'_> {
                 continue;
             }
             if self.r.header.is_none() {
-                self.r.d.reads_after(self.ahead.take());
+                let mut a = self.ahead.take();
+                if self.runner {
+                    a.processes.clear();
+                }
+                self.r.d.reads_after(a);
             }
             if self.err.is_none() {
                 if let Err(e) = self.r.line(&line) {
@@ -3418,7 +3441,7 @@ pub fn analyze(open: &Opener, first: &str, root: Option<&str>, exclude: &[String
             skip.extend(runner_lanes.iter().copied());
         }
         let ahead = RefCell::default();
-        let mut sink = Sink { buf: Vec::new(), r: &mut r, err: None, skip, ahead: &ahead };
+        let mut sink = Sink { buf: Vec::new(), r: &mut r, err: None, skip, runner: m.runner, ahead: &ahead };
         let summary = if let Some(kind) = objectlog::source_of(first) {
             let s = objectlog::export(open, root, exclude, kind, Some(&ahead), &mut sink)?;
             if s.lines == 0 {
@@ -4615,6 +4638,98 @@ mod tests {
         let opener = || -> std::io::Result<Box<dyn std::io::BufRead + '_>> { Ok(Box::new(text.as_bytes())) };
         let an = analyze(&opener, &first, Some("/d"), &[], None, &Default::default()).unwrap();
         an.document(&Opts { epochs: 1, candidates: None, paths: false }, answers, None, None, &Value::Null)
+    }
+
+    /// The document of an strace's own text.
+    fn doc_of_text(text: &str) -> Value {
+        doc_of_text_answered(text, &[])
+    }
+
+    fn doc_of_text_answered(text: &str, answers: &[Value]) -> Value {
+        let first = text.lines().next().map(|l| format!("{l}\n")).unwrap_or_default();
+        let opener = || -> std::io::Result<Box<dyn std::io::BufRead + '_>> { Ok(Box::new(text.as_bytes())) };
+        let an = analyze(&opener, &first, Some("/d"), &[], None, &Default::default()).unwrap();
+        an.document(&Opts { epochs: 1, candidates: None, paths: false }, answers, None, None, &Value::Null)
+    }
+
+    const FORK: &str = "child_stack=NULL, flags=CLONE_CHILD_CLEARTID|SIGCHLD, child_tidptr=0x7f";
+    const THREAD: &str = "child_stack=0x7f, flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD, parent_tid=[0], tls=0x7f, child_tidptr=0x7f";
+
+    /// Task 9's children, made by `how`, and then the calls, `(when, pid, call)`, as strace writes them.
+    fn traced(children: &[u32], how: &str, mut calls: Vec<(f64, u32, String)>) -> String {
+        calls.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut text = String::from("9 1700000000.000000 execve(\"/usr/bin/x\", 0x7f, 0x7f) = 0 <0.000100>\n");
+        for (i, c) in children.iter().enumerate() {
+            text += &format!("9 1700000000.0001{i:02} clone({how}) = {c} <0.000010>\n");
+        }
+        for (t, pid, c) in calls {
+            text += &format!("{pid} {:.6} {c} <0.000001>\n", 1_700_000_000.0 + t);
+        }
+        text
+    }
+
+    /// One file written by `pid` from `t` on, for `dur` seconds.
+    fn file_written(calls: &mut Vec<(f64, u32, String)>, pid: u32, t: f64, path: &str, dur: f64) {
+        calls.push((t, pid, open_w(path, 3, "|O_TRUNC")));
+        calls.push((t + dur / 2.0, pid, format!("write(3</d/{path}>, \"\"..., 4096) = 4096")));
+        calls.push((t + dur, pid, format!("close(3</d/{path}>) = 0")));
+    }
+
+    /// RC8: `one_writer` was said of any bulk write whose files never overlapped, whoever wrote
+    /// them: four processes, a shard each in turn, "as plain DDP's rank 0". One writer is one process.
+    #[test]
+    fn one_writer_is_one_process() {
+        let shards = |pid: &dyn Fn(u32) -> u32| {
+            let mut calls = vec![];
+            (0..16).for_each(|i| file_written(&mut calls, pid(i), 1.0 + f64::from(i) * 0.05, &format!("shard-{i:05}.npy"), 0.001));
+            calls
+        };
+        let saves = |text: &str| {
+            let doc = doc_of_text(text);
+            let s = doc["sites"][0].clone();
+            assert_eq!((&s["kind"], &s["saves"]["count"]), (&json!("bulk_write"), &json!(16)), "{s}");
+            (s["saves"]["verdict"].as_str().unwrap().to_string(), s["label"]["supports"].to_string())
+        };
+        // four processes in turn: what the same program is where two of its writes overlap
+        let four = traced(&[11, 12, 13, 14], FORK, shards(&|i| 11 + i % 4));
+        let (v, why) = saves(&four);
+        assert_eq!(v, "staggered");
+        assert!(!why.contains("one writing"), "{why}");
+        let mut calls = shards(&|i| 11 + i % 4);
+        file_written(&mut calls, 12, 1.0006, "shard-00001.npy", 0.001);
+        calls.retain(|(t, _, c)| !(c.contains("shard-00001") && *t > 1.04 && *t < 1.06));
+        let doc = doc_of_text(&traced(&[11, 12, 13, 14], FORK, calls));
+        assert_eq!((&doc["sites"][0]["saves"]["count"], &doc["sites"][0]["saves"]["verdict"]), (&json!(15), &json!("staggered")), "{}", doc["sites"][0]);
+        // one process
+        let (v, why) = saves(&traced(&[11], FORK, shards(&|_| 11)));
+        assert_eq!(v, "one_writer");
+        assert!(why.contains("one writing lane, as plain DDP's rank 0"), "{why}");
+        // one process, a thread a save, as an async checkpoint makes them
+        let threads: Vec<u32> = (11..27).collect();
+        let text = traced(&threads, THREAD, shards(&|i| 11 + i));
+        let (v, why) = saves(&text);
+        assert_eq!(v, "one_writer");
+        assert!(why.contains("one writing process"), "{why}");
+        // threads the trace does not show to be of one process: not claimed
+        let unshown: String = text.lines().filter(|l| !l.contains("clone(")).map(|l| format!("{l}\n")).collect();
+        assert_eq!(saves(&unshown).0, "staggered");
+        // nor by an exported file, which has lanes alone
+        let mut out = vec![];
+        let opener = || -> std::io::Result<Box<dyn std::io::BufRead + '_>> { Ok(Box::new(text.as_bytes())) };
+        crate::export::strace(&opener, "/d", &[], None, &mut out).unwrap();
+        assert_eq!(saves(&String::from_utf8(out).unwrap()).0, "staggered");
+        // a capture of `aeiou run`: its threads are the abstract's writers
+        let first = text.lines().next().map(|l| format!("{l}\n")).unwrap();
+        let an = analyze(&opener, &first, Some("/d"), &[], None, &MetricsOpts { runner: true, ..Default::default() }).unwrap();
+        assert_eq!(an.document(&Opts { epochs: 1, candidates: None, paths: false }, &[], None, None, &Value::Null)["sites"][0]["saves"]["verdict"], "staggered");
+        // a thread seen before its clone returned is of the process still
+        let mut early: Vec<&str> = text.lines().collect();
+        let at = early.iter().position(|l| l.contains("= 11 <")).unwrap();
+        let half = format!("9 1700000000.000100 clone({THREAD} <unfinished ...>");
+        early[at] = &half;
+        let close = early.iter().position(|l| l.contains("close(") && l.starts_with("11 ")).unwrap();
+        early.insert(close + 1, "9 1700000001.001100 <... clone resumed>) = 11 <0.900000>");
+        assert_eq!(saves(&(early.join("\n") + "\n")).0, "one_writer");
     }
 
     /// An open that failed is a call on its path and opened nothing (RC2, 2026-12-29): counted
