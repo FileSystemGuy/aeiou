@@ -344,12 +344,12 @@ halt() {
         n=0; while case "$(sed 's/.*) //' "/proc/$w/stat" 2>/dev/null)" in T*|Z*|"") false ;; esac && [ $n -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
         # the phase and its load, not the engine, which is ended in its own order below
         keep=" "; for f in "$OUT"/*/stack.pid; do s=$(pid_in "$f") && keep="$keep$(tree "$s" | tr '\n' ' ')"; done
-        mine=; for e in $(tree "$w"); do case "$keep" in *" $e "*) ;; *) mine="$mine $e" ;; esac; done
+        mine=; asked=; for e in $(tree "$w"); do case "$keep" in *" $e "*) ;; *) mine="$mine $e" ;; esac; done
         # the phase and the commands it called asked first, not what those started: aeiou-launch ends its other hosts'
         # processes through the ssh sessions under it; then all ended
         for e in $mine; do
             up=$(sed 's/.*) //' "/proc/${e%:*}/stat" 2>/dev/null | awk '{print $2}')
-            [ "${e%:*}" != "$w" ] && [ "$up" != "$w" ] || asked="${asked:-} $e"
+            [ "${e%:*}" != "$w" ] && [ "$up" != "$w" ] || asked="$asked $e"
         done
         # shellcheck disable=SC2086
         signal TERM $asked

@@ -2298,7 +2298,9 @@ def test_an_interrupt_before_the_phase_s_process_is_noted_ends_it_too(node, shel
     if shell == "bash":
         (tmp / "path" / "sh").symlink_to(shutil.which("bash"))
     for name, text in (("curl", 'case "$*" in *traces.jsonl*) for i in $(seq 300); do sleep 0.1; done; exit 0 ;; esac\nexec /usr/bin/curl "$@"'),
-                       ("awk", 'case "$*" in *"print \\$20"*) [ ! -f "%s/out/corpus/phase.log" ] || ! mkdir "%s" 2>/dev/null || sleep 3 ;; esac\nexec /usr/bin/awk "$@"' % (tmp, held))):
+                       ("awk", 'case "$*" in *"print \\$20"*) [ ! -f "%s/out/corpus/phase.log" ] || ! mkdir "%s" 2>/dev/null || sleep 3 ;; esac\nexec /usr/bin/awk "$@"' % (tmp, held)),
+                       # the phase says nothing until that awk is held: on a busy host the one held was now and then the phase's own
+                       ("tee", 'while [ -f "%s/out/corpus/phase.log" ] && [ ! -d "%s/held" ]; do sleep 0.05; done\nexec /usr/bin/tee "$@"' % (tmp, tmp))):
         (tmp / "path" / name).write_text("#!/bin/sh\n%s\n" % text)
         (tmp / "path" / name).chmod(0o755)
     env.update(SEEDS="1", CORPUS="1")
@@ -2311,6 +2313,34 @@ def test_an_interrupt_before_the_phase_s_process_is_noted_ends_it_too(node, shel
     log = (tmp / "out" / "b200.log").read_text()
     assert not _left(tmp) and p.returncode == 143 and log.count("interrupted: stopping") == 1, (_left(tmp), p.returncode, log)
     assert not list((tmp / "out").glob("*.pid"))
+
+
+@pytest.mark.parametrize("shell", ["sh", "bash"])
+def test_an_interrupt_as_a_phase_ends_by_itself_still_stops_and_packs(node, shell):
+    """The phase was over, by itself or by the same Ctrl-C, before its process was noted, so there was none to ask to end: `halt` read a name it had not set, and
+    the shell ended there with status 1 (dash 2), the engine not stopped and nothing packed (CI, 2027-01-01)."""
+    tmp, env = node
+    (tmp / "corpus.jsonl").write_text("")
+    if shell == "bash":
+        (tmp / "path" / "sh").symlink_to(shutil.which("bash"))
+    for name, text in (("curl", 'case "$*" in *traces.jsonl*) touch "%s/ended"; exit 0 ;; esac\nexec /usr/bin/curl "$@"' % tmp),
+                       ("awk", 'case "$*" in *"print \\$20"*) [ ! -f "%s/out/corpus/phase.log" ] || ! mkdir "%s/held" 2>/dev/null || while [ ! -f "%s/go" ]; do sleep 0.05; done ;; esac\nexec /usr/bin/awk "$@"' % (tmp, tmp, tmp)),
+                       ("tee", 'while [ -f "%s/out/corpus/phase.log" ] && [ ! -d "%s/held" ]; do sleep 0.05; done\nexec /usr/bin/tee "$@"' % (tmp, tmp))):
+        (tmp / "path" / name).write_text("#!/bin/sh\n%s\n" % text)
+        (tmp / "path" / name).chmod(0o755)
+    env.update(SEEDS="1", CORPUS="1")
+    p = _started(tmp, env, "corpus", "run: curl")
+    for _ in range(600):
+        if (tmp / "ended").exists():
+            break
+        time.sleep(0.05)
+    time.sleep(1)                                                           # the phase has ended, and its note is still held
+    assert (tmp / "held").exists() and not (tmp / "out" / "work.pid").exists()
+    p.send_signal(signal.SIGTERM)
+    (tmp / "go").touch()
+    p.wait(timeout=60)
+    log = (tmp / "out" / "b200.log").read_text()
+    assert not _left(tmp) and p.returncode == 143 and "results packed" in log, (_left(tmp), p.returncode, log)
 
 
 def test_a_file_whose_name_is_no_text_is_packed(node):

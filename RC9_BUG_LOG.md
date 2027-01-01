@@ -52,3 +52,17 @@ each mending. A fix that moves a published number is not here until the user has
 - **Evidence:** test_dcp_load_params_says_the_bytes_under_each_key_of_a_checkpoint_of_several
   (the function did not exist before); three real FSDP2 checkpoints give the same JSON as
   before.
+
+## 4. b200.sh, interrupted just as a phase ended by itself, left the engine running and packed nothing
+
+- **Level:** S2, rare
+- **Where:** workloads/kvcache/lmcache-local-disk/kit/b200.sh, halt
+- **Found by:** CI, one failure of a test of an interrupt (run 53091001395, on a push that did
+  not touch the kit).
+- **Defect:** Halt read a name that is set only where the phase still has a process to ask;
+  under set -u the shell ended there with status 1 (dash 2), before the engine was stopped and
+  the results packed.
+- **Fix:** The name is set empty first.
+- **Evidence:** test_an_interrupt_as_a_phase_ends_by_itself_still_stops_and_packs, under dash
+  and bash: status 2 and 1 before, 143 and a packed result after. The same signal sent to a
+  whole terminal's processes can itself be what ends the phase, as in the CI run.
