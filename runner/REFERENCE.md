@@ -3356,7 +3356,7 @@ back before the second.
   today's `mv`, is a `rename` line (2026-12-31, RC7: it was left out, and the names it made were taken for
   inputs), but where it was refused for what is there (`EEXIST`, which a plain one would replace) or for the flag
   (`EINVAL`), noted `not_exported:renameat2:RENAME_NOREPLACE refused`; with another flag it is left out and noted (`not_exported:renameat2:…`), and since
-  2027-01-01 (RC10) what the trace had made at either name of a `RENAME_EXCHANGE`, or below it, or makes there later, is in `in_doubt` unless both were the trace's: the
+  2027-01-01 (RC10) what the trace had made at either name of a `RENAME_EXCHANGE`, or below it, or makes there later, is in `in_doubt` unless both were the trace's, or a call had shown the name there before, an input, which is in no list: the
   other's content, a person's `cur` exchanged with the trace's `cur.new`, may be there on the tree the program left, and `--clean-namespaces` removed it. A
   `link` is left out too (`not_counted:link`): a trace that uses the name it makes, git's, cannot be replayed,
   and the refusal before the gate names the calls. A `symlink` is left out as well, and the replay makes no
@@ -3408,7 +3408,7 @@ back before the second.
   where the trace made what it renames, and with a directory each path the trace made below it, under
   the new name; `mv out out.old` of what was there before moves the application's own data, also (since 2027-01-01, RC10) where
   another process's `mkdir out` began after it and returned first, as far as the trace does not show `out` to have been its own before. What a rename
-  brought that returned only after the trace had renamed that name on is taken to have gone along, so the name it went to is the application's data too, or in doubt as the file brought is; one
+  brought that returned only after the trace had renamed that name on is taken to have gone along, in whatever order renames that overlapped may have been done, so the name it went to is the application's data too, or in doubt as the file brought is; one
   that was refused brought nothing (a worker's that lost a job to another). That
   destination is in the header's **`moved_to`** instead (absent when there is none): it must not exist
   before the run, and `--clean-namespaces` never removes it. The header's **`processes`** (the same day;

@@ -1089,6 +1089,21 @@ fn a_rename_that_returns_after_its_name_was_made_again_moved_what_was_there_befo
     let calls = [file("log", "O_APPEND"), file("e", "O_EXCL"), begin(3, "log", "e"), mv(1, "e", "t"), end(3)];
     let h = exported_only("aside", &strace(&calls.iter().map(String::as_str).collect::<Vec<_>>()));
     assert_eq!((&h["creates"], &h["in_doubt"]), (&json!([]), &json!(["log", "e", "t"])), "{h}");
+    // renames in flight together may return in any order: a person's file that came down the chain is never listed
+    fn orders(of: Vec<usize>) -> Vec<Vec<usize>> {
+        let rest = |i: usize| of.iter().copied().filter(move |k| *k != i).collect();
+        if of.is_empty() { vec![vec![]] } else { of.iter().flat_map(|i| orders(rest(*i)).into_iter().map(move |o| [vec![*i], o].concat())).collect() }
+    }
+    for n in [3, 4] {
+        let names = ["mine", "a", "b", "c", "d"];
+        for order in orders((0..n).collect()) {
+            let mut calls: Vec<String> = names[1..n].iter().map(|k| file(k, "O_EXCL")).collect();
+            calls.extend((0..n).map(|i| begin(i as u32 + 2, names[i], names[i + 1])));
+            calls.extend(order.iter().map(|i| end(*i as u32 + 2)));
+            let h = exported_only("chain", &strace(&calls.iter().map(String::as_str).collect::<Vec<_>>()));
+            assert!(!h["creates"].as_array().unwrap().contains(&json!(names[n])), "{order:?}: {h}");
+        }
+    }
 }
 
 /// Two names exchanged hold each other's: what the trace made at the one is no longer there, and a person's
@@ -1100,6 +1115,7 @@ fn what_two_exchanged_names_hold_is_in_doubt_unless_both_are_the_traces() {
     let file = |n: &str| format!(r#"1 openat(AT_FDCWD</d>, "{n}", O_WRONLY|O_CREAT|O_TRUNC, 0644) = 3</d/{n}>"#);
     let swap = |a: &str, b: &str| format!(r#"1 renameat2(AT_FDCWD</d>, "{a}", AT_FDCWD</d>, "{b}", RENAME_EXCHANGE) = 0"#);
     let mv = |a: &str, b: &str| format!(r#"1 rename("/d/{a}", "/d/{b}") = 0"#);
+    let read = |n: &str| format!(r#"1 openat(AT_FDCWD</d>, "{n}", O_RDONLY) = 3</d/{n}>"#);
     for (name, calls, creates, doubt, moved) in [
         ("a person's directory", vec![mk("new"), file("new/a"), swap("new", "cur")], json!([]), json!(["new", "new/a"]), Value::Null),
         ("the other way about", vec![mk("new"), file("new/a"), swap("cur", "new")], json!([]), json!(["new", "new/a"]), Value::Null),
@@ -1109,6 +1125,11 @@ fn what_two_exchanged_names_hold_is_in_doubt_unless_both_are_the_traces() {
         ("both the trace's", vec![mk("new"), file("new/a"), mk("cur"), swap("new", "cur")], json!(["new", "new/a", "cur"]), Value::Null, Value::Null),
         ("both the trace's, a person's file on its way to one", vec![file("new"), file("cur"), r#"2 rename("/d/mine", "/d/new" <unfinished ...>"#.into(), swap("new", "cur"), "2 <... rename resumed>) = 0".into()], json!([]), json!(["cur"]), json!(["new"])),
         ("one the trace's, with a person's file in it", vec![mk("new"), mk("cur"), mv("mine", "cur/a"), file("new/a"), swap("new", "cur")], json!([]), json!(["new", "cur", "new/a"]), json!(["cur/a"])),
+        // (a name read before is the application's data, and must be there)
+        ("a person's file read before, and written after", vec![read("cur"), file("new"), swap("new", "cur"), file("cur")], json!([]), json!(["new"]), Value::Null),
+        ("one in a person's directory read before", vec![read("cur/a"), mk("new"), file("new/a"), swap("new", "cur"), file("cur/a"), file("cur/b")], json!([]), json!(["new", "new/a", "cur/b"]), Value::Null),
+        ("two of a person's, one found after", vec![swap("x", "y"), r#"1 mkdir("/d/x", 0755) = -1 EEXIST (File exists)"#.into(), file("x")], json!([]), Value::Null, Value::Null),
+        ("two of a person's, and nothing told of it", vec![swap("x", "y"), file("x")], json!([]), json!(["x"]), Value::Null),
         ("refused", vec![mk("new"), swap("new", "cur").replace("= 0", "= -1 ENOENT (No such file or directory)")], json!(["new"]), Value::Null, Value::Null),
         ("moved on before the exchange is told", vec![mk("new"), swap("new", "cur").replace("1 ", "2 ").replace(") = 0", " <unfinished ...>"), mv("new", "old"), "2 <... renameat2 resumed>) = 0".into()], json!([]), json!(["new"]), json!(["old"])),
     ] {

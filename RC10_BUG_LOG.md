@@ -233,3 +233,55 @@ each mending. A fix that moves a published number is not here until the user has
   Captures of pollers, flags, mkdirs, claims and loops replay under strace and eBPF, and again
   with --clean-namespaces on what the first left, the adversary's six among them. The simulated
   races are with the bug of a rename that returned late, below.
+
+## 14. A rename that returned after its name was made anew was taken to have moved what was made
+
+- **Level:** S1, rare
+- **Where:** runner/aeiou/src/export.rs, renamed, make, carried_on, disown; strace.rs, the
+  renames in flight
+- **Found by:** The attack on this round's fixes, finding 3; two more orders by the fixer's
+  simulator
+- **Defect:** Mv out out.old in one process, mkdir out in another that returned first:
+  out/result.txt, a person's, was in creates, the refusal advised --clean-namespaces, and that
+  removed the file. In v0.10.6 too. Possible on a real kernel, never seen there.
+- **Fix:** A rename moves the trace's own only where it cannot have met another at the name, not
+  where it overlapped the call that made it; what two overlapping calls put at one name is the
+  trace's only if both are. What a rename brought is known once it returns: refused, it brought
+  nothing; done, with its name renamed on meanwhile, its file is followed there and is the
+  application's, or in doubt as it was. The first form took any rename in flight to have brought
+  a person's file, a regression, never released: in a queue whose workers claim files by rename,
+  a loser still in flight took the winner's done/N out of creates, and the second replay with
+  --clean-namespaces was refused. Renames that overlapped may have been done in another order
+  than they returned in, so it is looked for again until no new name comes, 16 times at most:
+  mine>a>b>c told in the reverse order left c in creates, in v0.10.6 too.
+- **Evidence:** a_rename_that_returns_after_its_name_was_made_again_moved_what_was_there_before,
+  red before. 24 captures of two real queues (Python's rename, mv), 6 each by strace and eBPF:
+  names lost from creates in none, and every replay v0.10.6 passes passes, twice. 126,000 random
+  races, queues, losers, NOREPLACE, EXCHANGE, links, and kills in them: in the 36,000 of queues
+  no name of a person's listed and no replay of v0.10.6's lost (25 % more pass both); in the
+  others a person's file listed in 11, each listed by v0.10.6 too (353), 3 by a hard link and 8
+  by a process killed in its call; 6 replays newly refused with no exchange in them, the file in
+  doubt or a person's. The 6 orders of three overlapping renames and the 24 of four: c, or d, in
+  creates in none
+
+## 15. A name the trace exchanged with a person's was listed as its own, and a replay removed the person's file
+
+- **Level:** S1, rare
+- **Where:** runner/aeiou/src/export.rs, exchanged, list; strace.rs; trace.rs, check's refusal
+- **Found by:** The attack on this round's fixes, finding 5
+- **Defect:** Mkdir cur.new; write cur.new/a; renameat2(cur.new, cur, RENAME_EXCHANGE): the
+  exchange has no line and the export forgot it, so cur.new and cur.new/a stayed in creates. On
+  the tree the program left they are the person's old cur, and aeiou run --clean-namespaces
+  removed them, exit 0. In v0.10.6 too.
+- **Fix:** What is listed at either name or below it, and what the trace makes or brings there
+  later, is in in_doubt: it must be absent and is never removed. Not where both names were shown
+  to be the trace's own and no rename was in flight to either. The refusal names
+  RENAME_EXCHANGE. Nor a name a call had shown there before the exchange and the trace had not
+  made, an input, or any shown where neither side held the trace's: in no list, as in v0.10.6.
+- **Evidence:** what_two_exchanged_names_hold_is_in_doubt_unless_both_are_the_traces, red
+  before; a real capture of the exchange, replayed with the option on the tree it left: v0.10.6
+  removes the person's cur.new/a and exits 0, now refused, the file kept; 36,000 random races
+  with exchanges: a person's file listed in 0 (v0.10.6: 339). y4, a cur read, exchanged, and
+  written: served on the tree from before as in v0.10.6, and on the tree after refused for
+  cur.new, both files kept, where v0.10.6 cut both. 126,000 more races on fresh seeds: a
+  person's file listed in 4 (v0.10.6: 334), in none of the 36,000 with exchanges alone

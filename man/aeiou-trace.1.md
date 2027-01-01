@@ -1326,6 +1326,8 @@ of each node's trace and offset. A set's requests are not read as one: read a no
   of `dash`, or of `bash` in an eBPF capture, which does not record the size `fstat` gave; `touch run.log`, then `>>`), is so refused
   on a second replay, with `--clean-namespaces` too, until you remove it. Where the trace shows the size the file had before its
   first write to it, `"in_doubt_sizes"` has that (`{path: bytes}`), and a run accepts a file there of exactly that size, the one the trace found.
+  A `renameat2` with `RENAME_EXCHANGE`, which a replay leaves out, puts in `"in_doubt"` what the trace made at either name, or below it, and what it makes there
+  later, unless both names were the trace's own; a name it had found there before the exchange is the application's data, and in no list.
   Under `strace` an `io_uring` that was submitted to puts every such log in doubt, Node's and torchrun's own too, for what it was given is not
   shown: `--source ebpf` shows it. A file opened neither to append nor to truncate, with no size
   shown (`truncate -s`, `dd conv=notrunc`, `fallocate -l`), is taken as made and listed, a person's too, which the option then

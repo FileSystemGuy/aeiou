@@ -11,7 +11,7 @@
 //! which `t` counts; the paths the trace created; what each AIO request returned), the second
 //! writes the lines. The header, which carries the counts, is written first.
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::{BufRead, Write};
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -362,7 +362,7 @@ pub struct Exporter {
     pub(crate) notes: BTreeMap<String, Value>,
     events: usize,
     /// The paths a call showed there that the trace had not made.
-    seen: HashSet<String>,
+    seen: BTreeSet<String>,
     /// The paths the trace made, each with its place among them, its first making, and
     /// whether that was a call that fails where one is there; and whether it was an open that keeps one
     /// there (`CREAT`, no `EXCL` or `TRUNC`).
@@ -378,8 +378,10 @@ pub struct Exporter {
     /// The paths the trace renamed away and had not made: what was below before the trace is not
     /// known (a directory it removed was empty, and what emptied it is shown).
     gone: HashSet<String>,
-    /// Names whose content an exchange, which no line has, took elsewhere (`exchanged`).
-    traded: HashSet<String>,
+    /// Names whose content an exchange, which no line has, took elsewhere (`exchanged`), and whether either
+    /// held anything of the trace's; and of them and the paths below those a call had shown before, not the trace's.
+    traded: HashMap<String, bool>,
+    inputs: HashSet<String>,
     /// The paths it renamed there and did not make, in order, for the header.
     moved_to: Vec<String>,
     /// Of `creates`, the paths an open would have made or found (`CREAT`, no `EXCL` or `TRUNC`),
@@ -424,9 +426,9 @@ pub struct Exporter {
     pub(crate) no_other: bool,
     pub(crate) alone: bool,
     /// Of a rename: when the first of those still in flight began, infinite where none is; and the renames
-    /// done since the first in flight at their return began, each with its end (`carried_on`).
+    /// done since the first in flight at their return began, each with its end and beginning (`carried_on`).
     pub(crate) begun: f64,
-    carried: VecDeque<(String, String, f64)>,
+    carried: VecDeque<(String, String, f64, f64)>,
     moves: BTreeMap<usize, (Place, Moved)>,
     /// The lines of the second pass, until the driver takes them.
     pub queue: Vec<Event>,
@@ -469,14 +471,15 @@ impl Exporter {
             t0: None,
             notes: BTreeMap::new(),
             events: 0,
-            seen: HashSet::new(),
+            seen: BTreeSet::new(),
             creates: BTreeMap::new(),
             listed: 0,
             own: BTreeMap::new(),
             brought: BTreeMap::new(),
             taken: BTreeMap::new(),
             gone: HashSet::new(),
-            traded: HashSet::new(),
+            traded: HashMap::new(),
+            inputs: HashSet::new(),
             moved_to: Vec::new(),
             fresh: BTreeMap::new(),
             unfilled: BTreeMap::new(),
@@ -1088,8 +1091,10 @@ impl Exporter {
         }
     }
 
+    /// Whether `p`, or a directory above it, was exchanged, and it is not an input: one shown there before, or
+    /// at any time where neither side was the trace's.
     fn was_traded(&self, p: &str) -> bool {
-        !self.traded.is_empty() && p.match_indices('/').map(|(i, _)| &p[..i]).chain([p]).any(|d| self.traded.contains(d))
+        !self.traded.is_empty() && !self.inputs.contains(p) && p.match_indices('/').map(|(i, _)| &p[..i]).chain([p]).any(|d| self.traded.get(d).is_some_and(|held| *held || !self.seen.contains(p)))
     }
 
     /// Whether a rename ever brought what the trace had not made to `p`, or to a directory above it.
@@ -1141,22 +1146,34 @@ impl Exporter {
     }
 
     /// Where what came to `names` by a rename that began at `since` and returns now may be instead, by the
-    /// renames that returned meanwhile, each with the end of the last of those.
+    /// renames that returned meanwhile, each with the end of the last of those. Renames that overlapped may have
+    /// been done in another order than they returned in: what one brought is looked for again among those it did
+    /// not follow for certain, until nothing new comes, or as often as renames in flight are ever in a chain.
     fn carried_on(&self, names: Vec<String>, since: f64) -> Vec<(String, f64)> {
-        let mut at: Vec<(String, f64)> = names.into_iter().map(|k| (k, 0.0)).collect();
-        for (from, to, end) in self.carried.range(self.carried.partition_point(|c| c.2 <= since)..) {
-            for i in 0..at.len() {
-                let k = &at[i].0;
-                if let Some(r) = k.strip_prefix(from.as_str()).filter(|r| r.is_empty() || r.starts_with('/')) {
-                    at[i] = (format!("{to}{r}"), *end);
-                } else if from.strip_prefix(k.as_str()).is_some_and(|r| r.starts_with('/')) {
-                    // something in it
-                    at.push((to.clone(), *end));
+        let mut at: Vec<(String, f64, f64)> = names.into_iter().map(|k| (k, 0.0, 0.0)).collect();
+        let (mut all, mut known) = (vec![], HashSet::new());
+        for _ in 0..16 {
+            for (from, to, end, begun) in self.carried.range(self.carried.partition_point(|c| c.2 <= since)..) {
+                for i in 0..at.len() {
+                    let (k, _, after) = &at[i];
+                    if end <= after {
+                        continue;
+                    }
+                    if let Some(r) = k.strip_prefix(from.as_str()).filter(|r| r.is_empty() || r.starts_with('/')) {
+                        at[i] = (format!("{to}{r}"), *end, *begun);
+                    } else if from.strip_prefix(k.as_str()).is_some_and(|r| r.starts_with('/')) {
+                        // something in it
+                        at.push((to.clone(), *end, *begun));
+                    }
                 }
             }
+            at.retain(|k| k.1 > 0.0 && known.insert((k.0.clone(), k.1.to_bits())));
+            if at.is_empty() {
+                break;
+            }
+            all.extend(at.iter().map(|k| (k.0.clone(), k.1)));
         }
-        at.retain(|k| k.1 > 0.0);
-        at
+        all
     }
 
     /// What a rename that returned at `end` brought to `p` may not be the trace's, whatever was listed there
@@ -1180,7 +1197,8 @@ impl Exporter {
 
     /// `path` and `to` exchanged, or otherwise renamed by a flag no line has (`RENAME_EXCHANGE`, RC10): what
     /// was at either, and below it, is at the other, as no replay does. Where not all of both is the trace's,
-    /// what is listed at them may now be a person's: it is in doubt, and so is what is made there later.
+    /// what is listed at them may now be a person's: it is in doubt, and so is what is made there later, but
+    /// at a name a call had shown there before: an input, which is in no list (`was_traded`).
     pub fn exchanged(&mut self, when: When, path: &str, to: Option<&str>) {
         let (tid, Some(issued), true) = (when.0, when.1, self.first_pass()) else { return };
         let end = (when.2.unwrap_or(issued), self.lane(tid), issued);
@@ -1193,13 +1211,18 @@ impl Exporter {
         for (k, end) in self.carried_on(names.clone(), issued) {
             self.disown(&k, end);
         }
+        let held = names.iter().any(|p| !under(&self.creates, p).is_empty() || !under(&self.own, p).is_empty());
         for p in names {
+            if held && self.traded.get(&p) != Some(&true) {
+                let below = self.seen.range(format!("{p}/")..format!("{p}0"));
+                self.inputs.extend(self.seen.get(&p).into_iter().chain(below).filter(|k| !self.creates.contains_key(*k)).cloned());
+            }
             for k in under(&self.creates, &p) {
                 self.in_doubt.insert(k, ());
             }
             forget_under(&mut self.own, &p);
             forget_under(&mut self.fresh, &p);
-            self.traded.insert(p);
+            *self.traded.entry(p).or_default() |= held;
         }
     }
 
@@ -1234,7 +1257,7 @@ impl Exporter {
             self.carried.pop_front();
         }
         if self.begun < end.0 {
-            self.carried.push_back((p.to_string(), to.to_string(), end.0));
+            self.carried.push_back((p.to_string(), to.to_string(), end.0, issued.unwrap_or(end.0)));
         }
         if !mine {
             // an open that would have opened a file there may have: it goes with the directory
