@@ -85,3 +85,9 @@ Reach: common, an ordinary user meets it, or rare. One that is fixed is struck t
   when its length is a multiple of 16; it feeds a retired abstract.
 - S3 rare: `judge` divides by zero for a seed whose window holds no request (read, not run).
 - S4: at `--tp 1` a row-parallel tensor is planned as one read a row.
+
+## contest.py (found before the release)
+- S4 rare: a stop that comes after the contest has written its report and as it returns gives a traceback and
+  exit 1; nothing is left running.
+- S4 rare: two different signals at one instant make Python print "Signal N ignored due to race condition".
+- S3 rare, by one run: a stop during the check of an `mpirun` that hangs leaves that `mpirun`'s own child.
