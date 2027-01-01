@@ -244,8 +244,6 @@ pub type Late = HashMap<i64, u64>;
 pub struct Ahead {
     pub late: Late,
     pub(crate) fans: crate::digest::Fans,
-    /// The process each lane is a thread of (`Exporter::cloned`).
-    pub(crate) processes: Vec<usize>,
 }
 
 impl Open {
@@ -312,6 +310,9 @@ pub struct Exporter {
     process_of: HashMap<i64, usize>,
     nprocesses: usize,
     processes: Vec<usize>,
+    /// The trace's time at the line being read, and when the last task of a process to end did.
+    pub now: Option<f64>,
+    ends: HashMap<usize, f64>,
     opens: Vec<Open>,
     t0: Option<f64>,
     pub(crate) notes: BTreeMap<String, Value>,
@@ -377,6 +378,8 @@ impl Exporter {
             process_of: HashMap::new(),
             nprocesses: 0,
             processes: Vec::new(),
+            now: None,
+            ends: HashMap::new(),
             opens: Vec::new(),
             t0: None,
             notes: BTreeMap::new(),
@@ -492,7 +495,18 @@ impl Exporter {
     /// The task `tid` has ended.
     pub fn lane_ended(&mut self, tid: i64) {
         self.lanes.remove(&tid);
-        self.process_of.remove(&tid);
+        if let Some((p, t)) = self.process_of.remove(&tid).zip(self.now) {
+            self.ends.insert(p, t);
+        }
+    }
+
+    /// Each lane's process and when it had ended, in the lines' time, None where the trace does not
+    /// show it: the header's `processes`; none where every lane is a process of its own, not ended.
+    fn lanes_processes(&self) -> Option<Value> {
+        let alive: HashSet<usize> = self.process_of.values().copied().collect();
+        let end = |p: &usize| self.ends.get(p).filter(|_| !alive.contains(p)).zip(self.t0).map(|(e, t0)| round_ns(e - t0));
+        let all: HashSet<&usize> = self.processes.iter().collect();
+        (all.len() < self.processes.len() || self.processes.iter().any(|p| end(p).is_some())).then(|| self.processes.iter().map(|p| json!([p, end(p)])).collect())
     }
 
     /// The path below the root (the root itself is `.`): never absolute, never empty, no `..`,
@@ -1055,7 +1069,7 @@ impl Exporter {
     pub(crate) fn ahead(&mut self) -> Ahead {
         let ids = self.ids();
         let late = self.opens.iter().enumerate().filter(|(_, o)| o.late).map(|(i, o)| (ids.get(i).copied().unwrap_or(i) as i64, o.named)).collect();
-        Ahead { late, processes: std::mem::take(&mut self.processes), fans: self.fans.take().map(crate::digest::FansSeen::fans).unwrap_or_default() }
+        Ahead { late, fans: self.fans.take().map(crate::digest::FansSeen::fans).unwrap_or_default() }
     }
 
     /// The end of the first pass: the plan of the second, and the header.
@@ -1089,6 +1103,9 @@ impl Exporter {
             "notes": notes,
         });
         let mut header = header;
+        if let Some(p) = self.lanes_processes() {
+            header["processes"] = p;
+        }
         if !self.moved_to.is_empty() {
             header["moved_to"] = json!(self.moved_to);
         }

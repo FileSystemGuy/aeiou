@@ -1208,8 +1208,9 @@ stretch and each burst's processes, which write in other directories too, wrote 
 of it, judged `simultaneous` when each save's lanes open their
 first files within `SIMULTANEOUS` (a quarter) of its length, `one_writer` (one process,
 one lane a save; since 2026-12-31, RC8, several processes that each write a save alone are
-`staggered`, as they are where two of their writes overlap; a lane is of the process its `clone`
-shows, `Exporter::cloned`, else its own), `staggered`, or
+`staggered`, as they are where two of their writes overlap, unless each had ended before the next
+one's first write; a lane is of the process its `clone` or the request library shows,
+`Exporter::cloned`, else its own, and an export's header carries both, `processes`), `staggered`, or
 `mixed`, with their lanes, spread, length, and interval; every field over the part's paths
 (`fields_of`), `varies`, `constant` over two saves or more, else undecided; `rewrite`,
 whose paths written again are evidence against a checkpoint (*since 2026-12-17, register G19:*

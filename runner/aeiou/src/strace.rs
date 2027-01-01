@@ -2129,6 +2129,9 @@ impl Tracer {
             }
             ts = Some(v);
         }
+        if let Some(ex) = &mut self.export {
+            ex.now = ts;
+        }
         if !self.uring_batch.is_empty() && !body.starts_with("aeiou_uring_sqe(") {
             self.flush_uring(tid);
         }

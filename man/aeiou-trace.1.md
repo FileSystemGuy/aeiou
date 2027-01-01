@@ -313,8 +313,11 @@ the directories tell the saves apart and other ranks wrote other files of it in 
 written once the model is); `simultaneous` when every save's lanes open their first files within a
 quarter of its length (a distributed checkpoint), `one_writer` when one process writes them
 all, one lane a save (plain DDP's rank 0, whose writer count at scale is asked; a thread started
-for each save is of its process where the trace shows the `clone` that made it, which an exported
-file does not), `staggered` when a save's lanes start apart or several processes write a save each,
+for each save is of its process where the trace shows the `clone` that made it or the request
+library its process; and several processes are one writer where each had ended before the next
+one's first write, as one forked for each save or a job started again, a process whose end is not
+in the trace taken as alive), `staggered` when a save's lanes start apart or several processes alive
+side by side write a save each, whether or not two of their writes met,
 `mixed` otherwise, and their interval; every field of its name, `varies`, `constant` once a second
 save keeps it, else undecided until one; its *rewrite* (a checkpoint is never overwritten,
 so a byte of a path written again, by any later open, truncated or unlinked between or not, is
@@ -1256,7 +1259,9 @@ of each node's trace and offset. A set's requests are not read as one: read a no
 
   JSON Lines: a header `{"aeiou_trace": 1, "source", "root", "lanes", "lines", "opens",
   "creates", "notes"}` (`creates`, the paths the trace made, which `aeiou run --clean-namespaces`
-  may remove; and, where it renamed what was there before it, `"moved_to"`, those new names,
+  may remove; where a lane is another's thread or its process ended, `"processes"`, each lane's
+  `[process, when it had ended or null]`, which `digest` reads and a run does not;
+  and, where it renamed what was there before it, `"moved_to"`, those new names,
   which must not exist before a run and are never removed; a trace that removes, renames, or renames
   over what it did not make does so at each replay, so replay it on a copy), then lines `{"lane", "t", "dur", "op", "fd", "path", ...}` with the
   schema's field names and enum words, `t` the call's start in nanoseconds from the

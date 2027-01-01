@@ -95,14 +95,16 @@ fn strs(v: &Value) -> Vec<String> {
     v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default()
 }
 
-/// An exported file as `(header, lines)`; nothing is written for a trace with no line.
+/// An exported file as `(header, lines)`; nothing is written for a trace with no line. The header's
+/// `processes` (2026-12-31, RC8), which the Python did not write, is set aside.
 fn split(out: &[u8], summary: &export::Summary) -> Value {
     if out.is_empty() {
         assert_eq!(summary.lines, 0);
         return serde_json::json!({"header": summary.header, "events": []});
     }
     let mut lines = out.split(|b| *b == b'\n').filter(|l| !l.is_empty()).map(|l| serde_json::from_slice::<Value>(l).unwrap());
-    let header = lines.next().unwrap();
+    let mut header = lines.next().unwrap();
+    header.as_object_mut().unwrap().remove("processes");
     serde_json::json!({"header": header, "events": lines.collect::<Vec<_>>()})
 }
 
