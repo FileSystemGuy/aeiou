@@ -37,3 +37,18 @@ each mending. A fix that moves a published number is not here until the user has
   alone. The abstract does not change.
 - **Evidence:** test_npz_says_that_archives_are_smaller_than_any_sample_the_abstract_plans,
   failing before; an abstract with no such least size gives the old output.
+
+## 3. dcp-load's params.py did not say its table is a load of every key
+
+- **Level:** S1, rare
+- **Where:** workloads/checkpointing/dcp-load/kit/params.py
+- **Found by:** A reviewer of the kits, on real applications against the dry run.
+- **Defect:** A job that loads the model alone of a {model, optim} checkpoint read 30 times and
+  31 MB a rank where the plan had 79 and 75 MB, and nothing said so.
+- **Fix:** One sentence on stderr with the bytes under each top-level key, where all but the
+  largest hold a hundredth or more; the README's Limits. The parameters are unchanged. Mended
+  after the review: the sentence spoke of the whole checkpoint, which under DDP is mostly in
+  other ranks' files.
+- **Evidence:** test_dcp_load_params_says_the_bytes_under_each_key_of_a_checkpoint_of_several
+  (the function did not exist before); three real FSDP2 checkpoints give the same JSON as
+  before.

@@ -69,7 +69,7 @@ def keys(m):
     held = ", ".join(f"{'.'.join(map(str, k))} {b:,} bytes" for k, b in most[:5])
     if len(most) > 5:
         held += f", and {len(most) - 5} more of {sum(b for _, b in most[5:]):,} bytes"
-    return f"these parameters load all the checkpoint holds ({held} in rank 0's file), as a resume does: a job that loads some of these keys alone reads only theirs"
+    return f"these parameters load every key of rank 0's file ({held}): a job that loads some of these keys alone reads only theirs"
 
 
 def main():

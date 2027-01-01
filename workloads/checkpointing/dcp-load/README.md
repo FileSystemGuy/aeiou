@@ -108,7 +108,7 @@ is what a `dcp_save` run wrote, checked by its namespace manifest.
   a mesh of ranks in order; another rank's own state, a later pipeline stage's, is counted too, and it says so.
 - A load of the whole checkpoint, as a resume's: a job that takes some of its keys alone (`dcp.load({"model": …})` of a
   trainer's `{"model": …, "optim": …}`, to evaluate or fine-tune) reads only theirs (2026-12-31, a small model: 30 reads and 31 MB a rank where
-  the plan has 79 and 75 MB). `kit/params.py` says on stderr what each key holds.
+  the plan has 79 and 75 MB). `kit/params.py` says on stderr what each key holds in rank 0's file.
 - An item that is no tensor (an epoch, an `lr`) is kept as the tensor whose item is nearest its
   length: the real load issues about three seeks for one where the abstract issues 26.
 - `.metadata` was traced only below one buffer; its reads above one are an extrapolation.

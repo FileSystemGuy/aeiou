@@ -2005,16 +2005,34 @@ def test_dcp_load_params_says_the_bytes_under_each_key_of_a_checkpoint_of_severa
         return dp.keys(Metadata({Index(n, None): Storage("__0_0.distcp", 0, size) for n, (_, size) in zip(names, items)}
                                 | {Index("model.w", (4,)): Storage("__1_0.distcp", 0, 10**9)}, {}, names if planner else None))
     trainer = [(("model", "w"), 40_000), (("model", "b"), 2_000), (("optim", "state", "w", "exp_avg"), 80_000), (("optim", "param_groups", 0), 500), (("step",), 400)]
-    assert "(optim 80,500 bytes, model 42,000 bytes, step 400 bytes in rank 0's file)" in said(trainer)
+    assert "load every key of rank 0's file (optim 80,500 bytes, model 42,000 bytes, step 400 bytes):" in said(trainer)
     # torch's tutorial saves one key, "app", with both under it
-    assert "(app.optim 80,500 bytes, app.model 42,000 bytes, app.step 400 bytes in" in said([(("app", *p), n) for p, n in trainer])
-    assert "k0 9,000 bytes, k1 9,000 bytes, k2 9,000 bytes, k3 9,000 bytes, k4 9,000 bytes, and 3 more of 27,000 bytes in" in said([((f"k{i}", "w"), 9_000) for i in range(8)])
+    assert "(app.optim 80,500 bytes, app.model 42,000 bytes, app.step 400 bytes)" in said([(("app", *p), n) for p, n in trainer])
+    assert "k0 9,000 bytes, k1 9,000 bytes, k2 9,000 bytes, k3 9,000 bytes, k4 9,000 bytes, and 3 more of 27,000 bytes)" in said([((f"k{i}", "w"), 9_000) for i in range(8)])
     for quiet in ([((f"layer{i}.w",), 5_000) for i in range(300)],                  # a model's own state dict: every tensor a key
                   [(("model", f"layer{i}.w"), 5_000) for i in range(300)],          # the same under one key
                   [(("model", "w"), 400_000), (("step",), 400), (("epoch",), 400)],  # a counter or two beside it: under a hundredth
                   [(("w",), 5_000)], [(("model", "w"), 5_000)], []):
         assert said(quiet) is None
     assert said(trainer, planner=False) is None                                     # a planner that flattens nothing: names alone
+
+
+def test_dcp_load_params_prints_what_it_says_on_stderr_and_its_parameters_alone_on_stdout(monkeypatch, tmp_path, capsys):
+    """The sentences of `elsewhere` and `keys` reach the user, and the JSON that is redirected to a file holds none of them."""
+    import types
+    dp = _load(monkeypatch, ROOT / "workloads/checkpointing/dcp-load/kit/params.py", "dcp_main")
+    for name in ("torch", "torch.distributed", "torch.distributed.checkpoint"):
+        monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
+    (tmp_path / ".metadata").write_bytes(b"m")
+    monkeypatch.setattr(dp.pickle, "load", lambda f: "the metadata")
+    monkeypatch.setattr(dp, "params", lambda m, size, step, doc: {"of": [m, size, step, doc]})
+    monkeypatch.setattr(dp, "elsewhere", lambda m: f"elsewhere of {m}")
+    monkeypatch.setattr(dp, "keys", lambda m: f"keys of {m}")
+    monkeypatch.setattr(sys, "argv", ["params.py", str(tmp_path), "100", "x"])
+    dp.main()
+    said = capsys.readouterr()
+    assert said.err == "params.py: elsewhere of the metadata\nparams.py: keys of the metadata\n"
+    assert json.loads(said.out) == {"of": ["the metadata", 1, 100, "x"]}
 
 
 # --- kit scripts run whole against the stand-ins of builder/tests/standins/ (test fakes) ---------
