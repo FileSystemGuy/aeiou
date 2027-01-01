@@ -51,7 +51,9 @@ the use case names (`DESIGN_REVIEW.md` §3.78).
   `safetensors_load` abstract takes as parameters.
 - **npz** reads the archive framing the `npy_per_sample` abstract takes as parameters
   from real `.npz` files and compares it with the abstract's defaults. What lies past the
-  member, which a load of that member alone does not read, is said on standard error.
+  member, which a load of that member alone does not read, is said on standard error,
+  and so are archives smaller than the least size the abstract gives a sample (1 MiB), which
+  it plans and generates at that size.
 - **lock** resolves a use case, and a benchmark's rules, into its lock.
 
 ## OPTIONS

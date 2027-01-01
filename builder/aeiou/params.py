@@ -457,6 +457,19 @@ def npz_past_member(archives: list, recs: list, member: str) -> str | None:
             f"reads less, by up to {after:,} bytes (its last buffer fill runs on past the member)")
 
 
+def npz_below_min(ast: dict, recs: list) -> str | None:
+    """What the abstract does with archives smaller than the least size it gives a sample, in words; None where there are
+    none, or where its size has no such `min` (one dataset's distribution, a number) to compare them with."""
+    sizes = [d.get("size") for d in ast.get("datasets", {}).values()]
+    dist = next(iter(sizes[0].values()), None) if len(sizes) == 1 and isinstance(sizes[0], dict) else None
+    least = dist.get("min") if isinstance(dist, dict) else None
+    small = [r["bytes"] for r in recs if isinstance(least, int) and r["bytes"] < least]
+    if not small:
+        return None
+    return (f"{len(small)} of the {len(recs)} archives are smaller than {least:,} bytes ({sum(small) // len(small):,} on average), the least size this abstract gives a sample "
+            f"whatever its parameters: for each such sample the plan reads, and `aeiou datagen` writes, a file of {least:,} bytes")
+
+
 def npz_params(archives: list, member: str = "x") -> tuple[dict, list]:
     """The parameter values the archives agree on, and one record per archive. Archives that
     disagree are refused: the abstract has one `framing` for the corpus."""
@@ -624,8 +637,11 @@ def _main(a) -> int:
         differs = {k: (defaults_.get(k), v) for k, v in values.items() if defaults_.get(k) != v}
         for k, (was, now) in differs.items():
             print(f"DIFFERS {k}: the abstract's default is {was}, these archives have {now}")
+        below = npz_below_min(ast, recs)
         if not differs:
-            print("the abstract's defaults describe these archives")
+            print("framing and cd_len are the abstract's defaults" if below else "the abstract's defaults describe these archives")
+        if below:
+            print(f"aeiou-params npz: {below}", file=sys.stderr)
         past = npz_past_member(a.archives, recs, a.member)
         if past:
             print(f"aeiou-params npz: {past}", file=sys.stderr)

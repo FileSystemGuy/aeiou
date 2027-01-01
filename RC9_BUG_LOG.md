@@ -23,3 +23,17 @@ each mending. A fix that moves a published number is not here until the user has
 - **Fix:** hashlib.file_digest streams the file; the hash is the same.
 - **Evidence:** test_safetensors_hashes_a_shard_without_holding_it: a sparse 1.5 GB shard under
   1 GB of address space, a MemoryError before. A real Llama-shaped model's file is as before.
+
+## 2. `aeiou-params npz` said the defaults describe archives the abstract cannot plan
+
+- **Level:** S1, common
+- **Where:** builder/aeiou/params.py, the npz command
+- **Found by:** A reviewer of the kits, on real applications against the dry run.
+- **Defect:** npy_per_sample gives a sample at least 1 MiB, so a corpus of 307,698-byte archives
+  was planned and generated at 1 MiB a file (3.3 times the bytes), while the tool said the
+  defaults describe it.
+- **Fix:** The least size is read from the abstract, and stderr says how many archives are under
+  it, their mean, and what the plan and datagen use; the sentence is then of framing and cd_len
+  alone. The abstract does not change.
+- **Evidence:** test_npz_says_that_archives_are_smaller_than_any_sample_the_abstract_plans,
+  failing before; an abstract with no such least size gives the old output.

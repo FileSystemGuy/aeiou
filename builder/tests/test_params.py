@@ -329,13 +329,13 @@ def test_npz_framing_is_read_from_real_archives_and_compared_with_the_abstract(t
     that disagree, a compressed member, and a member that is not first are refused."""
     np = pytest.importorskip("numpy")
     ast = ast_path("npy_per_sample")
-    x = np.zeros((64, 64, 40), np.uint8)
+    x = np.zeros((128, 128, 70), np.uint8)
     a, b = tmp_path / "a.npz", tmp_path / "b.npz"
     np.savez(a, x=x, y=np.array([0]))
-    np.savez(b, x=np.zeros((64, 64, 90), np.uint8), y=np.array([0]))
+    np.savez(b, x=np.zeros((128, 128, 90), np.uint8), y=np.array([0]))
     r = _run(["npz", ast, a, b])
     assert r.returncode == 0, r.stdout + r.stderr
-    assert "framing 498, cd_len 102" in r.stdout and "defaults describe" in r.stdout
+    assert "framing 498, cd_len 102" in r.stdout and "defaults describe" in r.stdout and r.stderr == ""
 
     # another writer: a third member and longer names
     c = tmp_path / "c.npz"
@@ -368,6 +368,41 @@ def test_npz_framing_is_read_from_real_archives_and_compared_with_the_abstract(t
     np.savez(m, x=big, y=small)
     r = _run(["npz", ast, m, "-o", tmp_path / "m.params.json"])
     assert r.returncode == 0 and r.stderr == "", r.stdout + r.stderr
+
+
+@needs_runner
+def test_npz_says_that_archives_are_smaller_than_any_sample_the_abstract_plans(tmp_path):
+    """`npy_per_sample` gives a sample no less than its size's `min`; the tool said that the defaults describe archives a
+    twentieth of that, and the plan read the `min` for each (RC9). The `min` is the abstract's: another's, or none, is followed."""
+    np = pytest.importorskip("numpy")
+    ast = ast_path("npy_per_sample")
+    sizes = []
+    for i, n in enumerate((50_000, 70_000, 1_500_000)):
+        np.savez(tmp_path / f"{i}.npz", x=np.zeros(n, np.uint8), y=np.array([0]))
+        sizes.append((tmp_path / f"{i}.npz").stat().st_size)
+    files, out = [tmp_path / f"{i}.npz" for i in range(3)], tmp_path / "o.params.json"
+    r = _run(["npz", ast, *files, "-o", out])
+    assert r.returncode == 0 and "defaults describe" not in r.stdout and "framing and cd_len are the abstract's defaults" in r.stdout, r.stdout + r.stderr
+    assert f"2 of the 3 archives are smaller than 1,048,576 bytes ({sum(sizes[:2]) // 2:,} on average)" in r.stderr and r.stderr.count("\n") == 1, r.stderr
+    d = subprocess.run([str(RUNNER_BIN), "dry-run", str(ast), "--params-file", str(out), "--replicas", "1", "--st-blksize", "4096", "--gpu", "0",
+                        *(a for k, v in {"samples": 1, "batch": 1, "steps": 1, "workers": 1, "prefetch": 1, "step_time": 0, "walk": "false",
+                                         "sample_mean": sizes[0], "sample_sd": 0}.items() for a in ("--param", f"{k}={v}"))], capture_output=True, text=True)
+    assert d.returncode == 0, d.stderr
+    assert sum(int(n) for n in re.findall(r"\bread \S+\.npz .*-> (\d+)$", d.stdout, re.M)) >= 1 << 20      # what the message says of a 50 KB sample
+    doc = json.loads(pathlib.Path(ast).read_text())
+    size, other = doc["datasets"]["train"]["size"]["normal"], tmp_path / "other.ast.json"
+    size["min"] = 60_000
+    other.write_text(json.dumps(doc))
+    r = _run(["npz", other, *files])
+    assert r.returncode == 0 and f"1 of the 3 archives are smaller than 60,000 bytes ({sizes[0]:,} on average)" in r.stderr, r.stdout + r.stderr
+    for clamp in ({}, {"min": {"param": "framing"}}):                # none, or one this tool does not work out: as before
+        size.pop("min", None)
+        size.update(clamp)
+        other.write_text(json.dumps(doc))
+        r = _run(["npz", other, *files])
+        assert r.returncode == 0 and "defaults describe" in r.stdout and r.stderr == "", r.stdout + r.stderr
+    assert _run(["npz", ast_path("safetensors_load"), files[0]]).returncode == 1     # sizes that are no distribution: no traceback
+    assert "Traceback" not in _run(["npz", ast_path("faiss_ivf_ondisk"), files[0]]).stderr
 
 
 @needs_runner
