@@ -12,10 +12,9 @@ a branch running beside it, an enclosing agent's later requests and a nested gro
 Printed: the counters, by main agent and sub-agents, in blocks and in requests, and the size of
 what a concurrent branch adds. About two minutes for the corpus's 393 sessions."""
 import collections
+import json
 import statistics
 import sys
-
-import agentx
 
 Row = collections.namedtuple("Row", "group t blocks first own ancestor finished concurrent")
 
@@ -109,7 +108,7 @@ def measure(path, limit=10 ** 9):
         for n, line in enumerate(f):
             if n >= limit:
                 break
-            rows += session(agentx.own_ids(line, path)["requests"], T)
+            rows += session(json.loads(line)["requests"], T)
     for r in rows:
         k = "main" if r.group == -1 else "sub"
         T[k, "requests"] += 1

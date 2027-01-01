@@ -113,9 +113,10 @@ import gaps
 BLOCK = 64                                            # tokens per hash id
 
 
-WHOLE = ("its block ids hold over the whole trace, and the kit takes what a prompt shares from its own session's prompts only: what its sessions "
-         "share would be each one's own. To take it without that, say so in the file: blocks \"session\" in a prompt trace's first line, "
-         "hash_id_scope \"local\" in each session of an AgentX corpus")
+WHOLE = ("its block ids hold over the whole trace, and of what its sessions share the kit keeps at most two prefixes, which it finds within them: "
+         "the one their main agents go back to when they cut a prompt, and their sub-agents' common one. Anything else they share would be each "
+         "session's own. To take it so, write blocks \"session\" in a prompt trace's first line, or hash_id_scope \"local\" in each session of an "
+         "AgentX corpus")
 
 
 def own_ids(line, path):

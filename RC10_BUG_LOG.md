@@ -95,3 +95,21 @@ each mending. A fix that moves a published number is not here until the user has
   fails before and passes after; the check that stopped after 8 of 16 cases ends with all 16; of
   81 fits of 1 to 8 corpus sessions 19 stopped on such a missing row before and none after (2
   still stop on another, 'z_sub', listed in RC10_MINOR.md).
+
+## 6. A prompt trace whose block ids hold over all its sessions was fitted as if each session's were its own
+
+- **Level:** S1, rare
+- **Where:** `workloads/kvcache/lmcache-local-disk/kit/trees.py` (`fit`), `heldout.py`
+  (`of_blocks`), and `agentx.py` (`own_ids`) beside it; `builder/REFERENCE.md`
+- **Found by:** Sixty chat sessions behind one system prompt, its block ids the same in all,
+  `blocks: "trace"`.
+- **Defect:** Nothing read the header's `blocks` (or the corpus's `hash_id_scope`): a shared
+  prompt no agent went back to after a cut was planned stored once a session, 5,166 chunk writes
+  for about 966, and heldout.py agreed.
+- **Fix:** Refused by name, with what to write in the file to fit it, and what is then lost:
+  anything the sessions share but their main agents' prefix and their sub-agents'.
+  prefix_source.py, which looks within a session only, takes either scope (refused by the first
+  commit, mended by the second).
+- **Evidence:** test_a_trace_whose_block_ids_hold_over_all_its_sessions_is_refused fails before
+  and passes after; twelve AgentX sessions give the same bytes as before from every command
+  changed, and the whole corpus the committed trees.fit.json and sessions.fit.json.

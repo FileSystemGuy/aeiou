@@ -1020,8 +1020,9 @@ checks line by line (a header, then a request a line: session, node, parent, tim
 and block ids; null for what a source does not record), and `kit/trees.py fit` reads only that and
 writes each session's tree (`kit/trees.fit.json`: 393 trees, 1,697 sub-agents, 59,443 numbers).
 Another source needs a reader of its own and nothing else. A trace whose block ids hold
-over all its sessions (`blocks: "trace"`, the corpus's `hash_id_scope: "global"`) is refused, since the trees keep only what
-a session shares with itself. `trees.generate` is the reference
+over all its sessions (`blocks: "trace"`, the corpus's `hash_id_scope: "global"`) is refused, since of what the
+sessions share the kit keeps at most the prefix their main agents go back to when they cut a prompt and their sub-agents'
+common one; written as `"session"` (`"local"`), it is fitted, and anything else they share is planned as each session's own. `trees.generate` is the reference
 generator: one tree whole, its events drawn. `kit/heldout.py` reads the corpus as the common trace
 (`point --trace TRACE [--half even|odd]`, the helpers in lanes of their own) and takes either fit
 (`--fit`); `point --match` (2026-12-21) draws each session's arrival and tree as the KV abstract does at

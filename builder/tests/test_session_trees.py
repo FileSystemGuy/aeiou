@@ -142,8 +142,8 @@ def test_a_fit_of_blocks_other_than_64_tokens_is_refused(tmp_path, tokens):
 
 
 def test_a_trace_whose_block_ids_hold_over_all_its_sessions_is_refused(tmp_path):
-    """Ids that mean one thing in every session say what the sessions share, and the kit takes each session's as its own: a system
-    prompt they all begin with was planned stored once a session, and the check agreed (RC10). `session` is fitted as before."""
+    """Ids that mean one thing in every session say what the sessions share, and the kit keys a block by its session: a system prompt
+    they all begin with, that no agent went back to, was planned stored once a session, and the check agreed (RC10). `session` is fitted as before."""
     t, out, params = tmp_path / "t.jsonl", tmp_path / "trees.json", KIT.parent / "cases" / "agentx-tiered" / "params.json"
     rows = [dict(ROW, session=s, blocks=[1, 2]) for s in "ab"]
     t.write_text("".join(json.dumps(x) + "\n" for x in [dict(HEAD, blocks="trace"), *rows]))
@@ -155,15 +155,18 @@ def test_a_trace_whose_block_ids_hold_over_all_its_sessions_is_refused(tmp_path)
     r = _run("trees.py", "fit", t, "-o", out)
     assert r.returncode == 0 and "2 trees" in r.stdout, r.stderr
     raw = _agentx(tmp_path, [_session(), _session()])                     # the scripts that read the corpus's own file
-    how = (("agentx.py", "fit"), ("agentx.py", "reference"), ("agentx.py", "sessions"), ("prefix_source.py",))
-    of = lambda h: (*h, raw, *(("-o", tmp_path / "o.json") if h[0] == "agentx.py" else ()))
+    how = (("agentx.py", "fit"), ("agentx.py", "reference"), ("agentx.py", "sessions"))
+    of = lambda h: (*h, raw, "-o", tmp_path / "o.json")
     for h in how:
         r = _run(*of(h))
         assert "block ids" not in r.stderr and (r.returncode == 0 or "no request" in r.stderr), (h, r.stderr)
+    within = _run("prefix_source.py", raw)
     raw.write_text(raw.read_text().replace('"local"', '"global"'))
     for h in how:
         r = _run(*of(h))
         assert r.returncode == 1 and r.stderr.startswith(f"{raw}: its block ids hold over the whole trace") and "Traceback" not in r.stderr, (h, r.stderr)
+    r = _run("prefix_source.py", raw)                                     # it looks within a session only: the scope is nothing to it
+    assert r.returncode == 0 and r.stdout == within.stdout and "sessions 2" in r.stdout, r.stderr
 
 
 def test_the_fit_keeps_each_tree_s_branches_and_makes_its_detours_helpers(tmp_path):
