@@ -3020,6 +3020,7 @@ impl Tracer {
                 return Ok(());
             }
             let dir = if pi == 1 { Some(a[0].as_str()) } else { None };
+            let mut link = false;
             let path = match ret_path.filter(|p| ret >= 0 && !p.is_empty()) {
                 Some(p) => {
                     // an unnamed file's descriptor has a name of its own (`O_TMPFILE`)
@@ -3031,7 +3032,9 @@ impl Tracer {
                 }
                 None => {
                     let follows = !a.iter().any(|x| x.contains("O_NOFOLLOW") || x.contains("O_EXCL"));
-                    self.resolve(tid, dir, c_string(&a[pi])).map(|p| self.through(p, follows))
+                    let p = self.resolve(tid, dir, c_string(&a[pi])).map(|p| self.through(p, follows));
+                    link = ret < 0 && p.as_deref().is_some_and(|p| self.made_links.contains_key(name_key(p).as_str()));
+                    p
                 }
             };
             // `openat2` holds them in its `{flags=…, mode=…, resolve=…}`, `creat` has a mode only
@@ -3077,7 +3080,11 @@ impl Tracer {
             }
             if let (Some(_), Some(p)) = (inst, &p) {
                 self.count(tid, "open");
-                if let Some(ex) = self.export.as_mut() {
+                if let (true, Some(ex)) = (link, self.export.as_mut()) {
+                    // refused for the link itself, which no line makes
+                    ex.note("calls_not_exported", 1);
+                    ex.note("not_exported:open:a symbolic link the trace made", 1);
+                } else if let Some(ex) = self.export.as_mut() {
                     if let Some(r) = &resolve {
                         // how the path was resolved, never what the open does to the file
                         ex.note(&format!("not_exported:openat2:resolve {r}"), 1);

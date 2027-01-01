@@ -444,6 +444,17 @@ fn a_symbolic_link_the_trace_made_is_left_out_and_seen_through() {
         r#"stat("../latest/n", 0x7ffc00000000) = -1 ENOENT (No such file or directory)"#,
     ]);
     assert_eq!(l, ["stat s2/m", "stat s3/n"]);
+    // an open refused for the link itself is left out as its other calls are; one that follows it
+    // is of the file it leads to
+    let (l, h) = ops("refused", &[
+        r#"symlink("s2/m", "/d/f") = 0"#,
+        r#"openat(AT_FDCWD</d>, "/d/f", O_RDONLY|O_NOFOLLOW) = -1 ELOOP (Too many levels of symbolic links)"#,
+        r#"openat(AT_FDCWD</d>, "/d/f", O_WRONLY|O_CREAT|O_EXCL, 0644) = -1 EEXIST (File exists)"#,
+        r#"openat(AT_FDCWD</d>, "/d/f", O_WRONLY) = -1 EACCES (Permission denied)"#,
+        r#"openat(AT_FDCWD</d>, "/d/s2/f", O_RDONLY|O_NOFOLLOW) = -1 ENOENT (No such file or directory)"#,
+    ]);
+    assert_eq!(l, ["open s2/m", "open s2/f"], "{h}");
+    assert_eq!((&h["notes"]["calls_not_exported"], &h["notes"]["not_exported:open:a symbolic link the trace made"]), (&json!(2), &json!(2)), "{h}");
     // two links of a circle lead nowhere, and end
     let (l, _) = ops("circle", &[r#"symlink("q", "/d/p") = 0"#, r#"symlink("p", "/d/q") = 0"#, r#"stat("/d/p/x", 0x7ffc00000000) = -1 ELOOP (Too many levels of symbolic links)"#]);
     assert_eq!(l.len(), 1, "{l:?}");

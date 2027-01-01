@@ -195,7 +195,7 @@ written positioned at the offset the trace shows it used, as is every read and w
 open whose `O_APPEND` write went to a known end of the file; an `mmap` of a file range is one
 positioned `read` of the range (`"mapped": true`), as much of it as the file holds; a call the schema has no op for is dropped and counted by
 name in the header's `notes` (a `link`, so a trace that uses the name it makes, git's, cannot be
-replayed; a `renameat2` with a flag other than `RENAME_NOREPLACE`, `mv`'s, which is a rename; a `symlink`, with every rename, removal, and stat of the link it made, a
+replayed; a `renameat2` with a flag other than `RENAME_NOREPLACE`, `mv`'s, which is a rename; a `symlink`, with every rename, removal, stat, and refused open of the link it made, a
 path through that link being the one it leads to; a `copy_file_range`, a `sendfile`, a `splice`, a
 `FICLONE`: a trace that later reads what only such a copy wrote is warned of, its header lists the files under
 `"unfilled"`, and `aeiou run` refuses it (`aeiou dry-run` warns), since a replay's files would be empty there: `--exclude` leaves them out). An `O_PATH` open (a handle on the path that moves no data) and an

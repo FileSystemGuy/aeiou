@@ -298,3 +298,18 @@ not here until the user has accepted it.
 - **Evidence:** trace::a_mapped_read_past_the_files_end_replays, red before; v0.10.4's export of
   the safetensors trace now warns of 6.11 MiB. Mend: the same test, red before; a library under
   the root replays with no warning.
+
+## 22. A trace that kept a symbolic link of its own could not be replayed
+
+- **Level:** S2, common
+- **Where:** runner/aeiou/src/strace.rs, through and links_moved; trace.rs, check_root
+- **Found by:** Finder replay, the latest link of a trainer, cp and tar
+- **Defect:** Symlink has no line, but the link's rename, removal, and stat were exported, so
+  the replay missed an input; and the refusal hid that a left-out call made it.
+- **Fix:** Those are left out and noted, a path through the link is the one it led to at that
+  moment, and the refusal names the left-out calls again. Mended after the attack: an open
+  refused at the link itself (ELOOP, EEXIST) is left out and noted too.
+- **Evidence:** trace_state::a_symbolic_link_the_trace_made_is_left_out_and_seen_through,
+  trace::a_missing_input_the_trace_renames_may_still_be_a_links, red before; four real scenarios
+  captured again and replayed to the same tree but for the links. Mend: the same test, red
+  before; grep -r and gzip on a made link now replay.
