@@ -347,6 +347,8 @@ fn a_file_appended_to_is_the_traces_only_where_it_shows_so() {
         ("a write of another file's not shown done", vec![clone, rdwr, r#"2 write(4</d/b>, ""..., 10 <unfinished ...>"#, &e10, "2 <... write resumed>) = 10"], &none, &none),
         ("linked", vec![r#"link("/d/b", "/d/a") = 0"#, rdwr, &e10], &a, &none),
         ("touched and appended to", vec![rdwr, "1 close(3</d/a>) = 0", app, write], &none, &a),
+        // the bytes may be what a rename left out brought there, the trace's own
+        ("a rename left out", vec![r#"1 renameat2(AT_FDCWD</d>, "/d/b", AT_FDCWD</d>, "/d/a", RENAME_EXCHANGE) = 0"#, rdwr, &e10], &a, &none),
         ("events lost", vec!["--- aeiou: 3 event(s) lost", rdwr, &e10], &a, &none),
     ] {
         let t = strace(&calls).replace(" --- aeiou: 3 event(s) lost <0.000010>", " --- aeiou: 3 event(s) lost");
@@ -455,6 +457,20 @@ fn a_symbolic_link_the_trace_made_is_left_out_and_seen_through() {
     ]);
     assert_eq!(l, ["open s2/m", "open s2/f"], "{h}");
     assert_eq!((&h["notes"]["calls_not_exported"], &h["notes"]["not_exported:open:a symbolic link the trace made"]), (&json!(2), &json!(2)), "{h}");
+    // two links that change places; and the owner of a link changed, which shows no file at its name
+    let (l, h) = ops("exchanged", &[
+        r#"symlink("s2", "/d/x") = 0"#,
+        r#"symlink("s3", "/d/y") = 0"#,
+        r#"lchown("/d/x", 1000, 1000) = 0"#,
+        r#"renameat2(AT_FDCWD</d>, "/d/x", AT_FDCWD</d>, "/d/y", RENAME_EXCHANGE) = 0"#,
+        r#"access("/d/x/m", F_OK) = -1 ENOENT (No such file or directory)"#,
+        r#"access("/d/y/m", F_OK) = 0"#,
+        r#"unlink("/d/x") = 0"#,
+        r#"openat(AT_FDCWD</d>, "/d/x", O_WRONLY|O_CREAT|O_TRUNC, 0644) = 3</d/x>"#,
+        "close(3</d/x>) = 0",
+    ]);
+    assert_eq!(l, ["access s3/m", "access s2/m", "open x", "close "], "{h}");
+    assert_eq!(h["creates"], json!(["s2", "s2/m", "x"]), "{h}");
     // two links of a circle lead nowhere, and end
     let (l, _) = ops("circle", &[r#"symlink("q", "/d/p") = 0"#, r#"symlink("p", "/d/q") = 0"#, r#"stat("/d/p/x", 0x7ffc00000000) = -1 ELOOP (Too many levels of symbolic links)"#]);
     assert_eq!(l.len(), 1, "{l:?}");
@@ -499,6 +515,13 @@ fn a_read_of_what_a_left_out_copy_wrote_is_said() {
         assert_eq!(h.get("unfilled").cloned(), want.map(|c| json!([{"path": path, "call": c}])), "{tag}: {h}");
         assert_eq!(want.is_some(), said.contains("WARNING") && said.contains(&format!("`{path}`")) && want.is_some_and(|c| said.contains(c)), "{tag}: {said}");
     }
+    // the copy's file is not forgotten among the names since
+    let others: Vec<String> = (0..1100).flat_map(|i| [format!(r#"openat(AT_FDCWD</d>, "/d/z{i}", O_RDONLY) = 4</d/z{i}>"#), format!("close(4</d/z{i}>) = 0")]).collect();
+    let mut calls = vec![open, clone, "close(3</d/b>) = 0"];
+    calls.extend(others.iter().map(String::as_str));
+    calls.extend([r#"openat(AT_FDCWD</d>, "/d/b", O_RDONLY) = 3</d/b>"#, read]);
+    let (h, _, _) = exported_and_said("many names", &strace(&calls));
+    assert_eq!(h["unfilled"], json!([{"path": "b", "call": "FICLONE"}]), "{h}");
 }
 
 const HEAD: &str = r#"{"aeiou_requests":1}"#;

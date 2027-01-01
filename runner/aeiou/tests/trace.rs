@@ -432,6 +432,7 @@ fn a_trace_that_writes_to_what_was_there_says_so() {
         ("truncate", "", "{\"lane\":0,\"op\":\"truncate\",\"path\":\"f\",\"len\":1}\n".to_string(), 1),
         ("read", "", on(rw, read), 0),
         ("refused write", "", on(rw, r#"{"lane":0,"op":"write","fd":0,"offset":0,"len":5,"ret":"ENOSPC"}"#), 0),
+        ("creat in its own directory", "\"d\"", format!("{{\"lane\":0,\"op\":\"mkdir\",\"path\":\"d\",\"mode\":493}}\n{}", on(creat, write).replace("\"path\":\"f\"", "\"path\":\"d/f\"")), 0),
         ("write and unlink", "", on(rw, write) + "{\"lane\":0,\"op\":\"unlink\",\"path\":\"f\"}\n", 1),
     ] {
         let p = abstract_with(&d, &format!("{{\"aeiou_trace\":1,\"lanes\":1,\"creates\":[{creates}]}}\n{ops}"), Some(1));
