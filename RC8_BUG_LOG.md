@@ -242,3 +242,19 @@ not here until the user has accepted it.
   794), and the rest keep the old sentence.
 - **Evidence:** digest::tests::a_set_renamed_into_place_is_not_never_written failed before and
   passes; git's pack files, in two captures, show the new note.
+
+## 18. `dry-run --emit-trace` refused a trace that closes one open twice
+
+- **Level:** S2, rare (beside an actor's own open of the path, S1)
+- **Where:** emit.rs (open_of), metrics.rs (trace_walk)
+- **Found by:** The attacker of round 7's digest fixes, on a Hugging Face capture
+- **Defect:** Of a `trace` node whose program used a duplicate of a descriptor (Python's
+  `shutil.rmtree`, a shell's `>`), the writer forgot the open at its first close and stopped at
+  its next op: "close of `checkpoint-500` with no open of it". With the node beside an actor's
+  own open of the same path it did not stop, and wrote ops on the wrong open without a word.
+- **Fix:** Each op of a `trace` node is written on the open its file names, which the walk
+  holds. A first fix, by path and lane (the open last let go), put 1,061 of 2,404 ops of four
+  shells on one log on another's open; the review caught it and it was not pushed.
+- **Evidence:** a_traces_op_names_the_open_its_file_names and
+  a_trace_nodes_emitted_ops_are_on_the_traces_opens: refused before. The capture's 944 lines are
+  written, each on its own open.

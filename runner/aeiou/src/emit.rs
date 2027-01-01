@@ -48,6 +48,9 @@ pub struct Walked {
     pub plan: Option<i64>,
     /// The lanes of the contexts that forked its own, the nearest first.
     pub above: Vec<usize>,
+    /// An op of a `trace` node on an open: the node's first lane, its own of each walk of one, and
+    /// the open's id in its file.
+    pub traced: Option<(usize, usize)>,
 }
 
 impl Walked {
@@ -64,6 +67,7 @@ impl Walked {
             positioned: op.positioned,
             plan: None,
             above: Vec::new(),
+            traced: None,
         }
     }
 }
@@ -86,6 +90,10 @@ struct Emitter {
     /// `(instance, path)` → the opens on it not yet closed, `(lane in the instance, id, whether it
     /// appends)`.
     held: HashMap<(usize, String), Vec<(usize, usize, bool)>>,
+    /// `(instance, Walked::traced)` → a `trace` node's open, `(id, whether it appends)`: its file
+    /// says which open each op is on, and may close one twice, or use it after a close, by a
+    /// duplicate of its descriptor (Python's `shutil.rmtree`, a shell's `>`).
+    traced: HashMap<(usize, (usize, usize)), (usize, bool)>,
     created: std::collections::HashSet<String>,
     s: Summary,
 }
@@ -102,6 +110,9 @@ impl Emitter {
     /// of it, and the lane that opened it holds it still: a close line of the one open, of which a
     /// trace may have several (`runner/REFERENCE.md` §13). With it, whether it appends.
     fn open_of(&mut self, inst: usize, w: &Walked) -> Result<(usize, bool)> {
+        if let Some(o) = w.traced {
+            return self.traced.get(&(inst, o)).copied().ok_or_else(|| anyhow!("{} of `{}` with no open of it", w.kind.name(), w.path));
+        }
         let held = self.held.get_mut(&(inst, w.path.clone())).filter(|h| !h.is_empty()).ok_or_else(|| anyhow!("{} of `{}` with no open of it", w.kind.name(), w.path))?;
         let of = |lane: usize| held.iter().rposition(|(l, ..)| *l == lane);
         let own = of(w.lane);
@@ -130,7 +141,11 @@ impl Emitter {
                 let flags: Vec<&str> = FLAGS.iter().enumerate().filter(|(i, _)| w.aux & (1 << i) != 0).map(|(_, f)| *f).collect();
                 let id = self.s.opens;
                 self.s.opens += 1;
-                self.held.entry((inst, w.path.clone())).or_default().push((w.lane, id, flags.contains(&"APPEND")));
+                let append = flags.contains(&"APPEND");
+                match w.traced {
+                    Some(o) => _ = self.traced.insert((inst, o), (id, append)),
+                    None => self.held.entry((inst, w.path.clone())).or_default().push((w.lane, id, append)),
+                }
                 if flags.contains(&"CREAT") {
                     self.created(&w.path);
                 }
@@ -298,7 +313,25 @@ mod tests {
     use super::*;
 
     fn w(lane: usize, kind: OpKind, path: &str) -> Walked {
-        Walked { lane, kind, path: path.into(), path2: None, offset: 0, len: 0, bytes: 0, aux: 0, positioned: false, plan: None, above: Vec::new() }
+        Walked { lane, kind, path: path.into(), path2: None, offset: 0, len: 0, bytes: 0, aux: 0, positioned: false, plan: None, above: Vec::new(), traced: None }
+    }
+
+    /// A trace's op is on the open its file says: closed twice and used after the first close
+    /// through a duplicate of its descriptor, two lanes on one path at once, a path opened again
+    /// while the older open is still used; where the path alone was asked, the whole file was
+    /// refused ("close of `d` with no open of it").
+    #[test]
+    fn a_traces_op_names_the_open_its_file_names() {
+        let mut e = Emitter::default();
+        let mut fd = |lane, kind, walk, oid| e.line(0, &Walked { traced: Some((walk, oid)), ..w(lane, kind, "d") }).map(|l| l["fd"].as_u64().unwrap());
+        use OpKind::{Close, Fstat, Open};
+        let ops = [(0, Open, 0), (1, Open, 1), (0, Close, 0), (0, Fstat, 0), (1, Close, 1), (0, Close, 0), (1, Fstat, 1), (0, Open, 2), (0, Fstat, 0), (0, Close, 2), (1, Close, 1)];
+        for (lane, kind, oid) in ops {
+            assert_eq!(fd(lane, kind, 0, oid).unwrap(), oid as u64, "lane {lane} {kind:?}");
+        }
+        // another walk of a file in the same instance has opens of its own
+        assert_eq!((fd(2, Open, 2, 0).unwrap(), fd(2, Close, 2, 0).unwrap()), (3, 3));
+        assert!(fd(2, Close, 2, 9).unwrap_err().to_string().contains("with no open of it"));
     }
 
     /// Every kind of op the VM issues, written as a line the runner's trace loader reads back as

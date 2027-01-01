@@ -281,3 +281,23 @@ fn a_file_closed_by_each_lane_and_by_its_opener_is_emitted() {
     aeiou(&["run", s(&nast), "--replicas", "1", "--root", s(&root), "--posix", "sync", "--cache", "per-open"]);
     assert_eq!(std::fs::metadata(root.join("o0")).unwrap().len(), 8192);
 }
+
+/// Two shells' `>` on one log at once, traced: each opens it, closes that descriptor, and writes
+/// through the duplicate. The file a dry run of the trace writes has each op on the open the trace
+/// has it on (RC8: "close of `log` with no open of it").
+#[test]
+fn a_trace_nodes_emitted_ops_are_on_the_traces_opens() {
+    let d = crate::common::tmpdir("emit", "trace-opens");
+    let open = |lane: u8, fd: u8| format!(r#"{{"lane":{lane},"t":0,"dur":0,"op":"open","fd":{fd},"path":"log","flags":["WRONLY","CREAT","TRUNC"],"mode":420}}"#);
+    let on = |lane: u8, fd: u8, op: &str| format!(r#"{{"lane":{lane},"t":0,"dur":0,"op":"{op}","fd":{fd}{}}}"#, if op == "write" { r#","len":5,"ret":5"# } else { "" });
+    let mut lines = vec![r#"{"aeiou_trace":1,"source":"strace","root":"","lanes":2,"lines":9,"opens":2,"creates":["log"],"notes":{}}"#.to_string()];
+    lines.extend([open(0, 0), open(1, 1), on(0, 0, "close"), on(1, 1, "close"), on(0, 0, "write"), on(1, 1, "write"), on(0, 0, "write"), on(1, 1, "close"), on(0, 0, "close")]);
+    let text = lines.join("\n") + "\n";
+    std::fs::write(d.join("src.jsonl"), &text).unwrap();
+    let sha: String = <sha2::Sha256 as sha2::Digest>::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+    let (ast, out) = (d.join("n.ast.json"), d.join("out.jsonl"));
+    std::fs::write(&ast, serde_json::json!({"ast": "0.36", "name": "n", "actors": {"app": {"count": 1, "body": [{"trace": {"file": "src.jsonl", "sha256": sha}}]}}}).to_string()).unwrap();
+    aeiou(&["dry-run", s(&ast), "--replicas", "1", "--emit-trace", s(&out)]);
+    let of = |t: &str| t.lines().skip(1).map(|l| serde_json::from_str::<Value>(l).unwrap()).map(|o| (o["lane"].clone(), o["op"].clone(), o["fd"].clone())).collect::<Vec<_>>();
+    assert_eq!(of(&std::fs::read_to_string(&out).unwrap()), of(&text));
+}
