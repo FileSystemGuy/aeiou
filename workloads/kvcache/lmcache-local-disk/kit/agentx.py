@@ -215,13 +215,13 @@ def most_cut(kept, by=0):
 def most_kept(kept):
     """The main agent's prefix, in blocks: the length the main-agent prompts of the most sessions keep of the previous
     one of their model when they cut it (a restart keeps its tools and system prompt, an edited message a length of its
-    own), when it stands out, or the one the most cuts keep, when it stands out as the 062126 build's 511 blocks do
+    own), when it stands out, or else the one the most cuts keep, when it stands out as the 062126 build's 511 blocks do
     (32,704 tokens, in 134 cuts of 2 sessions, no other length above 19), else 0 (RC11; until then the commonest was
     taken whatever its count, one cut's included). `SESSIONS`, `CUTS`, and `AHEAD` say what stands out."""
     c, s = most_cut(kept), most_cut(kept, 1)
-    if c[0][0] >= max(CUTS, AHEAD * c[1][0]) and c[0][1] >= 2:
-        return c[0][2]
-    return s[0][2] if s[0][1] >= max(SESSIONS, AHEAD * s[1][1]) else 0
+    if s[0][1] >= max(SESSIONS, AHEAD * s[1][1]):        # first: a few sessions' many restarts do not overrule what the most sessions show
+        return s[0][2]
+    return c[0][2] if c[0][0] >= max(CUTS, AHEAD * c[1][0]) and c[0][1] >= 2 else 0
 
 
 def prefix_said(kept, given=None, longest=None):
@@ -235,7 +235,7 @@ def prefix_said(kept, given=None, longest=None):
             return "main prefix %d blocks, given, is longer than every prompt (the longest %d): no session has it, each one's first prompt is its own" % (blocks, longest)
         return "main prefix %d blocks, given: %s" % (blocks, "shared by every session with a prompt that long" if blocks else "each session's first prompt is its own")
     if blocks:
-        return "main prefix %d blocks: %s; shared by every session with a prompt that long" % (blocks, of % n)
+        return "main prefix %d blocks, taken as shared by every session (%s); if it is not, give --main-prefix N, 0 for none" % (blocks, of % n)
     if not kept:
         return "main prefix 0 blocks: no main agent cut its prompt, so nothing shows one; each session's first prompt is planned as its own. If they share one, give --main-prefix BLOCKS"
     return ("main prefix 0 blocks: no length stands out (at most %s); each session's first prompt is planned as its own. "

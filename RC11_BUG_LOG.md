@@ -151,3 +151,27 @@ each mending. A fix that moves a published number is not here until the user has
 - **Evidence:**
   `test_kits.py::test_faiss_params_of_an_exhaustive_search_are_ones_the_abstract_takes` fails
   without the fix; with it the file passes the parameter check and a dry run.
+
+## 9. One edited message in one session made the KV fit share every session's first prompt
+
+- **Level:** S1, common
+- **Where:** workloads/kvcache/lmcache-local-disk/kit/agentx.py: `cuts`, `most_kept`,
+  `main_blocks`; read by trees.py, heldout.py, replay_agentx.py
+- **Found by:** Round 10's vectorkv finder, fitting made chat and document sessions of its own
+- **Defect:** The length a main agent's cut keeps most often was taken as the prefix all
+  sessions share, whatever its count. One edit in 616 requests made 157 blocks of each session's
+  own document one shared prefix: 1,806 judged stores planned for 3,483, with no word, and
+  heldout.py agreed.
+- **Fix:** A length counts only when it stands out: kept in at least 4 sessions, or by at least
+  50 cuts in 2, and 3 times the next length's; else 0. The sessions are asked first. The line
+  printed says it is a judgement, from which cuts, and names `--main-prefix`, which states a
+  shared prompt the cuts do not show. The first commit asked for 10 cuts and dropped a prompt
+  that 8 sessions of 8 showed shared; the second mends that. A prompt cut to in under 4 sessions
+  still gives 0, where v0.10.7 took it. A false length can still be taken: chats over a context
+  cut to a fixed size, with edits; one edited session forked to several ids; two prompts in one
+  trace. So can it where two sessions have 50 cuts or more to one length and too few others cut
+  to theirs.
+- **Evidence:** `test_session_trees.py::test_the_main_prefix_is_a_length_that_stands_out` has
+  both errors; the finder's trace plans 3,483 stores for 1,806, and one whose 8 cuts all keep
+  500 blocks plans 1,535, as v0.10.7; the whole AgentX corpus's fit is byte for byte the
+  committed trees.fit.json (511, from 134 cuts).

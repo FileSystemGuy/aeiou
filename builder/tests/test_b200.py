@@ -2169,7 +2169,7 @@ def test_a_run_of_a_trace_says_the_main_prefix_it_took(load, tmp_path, monkeypat
     monkeypatch.setattr(load, "Load", lambda *a: sys.exit("as far as the load"))
     with pytest.raises(SystemExit, match="as far as the load"):
         load.main(["run", "--params", *map(str, PARAMS), "--seed", "1", "--trace", str(tmp_path / "trace.jsonl"), "-o", str(tmp_path / "run.jsonl")])
-    assert "b200_load.py: main prefix 3 blocks: 4 of the 4 cuts, in 4 sessions, kept 3 blocks; shared by" in capsys.readouterr().err
+    assert "b200_load.py: main prefix 3 blocks, taken as shared by every session (4 of the 4 cuts, in 4 sessions, kept 3 blocks); if" in capsys.readouterr().err
 
 
 def test_a_phase_or_a_capture_moved_to_another_disk_and_linked_is_packed(node):

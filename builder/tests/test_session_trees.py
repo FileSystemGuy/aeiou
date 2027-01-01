@@ -182,11 +182,12 @@ def _cutting(k, *kept):
 @pytest.mark.parametrize("sessions, prefix, said", [
     ([_cutting(1, 52)] + [_cutting(k) for k in range(2, 6)], 0, "at most 1 of the 1 cuts, in 1 sessions, kept 52 blocks); each"),
     ([_cutting(1, *[52] * 15), _cutting(2, 52)], 0, "at most 16 of the 16 cuts, in 2 sessions, kept 52 blocks"),        # one user's retries, and a chance
-    ([_cutting(k, 10) for k in range(1, 9)], 10, "main prefix 10 blocks: 8 of the 8 cuts, in 8 sessions, kept 10 blocks; shared"),
+    ([_cutting(k, 10) for k in range(1, 9)], 10, "main prefix 10 blocks, taken as shared by every session (8 of the 8 cuts, in 8 sessions, kept 10 blocks); if"),
     ([_cutting(k, 10) for k in range(1, 4)], 0, "at most 3 of the 3 cuts, in 3 sessions, kept 10 blocks"),
-    ([_cutting(k, 10) for k in range(1, 5)] + [_cutting(5, *[52] * 9)], 10, "4 of the 13 cuts, in 4 sessions, kept 10 blocks; shared"),
+    ([_cutting(k, 10) for k in range(1, 5)] + [_cutting(5, *[52] * 9)], 10, "4 of the 13 cuts, in 4 sessions, kept 10 blocks); if"),
+    ([_cutting(k, 10) for k in range(1, 7)] + [_cutting(7, *[52] * 59), _cutting(8, 52)], 10, "6 of the 66 cuts, in 6 sessions, kept 10 blocks); if"),   # two sessions of one project
     ([_cutting(k, 10) for k in range(1, 6)] + [_cutting(k, 52) for k in (6, 7)], 0, "at most 5 of the 7 cuts, in 5 sessions, kept 10 blocks"),
-    ([_cutting(1, *[10] * 49), _cutting(2, 10, *[52] * 16)], 10, "50 of the 66 cuts, in 2 sessions, kept 10 blocks; shared"),       # as the corpus's 511
+    ([_cutting(1, *[10] * 49), _cutting(2, 10, *[52] * 16)], 10, "50 of the 66 cuts, in 2 sessions, kept 10 blocks); if"),       # as the corpus's 511
     ([_cutting(1, *[10] * 49), _cutting(2, 10, *[52] * 17)], 0, "at most 50 of the 67 cuts, in 2 sessions, kept 10 blocks"),
     ([_cutting(1, *[10] * 50), _cutting(2)], 0, "at most 50 of the 50 cuts, in 1 sessions, kept 10 blocks"),
     ([_cutting(1), _cutting(2)], 0, "no main agent cut its prompt"),
@@ -201,7 +202,7 @@ def test_the_main_prefix_is_a_length_that_stands_out(tmp_path, kit, sessions, pr
     assert r.returncode == 0, r.stderr
     assert json.loads((tmp_path / "f.json").read_text())["main_prefix"] == prefix == ho.Corpus(t).mb == kit("agentx").main_blocks(tmp_path / "traces.jsonl")
     assert said in r.stdout, r.stdout
-    assert ("--main-prefix" in r.stdout) == (not prefix) and ("--main-prefix 52 if" in r.stdout) == ("kept 52" in said)
+    assert "--main-prefix" in r.stdout and ("--main-prefix N, 0 for none" in r.stdout) == bool(prefix) and ("--main-prefix 52 if" in r.stdout) == ("kept 52" in said)
 
 
 def test_a_main_prefix_given_is_the_fit_s_and_the_trace_s(tmp_path, kit):
