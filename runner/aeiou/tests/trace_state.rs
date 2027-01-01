@@ -543,6 +543,65 @@ fn a_file_shown_to_hold_more_than_the_trace_wrote_was_there_before() {
     }
 }
 
+/// The most a file the trace made can hold is the same in whatever order its calls are reported, two in
+/// flight at once in either; what the trace shows was not there, or empty, is its own whatever is in it
+/// after; and a copy of a file into itself reads what it wrote (RC9's review: the trace's own file was in no
+/// list, and a second replay ran on what the first left).
+#[test]
+fn a_file_of_the_traces_own_is_listed_in_whatever_order_its_writes_are_reported() {
+    let app = r#"1 openat(AT_FDCWD</d>, "/d/a", O_RDWR|O_CREAT|O_APPEND, 0644) = 3</d/a>"#;
+    let app2 = r#"2 openat(AT_FDCWD</d>, "/d/a", O_RDWR|O_CREAT|O_APPEND, 0644) = 4</d/a>"#;
+    let at2 = r#"2 openat(AT_FDCWD</d>, "/d/a", O_RDWR|O_CREAT, 0644) = 4</d/a>"#;
+    let creat = r#"1 openat(AT_FDCWD</d>, "/d/a", O_RDWR|O_CREAT, 0644) = 3</d/a>"#;
+    let creat5 = r#"1 openat(AT_FDCWD</d>, "/d/a", O_RDWR|O_CREAT, 0644) = 5</d/a>"#;
+    let absent = r#"1 stat("/d/a", 0x7ffe) = -1 ENOENT (No such file or directory)"#;
+    let write = r#"1 write(3</d/a>, ""..., 11) = 11"#;
+    let append2 = r#"2 write(4</d/a>, ""..., 11) = 11"#;
+    let clone = "1 clone(child_stack=0x7f0000000000, flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD) = 2";
+    // an append reported before the write past it that reached the file first
+    let crossed = [r#"1 write(3</d/a>, ""..., 11 <unfinished ...>"#, r#"2 pwrite64(4</d/a>, ""..., 100, 1000 <unfinished ...>"#, "1 <... write resumed>) = 11", "2 <... pwrite64 resumed>) = 100"];
+    let end = |n: i64| format!("1 lseek(3</d/a>, 0, SEEK_END) = {n}");
+    let (e0, e11, e22, e40, e1111, e1112) = (end(0), end(11), end(22), end(40), end(1111), end(1112));
+    let itself = r#"1 sendfile(3</d/a>, 3</d/a>, [0] => [500], 500) = 500"#;
+    let (a, none) = (json!(["a"]), json!([]));
+    for (tag, calls, creates, doubt) in [
+        ("crossed", [&[app, at2][..], &crossed, &[&e1111]].concat(), &none, &a),
+        ("crossed, the file shown absent", [&[absent, app, at2][..], &crossed, &[&e1111]].concat(), &a, &none),
+        ("crossed, and a byte more", [&[app, at2][..], &crossed, &[&e1112]].concat(), &none, &none),
+        // bytes of a program the trace does not show, in the trace's own file
+        ("shown absent", vec![absent, app, write, &e40], &a, &none),
+        ("shown empty", vec![app, &e0, write, &e40], &a, &none),
+        ("neither", vec![app, write, &e40], &none, &none),
+        ("into itself", vec![creat, write, itself], &a, &none),
+        ("into itself by another open", vec![creat, creat5, write, r#"1 copy_file_range(5</d/a>, [0] => [500], 3</d/a>, NULL, 500, 0) = 500"#], &a, &none),
+        ("into itself, not written before", vec![creat, itself], &none, &none),
+        // a position after an append is where that ended, which the trace does not tell
+        ("read on after an append", vec![app, app2, "1 lseek(3</d/a>, 100, SEEK_END) = 100", write, append2, r#"1 read(3</d/a>, ""..., 10) = 10"#], &none, &a),
+        ("read on after an append, from a place told", vec![app, app2, write, append2, "1 lseek(3</d/a>, 30, SEEK_SET) = 30", r#"1 read(3</d/a>, ""..., 10) = 10"#], &none, &none),
+        // or where another lane's call, returning later, had moved it
+        ("after a read in flight", vec![clone, creat, creat5, r#"1 pwrite64(5</d/a>, ""..., 11, 89) = 11"#, r#"2 read(3</d/a>,  <unfinished ...>"#, write, r#"2 <... read resumed>""..., 100) = 100"#, "1 lseek(5</d/a>, 0, SEEK_END) = 111"], &a, &none),
+        ("a read from where a seek in flight put it", vec![clone, creat, creat5, r#"1 pwrite64(5</d/a>, ""..., 11, 89) = 11"#, "1 lseek(3</d/a>, 90, SEEK_SET) = 90", "2 lseek(3</d/a>, 0, SEEK_SET <unfinished ...>", r#"1 read(3</d/a>, ""..., 50) = 50"#, "2 <... lseek resumed>) = 0"], &a, &none),
+        // appends put on a descriptor, or taken off, and a flag not named
+        ("made to append", vec![creat, write, "1 fcntl(3</d/a>, F_SETFL, O_RDWR|O_APPEND) = 0", r#"1 pwrite64(3</d/a>, ""..., 11, 0) = 11"#, &e22], &a, &none),
+        ("made to append, not written before", vec![creat, "1 fcntl(3</d/a>, F_SETFL, O_RDWR|O_APPEND) = 0", &e11], &none, &none),
+        ("made not to append", vec![app, write, "1 fcntl(3</d/a>, F_SETFL, O_RDWR) = 0", r#"1 pwrite64(3</d/a>, ""..., 11, 1100) = 11"#, &e1111], &none, &a),
+        ("not appended by a flag", vec![app, r#"1 pwritev2(3</d/a>, [{iov_base=""..., iov_len=11}], 1, 1100, 0x20 /* RWF_??? */) = 11"#, &e1111], &none, &a),
+        ("the other flags as they were", vec![app, write, "1 fcntl(3</d/a>, F_SETFL, O_RDWR|O_APPEND|O_NONBLOCK) = 0", &e40], &none, &none),
+        // a person's `/d/b`, renamed to the name of one that was in doubt: in doubt there, as it was
+        ("another renamed there since", vec![app, write, &e40, r#"1 openat(AT_FDCWD</d>, "/d/b", O_RDWR|O_CREAT, 0644) = 5</d/b>"#, r#"1 rename("/d/b", "/d/a") = 0"#, r#"1 rename("/d/a", "/d/z") = 0"#], &json!(["b"]), &json!(["z"])),
+        // by another name, a link the trace made and removed, as an eBPF capture prints it
+        ("through a link since removed", vec![app, write, r#"1 symlink("a", "/d/s") = 0"#, r#"1 openat(AT_FDCWD</d>, "/d/s", O_WRONLY|O_APPEND) = 5</d/s>"#, r#"1 write(5</d/s>, ""..., 11) = 11"#, r#"1 unlink("/d/s") = 0"#, &e22], &none, &a),
+        // a write through an open of the name's earlier file, by what is told
+        ("through an open from before it was removed", vec![app, r#"1 unlink("/d/a") = 0"#, app2, append2, write, "2 lseek(4</d/a>, 0, SEEK_END) = 22"], &none, &a),
+    ] {
+        let h = exported_only(&format!("order-{tag}"), &strace(&calls));
+        assert_eq!((&h["creates"], h.get("in_doubt").unwrap_or(&none)), (creates, doubt), "{tag}: {h}");
+    }
+    // a person's file renamed to where the trace had made one and removed it: absent before, whatever was seen there since
+    let h = exported_only("order-moved", &strace(&[app, r#"1 unlink("/d/a") = 0"#, r#"2 openat(AT_FDCWD</d>, "/d/a", O_RDONLY) = 4</d/a>"#, r#"1 stat("/d/b", {st_mode=S_IFREG|0644, st_size=5, ...}) = 0"#, r#"1 rename("/d/b", "/d/a") = 0"#]));
+    assert_eq!((&h["creates"], h.get("in_doubt"), &h["moved_to"]), (&none, None, &a), "{h}");
+}
+
 /// A read at the end of descriptor `fd`'s file `/d/a`.
 fn r0_of(fd: i64) -> String {
     format!(r#"1 read({fd}</d/a>, "", 98304) = 0"#)

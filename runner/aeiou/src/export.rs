@@ -221,15 +221,26 @@ struct Open {
     /// Its open's line.
     line: usize,
     /// It may have made its file or found it (`Exporter::fresh`): the most bytes the file can hold
-    /// by now if it made it, 0 until a call through any open of it changed it, none once one did that
+    /// by now if it made it, its writes done in any order (`Most`), none once a call changed it that
     /// tells no such bound (`wrote`); and, of another open of that file meanwhile, which open that is.
-    most: Option<i64>,
+    most: Option<Most>,
     of: Option<usize>,
     append: bool,
+    /// `F_SETFL` put `O_APPEND` on it, or took it off (`Exporter::appends`).
+    turned: bool,
     /// Opened with `O_DIRECT`; that taken off it since, and then put on again (`Exporter::direct`).
     direct: bool,
     cleared: bool,
     again: bool,
+}
+
+/// The most bytes a file that began empty can hold after the writes shown, whatever order they reached it
+/// in, for two in flight at once may return in the other: each leaves it as long as it was, or ends where
+/// it was placed (`placed`, the furthest such end), or adds its length (`appended`, the sum of those).
+#[derive(Debug, Clone, Copy, Default)]
+struct Most {
+    placed: i64,
+    appended: i64,
 }
 
 /// The calls refused (`EEXIST`) for a path no line has yet shown made: their lines, when the first
@@ -586,9 +597,17 @@ impl Exporter {
             let o = &mut self.opens[fd];
             match o.first_lane {
                 None => o.first_lane = Some(lane),
-                Some(l) if l != lane => o.multi = true,
+                Some(l) if l != lane => {
+                    o.multi = true;
+                    // it may have moved the position before a write shown placed by it
+                    let (by, append) = (o.of.unwrap_or(fd), o.append);
+                    if !append && matches!(e.op, "read" | "write" | "lseek") && self.opens[by].most.is_some_and(|m| m.placed > 0) {
+                        self.opens[by].most = None;
+                    }
+                }
                 _ => {}
             }
+            let o = &mut self.opens[fd];
             match e.op {
                 "read" => o.reads = true,
                 "write" | "ftruncate" | "fallocate" => o.writes = true,
@@ -736,9 +755,6 @@ impl Exporter {
         if ok && !matches!(e.op, "stat" | "access") && !opened {
             e.path.iter().chain(&e.to).for_each(|p| forget_under(&mut self.fresh, p));
         }
-        if let (Some(fd), "write") = (e.fd, e.op) {
-            self.wrote(fd, e);
-        }
         match e.op {
             "open" if ok => {
                 let (fd, n) = (e.fd.unwrap(), self.listed);
@@ -750,7 +766,7 @@ impl Exporter {
                     if !self.was_absent(p) {
                         self.unsure.insert(p.to_string());
                     }
-                    self.opens[fd].most = Some(0);
+                    self.opens[fd].most = Some(Most::default());
                     self.fresh.insert(p.to_string(), fd);
                 }
                 if has("APPEND") && !has("TRUNC") && self.unsure.contains(p) {
@@ -791,14 +807,17 @@ impl Exporter {
     /// A call through open `oid` showed its file, `path`, to hold `end` bytes or more, no call in flight
     /// that may have put them there. Where that is more than the trace had written, the open taken to have
     /// made it, this one or an earlier, found it there; once it had written any, only where the trace shows
-    /// `all` that may have. Not once a rename was left out, which may have. Or it found the file
+    /// `all` that may have, and has not shown the file to be its own (not `unsure`): what it did not write
+    /// is then another program's. Not once a rename was left out, which may have. Or it found the file
     /// empty (`end` 0): nothing in it was a person's.
     pub fn held(&mut self, oid: usize, path: &str, end: i64, all: bool) {
         let Some((p, most)) = self.still_fresh(oid, path).filter(|_| !self.renames_left_out()) else { return };
-        if end == 0 && most == 0 && self.fresh[&p] == oid || end > most && (most == 0 || all) {
-            self.unsure.remove(&p);
-            self.in_doubt.remove(&p);
-            if end > 0 {
+        if end == 0 && most == 0 && self.fresh[&p] == oid || end > most && (most == 0 || all && self.unsure.contains(&p)) {
+            if end == 0 {
+                self.unsure.remove(&p);
+                self.in_doubt.remove(&p);
+            } else {
+                // (the name stays one of doubt, which a file renamed there later takes with it)
                 self.creates.remove(&p);
                 self.own.remove(&p);
                 self.fresh.remove(&p);
@@ -825,18 +844,30 @@ impl Exporter {
         let p = self.rel(path).ok().filter(|_| self.first_pass())?;
         let by = self.opens[oid].of.unwrap_or(oid);
         let most = self.opens[by].most?;
-        (self.fresh.get(&p) == Some(&by)).then_some((p, most))
+        (self.fresh.get(&p) == Some(&by)).then_some((p, most.placed.saturating_add(most.appended)))
     }
 
-    /// A write through open `oid`: its file ends no later than where it went, nor than it was long and
-    /// as much again, whichever is more, wherever an append put it. Not told of a position that
-    /// another lane, or a process the trace does not show, may have moved.
-    fn wrote(&mut self, oid: usize, e: &Event) {
-        let o = &self.opens[oid];
-        let placed = e.offset.is_some() || o.append || !self.moved_by_others(oid);
-        let by = o.of.unwrap_or(oid);
-        let most = self.opens[by].most.zip(e.at.zip(e.ret.as_i64()).filter(|w| placed && w.1 > 0));
-        self.opens[by].most = most.map(|(m, (at, n))| m.max(at).saturating_add(n));
+    /// A write of `n` bytes at `at` through open `oid`, or where its file, `path`, ended (`append`), in
+    /// the most that file can hold. Not told of a position (not `given`) that another lane, or a process the
+    /// trace does not show, may have moved, nor after a write of none.
+    pub fn wrote(&mut self, oid: usize, path: Option<&str>, append: bool, given: bool, at: i64, n: i64) {
+        // whether a descriptor held from before appends is not told, nor one changed since (`appends`)
+        let untold = self.opens[oid].synth || self.opens[oid].turned;
+        let (by, known) = (self.opens[oid].of.unwrap_or(oid), n > 0 && at >= 0 && (given || !self.opens[oid].multi));
+        match &mut self.opens[by].most {
+            Some(m) if append && n > 0 && !untold => m.appended = m.appended.saturating_add(n),
+            Some(m) if known && !untold => m.placed = m.placed.max(at.saturating_add(n)),
+            m => *m = None,
+        }
+        self.changed_at(by, path);
+    }
+
+    /// Another open than `by` is taken to have made the file at `path` since: which of the two a call through
+    /// `by` or an open of its file changed is not told.
+    fn changed_at(&mut self, by: usize, path: Option<&str>) {
+        if let Some(fresh) = path.and_then(|p| self.rel(p).ok()).and_then(|p| self.fresh.get(&p).copied()).filter(|f| *f != by) {
+            self.opens[fresh].most = None;
+        }
     }
 
     /// Whether the position the trace shows open `oid` at may not be where it is.
@@ -870,10 +901,12 @@ impl Exporter {
         }
     }
 
-    /// The file of open `oid` may have been changed by a call no line covers.
-    pub fn changed(&mut self, oid: usize) {
+    /// The file of open `oid`, at `path` where that is told, may have been changed by a call that tells no
+    /// bound on what it holds.
+    pub fn changed(&mut self, oid: usize, path: Option<&str>) {
         let by = self.opens[oid].of.unwrap_or(oid);
         self.opens[by].most = None;
+        self.changed_at(by, path);
     }
 
     /// `path`, absolute, shown by a call no op covers.
@@ -950,12 +983,14 @@ impl Exporter {
         forget_under(&mut self.own, to);
         // what was listed at the new name and below it is there no more
         let here: HashSet<&str> = own.iter().map(|o| o.0.as_str()).collect();
+        let listed = self.creates.contains_key(to);
         for k in under(&self.creates, to).into_iter().filter(|k| !here.contains(k.as_str())) {
             self.creates.remove(&k);
         }
         self.brought.extend(brought.into_iter().map(|k| (k, ())));
         if !here.contains(to) {
-            if self.seen.insert(to.to_string()) {
+            // (listed until now: the run needs it absent whatever was shown there since)
+            if self.seen.insert(to.to_string()) || listed && !self.moved_to.iter().any(|m| m == to) {
                 self.moved_to.push(to.to_string());
             }
             self.brought.insert(to.to_string(), ());
@@ -1017,6 +1052,18 @@ impl Exporter {
         o.cleared |= o.direct && !on;
     }
 
+    /// `F_SETFL` on open `oid`, its file at `path`: where that makes its writes appends, or no more, where
+    /// they go is not followed.
+    pub fn appends(&mut self, oid: usize, path: Option<&str>, on: bool) {
+        if self.opens[oid].append == on {
+            return;
+        }
+        self.opens[oid].turned = true;
+        if self.opens[self.opens[oid].of.unwrap_or(oid)].most.is_some_and(|m| m.placed > 0 || m.appended > 0) {
+            self.changed(oid, path);
+        }
+    }
+
     /// An op on an open; `fields` its own (`offset`, `whence`, `len`, `advice`, `request`).
     pub fn op(&mut self, when: When, op: &'static str, oid: usize, err: Option<&str>, ret: Value, fields: Vec<(&str, Value)>) {
         let mut e = Event { op, fd: Some(oid), ret: ret_of(ret, err), ..Default::default() };
@@ -1060,7 +1107,7 @@ impl Exporter {
         let mut ops = Vec::new();
         for (op, oid, off, nbytes) in members {
             if *op != "read" {
-                self.changed(*oid);
+                self.changed(*oid, None);
             }
             let o = &mut self.opens[*oid];
             o.names(op);
@@ -1112,7 +1159,7 @@ impl Exporter {
     pub fn fd_op(&mut self, when: When, kind: &'static str, call: &str, oid: usize, a: &[String], ret: i64, err: Option<&str>) {
         let int = |i: usize| a.get(i).and_then(|x| int0(x));
         if matches!(kind, "ftruncate" | "fallocate" | "ioctl") {
-            self.changed(oid); // one left out below too
+            self.changed(oid, None); // one left out below too
         }
         let mut fields: Vec<(&str, Value)> = Vec::new();
         let unparsed = |s: &mut Self| {

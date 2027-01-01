@@ -970,6 +970,8 @@ pub struct File {
     outside: bool,
     /// It was, so the export's synthesized open stands for an open at another position.
     came_in: bool,
+    /// An append moved its position to an end the trace does not tell (`pos` is then by its bytes alone).
+    adrift: bool,
     /// The path it was opened by, under a root: what its runs go by whatever its name does, as
     /// a dry run's and an exported file's do.
     opened: Option<Rc<str>>,
@@ -1004,7 +1006,7 @@ type FileRef = Rc<RefCell<File>>;
 type Table = Rc<RefCell<HashMap<i64, FileRef>>>;
 
 fn new_file(name: Option<NameRef>, pos: i64, append: bool) -> FileRef {
-    Rc::new(RefCell::new(File { name, pos, append, listed: false, oid: None, held: false, unexported: false, file: None, outside: false, came_in: false, opened: None }))
+    Rc::new(RefCell::new(File { name, pos, append, listed: false, oid: None, held: false, unexported: false, file: None, outside: false, came_in: false, adrift: false, opened: None }))
 }
 
 const OPENS: [&str; 4] = ["open", "openat", "openat2", "creat"];
@@ -1481,8 +1483,9 @@ impl Tracer {
             alters(name, head) && path.is_some_and(|p| head.contains(p))
         };
         let writing = self.pending.values().any(writing);
+        // (flags set on a descriptor may make its writes appends, or no more)
         let begun = |(name, head, _): &(String, String, Option<f64>)| {
-            let looks = READS.contains(&name.as_str()) || OPENS.contains(&name.as_str()) || CLONES.contains(&name.as_str()) || matches!(name.as_str(), "lseek" | "close" | "fsync" | "fdatasync" | "fstat" | "newfstatat" | "statx" | "fcntl" | "flock") || name == "ioctl" && head.contains("TCGETS");
+            let looks = READS.contains(&name.as_str()) || OPENS.contains(&name.as_str()) || CLONES.contains(&name.as_str()) || matches!(name.as_str(), "lseek" | "close" | "fsync" | "fdatasync" | "fstat" | "newfstatat" | "statx" | "flock") || name == "fcntl" && !head.contains("F_SETFL") || name == "ioctl" && head.contains("TCGETS");
             !looks && !(plain && head.contains('<') && !path.is_some_and(|p| head.contains(p)))
         };
         let unseen = [EVENTS_LOST, "not_counted:io_uring_setup", "aio_requests_truncated", "not_counted:link", "not_counted:linkat"].iter().any(|k| self.notes.contains_key(*k));
@@ -1630,6 +1633,12 @@ impl Tracer {
             "sendfile" | "sendfile64" => [(1, Some(2)), (0, None)],
             _ => return,
         };
+        // a file copied into itself is read on into what the call wrote: of it the first byte alone was there
+        let [from, to] = ends.map(|(d, _)| a.get(d).map(|x| fd_arg(x)).unwrap_or((None, None))).map(|(fd, path)| {
+            let f = self.file(tid, fd, path.as_deref());
+            path.or_else(|| f.and_then(|f| f.borrow().path()))
+        });
+        let held = if from.is_some() && from == to { 1 } else { n };
         for (k, (d, o)) in ends.into_iter().enumerate() {
             let (fd, path) = a.get(d).map(|x| fd_arg(x)).unwrap_or((None, None));
             let Some(f) = self.file(tid, fd, path.as_deref()) else { continue };
@@ -1640,10 +1649,10 @@ impl Tracer {
                 Some(x) => x.strip_prefix('[').and_then(|x| x.split(']').next()).and_then(int0),
             };
             if k == 0 {
-                self.held_bytes(Some(&f), path.as_deref(), n);
+                self.held_bytes(Some(&f), path.as_deref(), held);
             } else {
                 if let (Some(oid), Some(ex)) = (f.borrow().oid, self.export.as_mut()) {
-                    ex.changed(oid);
+                    ex.changed(oid, path.as_deref());
                 }
                 match (at, f.borrow().size()) {
                     (Some(at), Some(s)) if at >= 0 => {
@@ -2695,7 +2704,11 @@ impl Tracer {
                     if w.appended {
                         self.export.as_mut().unwrap().appended(oid);
                     }
-                    self.export.as_mut().unwrap().data((u.tid, issued, done), kind, oid, off, len, false, ret, err);
+                    let ex = self.export.as_mut().unwrap();
+                    ex.data((u.tid, issued, done), kind, oid, off, len, false, ret, err);
+                    if w.kind == W {
+                        ex.changed(oid, None);
+                    }
                 }
             }
             if more {
@@ -2763,7 +2776,7 @@ impl Tracer {
     fn altered(&mut self, tid: i64, (fd, path): (Option<i64>, Option<String>)) {
         let oid = self.file(tid, fd, path.as_deref()).and_then(|f| f.borrow().oid);
         if let (Some(oid), Some(ex)) = (oid, self.export.as_mut()) {
-            ex.changed(oid);
+            ex.changed(oid, path.as_deref());
         }
     }
 
@@ -3095,6 +3108,7 @@ impl Tracer {
         if inst.is_none() {
             // the descriptor tables are still kept: a child inside an instance may inherit them
             self.note("calls_outside_instances", 1);
+            self.untold |= alters(name, a.get(1).map_or("", String::as_str));
         }
         if name == "aeiou_uring_sqe" {
             self.uring_sqe(tid, inst, a, issued);
@@ -3125,6 +3139,9 @@ impl Tracer {
                     let named = self.resolved(tid, dir, named);
                     let writes = name == "creat" || a.iter().any(|x| x.contains("O_WRONLY") || x.contains("O_RDWR"));
                     self.led(named, &p, writes);
+                    // by a link the trace made and has since removed, which an eBPF capture does not see
+                    // through: its writes are to another path's file
+                    self.untold |= self.through(p.clone(), !a.iter().any(|x| x.contains("O_NOFOLLOW") || x.contains("O_EXCL"))) != p;
                     Some(p)
                 }
                 None => {
@@ -3254,6 +3271,7 @@ impl Tracer {
                     let (fd, path) = fd_arg(&a[0]);
                     let oid = self.file(tid, fd, path.as_deref()).and_then(|f| f.borrow().oid);
                     if let (Some(oid), Some(ex)) = (oid, self.export.as_mut()) {
+                        ex.appends(oid, path.as_deref(), flags.split('|').any(|f| f.trim() == "O_APPEND"));
                         ex.direct(oid, flags.split('|').any(|f| f.trim() == "O_DIRECT"));
                     }
                 }
@@ -3277,6 +3295,7 @@ impl Tracer {
                 if ret >= 0 {
                     let mut fb = f.borrow_mut();
                     fb.pos = ret;
+                    fb.adrift = false;
                     fb.listed = false; // rewinddir
                 }
             }
@@ -3358,7 +3377,9 @@ impl Tracer {
             } else {
                 offset = f.as_ref().map_or(-1, |f| f.borrow().pos);
                 if let (Some(f), true) = (&f, ret > 0) {
-                    f.borrow_mut().pos += ret;
+                    let mut f = f.borrow_mut();
+                    f.pos += ret;
+                    f.adrift |= append;
                 }
             }
             if kind == W {
@@ -3371,17 +3392,28 @@ impl Tracer {
                 }
                 let held = f.as_ref().and_then(|f| f.borrow().file);
                 self.data(size.as_ref(), kind, inst, tid, &run_path(&f, p), held, offset, length, ret.max(0))?;
-                if let (Some(oid), true) = (self.oid_or_note(f.as_ref(), KINDS[kind], when)?, offset >= 0) {
+                let oid = self.oid_or_note(f.as_ref(), KINDS[kind], when)?;
+                self.untold |= kind == W && oid.is_none();
+                if let (Some(oid), true) = (oid, offset >= 0) {
                     let ex = self.export.as_mut().unwrap();
                     if base.is_some() {
                         ex.appended(oid);
                     }
                     ex.data(when, KINDS[kind], oid, offset, length, positioned, ret, err);
                 }
+                let adrift = f.as_ref().is_some_and(|f| f.borrow().adrift);
+                if let (W, Some(oid), Some(ex)) = (kind, oid, &mut self.export) {
+                    // (a flag of `pwritev2` may take an append off, `RWF_NOAPPEND`, or be one not named)
+                    if !append_flag && name == "pwritev2" && a.get(4).is_some_and(|x| x != "0") {
+                        ex.changed(oid, path.as_deref());
+                    }
+                    ex.wrote(oid, path.as_deref(), append, positioned, if positioned || !adrift { offset } else { -1 }, ret);
+                }
                 if kind == R && ret > 0 {
-                    // to where it ended, if the trace tells where it began
-                    let oid = f.as_ref().and_then(|f| f.borrow().oid);
-                    let told = positioned || oid.is_some_and(|o| self.export.as_ref().is_some_and(|ex| !ex.moved_by_others(o)));
+                    // to where it ended, if the trace tells where it began: no other lane has moved
+                    // the position, nor may one have by a call in flight
+                    let moves = |(name, head, _): &(String, String, Option<f64>)| (READS.contains(&name.as_str()) || WRITES.contains(&name.as_str()) || name == "lseek") && path.as_deref().is_none_or(|p| head.contains(p));
+                    let told = positioned || !adrift && oid.is_some_and(|o| self.export.as_ref().is_some_and(|ex| !ex.moved_by_others(o))) && !self.pending.values().any(moves);
                     self.held_bytes(f.as_ref(), path.as_deref(), ret + if told { offset.max(0) } else { 0 });
                 }
             }

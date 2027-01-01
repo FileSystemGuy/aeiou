@@ -127,3 +127,23 @@ each mending. A fix that moves a published number is not here until the user has
 - **Evidence:** trace_state::a_call_after_o_direct_is_taken_off_is_marked, red on v0.10.5;
   trace::a_write_after_o_direct_is_taken_off_runs_with_it_off under four backends; dd and a
   Python writer replay to the program's own tree under each.
+
+## 9. A trace that appended to a log and then read it could be replayed on no tree
+
+- **Level:** S2, common
+- **Where:** runner/aeiou/src/export.rs, held and wrote; strace.rs, held_bytes
+- **Found by:** Finder replay, echo >> results.txt and grep in dash, and bash under eBPF
+- **Defect:** After the trace's own first append, what a read of the file showed was not asked,
+  so a log there before stayed in in_doubt: refused where it was, and short by its old bytes on
+  a copy without it.
+- **Fix:** The exporter keeps the most the file can hold if the trace made it. A read, an lseek
+  to the end, or an fstat that shows more, in a trace that shows all that may have written
+  there, makes it the person's, in no list; any doubt leaves it as it was. The most it can hold
+  is the end of its furthest write at an offset and the lengths of all appends, in whatever
+  order they were shown (the first bound followed the order reported, and the trace's own file
+  could be in no list); a file shown absent or empty first stays the trace's.
+- **Evidence:** trace_state::a_file_shown_to_hold_more_than_the_trace_wrote_was_there_before (36
+  cases and two runs), red on v0.10.5; 66 captures of 18 threads racing on the same files: no
+  file of the trace's own changed its list.
+  trace_state::a_file_of_the_traces_own_is_listed_in_whatever_order_its_writes_are_reported, red
+  on 900b9957.
