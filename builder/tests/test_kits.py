@@ -650,13 +650,13 @@ def test_agentx_sessions_fits_the_second_prompt_by_the_first_s_length(tmp_path):
         p1 = [900 + si] if side else [1, 2, 3, 4, 800 + si]
         p2 = [1, 2, 3, 4] + own[:4] if side else p1 + own[:3]
         p3 = p2 + own[4:8]
-        p4 = [1, 2, 3, 4] + own[8:12]                        # a cut to the prefix
+        p4 = [1, 2, 3, 4] + own[8:12]                        # a cut to the prefix: `main_blocks` finds 4
         sub = {"type": "subagent", "requests": [_req(3.0, [7000 + si, 7100 + si], 128, 5), _req(3.5, [7000 + si, 7100 + si, 7200 + si], 192, 5)]}
         sessions.append([_req(0.0, p1, 64 * len(p1), 5), _req(2.0, p2, 64 * len(p2), 5), sub, _req(4.0, p3, 64 * len(p3), 5),
                          _req(6.0, p4, 64 * 8, 5)])
     corpus, out = tmp_path / "side.jsonl", tmp_path / "fit.json"
     corpus.write_text("".join(json.dumps({"requests": x}) + "\n" for x in sessions))
-    r = _agentx("sessions", corpus, "--main-prefix", 4, "--classes", 1, "--points", 4, "--bands", 1000, "-o", out)
+    r = _agentx("sessions", corpus, "--classes", 1, "--points", 4, "--bands", 1000, "-o", out)
     assert r.returncode == 0, r.stderr
     g = json.loads(out.read_text())["glob"]
     c = json.loads(out.read_text())["classes"][0]
@@ -972,6 +972,20 @@ def test_heldout_check_judges_each_half_s_fit_on_the_other_half(tmp_path, sessio
     assert "+-" in _heldout("summary", one).stdout                         # one seed: no standard error, 0
     r = _heldout("replay", corpus, "--seed", 1)
     assert r.returncode == 2 and "one of the arguments --fit --half --whole is required" in r.stderr
+
+
+def test_heldout_replay_and_check_take_the_main_prefix_given(tmp_path, session_fit):
+    """`--main-prefix`, and the line that says it: with each session's first 8 blocks every session's, the corpus's own sessions write fewer chunks."""
+    corpus, fit, got = _common_trace(session_fit[0]), session_fit[1], {}
+    for n in (0, 8):
+        r = _heldout("replay", corpus, "--whole", "--seed", 1, "--streams", 4, "--slots", 2, "--main-prefix", n)
+        assert r.returncode == 0 and r.stderr.startswith(f"heldout.py: main prefix {n} blocks, given"), r.stderr
+        c = _heldout("check", corpus, "--even", fit, "--odd", fit, "--whole", fit, "--seeds", 1, "--whole-seeds", 1, "--streams", 4, "--slots", 2,
+                     "--jobs", 2, "--main-prefix", n, "-o", tmp_path / "rows.jsonl")
+        assert c.returncode == 0 and c.stderr.startswith(f"heldout.py: main prefix {n} blocks, given"), c.stderr
+        table = next(x for x in map(json.loads, (tmp_path / "rows.jsonl").read_text().splitlines()) if x["form"] == "table.all" and x["K"] == 0)
+        got[n] = [x["pools"][0]["writes"] for x in (json.loads(r.stdout), table)]
+    assert got[8][0] < got[0][0] and got[8][1] < got[0][1], got
 
 
 def test_heldout_draws_a_step_after_a_fresh_prompt_that_the_fit_never_saw_one_follow(monkeypatch, session_fit):
@@ -1402,7 +1416,7 @@ def test_agentx_records_the_sessions_it_read_when_asked_for_more(tmp_path, corpu
     small = ("--traces", 100, "--chunk-tokens", 128, "--context", 4096, "--bins", 2, "-o", out)
     assert _agentx("reference", corpus, *small).returncode == 0
     assert json.loads(out.read_text())["traces"] == 2
-    assert _agentx("fit", corpus, *small).returncode == 0
+    assert _agentx("fit", corpus, "--main-prefix", 4, *small).returncode == 0
     f = json.loads(out.read_text())
     assert values_of(f)["sys_prompts"] == values_of(f)["sub_prompts"] == 2 and "(2 sessions)" in f["doc"]
     assert _agentx("reference", corpus, "--traces", 1, "--chunk-tokens", 128, "-o", out).returncode == 0
@@ -1548,7 +1562,7 @@ def test_agentx_fit_of_a_replay_takes_keep_from_the_engine_and_records_its_condi
                                              "engine_pool_tokens": 1024, "cpu_tier_bytes": 0, "slots_per_engine": 2, "gpu": "test",
                                              "latency_s_per_prompt_token": 0.00156, "latency_s_per_reply_token": 0.01}
     out = tmp_path / "scaled.json"
-    r = _agentx("fit", corpus, "--replay", log, serve, "--chunk-tokens", 128, "--context", 4096, "--bins", 2, "--time-scale", 2,
+    r = _agentx("fit", corpus, "--main-prefix", 4, "--replay", log, serve, "--chunk-tokens", 128, "--context", 4096, "--bins", 2, "--time-scale", 2,
                 "--doc", "mine", "-o", out)
     assert r.returncode == 0, r.stderr
     f = json.loads(out.read_text())
@@ -1566,7 +1580,7 @@ def test_agentx_holds_simulates_the_engine_s_prefix_cache_under_the_replay(tmp_p
     for name, extra in (("engine", ()), ("paced", ("--timeline", "paced")), ("service", ("--timeline", "paced", "--service", "0.001", "0.01")),
                         ("serial", ("--timeline", "serial")), ("rounds", ("--timeline", "rounds")), ("small", ("--pool", "256"))):
         out = tmp_path / f"{name}.txt"
-        r = _agentx("holds", corpus, "--replay", log, serve, "--chunk-tokens", 128, "--chunk-bytes", 1 << 30, *extra, "-o", out)
+        r = _agentx("holds", corpus, "--main-prefix", 4, "--replay", log, serve, "--chunk-tokens", 128, "--chunk-bytes", 1 << 30, *extra, "-o", out)
         assert r.returncode == 0, r.stderr
         got[name] = (r.stdout, [tuple(map(int, l.split())) for l in out.read_text().splitlines()])
     stdout, rows = got["engine"]
@@ -1595,8 +1609,15 @@ def test_agentx_holds_simulates_the_engine_s_prefix_cache_under_the_replay(tmp_p
     assert {(s, i): q for s, i, _, _, q in small if q} == {(0, 2): 128, (0, 4): 128}
     # at 4 blocks one request at a time preempts nothing, the sessions' requests run together do
     for timeline, preempts in (("serial", 0), ("rounds", 3)):
-        r = _agentx("holds", corpus, "--replay", log, serve, "--chunk-tokens", 128, "--pool", 256, "--timeline", timeline)
+        r = _agentx("holds", corpus, "--main-prefix", 4, "--replay", log, serve, "--chunk-tokens", 128, "--pool", 256, "--timeline", timeline)
         assert r.returncode == 0 and r.stdout.startswith(f"pool 256 tokens, the {timeline} timeline: 8 requests, {preempts} preemptions;"), r.stdout
+    # the option is followed: at 3 blocks session 1's [30, 31, 32] is session 0's [1, 2, 3], and its first request finds them held
+    held = []
+    for n in (4, 3):
+        r = _agentx("holds", corpus, "--main-prefix", n, "--replay", log, serve, "--chunk-tokens", 128, "-o", tmp_path / "n.txt")
+        assert r.returncode == 0 and f"main prefix {n} blocks, given" in r.stderr, r.stderr
+        held.append({tuple(map(int, l.split()[:2])): int(l.split()[4]) for l in (tmp_path / "n.txt").read_text().splitlines()}[1, 0])
+    assert held[0] == 0 < held[1]
     r = _agentx("holds", corpus, "--replay", log, serve, "--timeline", "clockless")
     assert r.returncode == 2 and "invalid choice: 'clockless'" in r.stderr
 
@@ -1737,7 +1758,7 @@ def test_replay_agentx_skips_a_prompt_whose_blocks_exceed_the_context(engine, tm
     p = tmp_path / "traces.jsonl"
     p.write_text(json.dumps({"requests": [_req(0, [1, 2], 100, 5), _req(1, list(range(1, 65)), 4090, 5),
                                           _req(2, [1, 2, 3], 150, 5)]}) + "\n" + json.dumps({"requests": [_req(0, [7], 10, 1)]}) + "\n")
-    r = _run(KV / "replay_agentx.py", p, "--url", engine.url, "--sessions", 1, "--requests", 3)      # the first session only
+    r = _run(KV / "replay_agentx.py", p, "--url", engine.url, "--sessions", 1, "--requests", 3, "--main-prefix", 3)      # the first session only
     assert r.returncode == 0 and "Traceback" not in r.stderr, r.stderr
     assert [m.group(3) for m in map(SENT_LINE.match, r.stdout.splitlines()[1:])] == ["0", "2"]
 
@@ -1746,7 +1767,7 @@ def test_replay_agentx_fails_when_the_server_fails_a_request(engine, corpus):
     """A session whose request the server fails stops; the others finish, and the replay exits
     with an error naming it, since its log is short of that session's share."""
     engine.refuse = lambda body: len(body["prompt"]) == 448             # session 0's second request
-    r = _run(KV / "replay_agentx.py", corpus, "--url", engine.url, "--sessions", 2, "--requests", 9)
+    r = _run(KV / "replay_agentx.py", corpus, "--url", engine.url, "--sessions", 2, "--requests", 9, "--main-prefix", 4)
     assert r.returncode == 1 and r.stderr.splitlines()[1:] == ["replay_agentx.py: session 0: request 1: HTTP Error 400: Bad Request"], r.stderr
     assert sorted(m.group(2, 3) for m in map(SENT_LINE.match, r.stdout.splitlines()[1:])) == [("0", "0"), ("1", "0"), ("1", "1"), ("1", "3")]
     r = _run(KV / "replay_agentx.py", corpus, "--url", engine.url, "--skip", 1)

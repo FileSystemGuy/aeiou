@@ -450,6 +450,8 @@ def run(a):
         corpus = heldout.Corpus(a.trace) if a.trace else None
     except ValueError as e:
         raise SystemExit('b200_load.py: %s' % e) from None
+    if corpus:
+        print('b200_load.py: ' + corpus.said, file=sys.stderr)
     with open(a.out, 'w') as out:
         load = Load(a, P, D, corpus, out)
         stop, sampled, sampler = threading.Event(), {}, []

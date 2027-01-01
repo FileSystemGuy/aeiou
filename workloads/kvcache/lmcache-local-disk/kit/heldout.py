@@ -306,12 +306,14 @@ class Corpus:
 
     def __init__(self, path, main_prefix=None):
         of_blocks(prompt_trace.read(path)[0], path)
-        self.path, self.off, kept = path, [], {}
+        self.path, self.off, kept, longest = path, [], {}, 0
         for _, at, requests in prompt_trace.scan(path):
             self.off.append(at)
-            agentx.cuts(trees.rows_of(requests), kept)
+            fl = trees.rows_of(requests)
+            agentx.cuts(fl, kept)
+            longest = max(longest, agentx.longest_main(fl))
         self.mb = agentx.most_kept(kept) if main_prefix is None else main_prefix
-        self.said = agentx.prefix_said(kept, main_prefix)
+        self.said = agentx.prefix_said(kept, main_prefix, longest)
 
     def session(self, ti):
         fl = trees.rows_of(prompt_trace.session(self.path, self.off[ti]))
@@ -1149,6 +1151,7 @@ def check(a):
             for g in (steady, ramp):
                 jobs.append(dict(fit=a.whole, form='gen.all', seed=s, **base, **g))
                 jobs.append(dict(form='table.all', seed=s, **base, **g))
+    print('heldout.py: ' + Corpus(a.corpus, a.main_prefix).said, file=sys.stderr)
     with open(a.out, 'w') as out, multiprocessing.Pool(a.jobs) as p:
         for row in p.imap_unordered(_job, [(a.corpus, a.main_prefix, j) for j in jobs]):
             out.write(json.dumps(row) + '\n')

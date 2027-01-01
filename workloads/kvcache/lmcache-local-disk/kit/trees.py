@@ -461,11 +461,13 @@ def fit(path, half=None, jobs=1, main_prefix=None):
         raise ValueError("its blocks are of %s tokens, and the kit replays blocks of %d" % (head.get("block_tokens"), agentx.BLOCK))
     if head["blocks"] == "trace":                   # a session's ids are its own here and in the abstracts
         raise ValueError(agentx.WHOLE)
-    kept, at = {}, []
+    kept, at, longest = {}, [], 0
     for _, a, requests in prompt_trace.scan(path):
-        agentx.cuts(rows_of(requests), kept)
+        fl = rows_of(requests)
+        agentx.cuts(fl, kept)
+        longest = max(longest, agentx.longest_main(fl))
         at.append(a)
-    prefix = agentx.most_kept(kept) if main_prefix is None else main_prefix
+    prefix, said = agentx.most_kept(kept) if main_prefix is None else main_prefix, agentx.prefix_said(kept, main_prefix, longest)
     work = [(path, a, prefix) for i, a in enumerate(at) if half is None or i % 2 == ("even", "odd").index(half)]
     if jobs > 1 and len(work) > 1:
         with multiprocessing.Pool(jobs) as p:
@@ -480,7 +482,7 @@ def fit(path, half=None, jobs=1, main_prefix=None):
         if m["growth"] is not None:
             m["growth"] = round(m["growth"] / band_mean(bands, m["requests"]), 3)
     return {"aeiou_session_trees": 1, "source": head["source"], "half": half, "block_tokens": head["block_tokens"], "main_prefix": prefix,
-            "longest": longest, "growth_edges": list(GROWTH), "growth_bands": bands, "pos_edges": list(POS), "opening": opening, "shapes": shapes, "helpers": pools(trees), "trees": trees}, agentx.prefix_said(kept, main_prefix)
+            "longest": longest, "growth_edges": list(GROWTH), "growth_bands": bands, "pos_edges": list(POS), "opening": opening, "shapes": shapes, "helpers": pools(trees), "trees": trees}, said
 
 
 AGAIN = 0.2                                      # the deviation of the log of what a tree gives once: a delay, a first wait

@@ -499,7 +499,8 @@ at the top).
 ```
 # from this directory; the corpus as in the AgentX section
 python kit/read_agentx.py traces.jsonl -o trace.jsonl                   # the common prompt trace, which heldout.py reads
-python kit/trees.py fit trace.jsonl -o kit/trees.fit.json               # 393 session trees, which the script reads, and a line on the prefix they share
+python kit/trees.py fit trace.jsonl -o kit/trees.fit.json               # 393 session trees, which the script reads, and a line on the prefix they
+                                                                        # share; another trace's that its cuts do not show: --main-prefix BLOCKS
 aeiou-build lmcache_local_disk_tiered.py
 aeiou dry-run --case agentx-tiered --workloads ../.. --replicas 1
 ```

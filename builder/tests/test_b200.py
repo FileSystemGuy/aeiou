@@ -2160,6 +2160,18 @@ def test_a_trace_or_a_fit_of_other_blocks_is_refused_and_not_sent_as_shorter_pro
     assert _sh(env, "corpus").returncode == 0 and load.heldout.Corpus(str(tmp_path / "trace.jsonl")).off
 
 
+def test_a_run_of_a_trace_says_the_main_prefix_it_took(load, tmp_path, monkeypatch, capsys):
+    """A trace's sessions were sent sharing a prompt, or not, with no word of which (RC11)."""
+    q = lambda t, ids: dict(type="n", t=t, api_time=1.0, out=2, hash_ids=ids, model="m", **{"in": 64 * len(ids)})
+    (tmp_path / "raw.jsonl").write_text("".join(json.dumps(dict(id="s%d" % i, hash_id_scope="local", block_size=64, requests=[
+        q(0.0, [1, 2, 3, 4, 5]), q(5.0, [1, 2, 3, 6])])) + "\n" for i in range(4)))
+    importlib.import_module("read_agentx").convert(tmp_path / "raw.jsonl", tmp_path / "trace.jsonl")
+    monkeypatch.setattr(load, "Load", lambda *a: sys.exit("as far as the load"))
+    with pytest.raises(SystemExit, match="as far as the load"):
+        load.main(["run", "--params", *map(str, PARAMS), "--seed", "1", "--trace", str(tmp_path / "trace.jsonl"), "-o", str(tmp_path / "run.jsonl")])
+    assert "b200_load.py: main prefix 3 blocks: 4 of the 4 cuts, in 4 sessions, kept 3 blocks; shared by" in capsys.readouterr().err
+
+
 def test_a_phase_or_a_capture_moved_to_another_disk_and_linked_is_packed(node):
     """OUT filled and floor-1, or a cap of 75 GB, was moved and linked: each tarball held the link, "results packed"."""
     tmp, env = node

@@ -171,7 +171,7 @@ def test_a_trace_whose_block_ids_hold_over_all_its_sessions_is_refused(tmp_path)
 
 def _cutting(k, *kept):
     """A main agent over a document of 40 blocks of its own after PRE, 5 blocks a prompt, cut to each length of `kept` in turn."""
-    own, h, v = iter(range(1000 * k, 1000 * k + 1000)), PRE, []
+    own, h, v = iter(range(10000 * k, 10000 * k + 10000)), PRE, []
     for n in (None,) + kept:
         h = h[:n] if n else h
         h = h + [next(own) for _ in range(45 if len(h) < 50 else 5)]
@@ -180,31 +180,40 @@ def _cutting(k, *kept):
 
 
 @pytest.mark.parametrize("sessions, prefix, said", [
-    ([_cutting(1, 52)] + [_cutting(k) for k in range(2, 6)], 0, "most often 52 blocks, by 1 of 1 cuts, in 1 of the sessions, and the next length by 0"),
-    ([_cutting(1, *[52] * 15), _cutting(2)], 0, "most often 52 blocks, by 15 of 15 cuts, in 1 of the sessions"),        # one user's retries
-    ([_cutting(1, *[10] * 5), _cutting(2, *[10] * 4)], 0, "most often 10 blocks, by 9 of 9 cuts, in 2 of the sessions"),
-    ([_cutting(1, *[10] * 6), _cutting(2, *[10] * 5, *[52] * 6)], 0, "by 11 of 17 cuts, in 2 of the sessions, and the next length by 6"),
-    ([_cutting(1, *[10] * 9), _cutting(2, 10, *[52] * 5)], 10, "most often 10 blocks, by 10 of 15 cuts, in 2 of the sessions, and the next length by 5"),
+    ([_cutting(1, 52)] + [_cutting(k) for k in range(2, 6)], 0, "at most 1 of the 1 cuts, in 1 sessions, kept 52 blocks); each"),
+    ([_cutting(1, *[52] * 15), _cutting(2, 52)], 0, "at most 16 of the 16 cuts, in 2 sessions, kept 52 blocks"),        # one user's retries, and a chance
+    ([_cutting(k, 10) for k in range(1, 9)], 10, "main prefix 10 blocks: 8 of the 8 cuts, in 8 sessions, kept 10 blocks; shared"),
+    ([_cutting(k, 10) for k in range(1, 4)], 0, "at most 3 of the 3 cuts, in 3 sessions, kept 10 blocks"),
+    ([_cutting(k, 10) for k in range(1, 5)] + [_cutting(5, *[52] * 9)], 10, "4 of the 13 cuts, in 4 sessions, kept 10 blocks; shared"),
+    ([_cutting(k, 10) for k in range(1, 6)] + [_cutting(k, 52) for k in (6, 7)], 0, "at most 5 of the 7 cuts, in 5 sessions, kept 10 blocks"),
+    ([_cutting(1, *[10] * 49), _cutting(2, 10, *[52] * 16)], 10, "50 of the 66 cuts, in 2 sessions, kept 10 blocks; shared"),       # as the corpus's 511
+    ([_cutting(1, *[10] * 49), _cutting(2, 10, *[52] * 17)], 0, "at most 50 of the 67 cuts, in 2 sessions, kept 10 blocks"),
+    ([_cutting(1, *[10] * 50), _cutting(2)], 0, "at most 50 of the 50 cuts, in 1 sessions, kept 10 blocks"),
     ([_cutting(1), _cutting(2)], 0, "no main agent cut its prompt"),
 ])
 def test_the_main_prefix_is_a_length_that_stands_out(tmp_path, kit, sessions, prefix, said):
     """One edited message in one session made the blocks it kept, a document's among them, every session's, stored once, and about half
-    the plan's writes were lost with no word (RC11): a length counts when it stands out, every reader takes the same, and the fit says it."""
+    the plan's writes were lost with no word (RC11): a length counts when enough sessions cut to it, or as many cuts as the corpus's; every
+    reader takes the same, and the fit says it, with the way out where it takes none."""
     ho, t = kit("heldout"), str(tmp_path / "trace.jsonl")
     assert _run("read_agentx.py", _agentx(tmp_path, sessions), "-o", t).returncode == 0
     r = _run("trees.py", "fit", t, "-o", tmp_path / "f.json")
     assert r.returncode == 0, r.stderr
     assert json.loads((tmp_path / "f.json").read_text())["main_prefix"] == prefix == ho.Corpus(t).mb == kit("agentx").main_blocks(tmp_path / "traces.jsonl")
     assert said in r.stdout, r.stdout
-    assert ("shared by every session" if prefix else "each session's first prompt is its own") in r.stdout
+    assert ("--main-prefix" in r.stdout) == (not prefix) and ("--main-prefix 52 if" in r.stdout) == ("kept 52" in said)
 
 
 def test_a_main_prefix_given_is_the_fit_s_and_the_trace_s(tmp_path, kit):
     """`--main-prefix`: a prompt really shared that too few cuts show is stated by hand, kept in the fit, and given to `heldout.py --trace` the same."""
     r, f = _fit(tmp_path, [_cutting(1, 10), _cutting(2)], "--main-prefix", 10)
-    assert r.returncode == 0 and "main prefix 10 blocks, given" in r.stdout and f["main_prefix"] == 10 == f["trees"][1]["main"]["kept"]
+    assert r.returncode == 0 and "main prefix 10 blocks, given: shared by every session" in r.stdout and f["main_prefix"] == 10 == f["trees"][1]["main"]["kept"]
     assert _fit(tmp_path, [_cutting(1, 10), _cutting(2)], "--main-prefix", 0)[1]["main_prefix"] == 0
     assert _fit(tmp_path, [_cutting(1)], "--main-prefix", -1)[0].returncode == 2
+    r = _fit(tmp_path, [_cutting(1)], "--main-prefix", "x")[0]
+    assert r.returncode == 2 and "argument --main-prefix: 'x' is not a count of blocks, 0 or more" in r.stderr
+    r = _fit(tmp_path, [_cutting(1)], "--main-prefix", 100000)[0]                                # tokens for blocks
+    assert r.returncode == 0 and "100000 blocks, given, is longer than every prompt (the longest 55)" in r.stdout and "shared" not in r.stdout
     pf = tmp_path / "p.json"
     pf.write_text(json.dumps({"params": {k: {"default": v} for k, v in dict(POINT, g1_bytes=200 * 64 * 4, g2_bytes=1000, warmup_s=1).items()}}))
     point = lambda *a: _run("heldout.py", "point", *a, "--params", pf, "--seed", 1)
@@ -482,8 +491,8 @@ def test_the_point_takes_the_trees_and_the_common_trace_whole_or_a_half(tmp_path
     pf = tmp_path / "p.json"
     pf.write_text(json.dumps({"params": {k: {"default": v} for k, v in POINT.items()}}))
     rows = {}
-    for name, how in (("gen", ("--fit", tmp_path / "trees.json")), ("all", ("--trace", tmp_path / "trace.jsonl")),
-                      ("odd", ("--trace", tmp_path / "trace.jsonl", "--half", "odd"))):
+    for name, how in (("gen", ("--fit", tmp_path / "trees.json")), ("all", ("--trace", tmp_path / "trace.jsonl", "--main-prefix", 10)),
+                      ("odd", ("--trace", tmp_path / "trace.jsonl", "--main-prefix", 10, "--half", "odd"))):
         r = _run("heldout.py", "point", *how, "--params", pf, "--seed", 1, "--detail")
         assert r.returncode == 0, r.stderr
         rows[name] = json.loads(r.stdout)
@@ -532,11 +541,11 @@ def test_the_point_matches_the_abstract_s_sessions(tmp_path, kit):
     warm, long = (ho.point(D, 1, detail=True, match=True, **dict(POINT, **kw)) for kw in (dict(history_s=1800), dict(warmup_s=2100)))
     assert warm["requests"] > 0 and {**warm, "window": 0, "per": 0} == {**long, "window": 0, "per": 0}
     assert [x[:5] + [x[5] - 1800] for x in long["per"]] == warm["per"] and warm["window"] == [300, 900]
-    r = _run("heldout.py", "point", "--trace", tmp_path / "trace.jsonl", "--match", "--params", pf, "--seed", 1, "--detail")
+    r = _run("heldout.py", "point", "--trace", tmp_path / "trace.jsonl", "--main-prefix", 10, "--match", "--params", pf, "--seed", 1, "--detail")
     assert r.returncode == 0, r.stderr
     cor = json.loads(r.stdout)
     assert cor["form"] == "point.corpus.match" and cor["requests"] > 0
-    assert cor == ho.point(None, 1, corpus=ho.Corpus(str(tmp_path / "trace.jsonl")), detail=True, match=True, **POINT)
+    assert cor == ho.point(None, 1, corpus=ho.Corpus(str(tmp_path / "trace.jsonl"), 10), detail=True, match=True, **POINT)
     r = _run("heldout.py", "point", "--trace", tmp_path / "trace.jsonl", "--half", "odd", "--match", "--params", pf, "--seed", 1)
     assert r.returncode == 2 and "--match takes every session" in r.stderr
     old = tmp_path / "sessions.json"
