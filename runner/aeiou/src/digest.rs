@@ -92,9 +92,9 @@ const MAX_WRITTEN_RANGES: usize = 1 << 16;
 struct Written(BTreeMap<i64, i64>);
 
 impl Written {
-    /// `[start, end)` written: whether a byte of it had been written before.
-    fn add(&mut self, start: i64, end: i64) -> bool {
-        let (mut lo, mut hi, mut again) = (start, end, false);
+    /// `[start, end)` written: how many bytes of it had been written before.
+    fn add(&mut self, start: i64, end: i64) -> i64 {
+        let (mut lo, mut hi, mut again) = (start, end, 0);
         // the range at or before `start`, and every one beginning by `end` (touching joins)
         let first = self.0.range(..=start).next_back().map(|(&s, _)| s);
         let starts: Vec<i64> = first.into_iter().chain(self.0.range(start.saturating_add(1)..=end).map(|(&s, _)| s)).collect();
@@ -103,7 +103,7 @@ impl Written {
             if en < start {
                 continue;
             }
-            again |= st < end && en > start;
+            again += (en.min(end) - st.max(start)).max(0);
             lo = lo.min(st);
             hi = hi.max(en);
             self.0.remove(&st);
@@ -565,8 +565,11 @@ struct Touch {
     ndata: u64,
     positioned: bool,
     closed: bool,
-    /// It wrote a byte of its path an earlier write had written.
+    /// It wrote a byte of its path another open had written, or, its own once synced, as many as
+    /// half its file.
     rewrote: bool,
+    /// It wrote again, of its own bytes, as many as half its file, and had not synced them (RC9).
+    perhaps: bool,
     /// How it moved through its file, where it moved at `WITHIN_MIN_READS` positions or more:
     /// a few numbers, made when it ended (G20, 2026-12-17; before, the offsets themselves, kept
     /// only while it could be the template's one open or one reader).
@@ -951,6 +954,10 @@ struct Open {
     /// Opened `O_APPEND`: a write with no offset goes after the file's end, never over a byte.
     append: bool,
     rewrote: bool,
+    /// What it wrote, and how many of those bytes it wrote again before it synced and after: a
+    /// header filled in before the close, or a save over the one before (RC9).
+    own: Written,
+    again: [i64; 2],
     /// Closed by a line, and named by later ones (`Digester::late`).
     closed: bool,
 }
@@ -1538,9 +1545,13 @@ impl Digester {
                     tp.untracked.insert(path);
                     self.note("rewrites_judged_by_opens");
                 }
-                if again {
-                    self.opens.get_mut(&oid).unwrap().rewrote = true;
+                let u = self.opens.get_mut(&oid).unwrap();
+                let own = u.own.add(off, off + n);
+                if u.own.0.len() > MAX_WRITTEN_RANGES {
+                    u.own.0.clear(); // what it writes again of these is then taken for another's
                 }
+                u.rewrote |= again > own;
+                u.again[usize::from(u.synced)] += own;
             }
         }
     }
@@ -1601,7 +1612,7 @@ impl Digester {
                 tp.touches.push(Touch { t, path: p, lane, process, first: t, last: t + dur, makes, ..Default::default() });
                 let touch = tp.touches.len() - 1;
                 let append = e.flags.as_ref().is_some_and(|f| f.iter().any(|x| x == "APPEND"));
-                let o = Open { lane, slot, tpl, touch, path: p, ops: vec![open], first: t, last: t + dur, bytes: [0, 0], began: [0, 0], synced: false, pos: 0, data: Data::default(), append, rewrote: false, closed: false };
+                let o = Open { lane, slot, tpl, touch, path: p, ops: vec![open], first: t, last: t + dur, bytes: [0, 0], began: [0, 0], synced: false, pos: 0, data: Data::default(), append, rewrote: false, own: Written::default(), again: [0, 0], closed: false };
                 if let Some(old) = self.opens.insert(e.fd.unwrap_or(-1), o) {
                     self.retire(old, false);
                 }
@@ -1751,7 +1762,9 @@ impl Digester {
         th.ndata = u.data.n;
         th.positioned = cls == "positioned";
         th.closed = true;
-        th.rewrote = u.rewrote;
+        let half = |again: i64| again > 0 && 2 * again >= u.own.0.iter().map(|(s, e)| e - s).sum::<i64>();
+        th.rewrote = u.rewrote || half(u.again[1]);
+        th.perhaps = !th.rewrote && half(u.again[0] + u.again[1]);
         if th.positioned && th.ndata >= WITHIN_MIN_READS {
             th.within = Some(Box::new(Within::of(&u.data)));
         }
@@ -3055,6 +3068,12 @@ fn bulk_of(tp: &Template, part: &Part) -> Value {
         rewrite = json!({"verdict": "replaced", "rewritten_paths": 0, "replaced_paths": names.len(), "replaced": over.len(),
                          "note": "each save written under another name and renamed over the one before it, so no file is written in place"});
     }
+    let perhaps = touches.iter().filter(|t| t.perhaps).map(|t| t.path).collect::<HashSet<_>>().len();
+    if rewrite["verdict"] == "new_names" && perhaps > 0 {
+        rewrite["verdict"] = json!("undecided");
+        rewrite["consistent"] = json!(["new_names", "overwrite"]);
+        rewrite["settles"] = json!(format!("the application's source: {perhaps} path(s) had half or more of their bytes written again by the one open that made them, a small file's headers filled in or a save over the last"));
+    }
     let (mut against, mut supports): (Vec<String>, Vec<String>) = (vec![], vec![]);
     if rewritten > 0 {
         rewrite["note"] = json!("a checkpoint is never overwritten: a rewritten path is evidence against one");
@@ -4049,7 +4068,8 @@ fn kind_lines(s: &Value) -> Vec<String> {
             out.push(line);
             let r = &s["rewrite"];
             let how = if r["verdict"] == "replaced" { format!("{} path(s) replaced by a rename, {} time(s)", r["replaced_paths"], r["replaced"]) } else { format!("{} path(s) written again", r["rewritten_paths"]) };
-            out.push(format!("    rewrite: {} ({how})", py(&r["verdict"])));
+            let settles = if r["verdict"] == "undecided" { format!("; settles: {}", py(&r["settles"])) } else { String::new() };
+            out.push(format!("    rewrite: {} ({how}){settles}", py(&r["verdict"])));
             for f in s["fields"].as_array().into_iter().flatten() {
                 let rng = if f["kind"] == "int" { format!(" {}..{}", py(&f["min"]), py(&f["max"])) } else { String::new() };
                 let n = f["values"].as_i64().unwrap_or(0);
@@ -5419,6 +5439,43 @@ mod tests {
         assert_eq!(s["rewrite"]["verdict"], "new_names", "{s}");
     }
 
+    /// Bytes one open wrote again are no rewrite by themselves (RC9, 2026-12-31): zip and HDF5
+    /// fill in a header before they close, and a Keras checkpoint of a new name each save was
+    /// `output`, decided. An open that wrote most of its file again is a save in place where it had
+    /// synced the first, and else undecided.
+    #[test]
+    fn a_header_filled_in_by_its_own_open_is_no_rewrite() {
+        // two files, each written by one open: `first` bytes, a sync or none, then `again` at 0, `times`
+        let of = |first: u32, again: u32, times: usize, sync: bool| {
+            let mut calls = vec![];
+            for i in 0..2 {
+                let p = format!("c/model-{i:02}.keras");
+                calls.push((100, open_w(&p, 3, "|O_TRUNC")));
+                calls.push((100, format!("write(3</d/{p}>, \"x\"..., {first}) = {first}")));
+                for _ in 0..times {
+                    if sync {
+                        calls.push((100, format!("fsync(3</d/{p}>) = 0")));
+                    }
+                    calls.push((100, format!("pwrite64(3</d/{p}>, \"x\"..., {again}, 0) = {again}")));
+                }
+                calls.push((100, format!("close(3</d/{p}>) = 0")));
+            }
+            let s = bulk_sites(&calls)[0].clone();
+            (s["rewrite"]["verdict"].as_str().unwrap().to_string(), s["rewrite"]["rewritten_paths"].as_i64().unwrap(), s["label"]["verdict"].as_str().unwrap().to_string())
+        };
+        let is = |v: &str, n: i64, l: &str| (v.to_string(), n, l.to_string());
+        assert_eq!(of(4096, 30, 1, false), is("new_names", 0, "undecided"));
+        assert_eq!(of(4096, 30, 1, true), is("new_names", 0, "undecided"), "a header filled in once the body is stable");
+        assert_eq!(of(4096, 4096, 3, true), is("overwrite", 2, "output"), "saved in place, each stable before the next");
+        assert_eq!(of(4096, 4096, 3, false), is("undecided", 0, "undecided"));
+
+        // two opens of one file at once, writing the same bytes: another's, whichever closed first
+        let mut calls = vec![(100, open_w("h/file", 3, "")), (101, open_w("h/file", 4, ""))];
+        calls.extend([(100, 3), (101, 4)].map(|(pid, fd)| (pid, format!("pwrite64({fd}</d/h/file>, \"x\"..., 1000, 0) = 1000"))));
+        calls.extend([(100, 3), (101, 4)].map(|(pid, fd)| (pid, format!("close({fd}</d/h/file>) = 0"))));
+        assert_eq!(bulk_sites(&calls)[0]["rewrite"]["verdict"], "overwrite");
+    }
+
     /// G20 (stage B, 2026-12-17): the opens of a template that read at many positions are a
     /// `within` site of their own, however many, and the template's other opens keep theirs.
     /// IO500's ior-easy: each rank writes its file, reads it whole, then reads 4 KiB blocks of it
@@ -5555,13 +5612,16 @@ mod tests {
     #[test]
     fn written_ranges_join_and_say_a_byte_written_again() {
         let mut w = Written::default();
-        assert!(!w.add(10, 20));
-        assert!(!w.add(30, 40));
-        assert!(!w.add(20, 30), "touching ranges join, no byte again");
+        assert_eq!(w.add(10, 20), 0);
+        assert_eq!(w.add(30, 40), 0);
+        assert_eq!(w.add(20, 30), 0, "touching ranges join, no byte again");
         assert_eq!(w.0.iter().map(|(&a, &b)| (a, b)).collect::<Vec<_>>(), [(10, 40)]);
-        assert!(w.add(39, 41), "one byte again");
-        assert!(!w.add(0, 10));
-        assert!(w.add(5, 6));
+        assert_eq!(w.add(39, 41), 1, "one byte again");
+        assert_eq!(w.add(0, 10), 0);
+        assert_eq!(w.add(5, 6), 1);
+        w.add(50, 60);
+        assert_eq!(w.add(35, 55), 11, "of two ranges");
+        w.0 = BTreeMap::from([(0, 41)]);
         assert_eq!(w.0.iter().map(|(&a, &b)| (a, b)).collect::<Vec<_>>(), [(0, 41)]);
     }
 

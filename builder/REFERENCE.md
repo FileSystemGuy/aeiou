@@ -1219,7 +1219,7 @@ one's first write; a lane is of the process its `clone` or the request library s
 `mixed`, with their lanes, spread, length, and interval; every field over the part's paths
 (`fields_of`), `varies`, `constant` over two saves or more, else undecided; `rewrite`,
 whose paths written again are evidence against a checkpoint (*since 2026-12-17, register G19:*
-a byte written again, over a truncate or an unlink, never several opens' disjoint ranges, nor an `APPEND` open's writes to a file whose size the trace does not show, whatever offset the export gave them; since 2026-12-30, RC4, `replaced` where each save took another
+a byte written again, over a truncate or an unlink, never several opens' disjoint ranges, nor, since 2026-12-31, RC9, the bytes the same open wrote, as zip and HDF5 fill in a header before they close (`Open::own`), but where they come to half its file: a rewrite if it had synced them, else `undecided`; nor an `APPEND` open's writes to a file whose size the trace does not show, whatever offset the export gave them; since 2026-12-30, RC4, `replaced` where each save took another
 name and was renamed over the one before it, its `replaced_paths` and how often, `replaced`,
 which is no such evidence, and its retention `keeps` 1); `sync`; `retention_of` from
 the template's successful unlinks and the renames over a file of it the trace wrote or sized
