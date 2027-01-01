@@ -3370,7 +3370,9 @@ back before the second.
   where the trace made what it renames, and with a directory each path the trace made below it, under
   the new name; `mv out out.old` of what was there before moves the application's own data. That
   destination is in the header's **`moved_to`** instead (absent when there is none): it must not exist
-  before the run, and `--clean-namespaces` never removes it. Nothing is listed at or below a path the
+  before the run, and `--clean-namespaces` never removes it. The header's **`processes`** (the same day;
+  absent where every lane is a process of its own that the trace does not show ending) is each lane's
+  `[process, its end in the lines' time or null]`, read by `aeiou-trace digest` and not by a run. Nothing is listed at or below a path the
   trace renamed away and had not made: what was there before is not
   known, and the application may write the same names again. Until
   2026-12-29 an open that failed, with `ENOENT` too, kept the path out.
