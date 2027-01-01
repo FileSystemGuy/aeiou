@@ -280,7 +280,8 @@ def render(pset: dict, provenance: dict | None = None) -> str:
 
 
 def file_sha256(path) -> str:
-    return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
+    with open(path, "rb") as f:                              # a shard is as large as a model: never whole in memory
+        return hashlib.file_digest(f, "sha256").hexdigest()
 
 
 # ----------------------------------------------------------------------------------------------

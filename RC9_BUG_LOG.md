@@ -1,0 +1,25 @@
+# Release-candidate 9 review: bug log
+
+Append-only. One entry per bug, written only once its fix is verified (a test that fails
+without the fix and passes with it, or the command output before and after), and committed and
+pushed together with that fix.
+The eighth round of the big polishing step, started at e5fe5b91 (v0.10.5, 2026-12-31), after rounds
+1 to 7 (`RC2_BUG_LOG.md` to `RC8_BUG_LOG.md`). Its scope is round 7's, since that round found sixteen
+bugs there that an ordinary user would have met: the trace tools, and the scripts that turn an
+application's data into parameters. Levels and reach are those of `RC6_BUG_LOG.md`: S1 (wrong
+results, lost data, or a secret in a file that is shared) and S2 (a crash, a hang, or a valid run
+refused) are fixed and stand here; S3 and S4 are only listed, in `RC9_MINOR.md`. Every fix was
+attacked before its push by an agent that neither found the bug nor wrote the fix, and again after
+each mending. A fix that moves a published number is not here until the user has accepted it.
+
+
+## 1. `aeiou-params safetensors` held each shard whole in memory
+
+- **Level:** S2, common
+- **Where:** builder/aeiou/params.py, file_sha256
+- **Found by:** A reviewer of the kits, on real applications against the dry run.
+- **Defect:** The shard's hash was made of read_bytes: a shard as large as the free memory was a
+  MemoryError and no table. transformers 5 saves shards of up to 50 GB.
+- **Fix:** hashlib.file_digest streams the file; the hash is the same.
+- **Evidence:** test_safetensors_hashes_a_shard_without_holding_it: a sparse 1.5 GB shard under
+  1 GB of address space, a MemoryError before. A real Llama-shaped model's file is as before.

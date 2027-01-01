@@ -304,6 +304,22 @@ def test_shards_that_hold_no_tensor_are_refused(tmp_path):
     assert r.returncode == 1 and "no tensors found" in r.stderr and not out.exists(), r.stdout + r.stderr
 
 
+def test_safetensors_hashes_a_shard_without_holding_it(tmp_path):
+    """transformers 5 saves a model in shards of up to 50 GB; the table needs the header alone, and the shard's hash was made
+    of the whole file in memory: a MemoryError, and no table (RC9). A sparse 1.5 GB shard under 1 GB of address space."""
+    import hashlib
+    header = json.dumps({"model.norm.weight": {"dtype": "U8", "shape": [3 << 29], "data_offsets": [0, 3 << 29]}}).encode()
+    f, out = tmp_path / "big.safetensors", tmp_path / "big.params.json"
+    with open(f, "wb") as h:
+        h.write(len(header).to_bytes(8, "little") + header)
+        h.truncate(8 + len(header) + (3 << 29))
+    r = subprocess.run(["bash", "-c", 'ulimit -v 1000000; exec "$@"', "-", sys.executable, "-m", "aeiou.params", "safetensors", str(ast_path("safetensors_load")),
+                        str(f), "-o", str(out)], capture_output=True, text=True, env={**os.environ, "PYTHONPATH": str(ROOT / "builder")})
+    assert r.returncode == 0, r.stdout + r.stderr
+    with open(f, "rb") as h:
+        assert params.load(out)["provenance"]["shards"] == [{"file": f.name, "sha256": hashlib.file_digest(h, "sha256").hexdigest()}]
+
+
 # ---- npz ----
 
 def test_npz_framing_is_read_from_real_archives_and_compared_with_the_abstract(tmp_path):
