@@ -4013,6 +4013,41 @@ def test_contest_names_an_arm_that_left_no_summary_or_a_host_it_lost(tmp_path, m
         c.cpu_seconds("n2")
 
 
+def test_contest_stopped_as_it_starts_a_program_ends_it(tmp_path):
+    """A signal that came once a program was started and before its Popen was in hand left that program running (RC8: once in
+    the full checks, on a busy machine): here it comes at the end of Popen's own constructor."""
+    src = tmp_path / "io500"
+    _fake_io500(src)
+    for p, text in ((src / "io500", "#!/bin/sh\n"), (tmp_path / "mpirun", FAKE_MPIRUN), (tmp_path / "make", "#!/bin/sh\nexec sleep 300\n")):
+        p.write_text(text)
+        p.chmod(0o755)
+    (tmp_path / "x.ini").write_text(f"[global]\ndatadir = {tmp_path / 'data'}\n")
+    out = _apart_from(tmp_path)
+    driver = tmp_path / "driver.py"
+    driver.write_text(f"""import os, runpy, signal, subprocess, sys
+class Popen(subprocess.Popen):
+    def __init__(self, argv, *a, **k):
+        super().__init__(argv, *a, **k)
+        if argv == [{str(tmp_path / "make")!r}]:
+            open({str(tmp_path / "pid")!r}, "w").write(str(self.pid))
+            os.kill(os.getpid(), signal.SIGTERM)
+subprocess.Popen = Popen
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+""")
+    r = subprocess.run([sys.executable, str(driver), str(CONTEST), "--io500", str(src), "--config", str(tmp_path / "x.ini"), "--aeiou", "/bin/true",
+                        "--ranks-per-host", "1", "--hosts", "localhost,127.0.0.1", "--mpirun", str(tmp_path / "mpirun"), "--make", str(tmp_path / "make"),
+                        "--arms", "io500,io500-unverified", "-o", str(out)], capture_output=True, text=True, timeout=120)
+    shutil.rmtree(out, ignore_errors=True)
+    pid = int((tmp_path / "pid").read_text())
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pid = None
+    assert pid is None, f"still running after the contest: {r.stderr}"
+    assert r.returncode == 128 + signal.SIGTERM and "stopped by SIGTERM" in r.stderr, r.stderr
+
+
 @pytest.mark.parametrize("sig", ["SIGTERM", "SIGHUP", "SIGINT"])
 @pytest.mark.parametrize("at", ["io500", "aeiou", "make"])
 def test_contest_stopped_by_a_signal_ends_what_it_started(tmp_path, sig, at):

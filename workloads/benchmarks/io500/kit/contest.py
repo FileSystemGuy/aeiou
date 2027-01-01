@@ -87,6 +87,7 @@ class Stopped(BaseException):
 
 
 STOPS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+STARTED = []                 # every program started, for a stop that comes where no caller holds it
 STOP_S = 60                  # from TERM to KILL: aeiou stops its ranks on every host and writes its report
 
 
@@ -97,8 +98,20 @@ def stop_on(signum, _frame):
 
 
 def start(argv, cwd, log):
-    """`argv` in a session of its own: a terminal's Ctrl-C reaches the contest alone, which ends it (`end`)."""
-    return subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    """`argv` in a session of its own: a terminal's Ctrl-C reaches the contest alone, which ends it (`end`). A stop that comes
+    as it starts waits until it is in STARTED, which `main` ends whatever the caller had in hand."""
+    came = []
+    held = [s for s in STOPS if signal.getsignal(s) is stop_on]
+    for s in held:
+        signal.signal(s, lambda signum, _frame: came.append(signum))
+    try:
+        STARTED.append(subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True))
+    finally:
+        for s in held:
+            signal.signal(s, stop_on)
+        if came:
+            stop_on(came[0], None)
+    return STARTED[-1]
 
 
 def end(procs):
@@ -763,6 +776,8 @@ def main(argv=None):
             print(f"contest.py: {stands(len(rounds), at, a.out, datadir)}", file=sys.stderr)
         return 128 + e.args[0]
     finally:
+        end(STARTED)
+        STARTED.clear()
         for s, h in before.items():
             signal.signal(s, h)
 

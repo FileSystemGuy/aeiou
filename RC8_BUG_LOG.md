@@ -378,3 +378,18 @@ not here until the user has accepted it.
 - **Evidence:** test_file_per_sample_reads_a_jpeg_as_pillow_does_under_a_small_buffer, 3 of its
   7 cases failing before. Reads and seeks of 12 JPEGs equal to Pillow 12.3's at five buffers,
   and of 30 more at 4096.
+
+## 26. contest.py stopped in the instant it starts a program left that program running
+
+- **Level:** S2, rare
+- **Where:** workloads/benchmarks/io500/kit/contest.py (start, main)
+- **Found by:** The full check before v0.10.5:
+  test_contest_stopped_by_a_signal_ends_what_it_started[make-SIGINT] failed once on a busy
+  machine
+- **Defect:** The signal's exception came from inside Popen, once the program ran and before the
+  caller had it, so nothing ended it: a `make`, an `mpirun`, or an aeiou left on the storage
+  under test.
+- **Fix:** A stop that comes as a program starts waits until the program is recorded, and main
+  ends every program recorded.
+- **Evidence:** test_contest_stopped_as_it_starts_a_program_ends_it, a signal at the end of
+  Popen's constructor: the program was left before, and is ended after.
