@@ -35,7 +35,8 @@ trace cannot show came from the index and the kernel (`kit/faults.py`, `DESIGN_R
 the probed lists' offsets and sizes through the Python binding, the pages touched from `mincore`
 after a cold search (every page of every probed list resident, on 1, 20, and 200 queries), and the
 mount's READ counters. `kit/params.py` fits `list_bytes` and the Zipf `list_pop` from the index
-and the 10,000 SIFT queries. The scan's CPU is in no trace: 0.4 ms, not fitted.
+and the 10,000 SIFT queries. (Where every list is probed equally often, as with `--nprobe` at the
+list count, it writes a uniform draw in place of the Zipf.) The scan's CPU is in no trace: 0.4 ms, not fitted.
 
 **Matches.**
 - Every call the trace sees: each op count but `read` equals the trace's, and the abstract has

@@ -137,3 +137,17 @@ each mending. A fix that moves a published number is not here until the user has
   the data is missing and runs where it is there; the finder's two obstore exports and its
   pyarrow capture run; its pyarrow MinIO log is past the prefix and stops at a multipart upload
   whose parts came out of order (V18, a stated limit).
+
+## 8. FAISS's params.py wrote a list popularity the abstract refuses when every list is probed
+
+- **Level:** S2, rare
+- **Where:** workloads/vector-search/faiss-ivf-ondisk/kit/params.py: `params`
+- **Found by:** Round 10's vectorkv finder, --nprobe at the list count
+- **Defect:** Every list is then probed equally often, the fitted slope is 0, and the file held
+  zipf s = -0.0, which every run refuses. A rounded sigma of 0, lists of one size, was refused
+  the same way.
+- **Fix:** A uniform draw over the lists is written in place of a Zipf of slope 0; the least
+  sigma written is 0.01, its min and max holding the size.
+- **Evidence:**
+  `test_kits.py::test_faiss_params_of_an_exhaustive_search_are_ones_the_abstract_takes` fails
+  without the fix; with it the file passes the parameter check and a dry run.

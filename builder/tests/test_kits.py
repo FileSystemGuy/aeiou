@@ -4418,3 +4418,21 @@ def test_file_per_sample_reads_a_jpeg_as_pillow_does_under_a_small_buffer(tmp_pa
         assert len(files) == 64
         for name, got in files.items():
             assert got == _pillow_reads(buf, sum(got)), (name, median)
+
+
+@pytest.mark.skipif(not RUNNER_BIN.exists(), reason="runner binary not built")
+def test_faiss_params_of_an_exhaustive_search_are_ones_the_abstract_takes(monkeypatch, tmp_path):
+    """Every list probed by every query (nprobe the lists', recall's baseline) has no slope: `zipf` of s -0.0 was written, which the
+    abstract refuses, and a `lognormal` of sigma 0 where the lists are of one size (RC11). A uniform draw over the lists, and the least sigma."""
+    np = pytest.importorskip("numpy")
+    import argparse
+    fp = _load(monkeypatch, FAISS / "params.py", "faiss_params")
+    f = fp.params(argparse.Namespace(doc="d", threads=1, calls=20, batch=1, nprobe=8, set=["distance=1"]), np.array([2000] * 8),
+                  np.array([range(8)] * 20), 32, ['9 1.0 read(5</o/populated.index>, ""..., 8192) = 8192 <0.000010>\n'], 8192)
+    assert values_of(f)["list_pop"] == {"uniform": {"lo": 0, "hi": 8}} and values_of(f)["list_bytes"] == {"lognormal": {"median": 2000, "sigma": 0.01, "min": 2000, "max": 2000}}
+    (tmp_path / "p.json").write_text(json.dumps(f))
+    ast = FAISS.parent / "faiss_ivf_ondisk.ast.json"
+    from aeiou import params as P
+    assert P.check(json.loads(ast.read_text()), f) == []
+    r = subprocess.run([str(RUNNER_BIN), "dry-run", str(ast), "--params-file", str(tmp_path / "p.json"), "--replicas", "1"], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr

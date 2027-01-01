@@ -60,13 +60,14 @@ def params(a, size, probes, code_size, trace, index_bytes):
         raise SystemExit(f"params.py: {np.count_nonzero(count)} of the {nlist} lists were probed by these {len(probes)} queries: the popularity "
                          "of the more probed half cannot be fitted; give more queries, or --set list_pop")
     s = -np.polyfit(np.log(rank[top]), np.log(np.maximum(count[top], 1)), 1)[0]
+    s = round(float(s), 2)                           # 0 where every list is probed as often (nprobe the lists'): no Zipf, a uniform draw
     reads = [int(m.group(1)) for m in map(READ.search, whole(trace)) if m]
     values = {
         "threads": a.threads, "calls": a.calls, "batch": a.batch, "nprobe": a.nprobe,
         "lists": nlist, "code_size": code_size,
-        "list_bytes": {"lognormal": {"median": round(float(np.exp(ln.mean()))), "sigma": round(float(ln.std()), 2),
+        "list_bytes": {"lognormal": {"median": round(float(np.exp(ln.mean()))), "sigma": max(0.01, round(float(ln.std()), 2)),   # above 0, as the abstract asks; lists of one size: min and max hold it
                                      "min": int(size.min()), "max": int(size.max())}},
-        "list_pop": {"zipf": {"s": round(float(s), 2)}},
+        "list_pop": {"zipf": {"s": s}} if s > 0 else {"uniform": {"lo": 0, "hi": nlist}},
         "index_bytes": index_bytes, "index_reads": reads}
     for kv in a.set:
         k, v = kv.split("=", 1)
