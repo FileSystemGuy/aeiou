@@ -214,3 +214,31 @@ not here until the user has accepted it.
   and without times now have the same site kinds. The mend:
   digest::tests::whole_seconds_tell_saves_that_are_minutes_apart; the reviewer's long.t.t reads
   as its -ttt twin.
+
+## 16. A save whose files a pause parted was counted as two
+
+- **Level:** S2, common
+- **Where:** runner/aeiou/src/digest.rs saves_of, new a_directory_a_save
+- **Found by:** The finder of area trace, round 7
+- **Defect:** Bursts are parted by time alone: rank 0 writes its rng_state file after the model,
+  so 8 checkpoints with 2 kept were 16 saves (17 by eBPF) keeping 5 or 6, and the owner's keep 2
+  and passes 8 were refused.
+- **Fix:** The bursts of one directory are joined before the verdict, interval, and retention,
+  where the directories tell the saves apart, each is written in one stretch, and no process or
+  file is in two of its bursts.
+- **Evidence:** digest::tests::a_save_parted_by_a_pause_is_one failed before with 16 saves,
+  mixed; the real capture rng2 is now 8 saves, staggered, keeps 2 from strace and from eBPF. The
+  second commit adds the cases that hold each guard against a wrong join.
+
+## 17. Files the trace wrote and renamed into place were noted as never written
+
+- **Level:** S2, common
+- **Where:** runner/aeiou/src/digest.rs Digester::renamed, Analysis::document
+- **Found by:** The finder of area trace, round 7
+- **Defect:** A keyed store that writes KEY.tmp and renames it had its set noted "read and never
+  written: a keyed store written elsewhere fits it as well".
+- **Fix:** The note names the template the files were written under, or had before the rename.
+  The sites' kinds are unchanged. Mended after the review: the renamed files are counted (10 of
+  794), and the rest keep the old sentence.
+- **Evidence:** digest::tests::a_set_renamed_into_place_is_not_never_written failed before and
+  passes; git's pack files, in two captures, show the new note.

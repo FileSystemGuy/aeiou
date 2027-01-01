@@ -632,8 +632,8 @@ struct Template {
     /// Its written files renamed over a file the trace had written or sized: the path here, and the
     /// name it took, by template and path id.
     over: Vec<(u32, (usize, u32))>,
-    /// The templates whose files a rename gave names here, and whether the trace wrote one.
-    from: BTreeMap<usize, bool>,
+    /// Its paths a rename gave their files: each file's template before, and whether the trace wrote it.
+    from: HashMap<u32, (usize, bool)>,
     space: Space,
     /// Each lane's op kinds on its paths: (lane, name, count, first, last), for a `metadata`
     /// site's life (G21), each time with its call's place among the template's: calls begun at one
@@ -1352,7 +1352,7 @@ impl Digester {
                     removes: Vec::new(),
                     gone: Vec::new(),
                     over: Vec::new(),
-                    from: BTreeMap::new(),
+                    from: HashMap::default(),
                     space: Space::default(),
                     written: HashMap::default(),
                     untracked: HashSet::default(),
@@ -1408,7 +1408,7 @@ impl Digester {
             sp.written.insert(p2);
         }
         if t2 != tpl {
-            *self.by_id[t2].from.entry(tpl).or_insert(false) |= is.is_some();
+            self.by_id[t2].from.insert(p2, (tpl, is.is_some()));
         }
         if replaced {
             if written {
@@ -3800,11 +3800,15 @@ impl Analysis {
             for p in ps {
                 let tp = &self.d.by_id[tid];
                 let mut s = site_of(tp, p, facts.get(&(tid, p.phase, p.kind)).unwrap_or(&empty), o.candidates, o.epochs, &mut notes);
-                if s["note"].is_string() && !tp.from.is_empty() {
-                    // written here, or brought here, under another name (RC8): no writer elsewhere
-                    let names = |wrote: bool| tp.from.iter().filter(|(_, w)| **w == wrote).map(|(&t, _)| self.names[t].as_str()).collect::<Vec<_>>().join(", ");
-                    let of = |what: &str, names: String| if names.is_empty() { String::new() } else { format!(", {what} {names} and renamed to these") };
-                    s["note"] = json!(format!("names with a hex field, read{}{}: a keyed store that writes under another name first fits it as well", of("written as", names(true)), of("there as", names(false))));
+                // files written here, or brought here, under another name (RC8): no writer elsewhere
+                let of: HashSet<u32> = if tp.from.is_empty() { HashSet::default() } else { p.paths(tp).collect() };
+                let mut renamed: BTreeMap<(bool, usize), usize> = BTreeMap::new();
+                of.iter().filter_map(|q| tp.from.get(q)).for_each(|&(t, wrote)| *renamed.entry((!wrote, t)).or_insert(0) += 1);
+                if s["note"].is_string() && !renamed.is_empty() {
+                    let rest = of.len() - renamed.values().sum::<usize>();
+                    let each: Vec<String> = renamed.iter().map(|(&(there, t), n)| format!("{n} of {} {} {} and renamed", of.len(), if there { "there as" } else { "written as" }, self.names[t])).collect();
+                    let rest = if rest > 0 { format!("; the other {rest} read and never written: a keyed store written elsewhere fits them as well") } else { String::new() };
+                    s["note"] = json!(format!("names with a hex field, read, {}: a keyed store that writes under another name first fits them as well{rest}", each.join(", ")));
                 }
                 sites.push(s);
             }
@@ -4985,6 +4989,21 @@ mod tests {
         assert_eq!(of(ranks(&|_| "out/last".into(), &|_| 0.0)).0["count"], 8);
         assert_eq!(of(ranks(&|s| format!("out/slot{}", s % 2), &|_| 0.0)).0["count"], 8);
         assert_eq!(of(ranks(&|s| format!("out/run{}/last", s / 4), &|_| 0.0)).0["count"], 8);
+        // a directory come back to (one written by two processes apart, then the other, then it again)
+        let turns = |w: &[(u32, f64, &str)]| {
+            let mut calls = vec![];
+            w.iter().for_each(|(pid, t, path)| file_written(&mut calls, *pid, *t, path, 0.001));
+            of(calls).0["count"].clone()
+        };
+        let apart = [(11, 1.0, "c/s1/r1.pt"), (12, 2.0, "c/s1/r2.pt"), (11, 60.0, "c/s2/r1.pt"), (12, 61.0, "c/s2/r2.pt")];
+        assert_eq!(turns(&apart), 2);
+        assert_eq!(turns(&[&apart[..], &[(11, 120.0, "c/s1/r1.pt"), (12, 121.0, "c/s1/r2.pt")]].concat()), 6, "a directory come back to");
+        // one file by two processes, a pause between, is written twice
+        assert_eq!(turns(&[&apart[..3], &[(12, 61.0, "c/s2/r1.pt")]].concat()), 3, "one file in two bursts");
+        // one process twice in a directory
+        assert_eq!(turns(&[&apart[..3], &[(11, 61.0, "c/s2/r2.pt"), (12, 120.0, "c/s3/r1.pt")]].concat()), 4, "one process in two bursts");
+        // a process that writes in no other directory: a task made for its own save
+        assert_eq!(turns(&[&apart[..], &[(13, 120.0, "c/s3/r1.pt"), (14, 121.0, "c/s3/r2.pt")]].concat()), 4, "processes seen once");
         // two runs of four checkpoints each, in one process or a thread a save: eight saves
         for how in [FORK, THREAD] {
             let mut calls = vec![];
@@ -5142,7 +5161,16 @@ mod tests {
         assert!(!here.contains("never written") && !here.contains("elsewhere"), "{here}");
         // renamed there from a name the trace did not write: from where, and no claim of who wrote it
         let moved = of(&|i| vec![format!("rename(\"/d/in/{i}.part\", \"/d/{}\") = 0", name(i))]);
-        assert!(moved.contains("in/{a}.part") && !moved.contains("never written"), "{moved}");
+        assert!(moved.contains("12 of 12 there as in/{a}.part and renamed") && !moved.contains("never written") && !moved.contains("written as"), "{moved}");
+        // a warm cache: some written here, one brought here, the most from before, each said of its own
+        let warm = of(&|i| match i {
+            0 | 1 => vec![open_w(&format!("{}.tmp", name(i)), 3, ""), format!("write(3</d/{0}.tmp>, \"\"..., 4096) = 4096", name(i)), format!("close(3</d/{0}.tmp>) = 0", name(i)), format!("rename(\"/d/{0}.tmp\", \"/d/{0}\") = 0", name(i))],
+            2 => vec![format!("rename(\"/d/in/{i}.part\", \"/d/{}\") = 0", name(i))],
+            _ => vec![],
+        });
+        for says in ["2 of 12 written as ", ".kv.tmp and renamed", "1 of 12 there as in/{a}.part", "the other 9 read and never written: a keyed store written elsewhere"] {
+            assert!(warm.contains(says), "{says}: {warm}");
+        }
     }
 
     /// RC8's review: `strace -t` of a long job tells its saves, a pause of minutes between them, as well

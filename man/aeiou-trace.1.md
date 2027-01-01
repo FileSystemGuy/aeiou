@@ -295,8 +295,8 @@ run's and never judged; the items each lane made, shown; how long an item lived,
 first call to its removal; one fact, how many items at scale; and no question. A
 *set*, a template opened at least twice and read (a sample set), has the three verdicts
 below; read-only names with a hex field are a set, noted that a keyed store written
-elsewhere fits as well, or, where the trace renamed files to those names, one that writes under
-another name first, with that name's template. A *keyed* site is a template whose writes and reads interleave
+elsewhere fits as well; where the trace renamed files to some of those names, how many, from which
+template, and that a store that writes under another name first fits them, the rest as before. A *keyed* site is a template whose writes and reads interleave
 (a read of a path before a later write, or an open both read and written; a KV cache); a
 hex field in its name supports it and never makes it alone. It counts its keys, the reads
 after a write and before any, the re-reads and the share of reads the top tenth of the
