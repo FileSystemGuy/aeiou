@@ -193,6 +193,17 @@ fn parsed(exe_dir: &Path, root: &Path) -> (Value, Vec<Vec<Value>>) {
     let mut lines = body.lines();
     let mut head: Value = serde_json::from_str(lines.next().unwrap()).unwrap();
     head.as_object_mut().unwrap().remove("root");
+    // each process as how many lanes are its and whether its end was seen: when is timing's
+    if let Some(of) = head.get_mut("processes") {
+        let mut each: std::collections::BTreeMap<String, (u64, bool)> = Default::default();
+        for l in of.as_array().unwrap() {
+            let e = each.entry(l[0].to_string()).or_insert((0, !l[1].is_null()));
+            e.0 += 1;
+        }
+        let mut each: Vec<_> = each.into_values().collect();
+        each.sort();
+        *of = serde_json::json!(each);
+    }
     let mut lanes: Vec<Vec<Value>> = Vec::new();
     for l in lines {
         let mut v: Value = serde_json::from_str(l).unwrap();
