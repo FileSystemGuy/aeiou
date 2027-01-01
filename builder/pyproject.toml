@@ -50,3 +50,7 @@ python-preference = "only-managed"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# A test that hangs is named, with where every thread of it stands, and ended: CI run 53121253575 stood at 93 %
+# for 80 minutes and said nothing. The longest test takes a few minutes on CI's four cores.
+faulthandler_timeout = 900
+faulthandler_exit_on_timeout = true
