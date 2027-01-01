@@ -570,6 +570,8 @@ struct Touch {
     rewrote: bool,
     /// It wrote again, of its own bytes, as many as half its file, and had not synced them (RC9).
     perhaps: bool,
+    /// Some of its reads were mapped ranges, whose bytes touched the trace does not show (RC9).
+    mapped: bool,
     /// How it moved through its file, where it moved at `WITHIN_MIN_READS` positions or more:
     /// a few numbers, made when it ended (G20, 2026-12-17; before, the offsets themselves, kept
     /// only while it could be the template's one open or one reader).
@@ -624,6 +626,8 @@ struct Template {
     opens: u64,
     ops: Vec<(String, u64)>,
     bytes: [i64; 2],
+    /// Of its reads, the mapped ranges: how many, and their bytes.
+    mapped: [i64; 2],
     size: [LogHist; 2],
     offsets: BTreeMap<&'static str, u64>,
     runs: LogHist,
@@ -831,6 +835,9 @@ impl Template {
             "offsets": self.offsets.iter().map(|(k, n)| (k.to_string(), json!(n))).collect::<Map<_, _>>(),
             "runs_per_open": hist(&self.runs),
         });
+        if self.mapped[0] > 0 {
+            d["mapped"] = json!({"ranges": self.mapped[0], "bytes": self.mapped[1]});
+        }
         if self.space.any() {
             d["space"] = self.space.out();
         }
@@ -958,6 +965,7 @@ struct Open {
     /// header filled in before the close, or a save over the one before (RC9).
     own: Written,
     again: [i64; 2],
+    mapped: bool,
     /// Closed by a line, and named by later ones (`Digester::late`).
     closed: bool,
 }
@@ -1260,6 +1268,9 @@ struct Ev {
     /// An open's flags, a `fallocate`'s mode flags (the line's `flags` and `mode`).
     flags: Option<Vec<String>>,
     mode: Option<Value>,
+    /// A read that is an `mmap` of the range.
+    #[serde(default)]
+    mapped: bool,
 }
 
 impl Ev {
@@ -1352,6 +1363,7 @@ impl Digester {
                     opens: 0,
                     ops: Vec::new(),
                     bytes: [0, 0],
+                    mapped: [0, 0],
                     size: [LogHist::default(), LogHist::default()],
                     offsets: BTreeMap::new(),
                     runs: LogHist::default(),
@@ -1519,6 +1531,7 @@ impl Digester {
             }
         }
         u.bytes[kind] += n;
+        u.mapped |= e.mapped;
         u.data.add(off, n);
         let (tpl, path) = (u.tpl, u.path);
         if member.is_none() {
@@ -1528,6 +1541,9 @@ impl Digester {
         let tp = &mut self.by_id[tpl];
         tp.count(op, t, self.now.1);
         tp.bytes[kind] += n;
+        if e.mapped {
+            tp.mapped = [tp.mapped[0] + 1, tp.mapped[1] + n];
+        }
         tp.size[kind].add(len.max(0) as u64, 1);
         if kind == 1 && n > 0 {
             tp.space.written.insert(path);
@@ -1612,7 +1628,7 @@ impl Digester {
                 tp.touches.push(Touch { t, path: p, lane, process, first: t, last: t + dur, makes, ..Default::default() });
                 let touch = tp.touches.len() - 1;
                 let append = e.flags.as_ref().is_some_and(|f| f.iter().any(|x| x == "APPEND"));
-                let o = Open { lane, slot, tpl, touch, path: p, ops: vec![open], first: t, last: t + dur, bytes: [0, 0], began: [0, 0], synced: false, pos: 0, data: Data::default(), append, rewrote: false, own: Written::default(), again: [0, 0], closed: false };
+                let o = Open { lane, slot, tpl, touch, path: p, ops: vec![open], first: t, last: t + dur, bytes: [0, 0], began: [0, 0], synced: false, pos: 0, data: Data::default(), append, rewrote: false, own: Written::default(), again: [0, 0], mapped: false, closed: false };
                 if let Some(old) = self.opens.insert(e.fd.unwrap_or(-1), o) {
                     self.retire(old, false);
                 }
@@ -1748,7 +1764,7 @@ impl Digester {
         let (cls, runs) = u.data.class();
         let tp = &mut self.by_id[u.tpl];
         if counted {
-            *tp.offsets.entry(cls).or_insert(0) += 1;
+            *tp.offsets.entry(if u.mapped { "mapped" } else { cls }).or_insert(0) += 1;
             if runs > 0 {
                 tp.runs.add(runs, 1);
             }
@@ -1763,6 +1779,7 @@ impl Digester {
         th.positioned = cls == "positioned";
         th.closed = true;
         let half = |again: i64| again > 0 && 2 * again >= u.own.0.iter().map(|(s, e)| e - s).sum::<i64>();
+        th.mapped = u.mapped;
         th.rewrote = u.rewrote || half(u.again[1]);
         th.perhaps = !th.rewrote && half(u.again[0] + u.again[1]);
         if th.positioned && th.ndata >= WITHIN_MIN_READS {
@@ -2300,6 +2317,9 @@ fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
 }
 
 fn size_of(touches: &[&Touch]) -> Value {
+    if touches.iter().any(|t| t.mapped) {
+        return json!({"verdict": "undecided", "settles": "the application's source: its files were mapped, and a mapped range says what may be read, not what was (a capture with --source ebpf counts the pages touched)"});
+    }
     let totals: Vec<i64> = touches.iter().map(|t| t.bytes[0] + t.bytes[1]).collect();
     if totals.iter().all(|&b| b == totals[0]) {
         return json!({"verdict": "constant", "bytes": totals[0]});
@@ -4180,6 +4200,20 @@ fn space_text(sp: &Value) -> String {
     parts.join("; ")
 }
 
+/// The faults an eBPF capture saw on mappings, as `metrics` holds them: how many, over what bytes.
+fn faults_text(doc: &Value, of: &str) -> Option<String> {
+    let f = &doc["metrics"]["faults"];
+    f["faults"].as_u64().filter(|&n| n > 0).map(|n| format!("{n}{of} over {}", bytes_text(f["bytes"].as_i64().unwrap_or(0))))
+}
+
+/// What a document's reads of mapped ranges do not say (RC9), or None where it has none.
+pub fn mapped_not_read(doc: &Value) -> Option<String> {
+    let sum = |k: &str| doc["templates"].as_array().into_iter().flatten().filter_map(|t| t["mapped"][k].as_i64()).sum::<i64>();
+    let (ranges, bytes) = (sum("ranges"), sum("bytes"));
+    let seen = faults_text(doc, " faults").map_or("a capture with --source ebpf counts the pages touched".into(), |f| format!("the capture saw {f} (metrics.faults), what the kernel mapped around each not counted"));
+    (ranges > 0).then(|| format!("{ranges} mapped range(s), {} in all, are counted as read whole, which the application need not have done: their files' sizes and offsets are not decided; {seen}", bytes_text(bytes)))
+}
+
 pub fn render(doc: &Value) -> String {
     let mut out: Vec<String> = Vec::new();
     let arr = |v: &Value| v.as_array().cloned().unwrap_or_default();
@@ -4213,6 +4247,9 @@ pub fn render(doc: &Value) -> String {
         let mut line = format!("  {:>3}  {}  {} paths, {} opens; ops {}", py(&t["id"]), py(&t["template"]), t["paths"], t["opens"], ops.join(", "));
         if t["bytes_read"].as_i64().unwrap_or(0) != 0 {
             line += &format!("; read {} (request p50 {})", bytes_text(t["bytes_read"].as_i64().unwrap_or(0)), bytes_text(p50(&t["read_size"])));
+            if let Some(b) = t["mapped"]["bytes"].as_i64() {
+                line += &format!(", {} of it mapped ranges, not bytes touched", bytes_text(b));
+            }
         }
         if t["bytes_written"].as_i64().unwrap_or(0) != 0 {
             line += &format!("; wrote {} (request p50 {})", bytes_text(t["bytes_written"].as_i64().unwrap_or(0)), bytes_text(p50(&t["write_size"])));
@@ -4236,6 +4273,9 @@ pub fn render(doc: &Value) -> String {
         for p in arr(&t["raw_paths"]) {
             out.push(format!("       {}", py(&p)));
         }
+    }
+    if let Some(f) = faults_text(doc, ",") {
+        out.push(format!("  faults on mappings: {f} (metrics.faults)"));
     }
     out.push("lanes:".into());
     for lane in arr(&doc["lanes"]) {
@@ -5592,6 +5632,48 @@ mod tests {
             assert_eq!(sites[0]["restore"], json!({"files": 1, "bytes": positions * 4096}));
             assert!(sites[1]["label"]["supports"].to_string().contains("a restore"), "{}", sites[1]["label"]);
         }
+    }
+
+    /// A mapped range is not bytes read (RC9, 2026-12-31): a token file mapped at every batch for a
+    /// few pages was `offsets whole`, its size `constant`, and 3.0 GiB read, unsaid.
+    #[test]
+    fn a_mapped_range_is_said_apart_from_what_was_read() {
+        let of = |header: bool, map: bool| {
+            let mut calls = vec![];
+            for _ in 0..3 {
+                for i in 0..4 {
+                    calls.push((100, format!("openat(AT_FDCWD</d>, \"/d/s/{i:04}.bin\", O_RDONLY) = 3</d/s/{i:04}.bin>")));
+                    if header || !map {
+                        calls.push((100, format!("read(3</d/s/{i:04}.bin>, \"\"..., 128) = 128")));
+                    }
+                    if map {
+                        calls.push((100, format!("mmap(NULL, 1048576, PROT_READ, MAP_SHARED, 3</d/s/{i:04}.bin>, 0) = 0x7f0000000000")));
+                    }
+                    calls.push((100, format!("close(3</d/s/{i:04}.bin>) = 0")));
+                }
+            }
+            doc_of_calls(&calls)
+        };
+        let doc = of(false, true);
+        let (t, s) = (&doc["templates"][0], &doc["sites"][0]);
+        assert_eq!((&t["mapped"], &t["offsets"]), (&json!({"ranges": 12, "bytes": 12 << 20}), &json!({"mapped": 12})), "{t}");
+        assert_eq!(s["size"]["verdict"], "undecided", "{}", s["size"]);
+        let report = render(&doc);
+        assert!(report.contains("read 12.0 MiB (request p50 1.0 MiB), 12.0 MiB of it mapped ranges, not bytes touched"), "{report}");
+        let why = mapped_not_read(&doc).unwrap();
+        assert!(why.contains("12 mapped range(s)") && why.contains("--source ebpf"), "{why}");
+        // the verdicts that no mapping touches are those of the same files read
+        let read = of(false, false);
+        assert_eq!((&s["selection"], &s["order"]), (&read["sites"][0]["selection"], &read["sites"][0]["order"]));
+        assert_eq!((&read["sites"][0]["size"]["verdict"], &read["templates"][0]["offsets"]), (&json!("constant"), &json!({"whole": 12})));
+        assert!(read["templates"][0].get("mapped").is_none() && mapped_not_read(&read).is_none());
+        // a header read and the rest mapped, as numpy does
+        assert_eq!(of(true, true)["sites"][0]["size"]["verdict"], "undecided");
+        // the faults an eBPF capture saw are said
+        let mut seen = doc.clone();
+        seen["metrics"]["faults"] = json!({"faults": 30, "bytes": 122_880});
+        assert!(render(&seen).contains("faults on mappings: 30, over 120.0 KiB"), "{}", render(&seen));
+        assert!(mapped_not_read(&seen).unwrap().contains("30 faults over 120.0 KiB"), "{:?}", mapped_not_read(&seen));
     }
 
     /// G20 (stage B, 2026-12-17): the opens of a template that read at many positions are a

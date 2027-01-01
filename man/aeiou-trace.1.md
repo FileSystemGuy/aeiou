@@ -276,7 +276,9 @@ temporary name of Python's or Rust's `tempfile`, once a second one is seen, a te
 second one is seen, a hex field, `{a:x2}/{b:x64}`), with how many values each field took and their range, and per
 template the op mix, bytes, request sizes, and how each open moved through its file
 (`whole`, one sequential run from offset 0; `sequential`, one run from elsewhere;
-`positioned`, more than one run). **Lanes and phases**: a lane is a traced task; a unit is
+`positioned`, more than one run; `mapped`, by a mapping, in whole or in part, where nothing says
+which of its bytes were touched: the ranges are counted apart, `mapped`, their files' *size* is
+undecided, and a warning on standard error says so, with the faults an eBPF capture saw). **Lanes and phases**: a lane is a traced task; a unit is
 the calls on one open from `open` to `close` (a path call, an open that failed, or an
 `io_submit` is a unit of one op, and a failed open touches nothing: no site counts it); a unit's motif is its op sequence with repeats collapsed (`read+`, `(lseek
 read)+`); a phase is a run of units of one motif on one template, with the repeat counts

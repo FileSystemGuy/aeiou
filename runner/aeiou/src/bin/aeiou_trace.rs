@@ -994,6 +994,9 @@ fn digest_cmd(a: DigestArgs) -> Result<()> {
         }
         an.document(&o, &answers, Some(&by), Some(&at), &application)
     };
+    if let Some(why) = digest::mapped_not_read(&doc) {
+        aeiou::eprintln_or_drop!("aeiou-trace digest: WARNING: {why}");
+    }
     doc["trace"] = json!(named(&trace, 1, a.paths));
     doc["trace_sha256"] = json!(sha);
     if let Some(set) = &input.set {
