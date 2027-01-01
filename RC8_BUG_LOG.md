@@ -313,3 +313,37 @@ not here until the user has accepted it.
   trace::a_missing_input_the_trace_renames_may_still_be_a_links, red before; four real scenarios
   captured again and replayed to the same tree but for the links. Mend: the same test, red
   before; grep -r and gzip on a made link now replay.
+
+## 23. A person's log that a trace appended to was deleted by --clean-namespaces
+
+- **Level:** S1, common
+- **Where:** runner/aeiou/src/export.rs, learn and held; strace.rs, held_bytes; trace.rs,
+  check_root
+- **Found by:** Finder replay, Python logging and a shell's >>
+- **Defect:** An O_CREAT open without O_EXCL or O_TRUNC was taken to have made its file, so a
+  log there before was in creates.
+- **Fix:** Bytes found through that open before any call may have written them un-list the file;
+  an O_APPEND open with nothing to tell by goes to the new header key in_doubt, never removed
+  and refused as perhaps the person's own. Mended after the attack: no doubt where the file is
+  in a directory the trace's mkdir made, was seen absent before, or was empty when that open
+  made it; and whatever refuses a run for what is under the root is decided before
+  --clean-namespaces removes anything, in every trace. Mended after the second attack: the first
+  mending took an ENOENT at a directory above for the file's absence, and Python's stat("")
+  deleted the person's log again; an ENOENT now counts only of the file's own path named whole,
+  no evidence counts in a set of several nodes or where the trace does not show all, and bytes
+  found by fstat keep the doubt; a file the clean removes by another right is not refused for.
+  Mended after the last look: bytes shown by a read, an lseek, or an fstat through any open of
+  the trace before any call of it changed the file take it off creates whatever the open's
+  flags, or put it in doubt where the trace may not show what wrote them; the refusal says that
+  another trace of the abstract may make the file.
+- **Evidence:** trace_state::a_file_appended_to_is_the_traces_only_where_it_shows_so (17 cases),
+  trace::a_file_in_doubt_is_never_removed, red before; of 28 captures exported again, creates
+  changed only for files opened to append. Mends: the same test's new rows,
+  trace::a_refused_clean_removes_nothing, red before; the attacker's trainlog, dl, cache,
+  logfresh, hfcache, logrotfresh replay again with the option, and ownout loses nothing. Second
+  mends: 13 more rows and trace::a_clean_s_other_rights_are_not_refused; all the attacker's 46
+  harness programs, with a log below the root after `python -c "import json"` and stat(""), and
+  `cat nodir/../run.log`: no such log in creates. Third mends: 12 more rows;
+  os.fdopen(os.open('state.json', O_WRONLY|O_CREAT)) over a file there replays to the program's
+  own tree with and without the option; files 4 processes and 8 threads make together stay in
+  creates and replay twice.

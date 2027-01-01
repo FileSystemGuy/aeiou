@@ -1467,8 +1467,13 @@ impl Tracer {
             return;
         }
         let plain = p.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._-+=".contains(&b));
+        let writing = |(name, head, _): &(String, String, Option<f64>)| {
+            let writes = WRITES.contains(&name.as_str()) || matches!(name.as_str(), "ftruncate" | "fallocate" | "truncate" | "copy_file_range" | "sendfile" | "sendfile64" | "splice" | "io_submit") || name == "ioctl" && head.contains("CLONE");
+            writes && path.is_some_and(|p| head.contains(p))
+        };
+        let writing = self.pending.values().any(writing);
         let begun = |(name, head, _): &(String, String, Option<f64>)| {
-            let looks = READS.contains(&name.as_str()) || OPENS.contains(&name.as_str()) || CLONES.contains(&name.as_str()) || matches!(name.as_str(), "lseek" | "close" | "fsync" | "fdatasync");
+            let looks = READS.contains(&name.as_str()) || OPENS.contains(&name.as_str()) || CLONES.contains(&name.as_str()) || matches!(name.as_str(), "lseek" | "close" | "fsync" | "fdatasync" | "fstat" | "newfstatat" | "statx" | "fcntl" | "flock") || name == "ioctl" && head.contains("TCGETS");
             !looks && !(plain && head.contains('<') && !path.is_some_and(|p| head.contains(p)))
         };
         let unseen = [EVENTS_LOST, "not_counted:io_uring_setup", "aio_requests_truncated", "not_counted:link", "not_counted:linkat"].iter().any(|k| self.notes.contains_key(*k));
@@ -1478,22 +1483,17 @@ impl Tracer {
             }
         }
         if let (true, Some(ex)) = (any, &mut self.export) {
-            ex.bytes_in(oid, &p);
+            ex.bytes_in(oid, &p, writing);
         }
     }
 
-    /// A `stat` of the open descriptor of `f`, as strace prints it: no bytes tell what `held_bytes`
-    /// does, and any that the doubt is right, though not that they were there before the trace.
+    /// A `stat` of the open descriptor of `f`, as strace prints it, shows bytes or none (`held_bytes`).
     fn stat_bytes(&mut self, f: Option<&FileRef>, path: Option<&str>, stat: &str) {
         let size = stat.split_once("st_size=").or_else(|| stat.split_once("stx_size=")).map(|(_, n)| n.starts_with('0'));
         let asked = !stat.contains("stx_size=") || ["STATX_ALL", "STATX_BASIC_STATS", "STATX_SIZE"].iter().any(|m| stat.contains(m));
         match size {
             Some(true) if asked => self.held_bytes(f, path, false),
-            Some(false) => {
-                if let (Some(oid), Some(p)) = (f.and_then(|f| f.borrow().oid), self.under(path)) {
-                    self.export.iter_mut().for_each(|ex| ex.bytes_in(oid, &p));
-                }
-            }
+            Some(false) => self.held_bytes(f, path, true),
             _ => {}
         }
     }
@@ -1504,7 +1504,11 @@ impl Tracer {
     /// rename begun and not shown to return.
     fn shows_all(&self) -> bool {
         let unseen = [EVENTS_LOST, "not_counted:io_uring_setup", "relative_paths_skipped", "not_counted:mount", "not_counted:move_mount", "not_counted:umount2", "not_counted:pivot_root", "not_counted:chroot"];
-        self.links.len() < 2 && self.nodes.len() < 2 && self.uring.of.is_empty() && !unseen.iter().any(|k| self.notes.contains_key(*k)) && !self.pending.values().any(|c| c.0.starts_with("rename"))
+        self.one_node() && self.uring.of.is_empty() && !unseen.iter().any(|k| self.notes.contains_key(*k)) && !self.pending.values().any(|c| c.0.starts_with("rename"))
+    }
+
+    fn one_node(&self) -> bool {
+        self.links.len() < 2 && self.nodes.len() < 2
     }
 
     /// A call that named a path by `dir` and `arg` was told `ENOENT`: nothing was at `path`, where
@@ -3125,9 +3129,9 @@ impl Tracer {
                     if err == Some("ENOENT") {
                         self.nothing_at(dir, &a[pi], p);
                     }
-                    let all = told && self.shows_all();
+                    let (all, one) = (told && self.shows_all(), self.one_node());
                     let ex = self.export.as_mut().unwrap();
-                    ex.shows_all = all;
+                    (ex.shows_all, ex.one_node) = (all, one);
                     if let Some(r) = &resolve {
                         // how the path was resolved, never what the open does to the file
                         ex.note(&format!("not_exported:openat2:resolve {r}"), 1);

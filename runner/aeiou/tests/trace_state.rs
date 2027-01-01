@@ -315,6 +315,9 @@ fn a_file_appended_to_is_the_traces_only_where_it_shows_so() {
     let rdwr = r#"1 openat(AT_FDCWD</d>, "/d/a", O_RDWR|O_CREAT, 0644) = 3</d/a>"#;
     let write = r#"1 write(3</d/a>, ""..., 10) = 10"#;
     let end = |n: i64| format!("1 lseek(3</d/a>, 0, SEEK_END) = {n}");
+    let creat = r#"1 openat(AT_FDCWD</d>, "/d/a", O_WRONLY|O_CREAT|O_CLOEXEC, 0600) = 3</d/a>"#;
+    let creat2 = r#"2 openat(AT_FDCWD</d>, "/d/a", O_WRONLY|O_CREAT|O_CLOEXEC, 0600) = 3</d/a>"#;
+    let (creat2n, write2) = (creat2.replacen('2', "20000001", 1), write.replacen('1', "2", 1));
     let (e0, e10, e13) = (end(0), end(10), end(3893));
     let clone = "1 clone(child_stack=0x7f0000000000, flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD) = 2";
     let (a, none) = (json!(["a"]), json!([]));
@@ -324,7 +327,20 @@ fn a_file_appended_to_is_the_traces_only_where_it_shows_so() {
         ("python's log made", vec![app, &e0, write, &e10], &a, &none),
         ("a log of no bytes when opened", vec![app, r#"1 fstat(3</d/a>, {st_mode=S_IFREG|0644, st_size=0, ...}) = 0"#, write], &a, &none),
         ("the same by statx", vec![app, r#"1 statx(3</d/a>, "", AT_STATX_SYNC_AS_STAT|AT_EMPTY_PATH, STATX_ALL, {stx_mask=STATX_ALL, stx_mode=S_IFREG|0644, stx_size=0, ...}) = 0"#, write], &a, &none),
-        ("bytes by its fstat", vec![app, r#"1 fstat(3</d/a>, {st_mode=S_IFREG|0644, st_size=3893, ...}) = 0"#, write], &none, &a),
+        ("bytes by its fstat", vec![app, r#"1 fstat(3</d/a>, {st_mode=S_IFREG|0644, st_size=3893, ...}) = 0"#, write], &none, &none),
+        // whatever the open's flags, and whichever open of the trace shows them before any changed it
+        ("a private file there before", vec![creat, r#"1 fstat(3</d/a>, {st_mode=S_IFREG|0600, st_size=288, ...}) = 0"#, write], &none, &none),
+        ("the same of two processes", vec![creat, creat2, r#"1 fstat(3</d/a>, {st_mode=S_IFREG|0600, st_size=288, ...}) = 0"#, write, &write2, "2 close(3</d/a>) = 0"], &none, &none),
+        ("read by another open", vec![creat, r#"1 openat(AT_FDCWD</d>, "/d/a", O_RDONLY) = 4</d/a>"#, r#"1 read(4</d/a>, ""..., 100) = 100"#, write], &none, &none),
+        ("the same, a thread waiting", vec![clone, "2 futex(0x7f0000000000, FUTEX_WAIT_PRIVATE, 0, NULL <unfinished ...>", creat, r#"1 fstat(3</d/a>, {st_mode=S_IFREG|0600, st_size=288, ...}) = 0"#, write, "2 <... futex resumed>) = 0"], &none, &none),
+        ("the same, another lane looking", vec![clone, creat, "2 fstat(3</d/a>,  <unfinished ...>", r#"1 fstat(3</d/a>, {st_mode=S_IFREG|0600, st_size=288, ...}) = 0"#, "2 <... fstat resumed>{st_mode=S_IFREG|0600, st_size=288, ...}) = 0", write], &none, &none),
+        // several of the trace's make a file together: the bytes are another's write, done or in flight
+        ("made by two processes", vec![creat, creat2, &write2, r#"1 fstat(3</d/a>, {st_mode=S_IFREG|0600, st_size=10, ...}) = 0"#, write], &a, &none),
+        ("the other write in flight", vec![creat, creat2, r#"2 write(3</d/a>, ""..., 10 <unfinished ...>"#, r#"1 fstat(3</d/a>, {st_mode=S_IFREG|0600, st_size=10, ...}) = 0"#, "2 <... write resumed>) = 10", write], &a, &none),
+        ("the other grows it", vec![creat, creat2, "2 ftruncate(3</d/a>, 4096) = 0", r#"1 fstat(3</d/a>, {st_mode=S_IFREG|0600, st_size=4096, ...}) = 0"#, write], &a, &none),
+        ("the other submits a write", vec![creat, creat2, "2 io_setup(8, [0x7f0000000000]) = 0", r#"2 io_submit(0x7f0000000000, 1, [{aio_data=0, aio_lio_opcode=IOCB_CMD_PWRITE, aio_fildes=3</d/a>, aio_buf=""..., aio_nbytes=10, aio_offset=0}]) = 1"#, r#"1 fstat(3</d/a>, {st_mode=S_IFREG|0600, st_size=10, ...}) = 0"#, write], &a, &none),
+        ("the other copies into it", vec![creat, creat2, "2 sendfile(3</d/a>, 5</x/b>, NULL, 10) = 10", r#"1 fstat(3</d/a>, {st_mode=S_IFREG|0600, st_size=10, ...}) = 0"#, write], &a, &none),
+        ("made by two nodes", vec![creat, "1 close(5</d/b>) = 0", &creat2n, r#"20000001 fstat(3</d/a>, {st_mode=S_IFREG|0600, st_size=10, ...}) = 0"#, write], &a, &none),
         ("emptied by the trace", vec![app, "1 ftruncate(3</d/a>, 0) = 0", &e0, write], &none, &a),
         ("being emptied by the trace", vec![clone, app, "2 ftruncate(3</d/a>, 0 <unfinished ...>", &e0, "2 <... ftruncate resumed>) = 0", write], &none, &a),
         ("empty, then appended to again", vec![rdwr, &e0, "1 close(3</d/a>) = 0", app, write], &a, &none),
@@ -334,7 +350,7 @@ fn a_file_appended_to_is_the_traces_only_where_it_shows_so() {
         ("no name, where it was the directory", vec![r#"1 newfstatat(AT_FDCWD</d/a>, "", 0x7ffc00000000, 0) = -1 ENOENT (No such file or directory)"#, app, write], &none, &a),
         ("through a directory not there", vec![r#"1 openat(AT_FDCWD</d>, "nodir/../a", O_RDONLY) = -1 ENOENT (No such file or directory)"#, app, write], &none, &a),
         ("below a descriptor", vec![r#"1 faccessat(7</d>, "a", F_OK) = -1 ENOENT (No such file or directory)"#, app, write], &none, &a),
-        ("not there, and bytes in it when opened", vec![r#"1 access("/d/a", F_OK) = -1 ENOENT (No such file or directory)"#, app, r#"1 fstat(3</d/a>, {st_mode=S_IFREG|0644, st_size=3492, ...}) = 0"#, write], &none, &a),
+        ("not there, and bytes in it when opened", vec![r#"1 access("/d/a", F_OK) = -1 ENOENT (No such file or directory)"#, app, r#"1 fstat(3</d/a>, {st_mode=S_IFREG|0644, st_size=3492, ...}) = 0"#, write], &none, &none),
         ("not there on another node", vec![r#"1 access("/d/a", F_OK) = -1 ENOENT (No such file or directory)"#, "1 close(5</d/b>) = 0", r#"20000001 openat(AT_FDCWD</d>, "/d/a", O_WRONLY|O_CREAT|O_APPEND, 0644) = 3</d/a>"#], &none, &a),
         ("not there, and events lost", vec![r#"1 access("/d/a", F_OK) = -1 ENOENT (No such file or directory)"#, "--- aeiou: 3 event(s) lost", app, write], &none, &a),
         ("not there, and a mount since", vec![r#"1 access("/d/a", F_OK) = -1 ENOENT (No such file or directory)"#, r#"1 mount("/x", "/d", NULL, MS_BIND, NULL) = 0"#, app, write], &none, &a),
@@ -350,17 +366,18 @@ fn a_file_appended_to_is_the_traces_only_where_it_shows_so() {
         ("grown, then read", vec![rdwr, r#"1 ftruncate(3</d/a>, 4096) = 0"#, r#"1 read(3</d/a>, ""..., 100) = 100"#], &a, &none),
         // what another process appended is the trace's too
         ("two appending", vec![app, app2, r#"2 write(3</d/a>, ""..., 10) = 10"#, &e10], &none, &a),
+        ("two appending, one seeing bytes first", vec![app, app2, &e10, r#"2 write(3</d/a>, ""..., 10) = 10"#], &none, &none),
         ("two, one of them read-write", vec![rdwr, app2, r#"2 write(3</d/a>, ""..., 10) = 10"#, &e10], &none, &a),
         // and what a thread is still writing
         ("a write not shown done", vec![clone, rdwr, r#"2 write(3</d/a>, ""..., 10 <unfinished ...>"#, &e10, "2 <... write resumed>) = 10"], &a, &none),
         ("a copy into it", vec![rdwr, r#"1 sendfile(3</d/a>, 5</x/b>, NULL, 10) = 10"#, &e10], &a, &none),
         ("a copy out of it", vec![rdwr, r#"1 sendfile(5</x/b>, 3</d/a>, NULL, 10) = 10"#], &none, &none),
         ("a write of another file's not shown done", vec![clone, rdwr, r#"2 write(4</d/b>, ""..., 10 <unfinished ...>"#, &e10, "2 <... write resumed>) = 10"], &none, &none),
-        ("linked", vec![r#"link("/d/b", "/d/a") = 0"#, rdwr, &e10], &a, &none),
+        ("linked", vec![r#"link("/d/b", "/d/a") = 0"#, rdwr, &e10], &none, &a),
         ("touched and appended to", vec![rdwr, "1 close(3</d/a>) = 0", app, write], &none, &a),
-        // the bytes may be what a rename left out brought there, the trace's own
-        ("a rename left out", vec![r#"1 renameat2(AT_FDCWD</d>, "/d/b", AT_FDCWD</d>, "/d/a", RENAME_EXCHANGE) = 0"#, rdwr, &e10], &a, &none),
-        ("events lost", vec!["--- aeiou: 3 event(s) lost", rdwr, &e10], &a, &none),
+        // the bytes may be what a rename left out brought there, the trace's own or a person's
+        ("a rename left out", vec![r#"1 renameat2(AT_FDCWD</d>, "/d/b", AT_FDCWD</d>, "/d/a", RENAME_EXCHANGE) = 0"#, rdwr, &e10], &none, &a),
+        ("events lost", vec!["--- aeiou: 3 event(s) lost", rdwr, &e10], &none, &a),
     ] {
         let t = strace(&calls).replace(" --- aeiou: 3 event(s) lost <0.000010>", " --- aeiou: 3 event(s) lost");
         let h = exported_only(tag, &t);
@@ -383,7 +400,7 @@ fn a_file_appended_to_is_the_traces_only_where_it_shows_so() {
         // Python's `stat("")`, by what numpy and torch import
         ("no name, in its directory", [&[r#"chdir("/d/r/s") = 0"#, r#"stat("", 0x7ffc00000000) = -1 ENOENT (No such file or directory)"#][..], &log].concat(), json!([]), json!(["r/s/log"])),
         ("made, and events lost", [&[made, sub, "--- aeiou: 3 event(s) lost"][..], &log].concat(), json!(["r", "r/s"]), json!(["r/s/log"])),
-        ("made, and bytes in its log", [&[made, sub, log[0], r#"fstat(3</d/r/s/log>, {st_mode=S_IFREG|0644, st_size=3492, ...}) = 0"#][..], &log[1..]].concat(), json!(["r", "r/s"]), json!(["r/s/log"])),
+        ("made, and bytes in its log", [&[made, sub, log[0], r#"fstat(3</d/r/s/log>, {st_mode=S_IFREG|0644, st_size=3492, ...}) = 0"#][..], &log[1..]].concat(), json!(["r", "r/s"]), json!([])),
     ] {
         let h = exported_only(&format!("dir-{tag}"), &strace(&calls).replace("lost <0.000010>", "lost"));
         assert_eq!((&h["creates"], h.get("in_doubt").unwrap_or(&none)), (&creates, &doubt), "{tag}: {h}");

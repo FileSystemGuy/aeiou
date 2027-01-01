@@ -213,8 +213,9 @@ struct Open {
     /// Its open's line.
     line: usize,
     /// It may have made its file or found it, and no call through it has changed the file since
-    /// (`Exporter::fresh`).
+    /// (`Exporter::fresh`); and, of another open of that file meanwhile, which open that is.
     fresh: bool,
+    of: Option<usize>,
     append: bool,
 }
 
@@ -342,13 +343,16 @@ pub struct Exporter {
     fresh: BTreeMap<String, usize>,
     /// The files whose bytes the trace reads where only a call no line covers wrote them, by it.
     unfilled: BTreeMap<String, &'static str>,
-    /// Of `creates`, those such an open made, and of them those opened to append, whatever name a
-    /// rename gave them since: a person's log looks the same, so the header lists them apart.
+    /// Of `creates`, those such an open made, and of them those opened to append, or shown with bytes
+    /// by a trace that does not show all (`bytes_in`), whatever name a rename gave them since: a
+    /// person's looks the same, so the header lists them apart.
     unsure: HashSet<String>,
     /// The paths a call found nothing at (`nothing_at`), and whether the trace shows all that may
     /// have put a file there by now (`Tracer::shows_all`).
     absent: HashSet<String>,
     pub(crate) shows_all: bool,
+    /// Whether the trace is of one node so far: another's clock does not order its writes.
+    pub(crate) one_node: bool,
     in_doubt: BTreeMap<String, ()>,
     rets: HashMap<(usize, usize), Value>,
     ats: HashMap<(usize, usize), i64>,
@@ -414,6 +418,7 @@ impl Exporter {
             unsure: HashSet::new(),
             absent: HashSet::new(),
             shows_all: false,
+            one_node: true,
             in_doubt: BTreeMap::new(),
             rets: HashMap::new(),
             ats: HashMap::new(),
@@ -710,15 +715,17 @@ impl Exporter {
         }
         let p = e.path.as_deref().unwrap_or_default();
         let has = |f| e.flags.as_ref().is_some_and(|l| l.contains(&f));
-        if ok && !matches!(e.op, "stat" | "access") && !(e.op == "open" && has("RDONLY")) {
+        let opened = e.op == "open" && (has("RDONLY") || self.one_node && !has("TRUNC") && !has("EXCL"));
+        if ok && !matches!(e.op, "stat" | "access") && !opened {
             e.path.iter().chain(&e.to).for_each(|p| forget_under(&mut self.fresh, p));
         }
         if let (Some(fd), "write") = (e.fd, e.op) {
-            self.opens[fd].fresh = false;
+            self.changed(fd);
         }
         match e.op {
             "open" if ok => {
                 let (fd, n) = (e.fd.unwrap(), self.listed);
+                self.opens[fd].of = self.fresh.get(p).copied();
                 if self.opens[fd].creat {
                     self.make(p, end, has("EXCL"));
                 }
@@ -765,11 +772,11 @@ impl Exporter {
     }
 
     /// A call found bytes through open `oid` in its file, `path`, that no call of the trace put
-    /// there: where the open is the one taken to have made it, it found it there. Not once a rename
+    /// there: the open taken to have made it, this one or an earlier, found it there. Not once a rename
     /// was left out, which may have. Or it found the file empty (not `any`): nothing in it was a person's.
     pub fn held(&mut self, oid: usize, path: &str, any: bool) {
-        let Ok(p) = self.rel(path) else { return };
-        if self.first_pass() && self.opens[oid].fresh && self.fresh.get(&p) == Some(&oid) && !self.renames_left_out() {
+        let Some(p) = self.still_fresh(oid, path).filter(|p| any || self.fresh[p] == oid) else { return };
+        if !self.renames_left_out() {
             if !any {
                 self.unsure.remove(&p);
                 self.in_doubt.remove(&p);
@@ -782,16 +789,24 @@ impl Exporter {
         }
     }
 
-    /// The file `held` was asked of, still listed, has bytes no call through its open `oid` put
-    /// there: whatever else tells it from a person's, the doubt stays.
-    pub fn bytes_in(&mut self, oid: usize, path: &str) {
-        let Ok(p) = self.rel(path) else { return };
-        if self.first_pass() && self.opens[oid].fresh && self.fresh.get(&p) == Some(&oid) {
-            if self.opens[oid].append {
+    /// The file `held` was asked of, still listed, has bytes no call shown done put there: whatever
+    /// else tells it from a person's, it is in doubt, unless they may be those of a write of the
+    /// trace's in flight (`writing`) and the open is not one to append.
+    pub fn bytes_in(&mut self, oid: usize, path: &str, writing: bool) {
+        if let Some(p) = self.still_fresh(oid, path) {
+            if self.opens[oid].append || !writing {
                 self.in_doubt.insert(p.clone(), ());
             }
             self.unsure.insert(p);
         }
+    }
+
+    /// The path of open `oid`'s file, where that is one an open of the trace may have made or found
+    /// and no call through any open of it has changed it since (`fresh`).
+    fn still_fresh(&self, oid: usize, path: &str) -> Option<String> {
+        let p = self.rel(path).ok().filter(|_| self.first_pass())?;
+        let by = self.opens[oid].of.unwrap_or(oid);
+        (self.opens[by].fresh && self.fresh.get(&p) == Some(&by)).then_some(p)
     }
 
     /// A call was told that `path`, as it named it, is not there, and no call had shown it there.
@@ -822,7 +837,8 @@ impl Exporter {
 
     /// The file of open `oid` may have been changed by a call no line covers.
     pub fn changed(&mut self, oid: usize) {
-        self.opens[oid].fresh = false;
+        let by = self.opens[oid].of.unwrap_or(oid);
+        self.opens[by].fresh = false;
     }
 
     /// `path`, absolute, shown by a call no op covers.
@@ -999,13 +1015,15 @@ impl Exporter {
         let lane = self.lane(when.0);
         let mut ops = Vec::new();
         for (op, oid, off, nbytes) in members {
+            if *op != "read" {
+                self.changed(*oid);
+            }
             let o = &mut self.opens[*oid];
             o.names(op);
             if *op == "read" {
                 o.reads = true;
             } else {
                 o.writes = true;
-                o.fresh = false;
             }
             match o.first_lane {
                 None => o.first_lane = Some(lane),

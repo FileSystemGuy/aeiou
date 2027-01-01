@@ -3491,12 +3491,13 @@ the option too: after a replay it is the application's data under its new name, 
 before a second one. One that was there before the trace, which the application's rename replaced and no call showed,
 is to be moved aside by hand: the run cannot tell the two apart. Since 2026-12-31 (RC8) neither is a file
 an `O_CREAT` open without `O_EXCL` or `O_TRUNC` may have made or found taken for the trace's own where the trace
-shows better: one in which that open then finds bytes (a read, an `lseek` to the end, a copy out of it) before
+shows better: one in which that open, or another of the trace, then finds bytes (a read, an `lseek` to the end, an `fstat`, a copy out of it) before
 any call shown, or begun and not shown to return, may have put them there was there before, and is in no list; and one
+found so where the trace may not show what put them there (lost events, a hard link, an `io_uring` under `strace`, a rename left out), or
 opened with `O_APPEND`, with nothing to tell by (a file is the trace's own in a directory its `mkdir` made, where a
 call found nothing at the file's own path before, and where that open's first `lseek` to the end or `fstat` shows no byte in it: a person's
 empty file is then removed by the option; none of the three counts in a capture set of several nodes, after lost events, a mount, an
-`io_uring` under `strace`, or a rename left out, nor against bytes that open then finds), is in the header's `in_doubt`, under each name a rename gave it: absent
+`io_uring` under `strace`, or a rename left out, nor against bytes then found), is in the header's `in_doubt`, under each name a rename gave it: absent
 before a run as those of `creates`, never removed for it, and refused as perhaps the person's own (not with the option where that
 empties an output namespace's root it is in, or another trace of the abstract made it). An export of v0.10.4 or
 before has both in `creates` (a log appended to was deleted by the option). A trace that removes, renames, or renames

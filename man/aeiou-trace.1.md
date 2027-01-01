@@ -1270,10 +1270,15 @@ of each node's trace and offset. A set's requests are not read as one: read a no
   where a lane is another's thread or its process ended, `"processes"`, each lane's
   `[process, when it had ended or null]`, which `digest` reads and a run does not;
   where an open that would have made or found its file (`O_CREAT`, no `O_EXCL` or
-  `O_TRUNC`) then found bytes in it that no call had written, the file was there before and is not
-  listed, and where it was opened to append and nothing tells (that it is in a directory the trace
+  `O_TRUNC`) was then shown with bytes in it (by a read, an `lseek` to its end, or an `fstat`) that no call
+  of the trace wrote, the file was there before and is not listed; where the trace may not show what
+  wrote them, or where it was opened to append and nothing tells (that it is in a directory the trace
   made, that nothing was at its own path before, or that it was empty when opened), it is in `"in_doubt"` instead, which
-  must not exist before a run either and is never removed; and, where it renamed what was there before it, `"moved_to"`, those new names,
+  must not exist before a run either and is never removed: a log the trace did make, and says nothing of (`echo x >> run.log`
+  of `dash`, or of `bash` in an eBPF capture, which does not record the size `fstat` gave; `touch run.log`, then `>>`), is so refused
+  on a second replay, with `--clean-namespaces` too, until you remove it. A file opened neither to append nor to truncate, with no size
+  shown (`truncate -s`, `dd conv=notrunc`, `fallocate -l`), is taken as made and listed, a person's too, which the option then
+  removes: replay such a trace on a copy; and, where it renamed what was there before it, `"moved_to"`, those new names,
   which must not exist before a run and are never removed; a trace that writes to, cuts, removes, renames,
   or renames over what it did not make does so at each replay, so replay it on a copy), then lines `{"lane", "t", "dur", "op", "fd", "path", ...}` with the
   schema's field names and enum words, `t` the call's start in nanoseconds from the
