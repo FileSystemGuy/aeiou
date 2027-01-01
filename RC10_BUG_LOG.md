@@ -80,3 +80,18 @@ each mending. A fix that moves a published number is not here until the user has
 - **Evidence:** test_cc_timing_counts_the_sessions_and_not_the_sub_agents_files fails before and
   passes after; on real transcripts the count is the main sessions' and no other number of the
   output changes.
+
+## 5. heldout.py stopped in the middle with a KeyError ('mainFb', 'subFb') on a fit of few sessions
+
+- **Level:** S2, rare
+- **Where:** `workloads/kvcache/lmcache-local-disk/kit/heldout.py` (`generate`)
+- **Found by:** `heldout.py check` with the fits of each half of forty AgentX sessions
+  ('subFb'); the attacker's 81 fits of 1 to 8 sessions.
+- **Defect:** The fit held no step after a fresh prompt of some size, most often the main
+  agent's (`mainFb`), and the generator looked that row up; check lost its remaining cases.
+- **Fix:** The step is an extension, what `agentx.py sessions` itself gives a class of no steps.
+  A fit with the row draws as before.
+- **Evidence:** test_heldout_draws_a_step_after_a_fresh_prompt_that_the_fit_never_saw_one_follow
+  fails before and passes after; the check that stopped after 8 of 16 cases ends with all 16; of
+  81 fits of 1 to 8 corpus sessions 19 stopped on such a missing row before and none after (2
+  still stop on another, 'z_sub', listed in RC10_MINOR.md).

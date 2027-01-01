@@ -170,7 +170,7 @@ def generate(D, seed):
                     yield pri, kept, 'C'
                     continue
             if last in ('Fs', 'Fb'):
-                k = kind(G['afterF'][who + last])
+                k = kind(G['afterF'].get(who + last, {'E': 1.0}))      # none seen in the fit: an extension, as `agentx.py sessions`'s `mix` gives
             elif who == 'main':
                 k = kind({a: b for a, b in W['steps'].items() if a != 'D'})
                 if k != 'F' and len(pri) * BL < .5 * rm and r.random() < W['p_D_small']:

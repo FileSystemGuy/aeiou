@@ -974,6 +974,20 @@ def test_heldout_check_judges_each_half_s_fit_on_the_other_half(tmp_path, sessio
     assert r.returncode == 2 and "one of the arguments --fit --half --whole is required" in r.stderr
 
 
+def test_heldout_draws_a_step_after_a_fresh_prompt_that_the_fit_never_saw_one_follow(monkeypatch, session_fit):
+    """A fit of few sessions may hold a fresh prompt and no step after one of its size: `check` and `replay` stopped in the middle
+    with KeyError: 'subFb' (RC10). The step is an extension, as `agentx.py sessions` gives a class of no steps."""
+    ho = _kit(monkeypatch, "heldout")
+    D = json.loads(session_fit[1].read_text())
+    for c in D["classes"]:
+        c["main"]["steps"] = c["sub"]["steps"] = {"F": 0.5, "E": 0.5}
+    D["glob"]["afterF"] = {w + f: {"E": 1.0} for w in ("main", "sub") for f in ("Fb", "Fs")}
+    want = [ho.generate(D, s) for s in range(20)]                         # the four rows there
+    for gone in ("mainFb", "mainFs", "subFb", "subFs"):
+        del D["glob"]["afterF"][gone]
+        assert [ho.generate(D, s) for s in range(20)] == want, gone
+
+
 def test_heldout_draws_a_session_s_row_and_its_pace_together(monkeypatch, session_fit):
     """`heldout.generate` draws one of its class's session rows (brief item 74, 2026-12-09) and takes
     from it together the main agent's requests, whether it has sub-agents, its batches, their shared
