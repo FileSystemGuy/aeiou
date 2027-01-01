@@ -106,6 +106,9 @@ is what a `dcp_save` run wrote, checked by its namespace manifest.
   model and AdamW under FSDP2 on two ranks, 3 of 4 and 33.4 % for one under DDP; 2026-12-31: 50 of
   75 and 50.1 % under HSDP, two replicas of two ranks). It counts the parts at offset zero, rank 0's on
   a mesh of ranks in order; another rank's own state, a later pipeline stage's, is counted too, and it says so.
+- A load of the whole checkpoint, as a resume's: a job that takes some of its keys alone (`dcp.load({"model": …})` of a
+  trainer's `{"model": …, "optim": …}`, to evaluate or fine-tune) reads only theirs (2026-12-31, a small model: 30 reads and 31 MB a rank where
+  the plan has 79 and 75 MB). `kit/params.py` says on stderr what each key holds.
 - An item that is no tensor (an epoch, an `lr`) is kept as the tensor whose item is nearest its
   length: the real load issues about three seeks for one where the abstract issues 26.
 - `.metadata` was traced only below one buffer; its reads above one are an extrapolation.
@@ -142,7 +145,7 @@ two processes that open `__0_0.distcp` and `__1_0.distcp`.
 
 `kit/params.py` reads the checkpoint's `.metadata` for the items of rank 0's shard in file order
 (storage bytes, offsets) and the order `dcp.load` takes them in, and says on stderr what a rank
-reads from other ranks' files, which the parameters do not hold (Limits). It refuses a checkpoint
+reads from other ranks' files, which the parameters do not hold, and what each top-level key holds, where there are several (Limits). It refuses a checkpoint
 whose ranks saved several files each (`FileSystemWriter(thread_count=2)`): the abstract's read one.
 
 A cold read on the wire needs the checkpoint out of the client's page cache; without root,

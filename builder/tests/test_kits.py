@@ -1991,6 +1991,32 @@ def test_dcp_load_params_reads_a_nested_state_dict_in_its_own_order(monkeypatch)
     assert order(flat) == order(flat, None) == ["layer1.w", "layer10.w", "layer2.w"]
 
 
+def test_dcp_load_params_says_the_bytes_under_each_key_of_a_checkpoint_of_several(monkeypatch):
+    """`dcp.load({"model": ...})` of a trainer's checkpoint reads the model alone, and the parameters are a load of all:
+    said, with what each key holds, where a key less would be another load (RC9)."""
+    import collections
+    dp = _load(monkeypatch, ROOT / "workloads/checkpointing/dcp-load/kit/params.py", "dcp_keys")
+    Index = collections.namedtuple("MetadataIndex", "fqn offset")
+    Storage = collections.namedtuple("StorageInfo", "relative_path offset length")
+    Metadata = collections.namedtuple("Metadata", "storage_data state_dict_metadata planner_data")
+
+    def said(items, planner=True):
+        names = {".".join(map(str, p)): p for p, _ in items}
+        return dp.keys(Metadata({Index(n, None): Storage("__0_0.distcp", 0, size) for n, (_, size) in zip(names, items)}
+                                | {Index("model.w", (4,)): Storage("__1_0.distcp", 0, 10**9)}, {}, names if planner else None))
+    trainer = [(("model", "w"), 40_000), (("model", "b"), 2_000), (("optim", "state", "w", "exp_avg"), 80_000), (("optim", "param_groups", 0), 500), (("step",), 400)]
+    assert "(optim 80,500 bytes, model 42,000 bytes, step 400 bytes in rank 0's file)" in said(trainer)
+    # torch's tutorial saves one key, "app", with both under it
+    assert "(app.optim 80,500 bytes, app.model 42,000 bytes, app.step 400 bytes in" in said([(("app", *p), n) for p, n in trainer])
+    assert "k0 9,000 bytes, k1 9,000 bytes, k2 9,000 bytes, k3 9,000 bytes, k4 9,000 bytes, and 3 more of 27,000 bytes in" in said([((f"k{i}", "w"), 9_000) for i in range(8)])
+    for quiet in ([((f"layer{i}.w",), 5_000) for i in range(300)],                  # a model's own state dict: every tensor a key
+                  [(("model", f"layer{i}.w"), 5_000) for i in range(300)],          # the same under one key
+                  [(("model", "w"), 400_000), (("step",), 400), (("epoch",), 400)],  # a counter or two beside it: under a hundredth
+                  [(("w",), 5_000)], [(("model", "w"), 5_000)], []):
+        assert said(quiet) is None
+    assert said(trainer, planner=False) is None                                     # a planner that flattens nothing: names alone
+
+
 # --- kit scripts run whole against the stand-ins of builder/tests/standins/ (test fakes) ---------
 # Each test runs the script as its README does, the stand-ins first on its path, and checks what it
 # asked of the library against the kit's README and the committed case it was traced for.

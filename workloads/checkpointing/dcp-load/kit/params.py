@@ -6,7 +6,8 @@ keys sorted, what each holds as it stands, which `planner_data` records: `model.
 An item that is no tensor (an epoch, an optimizer's `lr`) has its length in the file alone: it is kept as the
 tensor whose item is nearest that length (its reads are then right within a few, its seeks some 23 too many). State several ranks hold alike is saved once, in one rank's file, and read by
 every rank from there; the abstract's ranks read their own file only, so what rank 0 reads elsewhere is
-left out, and said on stderr (2026-12-30). A rank that saved several files (FileSystemWriter's `thread_count`
+left out, and said on stderr (2026-12-30). They are a load of every key the checkpoint has; a job that loads some of
+them (the model of a trainer's checkpoint) reads less, and stderr gives the bytes under each (2026-12-31). A rank that saved several files (FileSystemWriter's `thread_count`
 above 1) is refused: the abstract's ranks read one."""
 import json, math, os, pickle, re, sys
 
@@ -51,6 +52,26 @@ def elsewhere(m):
             "about the items' share)")
 
 
+def keys(m):
+    """The bytes under each of the state dict's top-level keys in rank 0's file (under one key alone, those below it), in
+    words, for a job that loads some of them; None for a state dict of bare tensors, or where all but one key are under a hundredth."""
+    planned = getattr(m, "planner_data", None) or {}
+    paths = [(planned.get(k.fqn, (k.fqn,)), v.length) for k, v in m.storage_data.items() if v.relative_path == OWN]
+    n = 0
+    while paths and all(len(p) > n + 1 and p[n] == paths[0][0][n] for p, _ in paths):
+        n += 1
+    size = {}
+    for p, length in paths:
+        size[p[:n + 1]] = size.get(p[:n + 1], 0) + length
+    most = sorted(size.items(), key=lambda kv: -kv[1])
+    if all(len(p) == n + 1 for p, _ in paths) or 100 * sum(b for _, b in most[1:]) < sum(size.values()):
+        return None
+    held = ", ".join(f"{'.'.join(map(str, k))} {b:,} bytes" for k, b in most[:5])
+    if len(most) > 5:
+        held += f", and {len(most) - 5} more of {sum(b for _, b in most[5:]):,} bytes"
+    return f"these parameters load all the checkpoint holds ({held} in rank 0's file), as a resume does: a job that loads some of these keys alone reads only theirs"
+
+
 def main():
     import torch.distributed.checkpoint  # noqa: F401  (the classes the pickle names)
     ckpt, step, doc = sys.argv[1], int(sys.argv[2]), sys.argv[3]
@@ -58,6 +79,8 @@ def main():
         m = pickle.load(f)
     p = params(m, os.path.getsize(os.path.join(ckpt, ".metadata")), step, doc)
     if said := elsewhere(m):
+        print(f"params.py: {said}", file=sys.stderr)
+    if said := keys(m):
         print(f"params.py: {said}", file=sys.stderr)
     print(json.dumps(p))
 
