@@ -382,8 +382,12 @@ every such length finds a path twice within a pass: a draw that repeats too seld
 (1,600 touches of 20,000 files) stays undecided; and a file that comes again for another part of it is no
 draw of files: where the opens of one file began their reads at different offsets (a loader that
 opens a shard for each record), or mapped it, which shows no part, the draw stands only where the
-parts, each a file and where in it (`parts` how many), come again as a draw's do and are not
-blocks that may hold several records, else the verdict is the parts'; no repeat at all decides nothing unless the corpus (`--candidates`) is
+parts, each a file and where in it (`parts` how many), come again as a draw's do, each file's first and last
+part (a head or an index, which each worker may read) left aside, and are not blocks that may hold several records, else the verdict is the
+parts'; no draw either where most of the files, or of their parts, were touched the same number of times and the
+rest fewer, as a loader that reads a whole file or row group for each record of it makes them in a whole epoch
+(in a part of one a trace cannot tell it from a draw, and the verdict is
+still `choose`); and one file opened again for other parts of it, or mapped again, is no pass over a set; no repeat at all decides nothing unless the corpus (`--candidates`) is
 small enough that a draw would have repeated (the birthday bound, at 5 %), and then the
 verdict says how many touches would decide it. *Order* within a pass (`sequential`,
 `permuted`, `other`) and the bytes per open (`constant`, `per-path`, `drawn`) are judged

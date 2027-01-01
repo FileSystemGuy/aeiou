@@ -585,12 +585,13 @@ struct Touch {
     within: Option<Box<Within>>,
 }
 
-/// Where an open's data began, its runs joined where they touch: the offsets by their hash, the
+/// Where an open's data began, its runs joined where they touch: the offsets by their hash, the last, the
 /// power of two they are all multiples of (as a mask, 0 where the one offset is 0), and the
 /// shortest run that begins past the file's first byte.
 #[derive(Default, Clone, Copy)]
 struct BeganAt {
     offsets: u64,
+    last: i64,
     bits: u64,
     shortest: i64,
 }
@@ -609,7 +610,7 @@ impl BeganAt {
         let mut h = Fx::default();
         joined.iter().for_each(|r| h.write_u64(r.0 as u64));
         let past = || joined.iter().filter(|r| r.0 > 0);
-        BeganAt { offsets: h.finish(), bits: past().fold(0, |b, r| b | r.0 as u64), shortest: past().map(|r| r.1 - r.0).min().unwrap_or(i64::MAX) }
+        BeganAt { offsets: h.finish(), last: joined.last().map_or(0, |r| r.0), bits: past().fold(0, |b, r| b | r.0 as u64), shortest: past().map(|r| r.1 - r.0).min().unwrap_or(i64::MAX) }
     }
 }
 
@@ -2264,6 +2265,11 @@ struct Parts {
     /// A number for each read's part, the path and where in it its data began: one of its own for
     /// a file that was mapped, whose parts the trace does not show.
     ids: Vec<u32>,
+    /// The same, without a lane's touches of the part it touched last: a file's head tried several
+    /// times over, or a read made again, is no second touch.
+    anew: Vec<u32>,
+    /// The path of each part, by its number, and the last place in it its data began.
+    of: Vec<(u32, i64)>,
     mapped: bool,
     /// The parts begin on blocks, and are no longer than a reader that reads whole blocks (stdio)
     /// makes of several records in one.
@@ -2275,52 +2281,101 @@ struct Parts {
 /// record touches it, is not the sample touched again. Where a file is opened several times in a
 /// row, its header by an open of its own say, a lane's opens of it in a row are one read of it.
 fn parts_read(touches: &[&Touch]) -> Option<Parts> {
-    let (mut reads, mut last): (Vec<(u32, Vec<u64>)>, HashMap<i64, usize>) = (vec![], HashMap::default());
+    let mapped: HashSet<u32> = touches.iter().filter(|t| t.mapped).map(|t| t.path).collect();
+    let mut first: HashMap<u32, u64> = HashMap::default();
+    if mapped.is_empty() && touches.iter().all(|t| *first.entry(t.path).or_insert(t.began_at.offsets) == t.began_at.offsets) {
+        return None;
+    }
+    let (mut reads, mut last): (Vec<(u32, Vec<u64>, i64, i64)>, HashMap<i64, usize>) = (vec![], HashMap::default());
     for t in touches {
         match last.get(&t.lane) {
-            Some(&i) if reads[i].0 == t.path => reads[i].1.push(t.began_at.offsets),
+            Some(&i) if reads[i].0 == t.path => {
+                reads[i].1.push(t.began_at.offsets);
+                reads[i].3 = reads[i].3.max(t.began_at.last);
+            }
             _ => {
                 last.insert(t.lane, reads.len());
-                reads.push((t.path, vec![t.began_at.offsets]));
+                reads.push((t.path, vec![t.began_at.offsets], t.lane, t.began_at.last));
             }
         }
     }
-    let in_rows = touches.len() * 2 >= reads.len() * 3;
-    if !in_rows {
-        reads = touches.iter().map(|t| (t.path, vec![t.began_at.offsets])).collect();
+    // one file's opens are all in a row, whatever they are for
+    if touches.len() * 2 < reads.len() * 3 || touches.iter().all(|t| t.path == touches[0].path) {
+        reads = touches.iter().map(|t| (t.path, vec![t.began_at.offsets], t.lane, t.began_at.last)).collect();
     }
     for r in &mut reads {
         r.1.sort_unstable();
         r.1.dedup();
     }
-    let mapped: HashSet<u32> = touches.iter().filter(|t| t.mapped).map(|t| t.path).collect();
-    let mut first: HashMap<u32, &[u64]> = HashMap::default();
-    if mapped.is_empty() && !in_rows && reads.iter().all(|(path, at)| *first.entry(*path).or_insert(at) == at.as_slice()) {
-        return None;
-    }
     let mut seen: HashMap<(u32, &[u64], usize), u32> = HashMap::default();
-    let ids = reads.iter().enumerate().map(|(i, (path, at))| {
+    let (mut ids, mut anew, mut of, mut before) = (vec![], vec![], vec![], HashMap::<i64, u32>::default());
+    for (i, (path, at, lane, last)) in reads.iter().enumerate() {
         let n = seen.len() as u32;
-        *seen.entry((*path, at, if mapped.contains(path) { i + 1 } else { 0 })).or_insert(n)
-    }).collect();
+        let id = *seen.entry((*path, at, if mapped.contains(path) { i + 1 } else { 0 })).or_insert(n);
+        if id == n {
+            of.push((*path, *last));
+        }
+        ids.push(id);
+        if before.insert(*lane, id) != Some(id) {
+            anew.push(id);
+        }
+    }
     let block = 1i64 << touches.iter().fold(0, |b, t| b | t.began_at.bits).trailing_zeros().min(40);
     let shortest = touches.iter().map(|t| t.began_at.shortest).min().unwrap_or(0);
-    Some(Parts { ids, mapped: !mapped.is_empty(), blocks: block >= 4096 && shortest < 3 * block })
+    Some(Parts { ids, anew, of, mapped: !mapped.is_empty(), blocks: block >= 4096 && shortest < 3 * block })
 }
 
-/// A selection of files that came out a draw, by what its opens read of them (RC10): the draw
-/// stands where the parts come again as a draw's do too; else what the parts show, which a file
-/// that comes again for another part is not against.
-fn selection_by_parts(files: Value, parts: &Parts, lanes: usize, tid: usize) -> Value {
-    let by = selection_of(&parts.ids, &epochs_of(&parts.ids), lanes, None, &mut BTreeMap::new(), tid);
-    if by["verdict"] == "choose" && !parts.blocks {
-        return files;
+impl Parts {
+    /// What the parts show, and the touches that show it. A file's head or its foot, an index read
+    /// once by each worker or for each record, comes again among parts that do not, and a few such
+    /// repeats pass for a draw from many: a draw stands only where it does without the first and the
+    /// last part of each file, unless those are most of what was read.
+    fn judged(&self, lanes: usize) -> (Value, Vec<u32>) {
+        let judge = |ids: &[u32]| selection_of(ids, &epochs_of(ids), lanes, None, &mut BTreeMap::new(), 0);
+        let all = judge(&self.ids);
+        if all["verdict"] != "choose" {
+            return (all, self.ids.clone());
+        }
+        let mut ends: HashMap<u32, (i64, i64)> = HashMap::default();
+        for &(path, at) in &self.of {
+            let e = ends.entry(path).or_insert((at, at));
+            *e = (e.0.min(at), e.1.max(at));
+        }
+        let end = |i: u32| {
+            let (path, at) = self.of[i as usize];
+            at == ends[&path].0 || at == ends[&path].1
+        };
+        let rest: Vec<u32> = self.anew.iter().copied().filter(|&i| !end(i)).collect();
+        if rest.len() * 3 < self.anew.len() {
+            return (all, self.ids.clone());
+        }
+        let by = judge(&rest);
+        match by["verdict"].as_str() {
+            Some("choose") => (all, self.ids.clone()),
+            _ => (by, rest),
+        }
     }
-    let (k, n) = (parts.ids.len(), parts.ids.iter().collect::<HashSet<_>>().len());
-    let mut out = json!({"verdict": "undecided", "consistent": ["consume", "choose"], "refuted": {}, "consume": {"epoch": files["choose"]["touches_per_path"]["n"]}});
+}
+
+/// A selection that came out a draw of files, or passes over one file, by what its opens read of
+/// them (RC10): a draw stands where the parts come again as a draw's do too; else what the parts
+/// show, which a file that comes again for another part is not against. Over one file (nanoGPT's
+/// `get_batch`, a memory map made for each batch) every touch is a pass, whatever it reads.
+fn selection_by_parts(files: Value, d: usize, parts: &Parts, lanes: usize) -> Value {
+    let (by, ids) = parts.judged(lanes);
+    let (k, n) = (ids.len(), ids.iter().collect::<HashSet<_>>().len());
+    if by["verdict"] == "choose" && !parts.blocks {
+        if files["verdict"] == "choose" {
+            return files;
+        }
+        let mut out = by;
+        out["parts"] = json!(n);
+        return out;
+    }
+    let mut out = json!({"verdict": "undecided", "consistent": ["consume", "choose"], "refuted": {}, "consume": {"epoch": d}});
     let source = "the application's sampler, or the trace of a second whole pass";
     if parts.mapped {
-        out["settles"] = json!("the application's source: its files were mapped, which shows no part of them read, and a file that comes again may be opened for another record");
+        out["settles"] = json!("the application's source: its files were mapped, which shows no part of them read, and a file that comes again may be opened for another record, or drawn again");
         return out;
     }
     (out["parts"], out["consume"]) = (json!(n), by["consume"].clone());
@@ -2334,8 +2389,31 @@ fn selection_by_parts(files: Value, parts: &Parts, lanes: usize, tid: usize) -> 
     if let Some(why) = by["refuted"]["choose"].as_str() {
         out["refuted"]["choose"] = json!(format!("by the parts of its files it read, each a path and where in it: {}", why.replace("paths", "parts")));
     }
-    out["settles"] = if by["verdict"] == "undecided" { json!(format!("{source}: {k} reads of its files read {n} parts of them, so a file that comes again may be opened for another record")) } else { json!("decided") };
+    out["settles"] = if by["verdict"] == "undecided" { {
+        let or = if out["refuted"]["choose"].is_null() { " (`consume`), or drawn again and read elsewhere (`choose`)" } else { "" };
+        json!(format!("{source}: {k} reads of its files read {n} parts of them, so a file that comes again may be opened for another record{or}"))
+    } } else { json!("decided") };
     out
+}
+
+/// Where most of `ids` were touched the same number of times, two or more, the rest fewer, and a
+/// draw touches so many alike less than once in 1,000,000: why no draw with replacement made them. A loader that
+/// reads a whole file, or a row group, for each record of it touches each as often as it has
+/// records, but the last of a file, which has fewer (RC10).
+fn alike_but_a_few(ids: &[u32]) -> Option<String> {
+    let (mut times, mut alike): (HashMap<u32, u64>, BTreeMap<u64, usize>) = Default::default();
+    ids.iter().for_each(|&i| *times.entry(i).or_insert(0) += 1);
+    times.values().for_each(|&c| *alike.entry(c).or_insert(0) += 1);
+    let (&c, &m) = alike.iter().max_by_key(|a| a.1)?;
+    if c < 2 || alike.keys().last() != Some(&c) {
+        return None;
+    }
+    // at the rate that gives `c` the best chance, and no less likely than Chernoff's bound says
+    let l = rate_of(c as f64);
+    let q = (c as f64 * l.ln() - ln_fact(c)).exp() / f64::exp_m1(l);
+    let (d, share) = (times.len() as f64, m as f64 / times.len() as f64);
+    let apart = share * (share / q).ln() + if share < 1.0 { (1.0 - share) * ((1.0 - share) / (1.0 - q)).ln() } else { 0.0 };
+    (share > q && (-d * apart).exp() < 1e-6).then(|| format!("{m} of {} touched {c} times each, as a draw with replacement touches so many alike with probability below 1e-06", times.len()))
 }
 
 /// Adjacent pairs of `seqs` by rank: how many, how many ascend, how many step by one, and the
@@ -2828,10 +2906,21 @@ fn fact_bound(tp: &Template, part: &Part, fact: &str) -> Option<(i64, String)> {
         }
         "passes" if part.kind == "set" => {
             let paths: Vec<u32> = part.paths(tp).collect();
-            let mut n = passes_shown(&paths);
-            // files opened again for other parts of them: passes that are no permutation's are the parts'
-            if let Some(parts) = parts_read(&part.touches(tp)).filter(|_| n >= 2 && !equal_passes(full_passes(&epochs_of(&paths)), paths.iter().collect::<HashSet<_>>().len() as i64)) {
-                n = n.min(passes_shown(&parts.ids));
+            let (mut n, d) = (passes_shown(&paths), paths.iter().collect::<HashSet<_>>().len());
+            // files opened again for other parts of them, or for another record of the same: passes
+            // that are no permutation's are the parts', where those are shown to be passes
+            let touches = part.touches(tp);
+            let lanes = touches.iter().map(|t| t.lane).collect::<HashSet<_>>().len();
+            if n >= 2 && (d == 1 || selection_of(&paths, &epochs_of(&paths), lanes, None, &mut BTreeMap::new(), 0)["verdict"] != "consume") {
+                if let Some(parts) = parts_read(&touches) {
+                    let (by, ids) = parts.judged(lanes);
+                    if by["verdict"] != "consume" {
+                        return None;
+                    }
+                    n = n.min(passes_shown(&ids));
+                } else if d > 1 && !Passes::of(&paths).refute_a_draw() && alike_but_a_few(&paths).is_some() {
+                    return None;
+                }
             }
             Some((n, format!("the trace shows {n} full passes over the set")))
         }
@@ -2907,10 +2996,15 @@ fn site_of(tp: &Template, part: &Part, facts: &BTreeMap<String, i64>, candidates
             let c = facts.get("candidates").copied().or(candidates);
             s["epochs"] = json!(epochs_seen.iter().map(Vec::len).collect::<Vec<_>>());
             s["selection"] = selection_of(&paths, &epochs_seen, lanes.len(), c, notes, tp.id);
-            if s["selection"]["verdict"] == "choose" {
-                if let Some(parts) = parts_read(&touches) {
-                    s["selection"] = selection_by_parts(s["selection"].take(), &parts, lanes.len(), tp.id);
-                }
+            let (draw, d) = (s["selection"]["verdict"] == "choose", paths.iter().collect::<HashSet<_>>().len());
+            let parts = if draw || d == 1 && s["selection"]["verdict"] == "consume" { parts_read(&touches) } else { None };
+            if let Some(parts) = &parts {
+                s["selection"] = selection_by_parts(s["selection"].take(), d, parts, lanes.len());
+            }
+            if let Some(why) = alike_but_a_few(parts.as_ref().map_or(&paths, |p| &p.ids)).filter(|_| draw && s["selection"]["verdict"] == "choose") {
+                let what = if parts.is_some() { "parts of its files" } else { "paths" };
+                s["selection"] = json!({"verdict": "undecided", "consistent": ["consume"], "consume": {"epoch": d}, "refuted": {"choose": format!("{what}: {why}")},
+                    "settles": "the application's sampler: what is read whole for each record of it comes again in one pass over the records"});
             }
             s["order"] = order_of(&lanes, &epochs_seen, &ranks);
             s["shares"] = shares_of(&lanes);
@@ -5328,6 +5422,49 @@ mod tests {
             let (s, _) = opened_for(&files.iter().enumerate().map(|(k, &i)| (i, read(k))).collect::<Vec<_>>(), &[]);
             assert_eq!(s["selection"]["verdict"], "choose", "{}", s["selection"]);
         }
+    }
+
+    /// RC10: a head or an index read again and again among records each read once, and what is read
+    /// whole for each record of it, were draws, decided, or whole passes; and one file's touches
+    /// passes, whatever they read.
+    #[test]
+    fn what_is_read_again_for_other_records_is_no_draw() {
+        let says = [json!({"template": "s/{a:04}.bin", "question": "selection", "answer": "consume"}), json!({"template": "s/{a:04}.bin", "fact": "passes", "value": 1})];
+        let pread = |at: usize, n: usize| vec![format!("pread64({f}, \"\"..., {n}, {at}) = {n}", f = "{f}")];
+        let rec = |r: usize| (r / 150, pread(10_000 + r % 150 * 9001, 4000 + r % 7));
+        let head = |f: usize| (f, pread(0, 8192));
+        let r = &mut numbers(3);
+        let recs: Vec<_> = shuffled((0..1460).collect(), r).into_iter().map(rec).collect();
+        // `tarfile.open` tries its compressions, each by an open that reads the head
+        let tried: Vec<_> = (0..10).flat_map(|f| vec![head(f); 3]).chain(recs.clone()).collect();
+        // each of two workers reads a shard's index when it first needs it
+        let mut met = HashSet::default();
+        let lazy: Vec<_> = recs.iter().enumerate().flat_map(|(k, x)| if met.insert((k % 2, x.0)) { vec![head(x.0), x.clone()] } else { vec![x.clone()] }).collect();
+        let mut again = recs.clone();
+        again.insert(700, recs[699].clone());
+        for (opens, what) in [(tried, "heads tried"), (lazy, "an index a worker"), (again, "one read again")] {
+            let (s, rejected) = opened_for(&opens, &says);
+            assert_eq!((&s["selection"]["verdict"], &rejected), (&json!("undecided"), &json!([])), "{what}: {}", s["selection"]);
+        }
+
+        // six files of eight row groups, each read whole for each of its 25 records, the last of 8
+        let group = |r: usize| (r / 200, pread(r % 200 / 25 * 1_000_003, 400_000));
+        let whole = |r: usize| (r / 100, pread(0, 400_000));
+        for (n, read) in [(1183, &group as &dyn Fn(usize) -> (usize, Vec<String>)), (967, &whole)] {
+            let (s, rejected) = opened_for(&shuffled((0..n).collect(), r).into_iter().map(read).collect::<Vec<_>>(), &says);
+            assert_eq!((&s["selection"]["verdict"], &s["selection"]["consistent"], &rejected), (&json!("undecided"), &json!(["consume"]), &json!([])), "{}", s["selection"]);
+            let (s, _) = opened_for(&(0..n).map(|_| read(r(n))).collect::<Vec<_>>(), &[]);
+            assert_eq!(s["selection"]["verdict"], "choose", "{}", s["selection"]);
+        }
+
+        // one file: mapped anew for each batch, or its records drawn; read whole it is passes as before
+        let chosen = [json!({"template": "s/{a:04}.bin", "question": "selection", "answer": "choose"})];
+        let map = vec!["mmap(NULL, 1048576, PROT_READ, MAP_SHARED, {f}, 0) = 0x7f0000000000".to_string()];
+        let (s, rejected) = opened_for(&vec![(0, map); 300], &chosen);
+        assert_eq!((&s["selection"]["verdict"], &s["selection"]["consistent"], &rejected), (&json!("undecided"), &json!(["consume", "choose"]), &json!([])), "{}", s["selection"]);
+        let (s, rejected) = opened_for(&(0..900).map(|_| (0, rec(r(900)).1)).collect::<Vec<_>>(), &chosen);
+        assert_eq!((&s["selection"]["verdict"], &rejected), (&json!("choose"), &json!([])), "{}", s["selection"]);
+        assert_eq!(opened_for(&vec![head(0); 30], &[]).0["selection"]["verdict"], "consume");
     }
 
     /// RC10: files removed or renamed through io_uring, whose names a trace does not hold, were
