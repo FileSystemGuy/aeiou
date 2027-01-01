@@ -1274,7 +1274,8 @@ of each node's trace and offset. A set's requests are not read as one: read a no
   `[process, when it had ended or null]`, which `digest` reads and a run does not;
   where an open that would have made or found its file (`O_CREAT`, no `O_EXCL` or
   `O_TRUNC`) was then shown with bytes in it (by a read, an `lseek` to its end, or an `fstat`) that no call
-  of the trace wrote, the file was there before and is not listed; where the trace may not show what
+  of the trace wrote, or with more of them than the trace had written to it by then (`echo x >> results.txt; grep x results.txt`),
+  the file was there before and is not listed; where the trace may not show what
   wrote them, or where it was opened to append and nothing tells (that it is in a directory the trace
   made, that nothing was at its own path before, or that it was empty when opened), it is in `"in_doubt"` instead, which
   must not exist before a run either and is never removed: a log the trace did make, and says nothing of (`echo x >> run.log`

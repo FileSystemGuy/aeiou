@@ -3495,7 +3495,14 @@ before a second one. One that was there before the trace, which the application'
 is to be moved aside by hand: the run cannot tell the two apart. Since 2026-12-31 (RC8) neither is a file
 an `O_CREAT` open without `O_EXCL` or `O_TRUNC` may have made or found taken for the trace's own where the trace
 shows better: one in which that open, or another of the trace, then finds bytes (a read, an `lseek` to the end, an `fstat`, a copy out of it) before
-any call shown, or begun and not shown to return, may have put them there was there before, and is in no list; and one
+any call shown, or begun and not shown to return, may have put them there was there before, and is in no list; nor
+is one the trace wrote to and then showed (a read, an `lseek` to the end, an `fstat`) to end past what it can have written (since
+2026-12-31, RC9: a `results.txt` appended to and then searched was in doubt, and no tree served the replay): each
+write shown leaves it no longer than it was, or than the write's offset, and the write's length, so an append,
+a rewrite, and a write past a hole are all within that, and nothing is told after any other call that may change the
+file (a truncate, an allocate, a copy, an asynchronous write), by a write at a position another lane or a
+descriptor held from before may have moved, or in a trace that may not show all (two nodes, lost events, a ring, a hard link, a
+mount, a rename left out, a call in flight or killed that writes, an open whose path is not told); and one
 found so where the trace may not show what put them there (lost events, a hard link, an `io_uring` under `strace`, a rename left out), or
 opened with `O_APPEND`, with nothing to tell by (a file is the trace's own in a directory its `mkdir` made, where a
 call found nothing at the file's own path before, and where that open's first `lseek` to the end or `fstat` shows no byte in it: a person's

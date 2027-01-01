@@ -461,6 +461,93 @@ fn a_call_on_the_empty_name_is_on_nothing() {
     }
 }
 
+/// A file the trace appended to and then showed to hold more than the trace had written to it was there
+/// before, and the replay, which needs it, runs on it and never removes it (RC9: `echo x >> results.txt;
+/// grep x results.txt` could be replayed on no tree). Shown as much as the trace wrote, or where
+/// the trace may not show all that wrote there, nothing is told.
+#[test]
+fn a_file_shown_to_hold_more_than_the_trace_wrote_was_there_before() {
+    let app = r#"1 openat(AT_FDCWD</d>, "/d/a", O_WRONLY|O_CREAT|O_APPEND, 0644) = 3</d/a>"#;
+    let app2 = r#"2 openat(AT_FDCWD</d>, "/d/a", O_WRONLY|O_CREAT|O_APPEND, 0644) = 3</d/a>"#;
+    let creat = r#"1 openat(AT_FDCWD</d>, "/d/a", O_RDWR|O_CREAT, 0644) = 3</d/a>"#;
+    let (write, write2) = (r#"1 write(3</d/a>, ""..., 10) = 10"#, r#"2 write(3</d/a>, ""..., 10) = 10"#);
+    let (close, open) = ("1 close(3</d/a>) = 0", r#"1 openat(AT_FDCWD</d>, "/d/a", O_RDONLY) = 4</d/a>"#);
+    let read = |n: i64| format!(r#"1 read(4</d/a>, ""..., 98304) = {n}"#);
+    let (r10, r11, r20, r21, r30) = (read(10), read(11), read(20), read(21), read(30));
+    let size = |n: i64| format!(r#"1 fstat(4</d/a>, {{st_mode=S_IFREG|0644, st_size={n}, ...}}) = 0"#);
+    let (s10, s20, s4096) = (size(10), size(20), size(4096));
+    let clone = "1 clone(child_stack=0x7f0000000000, flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD) = 2";
+    let (a, t, none) = (json!(["a"]), json!(["t"]), json!([]));
+    for (tag, calls, creates, doubt) in [
+        ("read", vec![app, write, close, open, &r20], &none, &none),
+        ("one byte more", vec![app, write, close, open, &r11], &none, &none),
+        ("its size", vec![app, write, close, open, &s20], &none, &none),
+        ("its end", vec![app, write, close, open, "1 lseek(4</d/a>, -5, SEEK_END) = 15"], &none, &none),
+        ("read further on", vec![app, write, close, open, r#"1 pread64(4</d/a>, ""..., 5, 6) = 5"#], &none, &none),
+        ("read in two", vec![app, write, close, open, &r10, r#"1 read(4</d/a>, ""..., 98304) = 1"#], &none, &none),
+        ("copied out", vec![app, write, close, open, "1 sendfile(5</x/b>, 4</d/a>, NULL, 20) = 20"], &none, &none),
+        ("after two appends", vec![app, app2, write, write2, close, open, &r21], &none, &none),
+        ("neither to append nor to truncate", vec![creat, write, open, &s20], &none, &none),
+        ("and renamed after", vec![app, write, close, open, &r20, r#"1 rename("/d/a", "/d/a.1") = 0"#], &none, &none),
+        ("and appended to again", vec![app, write, close, open, &r20, app, write, close], &none, &none),
+        // no more than the trace wrote
+        ("as much", vec![app, write, close, open, &r10], &none, &a),
+        ("its size as much", vec![app, write, close, open, &s10, "1 lseek(4</d/a>, 0, SEEK_END) = 10"], &none, &a),
+        ("as much as two wrote", vec![app, app2, write, write2, close, open, &r20], &none, &a),
+        ("past a hole of its own", vec![creat, r#"1 pwrite64(3</d/a>, ""..., 10, 4086) = 10"#, open, &s4096], &a, &none),
+        ("past a seek of its own", vec![creat, "1 lseek(3</d/a>, 4086, SEEK_SET) = 4086", write, open, &s4096], &a, &none),
+        ("at a place another lane may have moved", vec![clone, creat, write, r#"2 write(3</d/a>, ""..., 10) = 10"#, open, &s4096], &a, &none),
+        ("by a descriptor held from before", vec![app, write, r#"2 write(7</d/a>, ""..., 10) = 10"#, open, &s4096], &none, &a),
+        // or by a call that gives no such sum
+        ("made longer", vec![app, write, "1 ftruncate(3</d/a>, 4096) = 0", open, &s4096], &none, &a),
+        ("made longer by its name", vec![app, write, r#"1 truncate("/d/a", 4096) = 0"#, open, &s4096], &none, &a),
+        ("allocated", vec![app, write, "1 fallocate(3</d/a>, 0, 0, 4096) = 0", open, &s4096], &none, &a),
+        ("copied into", vec![creat, write, "1 sendfile(3</d/a>, 5</x/b>, NULL, 10) = 10", open, &s20], &a, &none),
+        ("cloned into", vec![creat, write, "1 ioctl(3</d/a>, BTRFS_IOC_CLONE or FICLONE, 5</x/b>) = 0", open, &s20], &a, &none),
+        ("submitted to", vec![creat, write, r#"1 io_submit(0x7f0000000000, 1, [{aio_data=0, aio_lio_opcode=IOCB_CMD_PWRITE, aio_fildes=3</d/a>, aio_buf=""..., aio_nbytes=10, aio_offset=10}]) = 1"#, open, &s20], &a, &none),
+        // or where the trace may not show all
+        ("a write in flight", vec![app, app2, write, r#"2 write(3</d/a>, ""..., 10 <unfinished ...>"#, open, &r20, "2 <... write resumed>) = 10"], &none, &a),
+        ("a copy in flight", vec![app, app2, write, "2 sendfile(3</d/a>, 5</x/b>, NULL, 10 <unfinished ...>", open, &r20, "2 <... sendfile resumed>) = 10"], &none, &a),
+        ("a writer killed", vec![app, app2, write, r#"2 write(3</d/a>, ""..., 10) = ?"#, "2 +++ killed by SIGKILL +++", open, &r20], &none, &a),
+        ("a writer killed, its call not ended", vec![app, app2, write, r#"2 write(3</d/a>, ""..., 10 <unfinished ...>"#, "2 +++ killed by SIGKILL +++", open, &r20], &none, &a),
+        ("a copy killed", vec![app, app2, write, "2 sendfile(3</d/a>, 5</x/b>, NULL, 10) = ?", "2 +++ killed by SIGKILL +++", open, &r20], &none, &a),
+        ("events lost", vec![app, write, "--- aeiou: 3 event(s) lost", close, open, &r20], &none, &a),
+        ("a ring", vec!["1 io_uring_setup(64, 0x7ffe) = 5", app, write, close, open, &r20], &none, &a),
+        ("another name", vec![app, write, r#"1 link("/d/a", "/d/b") = 0"#, open, &r20], &none, &a),
+        ("two nodes", vec![app, write, "20000001 close(5</d/b>) = 0", open, &r20], &none, &a),
+        ("an open with no path told", vec![app, write, r#"1 openat(AT_FDCWD, "/d/l", O_WRONLY|O_APPEND) = 7"#, r#"1 write(7, ""..., 10) = 10"#, open, &r20], &none, &a),
+        // another file by then
+        ("removed, and made again", vec![app, write, close, r#"1 unlink("/d/a") = 0"#, app, write, open, &r30], &none, &a),
+        ("renamed over", vec![app, write, close, r#"1 openat(AT_FDCWD</d>, "/d/t", O_WRONLY|O_CREAT|O_EXCL, 0644) = 5</d/t>"#, r#"1 write(5</d/t>, ""..., 30) = 30"#, r#"1 rename("/d/t", "/d/a") = 0"#, open, &r30], &t, &a),
+    ] {
+        let t = strace(&calls).replace("lost <0.000010>", "lost").replace("+++ <0.000010>", "+++");
+        let h = exported_only(&format!("more-{tag}"), &t);
+        assert_eq!((&h["creates"], h.get("in_doubt").unwrap_or(&none)), (creates, doubt), "{tag}: {h}");
+    }
+    // and replayed on the tree from before, it is the person's
+    let (h, lines) = exported("more", "/d", &strace(&[app, write, close, open, &r20, &r0_of(4), "1 close(4</d/a>) = 0"]));
+    let d = crate::common::tmpdir("trace-state", "more-run");
+    let text: String = std::iter::once(&h).chain(&lines).map(|l| format!("{l}\n")).collect();
+    std::fs::write(d.join("t.jsonl"), &text).unwrap();
+    let sha: String = <sha2::Sha256 as sha2::Digest>::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+    std::fs::write(d.join("t.ast.json"), json!({"ast": "0.36", "name": "t", "doc": "t", "params": {}, "datasets": {}, "actors": {"app": {"count": 1, "body": [{"trace": {"file": "t.jsonl", "sha256": sha}}]}}}).to_string()).unwrap();
+    for clean in ["--no-clean-namespaces", "--clean-namespaces"] {
+        let root = d.join(clean);
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("a"), b"0123456789").unwrap();
+        let o = Command::new(env!("CARGO_BIN_EXE_aeiou")).args(["run", s(&d.join("t.ast.json")), "--replicas", "1", "--root", s(&root), clean, "--no-drop-caches", "--time-scale", "0"]).env_remove("AEIOU_CONFIG").output().unwrap();
+        let e = String::from_utf8_lossy(&o.stderr);
+        assert!(o.status.success() && e.contains("writes to, cuts"), "{clean}: {e}");
+        let after = std::fs::read(root.join("a")).unwrap();
+        assert_eq!((after.len(), &after[..10]), (20, &b"0123456789"[..]), "{clean}");
+    }
+}
+
+/// A read at the end of descriptor `fd`'s file `/d/a`.
+fn r0_of(fd: i64) -> String {
+    format!(r#"1 read({fd}</d/a>, "", 98304) = 0"#)
+}
+
 /// The header of `input`'s export under `/d`.
 fn exported_only(tag: &str, input: &str) -> Value {
     exported_and_said(tag, input).0

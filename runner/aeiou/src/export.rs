@@ -212,9 +212,10 @@ struct Open {
     late: bool,
     /// Its open's line.
     line: usize,
-    /// It may have made its file or found it, and no call through it has changed the file since
-    /// (`Exporter::fresh`); and, of another open of that file meanwhile, which open that is.
-    fresh: bool,
+    /// It may have made its file or found it (`Exporter::fresh`): the most bytes the file can hold
+    /// by now if it made it, 0 until a call through any open of it changed it, none once one did that
+    /// tells no such bound (`wrote`); and, of another open of that file meanwhile, which open that is.
+    most: Option<i64>,
     of: Option<usize>,
     append: bool,
 }
@@ -338,8 +339,7 @@ pub struct Exporter {
     /// The paths it renamed there and did not make, in order, for the header.
     moved_to: Vec<String>,
     /// Of `creates`, the paths an open would have made or found (`CREAT`, no `EXCL` or `TRUNC`),
-    /// with that open, while nothing the trace shows may have put a byte there: bytes found through
-    /// it were there before (`held`).
+    /// with that open: bytes found past what the trace wrote there were there before (`held`).
     fresh: BTreeMap<String, usize>,
     /// The files whose bytes the trace reads where only a call no line covers wrote them, by it.
     unfilled: BTreeMap<String, &'static str>,
@@ -720,7 +720,7 @@ impl Exporter {
             e.path.iter().chain(&e.to).for_each(|p| forget_under(&mut self.fresh, p));
         }
         if let (Some(fd), "write") = (e.fd, e.op) {
-            self.changed(fd);
+            self.wrote(fd, e);
         }
         match e.op {
             "open" if ok => {
@@ -733,7 +733,7 @@ impl Exporter {
                     if !self.was_absent(p) {
                         self.unsure.insert(p.to_string());
                     }
-                    self.opens[fd].fresh = true;
+                    self.opens[fd].most = Some(0);
                     self.fresh.insert(p.to_string(), fd);
                 }
                 if has("APPEND") && !has("TRUNC") && self.unsure.contains(p) {
@@ -771,29 +771,30 @@ impl Exporter {
         self.shown(p);
     }
 
-    /// A call found bytes through open `oid` in its file, `path`, that no call of the trace put
-    /// there: the open taken to have made it, this one or an earlier, found it there. Not once a rename
-    /// was left out, which may have. Or it found the file empty (not `any`): nothing in it was a person's.
-    pub fn held(&mut self, oid: usize, path: &str, any: bool) {
-        let Some(p) = self.still_fresh(oid, path).filter(|p| any || self.fresh[p] == oid) else { return };
-        if !self.renames_left_out() {
-            if !any {
-                self.unsure.remove(&p);
-                self.in_doubt.remove(&p);
-                return;
+    /// A call through open `oid` showed its file, `path`, to hold `end` bytes or more, no call in flight
+    /// that may have put them there. Where that is more than the trace had written, the open taken to have
+    /// made it, this one or an earlier, found it there; once it had written any, only where the trace shows
+    /// `all` that may have. Not once a rename was left out, which may have. Or it found the file
+    /// empty (`end` 0): nothing in it was a person's.
+    pub fn held(&mut self, oid: usize, path: &str, end: i64, all: bool) {
+        let Some((p, most)) = self.still_fresh(oid, path).filter(|_| !self.renames_left_out()) else { return };
+        if end == 0 && most == 0 && self.fresh[&p] == oid || end > most && (most == 0 || all) {
+            self.unsure.remove(&p);
+            self.in_doubt.remove(&p);
+            if end > 0 {
+                self.creates.remove(&p);
+                self.own.remove(&p);
+                self.fresh.remove(&p);
+                self.seen.insert(p);
             }
-            self.creates.remove(&p);
-            self.own.remove(&p);
-            self.fresh.remove(&p);
-            self.seen.insert(p);
         }
     }
 
-    /// The file `held` was asked of, still listed, has bytes no call shown done put there: whatever
-    /// else tells it from a person's, it is in doubt, unless they may be those of a write of the
-    /// trace's in flight (`writing`) and the open is not one to append.
+    /// The file `held` was asked of, still listed and not yet written to, has bytes no call shown done put
+    /// there: whatever else tells it from a person's, it is in doubt, unless they may be those of a write of
+    /// the trace's in flight (`writing`) and the open is not one to append.
     pub fn bytes_in(&mut self, oid: usize, path: &str, writing: bool) {
-        if let Some(p) = self.still_fresh(oid, path) {
+        if let Some((p, 0)) = self.still_fresh(oid, path) {
             if self.opens[oid].append || !writing {
                 self.in_doubt.insert(p.clone(), ());
             }
@@ -801,12 +802,29 @@ impl Exporter {
         }
     }
 
-    /// The path of open `oid`'s file, where that is one an open of the trace may have made or found
-    /// and no call through any open of it has changed it since (`fresh`).
-    fn still_fresh(&self, oid: usize, path: &str) -> Option<String> {
+    /// The path of open `oid`'s file, where that is one an open of the trace may have made or found,
+    /// and the most it can hold by now if that open made it (`Open::most`).
+    fn still_fresh(&self, oid: usize, path: &str) -> Option<(String, i64)> {
         let p = self.rel(path).ok().filter(|_| self.first_pass())?;
         let by = self.opens[oid].of.unwrap_or(oid);
-        (self.opens[by].fresh && self.fresh.get(&p) == Some(&by)).then_some(p)
+        let most = self.opens[by].most?;
+        (self.fresh.get(&p) == Some(&by)).then_some((p, most))
+    }
+
+    /// A write through open `oid`: its file ends no later than where it went, nor than it was long and
+    /// as much again, whichever is more, wherever an append put it. Not told of a position that
+    /// another lane, or a process the trace does not show, may have moved.
+    fn wrote(&mut self, oid: usize, e: &Event) {
+        let o = &self.opens[oid];
+        let placed = e.offset.is_some() || o.append || !self.moved_by_others(oid);
+        let by = o.of.unwrap_or(oid);
+        let most = self.opens[by].most.zip(e.at.zip(e.ret.as_i64()).filter(|w| placed && w.1 > 0));
+        self.opens[by].most = most.map(|(m, (at, n))| m.max(at).saturating_add(n));
+    }
+
+    /// Whether the position the trace shows open `oid` at may not be where it is.
+    pub fn moved_by_others(&self, oid: usize) -> bool {
+        self.opens[oid].multi || self.opens[oid].synth
     }
 
     /// A call was told that `path`, as it named it, is not there, and no call had shown it there.
@@ -838,7 +856,7 @@ impl Exporter {
     /// The file of open `oid` may have been changed by a call no line covers.
     pub fn changed(&mut self, oid: usize) {
         let by = self.opens[oid].of.unwrap_or(oid);
-        self.opens[by].fresh = false;
+        self.opens[by].most = None;
     }
 
     /// `path`, absolute, shown by a call no op covers.
