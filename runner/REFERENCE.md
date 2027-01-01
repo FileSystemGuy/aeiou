@@ -3522,7 +3522,8 @@ before a second one. One that was there before the trace, which the application'
 is to be moved aside by hand: the run cannot tell the two apart. Since 2026-12-31 (RC8) neither is a file
 an `O_CREAT` open without `O_EXCL` or `O_TRUNC` may have made or found taken for the trace's own where the trace
 shows better: one in which that open, or another of the trace, then finds bytes (a read, an `lseek` to the end, an `fstat`, a copy out of it) before
-any call shown, or begun and not shown to return, may have put them there was there before, and is in no list; nor
+any call shown, or begun and not shown to return, may have put them there (none that is known only to look, at whatever path, a `stat`, an
+`access`, an `execve`, nor, since 2027-01-01, RC11, one that maps or frees memory: another rank's import of a module left a log in doubt) was there before, and is in no list; nor
 is one the trace wrote to and then showed (a read, an `lseek` to the end, an `fstat`) to end past what it can have written (since
 2026-12-31, RC9: a `results.txt` appended to and then searched was in doubt, and no tree served the replay): the
 end of its furthest write at an offset and the lengths of all its appends together, which it cannot be longer than in

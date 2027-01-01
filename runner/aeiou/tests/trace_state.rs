@@ -1170,6 +1170,47 @@ fn a_call_that_changes_nothing_does_not_hide_whose_a_file_is() {
     }
 }
 
+/// A call in flight that only looks, by whatever name and at whatever path, or maps and unmaps memory, puts no
+/// log in doubt (RC11): `stat`, `access`, and `execve` name no descriptor, and one rank's import of a module
+/// left another's log, there before, in doubt. One that may put bytes or a file there does as before.
+#[test]
+fn a_call_in_flight_that_only_looks_casts_no_doubt() {
+    let app = r#"1 openat(AT_FDCWD</d>, "r.log", O_WRONLY|O_CREAT|O_APPEND|O_CLOEXEC, 0666) = 3</d/r.log>"#;
+    let write = r#"1 write(3</d/r.log>, ""..., 10) = 10"#;
+    let (none, log) = (json!([]), json!(["r.log"]));
+    for (begun, ended, doubt) in [
+        (r#"stat("/usr/lib/x.py", "#, "{st_mode=S_IFREG|0644, st_size=5, ...}) = 0", false),
+        (r#"lstat("/usr/lib/x.py", "#, "{st_mode=S_IFREG|0644, st_size=5, ...}) = 0", false),
+        (r#"stat("/d/r.log", "#, "{st_mode=S_IFREG|0644, st_size=13, ...}) = 0", false),
+        (r#"access("/etc/ld.so.preload", R_OK"#, ") = -1 ENOENT (No such file or directory)", false),
+        (r#"faccessat2(-1, "/d/r.log", R_OK, 0"#, ") = 0", false),
+        (r#"execve("/usr/bin/ls", ["ls"], 0x7ffc0 /* 9 vars */"#, ") = 0", false),
+        (r#"readlink("/usr", "#, "0x7ffc0, 1023) = -1 EINVAL (Invalid argument)", false),
+        (r#"chdir("/usr""#, ") = 0", false),
+        (r#"statfs("/usr", "#, "{f_type=EXT2_SUPER_MAGIC}) = 0", false),
+        (r#"lgetxattr("/d/r.log", "security.selinux", "#, "0x7ffc0, 255) = -1 ENODATA (No data available)", false),
+        ("dup2(5</d/r.log>, 1", ") = 1</d/r.log>", false),
+        ("ioctl(5</d/r.log>, FIOCLEX", ") = 0", false),
+        ("mmap(NULL, 8192, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0", ") = 0x7f0000000000", false),
+        ("munmap(0x7f0000000000, 46468", ") = 0", false),
+        ("madvise(0x7f0000000000, 8368128, MADV_DONTNEED", ") = 0", false),
+        (r#"write(5</d/r.log>, ""..., 13"#, ") = 13", true),
+        ("ftruncate(5</d/r.log>, 13", ") = 0", true),
+        (r#"truncate("/d/r.log", 13"#, ") = 0", true),
+        ("ioctl(5</d/r.log>, BTRFS_IOC_CLONE or FICLONE, 6</x/b>", ") = 0", true),
+        (r#"rename("/d/x", "/d/r.log""#, ") = -1 ENOENT (No such file or directory)", true),
+        (r#"link("/d/x", "/d/r.log""#, ") = -1 EEXIST (File exists)", true),
+        (r#"unlink("/d/r.log""#, ") = 0", true),
+        ("madvise(0x7f0000000000, 4096, MADV_REMOVE", ") = 0", true),
+        ("msync(0x7f0000000000, 4096, MS_SYNC", ") = 0", true),
+    ] {
+        let name = begun.split('(').next().unwrap();
+        let (b, e) = (format!("2 {begun} <unfinished ...>"), format!("2 <... {name} resumed>{ended}"));
+        let h = exported_only("looks", &strace(&[app, &b, "1 lseek(3</d/r.log>, 0, SEEK_END) = 13", &e, write]));
+        assert_eq!((&h["creates"], h.get("in_doubt").unwrap_or(&none)), (&none, if doubt { &log } else { &none }), "{begun}: {h}");
+    }
+}
+
 /// Under strace a log appended to is in doubt where an `io_uring` of the program's may have done I/O, and not
 /// where its ring did none (RC10); and where the trace shows the log's size, the header has the one it had
 /// before the trace's first write (Node and torchrun open a ring for epoll's sake, and no tree served).
