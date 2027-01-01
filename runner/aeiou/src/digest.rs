@@ -4259,7 +4259,7 @@ pub fn mapped_not_read(doc: &Value) -> Option<String> {
     let sum = |k: &str| doc["templates"].as_array().into_iter().flatten().filter_map(|t| t["mapped"][k].as_i64()).sum::<i64>();
     let (ranges, bytes) = (sum("ranges"), sum("bytes"));
     let seen = faults_text(doc, " faults").map_or("a capture with --source ebpf counts the pages touched".into(), |f| format!("the capture saw {f} (metrics.faults), what the kernel mapped around each not counted"));
-    (ranges > 0).then(|| format!("{ranges} mapped range(s), {} in all, are counted as read whole, which the application need not have done: their files' sizes and offsets are not decided; {seen}", bytes_text(bytes)))
+    (ranges > 0).then(|| format!("{ranges} mapped range(s), {} in all, are counted as reads of every byte, where the application may have read a part of them, or only written there: their files' sizes and offsets are not decided; {seen}", bytes_text(bytes)))
 }
 
 pub fn render(doc: &Value) -> String {
@@ -5747,7 +5747,7 @@ mod tests {
         let report = render(&doc);
         assert!(report.contains("read 12.0 MiB (request p50 1.0 MiB), 12.0 MiB of it mapped ranges, not bytes touched"), "{report}");
         let why = mapped_not_read(&doc).unwrap();
-        assert!(why.contains("12 mapped range(s)") && why.contains("--source ebpf"), "{why}");
+        assert!(why.contains("12 mapped range(s)") && why.contains("or only written there") && why.contains("--source ebpf"), "{why}");
         // the verdicts that no mapping touches are those of the same files read
         let read = of(false, false);
         assert_eq!((&s["selection"], &s["order"]), (&read["sites"][0]["selection"], &read["sites"][0]["order"]));

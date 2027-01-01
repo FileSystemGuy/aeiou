@@ -207,3 +207,19 @@ each mending. A fix that moves a published number is not here until the user has
   Real captures of .keras, .weights.h5, np.savez, and h5py: new_names, label undecided and
   asked. The mending's cases (a save in place synced between, 64 chunks with a header rewritten
   after each) failed before the mending.
+
+## 14. A mapped file was digested as read whole, with nothing said
+
+- **Level:** S1, common
+- **Where:** runner/aeiou/src/digest.rs Digester::data, size_of, render, new mapped_not_read;
+  bin/aeiou_trace.rs
+- **Found by:** A reviewer of the trace tools, on real applications counted another way first.
+- **Defect:** np.memmap of a token file for a few pages a batch read "3.0 GiB", `offsets whole`,
+  size constant, where the program asked for 4.9 MB. Nothing warned.
+- **Fix:** Mapped ranges are counted and said apart, the offsets of their opens are `mapped`,
+  the size is undecided, a warning says why, and an eBPF capture's faults are shown. The export
+  is unchanged.
+- **Evidence:** digest::tests::a_mapped_range_is_said_apart_from_what_was_read (it calls a
+  function that did not exist; the release's report on the capture nano shows the defect). nano
+  and nanoe warn; transformers' safetensors load keeps its selection and order. The warning now
+  allows for a mapping that was only written.
