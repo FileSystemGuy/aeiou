@@ -320,7 +320,17 @@ fn a_file_appended_to_is_the_traces_only_where_it_shows_so() {
     let (a, none) = (json!(["a"]), json!([]));
     for (tag, calls, creates, doubt) in [
         ("python's log there before", vec![app, &e13, write], &none, &none),
-        ("python's log made", vec![app, &e0, write, &e10], &none, &a),
+        // empty when it was opened: nothing of a person's is lost with it
+        ("python's log made", vec![app, &e0, write, &e10], &a, &none),
+        ("a log of no bytes when opened", vec![app, r#"1 fstat(3</d/a>, {st_mode=S_IFREG|0644, st_size=0, ...}) = 0"#, write], &a, &none),
+        ("the same by statx", vec![app, r#"1 statx(3</d/a>, "", AT_STATX_SYNC_AS_STAT|AT_EMPTY_PATH, STATX_ALL, {stx_mask=STATX_ALL, stx_mode=S_IFREG|0644, stx_size=0, ...}) = 0"#, write], &a, &none),
+        ("bytes by its fstat", vec![app, r#"1 fstat(3</d/a>, {st_mode=S_IFREG|0644, st_size=3893, ...}) = 0"#, write], &none, &a),
+        ("emptied by the trace", vec![app, "1 ftruncate(3</d/a>, 0) = 0", &e0, write], &none, &a),
+        ("being emptied by the trace", vec![clone, app, "2 ftruncate(3</d/a>, 0 <unfinished ...>", &e0, "2 <... ftruncate resumed>) = 0", write], &none, &a),
+        ("empty, then appended to again", vec![rdwr, &e0, "1 close(3</d/a>) = 0", app, write], &a, &none),
+        ("looked for and not there", vec![r#"1 access("/d/a", F_OK) = -1 ENOENT (No such file or directory)"#, app, write], &a, &none),
+        ("read and not there", vec![r#"1 openat(AT_FDCWD</d>, "/d/a", O_RDONLY) = -1 ENOENT (No such file or directory)"#, app, write], &a, &none),
+        ("not there, and a rename left out since", vec![r#"1 access("/d/a", F_OK) = -1 ENOENT (No such file or directory)"#, r#"1 renameat2(AT_FDCWD</d>, "/d/b", AT_FDCWD</d>, "/d/a", RENAME_EXCHANGE) = 0"#, app, write], &none, &a),
         ("a shell's >>", vec![app, write], &none, &a),
         ("exclusive", vec![r#"openat(AT_FDCWD</d>, "/d/a", O_WRONLY|O_CREAT|O_EXCL|O_APPEND, 0644) = 3</d/a>"#, write], &a, &none),
         ("truncated", vec![r#"openat(AT_FDCWD</d>, "/d/a", O_WRONLY|O_CREAT|O_TRUNC|O_APPEND, 0644) = 3</d/a>"#, write], &a, &none),
@@ -346,6 +356,21 @@ fn a_file_appended_to_is_the_traces_only_where_it_shows_so() {
     // the doubt goes with the file: its rotated name holds what it held
     let h = exported_only("rotated", &strace(&[app, write, r#"1 rename("/d/a", "/d/a.1") = 0"#]));
     assert_eq!((&h["creates"], &h["in_doubt"]), (&none, &json!(["a", "a.1"])), "{h}");
+    // in a directory the trace made, whatever is there is the trace's; `mkdir -p` of one there made none
+    let log = [r#"openat(AT_FDCWD</d>, "/d/r/s/log", O_WRONLY|O_CREAT|O_APPEND, 0644) = 3</d/r/s/log>"#, r#"write(3</d/r/s/log>, ""..., 10) = 10"#, "close(3</d/r/s/log>) = 0"];
+    let (made, sub, there) = (r#"mkdir("/d/r", 0755) = 0"#, r#"mkdir("/d/r/s", 0755) = 0"#, r#"mkdir("/d/r/s", 0755) = -1 EEXIST (File exists)"#);
+    let rm = [r#"unlink("/d/r/s/log") = 0"#, r#"rmdir("/d/r/s") = 0"#];
+    for (tag, calls, creates, doubt) in [
+        ("made", [&[made, sub][..], &log].concat(), json!(["r", "r/s", "r/s/log"]), json!([])),
+        ("there", [&[there][..], &log].concat(), json!([]), json!(["r/s/log"])),
+        ("made again", [&[made, sub][..], &log, &rm, &[sub], &log].concat(), json!(["r", "r/s", "r/s/log"]), json!([])),
+        ("there, emptied, and made again", [&[there][..], &rm[1..], &[sub], &log].concat(), json!(["r/s/log"]), json!([])),
+        ("there, its log appended to, and made again", [&[there][..], &log, &rm, &[sub], &log].concat(), json!([]), json!(["r/s/log"])),
+        ("its directory not there", [&[r#"openat(AT_FDCWD</d>, "/d/r", O_RDONLY|O_DIRECTORY) = -1 ENOENT (No such file or directory)"#][..], &log].concat(), json!(["r/s/log"]), json!([])),
+    ] {
+        let h = exported_only(&format!("dir-{tag}"), &strace(&calls));
+        assert_eq!((&h["creates"], h.get("in_doubt").unwrap_or(&none)), (&creates, &doubt), "{tag}: {h}");
+    }
 }
 
 /// The header of `input`'s export under `/d`.

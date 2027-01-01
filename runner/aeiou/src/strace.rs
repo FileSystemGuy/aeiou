@@ -1013,6 +1013,11 @@ const WRITES: [&str; 5] = ["write", "pwrite64", "writev", "pwritev", "pwritev2"]
 pub(crate) const CLONES: [&str; 4] = ["clone", "clone3", "fork", "vfork"];
 const DUPS: [&str; 4] = ["dup", "dup2", "dup3", "fcntl"];
 
+/// A `stat` as strace prints it, of a file of no bytes.
+fn no_bytes(stat: &str) -> bool {
+    stat.contains("st_size=0,") || stat.contains("st_size=0}") || stat.contains("stx_size=0,")
+}
+
 /// Descriptor calls that are one op of the abstract language each.
 fn fd_op_of(name: &str) -> Option<&'static str> {
     Some(match name {
@@ -1460,8 +1465,8 @@ impl Tracer {
     /// A call found bytes in `f`, printed as `path`, through its open: they were there before the
     /// trace where nothing in it may have put them there (`Exporter::held`). A call begun and not yet
     /// shown to return may have, unless it only looks or names other paths; so may one the trace
-    /// cannot show, and one through a hard link's other name.
-    fn held_bytes(&mut self, f: Option<&FileRef>, path: Option<&str>) {
+    /// cannot show, and one through a hard link's other name. Or the call found none (not `any`).
+    fn held_bytes(&mut self, f: Option<&FileRef>, path: Option<&str>, any: bool) {
         let (Some(oid), Some(p)) = (f.and_then(|f| f.borrow().oid), self.under(path)) else { return };
         let plain = p.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._-+=".contains(&b));
         let begun = |(name, head, _): &(String, String, Option<f64>)| {
@@ -1471,7 +1476,7 @@ impl Tracer {
         let unseen = [EVENTS_LOST, "not_counted:io_uring_setup", "aio_requests_truncated", "not_counted:link", "not_counted:linkat"].iter().any(|k| self.notes.contains_key(*k));
         if !unseen && self.uring.of.is_empty() && !self.pending.values().any(begun) {
             if let Some(ex) = &mut self.export {
-                ex.held(oid, &p);
+                ex.held(oid, &p, any);
             }
         }
     }
@@ -1586,7 +1591,7 @@ impl Tracer {
                 Some(x) => x.strip_prefix('[').and_then(|x| x.split(']').next()).and_then(int0),
             };
             if k == 0 {
-                self.held_bytes(Some(&f), path.as_deref());
+                self.held_bytes(Some(&f), path.as_deref(), true);
             } else {
                 if let (Some(oid), Some(ex)) = (f.borrow().oid, self.export.as_mut()) {
                     ex.changed(oid);
@@ -3159,8 +3164,8 @@ impl Tracer {
             }
             let fp = path.clone().or_else(|| f.as_ref().and_then(|f| f.borrow().path()));
             let past_end = a.get(1).and_then(|x| int0(x));
-            if a.get(2).is_some_and(|w| w == "SEEK_END") && past_end.is_some_and(|o| ret > o.max(0)) {
-                self.held_bytes(f.as_ref(), fp.as_deref());
+            if a.get(2).is_some_and(|w| w == "SEEK_END") && past_end.is_some_and(|o| ret > o.max(0) || (ret, o) == (0, 0)) {
+                self.held_bytes(f.as_ref(), fp.as_deref(), ret > 0);
             }
             if inst.is_some() && self.under(fp.as_deref()).is_some() {
                 self.count(tid, "lseek");
@@ -3256,7 +3261,7 @@ impl Tracer {
                     ex.data(when, KINDS[kind], oid, offset, length, positioned, ret, err);
                 }
                 if kind == R && ret > 0 {
-                    self.held_bytes(f.as_ref(), path.as_deref());
+                    self.held_bytes(f.as_ref(), path.as_deref(), true);
                 }
             }
             return Ok(());
@@ -3446,6 +3451,9 @@ impl Tracer {
             if path.is_none() {
                 path = f.as_ref().and_then(|f| f.borrow().path());
             }
+            if ret == 0 && op == "fstat" && a.get(1).is_some_and(|x| no_bytes(x)) {
+                self.held_bytes(f.as_ref(), path.as_deref(), false);
+            }
             let p = self.under(path.as_deref());
             if let (0, Some(p), Some(m), "ftruncate" | "fallocate") = (ret, &p, self.metrics.as_mut(), name) {
                 // what the file holds (FS_API_SWEEP.md S-18), the open's file
@@ -3520,6 +3528,9 @@ impl Tracer {
                     path = self.file(tid, fd, None).and_then(|f| f.borrow().path());
                 }
                 let f = self.file(tid, fd, path.as_deref());
+                if ret == 0 && a.iter().any(|x| no_bytes(x)) {
+                    self.held_bytes(f.as_ref(), path.as_deref(), false);
+                }
                 if inst.is_some() && self.under(path.as_deref()).is_some() {
                     self.count(tid, "fstat");
                     if let Some(oid) = self.oid_or_note(f.as_ref(), "fstat", when)? {

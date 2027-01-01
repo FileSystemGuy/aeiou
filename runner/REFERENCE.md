@@ -3491,7 +3491,9 @@ is to be moved aside by hand: the run cannot tell the two apart. Since 2026-12-3
 an `O_CREAT` open without `O_EXCL` or `O_TRUNC` may have made or found taken for the trace's own where the trace
 shows better: one in which that open then finds bytes (a read, an `lseek` to the end, a copy out of it) before
 any call shown, or begun and not shown to return, may have put them there was there before, and is in no list; and one
-opened with `O_APPEND`, with nothing to tell by, is in the header's `in_doubt`, under each name a rename gave it: absent
+opened with `O_APPEND`, with nothing to tell by (a file is the trace's own in a directory its `mkdir` made, where a
+call found nothing at its path before, and where that open's first `lseek` to the end or `fstat` shows no byte in it: a person's
+empty file is then removed by the option, and nothing else of a person's), is in the header's `in_doubt`, under each name a rename gave it: absent
 before a run as those of `creates`, never removed, and refused as perhaps the person's own. An export of v0.10.4 or
 before has both in `creates` (a log appended to was deleted by the option). A trace that removes, renames, or renames
 over what it did not make, or writes to it, cuts it, or punches a hole in it (since 2026-12-31, RC8; a

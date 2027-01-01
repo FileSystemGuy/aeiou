@@ -344,6 +344,8 @@ pub struct Exporter {
     /// Of `creates`, those such an open made, and of them those opened to append, whatever name a
     /// rename gave them since: a person's log looks the same, so the header lists them apart.
     unsure: HashSet<String>,
+    /// The paths a call found nothing at (`was_absent`).
+    absent: HashSet<String>,
     in_doubt: BTreeMap<String, ()>,
     rets: HashMap<(usize, usize), Value>,
     ats: HashMap<(usize, usize), i64>,
@@ -407,6 +409,7 @@ impl Exporter {
             fresh: BTreeMap::new(),
             unfilled: BTreeMap::new(),
             unsure: HashSet::new(),
+            absent: HashSet::new(),
             in_doubt: BTreeMap::new(),
             rets: HashMap::new(),
             ats: HashMap::new(),
@@ -709,6 +712,9 @@ impl Exporter {
         if let (Some(fd), "write") = (e.fd, e.op) {
             self.opens[fd].fresh = false;
         }
+        if e.ret == "ENOENT" && matches!(e.op, "open" | "stat" | "access" | "unlink") {
+            self.absent.insert(p.to_string());
+        }
         match e.op {
             "open" if ok => {
                 let (fd, n) = (e.fd.unwrap(), self.listed);
@@ -716,7 +722,9 @@ impl Exporter {
                     self.make(p, end, has("EXCL"));
                 }
                 if self.listed > n && !has("EXCL") && !has("TRUNC") {
-                    self.unsure.insert(p.to_string());
+                    if !self.was_absent(p) {
+                        self.unsure.insert(p.to_string());
+                    }
                     self.opens[fd].fresh = true;
                     self.fresh.insert(p.to_string(), fd);
                 }
@@ -757,15 +765,31 @@ impl Exporter {
 
     /// A call found bytes through open `oid` in its file, `path`, that no call of the trace put
     /// there: where the open is the one taken to have made it, it found it there. Not once a rename
-    /// was left out, which may have.
-    pub fn held(&mut self, oid: usize, path: &str) {
+    /// was left out, which may have. Or it found the file empty (not `any`): nothing in it was a person's.
+    pub fn held(&mut self, oid: usize, path: &str, any: bool) {
         let Ok(p) = self.rel(path) else { return };
-        if self.first_pass() && self.opens[oid].fresh && self.fresh.get(&p) == Some(&oid) && !self.notes.keys().any(|k| k.starts_with("not_exported:rename")) {
+        if self.first_pass() && self.opens[oid].fresh && self.fresh.get(&p) == Some(&oid) && !self.renames_left_out() {
+            if !any {
+                self.unsure.remove(&p);
+                self.in_doubt.remove(&p);
+                return;
+            }
             self.creates.remove(&p);
             self.own.remove(&p);
             self.fresh.remove(&p);
             self.seen.insert(p);
         }
+    }
+
+    fn renames_left_out(&self) -> bool {
+        self.notes.keys().any(|k| k.starts_with("not_exported:rename"))
+    }
+
+    /// Nothing was at `p` before the trace, or is below a directory it made: a call showed it, or a
+    /// directory above it, absent, or one above it is of its own making.
+    fn was_absent(&self, p: &str) -> bool {
+        let above = |d: &str| self.own.contains_key(d) || self.absent.contains(d);
+        !self.renames_left_out() && (self.absent.contains(p) || p.match_indices('/').any(|(i, _)| above(&p[..i])))
     }
 
     /// The file at `path`, absolute, is read where only `call`, which no line covers, wrote it.
