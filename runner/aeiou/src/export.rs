@@ -308,8 +308,8 @@ pub struct Plan {
     ids: Vec<usize>,
 }
 
-/// When a call returned, and its lane.
-type End = (f64, usize);
+/// When a call returned, its lane, and when it began.
+type End = (f64, usize, f64);
 
 /// Whether a call issued at `issued` on `lane` had begun before another lane's returned.
 fn before(issued: Option<f64>, lane: usize, end: End) -> bool {
@@ -775,7 +775,7 @@ impl Exporter {
                 self.there.insert(to.clone(), met.unwrap_or(index));
             }
             if let (true, None, Some(i)) = (ok, met, issued) {
-                let end = (i + e.dur as f64 / 1e9, e.lane);
+                let end = (i + e.dur as f64 / 1e9, e.lane, i);
                 for k in under(&self.own, p) {
                     self.left.insert(k, (index, end));
                 }
@@ -819,8 +819,8 @@ impl Exporter {
         } else if let (true, Some(i)) = (looks(e), issued) {
             // (one below a directory so found goes as that does)
             let above = || !self.strange(p) && p.match_indices('/').any(|(i, _)| self.found.contains_key(&p[..i]));
-            if !self.seen.contains(p) && !self.own.contains_key(p) && (self.empty_at(p, f64::INFINITY) || above()) {
-                self.found.insert(p.clone(), (index, (i + e.dur as f64 / 1e9, e.lane), self.bytes));
+            if !self.seen.contains(p) && !self.own.contains_key(p) && (self.empty_at(p, f64::INFINITY, true) || above()) {
+                self.found.insert(p.clone(), (index, (i + e.dur as f64 / 1e9, e.lane, i), self.bytes));
             }
         }
         if self.found.is_empty() {
@@ -857,7 +857,8 @@ impl Exporter {
     /// what the trace has since removed (`made`).
     fn learn(&mut self, issued: Option<f64>, e: &Event, left: bool) {
         let ok = e.ret.is_null();
-        let end = (issued.map_or(f64::NEG_INFINITY, |i| i + e.dur as f64 / 1e9), e.lane);
+        let begun = issued.unwrap_or(f64::NEG_INFINITY);
+        let end = (begun + e.dur as f64 / 1e9, e.lane, begun);
         if matches!(e.ret.as_str(), Some("EEXIST" | "EISDIR" | "ETXTBSY" | "ENOTEMPTY")) {
             // refused for what was there
             e.path.iter().chain(&e.to).for_each(|p| self.found(p, issued, e.lane, false));
@@ -893,7 +894,7 @@ impl Exporter {
             "mkdir" if ok => self.make(p, issued, end, true, false),
             "rename" if ok => self.renamed(p, e.to.as_deref().unwrap_or_default(), issued, end),
             "unlink" | "rmdir" if ok => {
-                self.doubt(p, issued, e.lane);
+                self.doubt(p, issued, e.lane, true);
                 self.shown(p);
                 self.own.remove(p);
                 self.brought.remove(p);
@@ -915,7 +916,7 @@ impl Exporter {
     /// open that is taken to have made it returned, that open may have found it there too.
     fn found(&mut self, p: &str, issued: Option<f64>, lane: usize, left: bool) {
         if self.creates.get(p).is_some_and(|c| !c.2) {
-            self.doubt(p, issued, lane);
+            self.doubt(p, issued, lane, false);
         }
         if !left {
             self.shown(p);
@@ -1086,20 +1087,22 @@ impl Exporter {
     /// is at `p`, or one of the trace's had returned that made `p` itself (not an open that keeps what is
     /// there), or made a directory above it, which was empty then; (2) no call has shown something there
     /// since that the trace had not made; and (3) no rename has ever brought such a thing there, in a
-    /// directory above it neither. What a program the trace does not show put there after (1) is not told.
-    fn empty_at(&self, p: &str, at: f64) -> bool {
+    /// directory above it neither. (Not by what a call was told, where not `telling`.) What a program the trace does not show put there after (1) is not told.
+    fn empty_at(&self, p: &str, at: f64, telling: bool) -> bool {
         let made = |d: &str| self.own.get(d).is_some_and(|e| e.0 <= at) || !self.seen.contains(d) && self.creates.get(d).is_some_and(|c| c.1.0 <= at);
         let above = || p.match_indices('/').rev().map(|(i, _)| &p[..i]).find(|d| made(d) || self.seen.contains(*d)).is_some_and(made);
-        let told = || self.absent.get(p).is_some_and(|a| *a <= at) || self.creates.get(p).is_some_and(|c| !c.3 && c.1.0 <= at);
+        let told = || telling && self.absent.get(p).is_some_and(|a| *a <= at) || self.creates.get(p).is_some_and(|c| !c.3 && c.1.0 <= at);
         !self.seen.contains(p) && !self.strange(p) && !self.renames_left_out() && (told() || above())
     }
 
     /// Whether a call issued at `issued` on `lane` may have met another `p` than the one made by a call that
     /// returned at `end`: it had begun by then, and `p` is not shown to have been empty as it began (RC10: of
     /// several processes that poll for a file, one's `stat` in flight as it is made took it off the list),
-    /// or was made by an open that keeps what it finds.
-    fn may_precede(&self, p: &str, issued: Option<f64>, lane: usize, end: End) -> bool {
-        before(issued, lane, end) && !(self.alone && self.creates.get(p).is_none_or(|c| !c.3) && issued.is_some_and(|i| self.empty_at(p, i)))
+    /// or was made by an open that keeps what it finds. One that `takes` what is there away, and succeeded,
+    /// found something: where the call that made `p` began after it, a call told before that nothing was there
+    /// does not say what (another program's file, made since).
+    fn may_precede(&self, p: &str, issued: Option<f64>, lane: usize, end: End, takes: bool) -> bool {
+        before(issued, lane, end) && !(self.alone && self.creates.get(p).is_none_or(|c| !c.3) && issued.is_some_and(|i| self.empty_at(p, i, !takes || end.2 <= i)))
     }
 
     /// Whether `may_precede` may be asked of a call on `p` issued at `issued`, and below it where it takes `p` away.
@@ -1111,9 +1114,9 @@ impl Exporter {
 
     /// `p` was removed or renamed by a call issued at `issued`: where that was before the call that
     /// first made it returned, it may have been one there before; and so each path below it.
-    fn doubt(&mut self, p: &str, issued: Option<f64>, lane: usize) {
+    fn doubt(&mut self, p: &str, issued: Option<f64>, lane: usize, takes: bool) {
         for k in under(&self.creates, p) {
-            if self.may_precede(&k, issued, lane, self.creates[&k].1) {
+            if self.may_precede(&k, issued, lane, self.creates[&k].1, takes) {
                 self.creates.remove(&k);
                 self.own.remove(&k);
                 self.seen.insert(k);
@@ -1128,10 +1131,10 @@ impl Exporter {
     /// returns after another process's `mkdir out`), or what a rename still in flight brought over it; and
     /// what this one brings where another, which returned first, may have replaced it since.
     fn renamed(&mut self, p: &str, to: &str, issued: Option<f64>, end: End) {
-        self.doubt(p, issued, end.1);
+        self.doubt(p, issued, end.1, true);
         let strange = self.coming.iter().any(|f| f.as_ref().is_none_or(|f| !self.own.contains_key(f)));
         let replaced = self.taken.get(to).is_some_and(|e| before(issued, end.1, *e));
-        let mine = !strange && self.own.get(p).is_some_and(|e| !self.may_precede(p, issued, end.1, *e));
+        let mine = !strange && self.own.get(p).is_some_and(|e| !self.may_precede(p, issued, end.1, *e, true));
         self.shown(p);
         if p == to {
             return;
@@ -1147,7 +1150,7 @@ impl Exporter {
         }
         let at = |k: &str| format!("{to}{}", &k[p.len()..]);
         let doubtful: Vec<String> = under(&self.in_doubt, p).iter().filter(|k| self.own.contains_key(*k)).map(|k| at(k)).collect();
-        let sure: Vec<bool> = under(&self.own, p).iter().map(|k| !self.may_precede(k, issued, end.1, self.own[k])).collect();
+        let sure: Vec<bool> = under(&self.own, p).iter().map(|k| !self.may_precede(k, issued, end.1, self.own[k], true)).collect();
         let own: Vec<(String, End)> = under(&self.own, p).into_iter().zip(sure).map(|(k, sure)| (at(&k), self.own.remove(&k).unwrap(), sure && !strange && !replaced)).filter(|o| o.2).map(|o| (o.0, o.1)).collect();
         let brought: Vec<String> = under(&self.brought, p).iter().map(|k| at(k)).collect();
         let taken: Vec<String> = under(&self.taken, p).iter().map(|k| at(k)).collect();

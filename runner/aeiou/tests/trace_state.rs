@@ -1031,7 +1031,8 @@ fn a_persons_file_is_not_the_traces_by_a_call_told_earlier_that_none_was_there()
         ("one moved on with the directory it is in", vec![mk("w"), mv(1, "mine", "w/f"), mv(1, "w", "v"), taken("v/f"), excl("v/f"), mvd.into()], json!(["w", "v"]), json!(["w/f", "done"])),
         ("shown there since by another program", vec![none("slot"), r#"3 stat("/d/slot", {st_mode=S_IFREG|0644, st_size=5, ...}) = 0"#.into(), taken("slot"), excl("slot"), mvd.into()], json!([]), json!(["done"])),
         ("moved there by a rename in flight", vec![none("slot"), r#"4 rename("/d/mine", "/d/slot" <unfinished ...>"#.into(), taken("slot"), excl("slot"), mvd.into()], json!([]), json!(["done"])),
-        ("the trace's own, told so", vec![none("slot"), taken("slot"), excl("slot"), mvd.into()], json!(["slot", "done"]), Value::Null),
+        ("taken away by a call begun before the trace made it", vec![none("slot"), taken("slot"), excl("slot"), mvd.into()], json!([]), json!(["done"])),
+        ("the trace's own, told so", vec![none("slot"), excl("slot").replace(") = 3</d/slot>", " <unfinished ...>"), taken("slot"), "1 <... openat resumed>) = 3</d/slot>".into(), mvd.into()], json!(["slot", "done"]), Value::Null),
     ] {
         let h = exported_only("strange", &strace(&calls.iter().map(String::as_str).collect::<Vec<_>>()));
         assert_eq!((h["creates"].clone(), h["moved_to"].clone()), (creates, moved), "{name}: {h}");

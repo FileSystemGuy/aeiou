@@ -209,3 +209,27 @@ each mending. A fix that moves a published number is not here until the user has
 - **Evidence:** a_ring_casts_doubt_only_where_it_may_have_written_and_the_size_before_is_told
   and a_file_in_doubt_of_the_size_the_trace_found_is_taken_for_it, red on v0.10.6; real Node and
   torchrun captures replay on the tree from before, and the same tree results
+
+## 13. A file another process found before the call that made it returned was no tree's
+
+- **Level:** S2, common
+- **Where:** runner/aeiou/src/export.rs, made, met, empty_at, may_precede, renamed; strace.rs,
+  shows_else, nothing_at
+- **Found by:** Round 9's review of replay, finding 1
+- **Defect:** A poller's stat or open can return before the rename, mkdir, or creating open that
+  made the file does. The export took the name for the application's own data: in no list, and
+  every replay refused.
+- **Fix:** Where nothing of a person's can have been at the name, the finder's call overlapped
+  the maker's, and nothing else shown or hidden may have made it, the name is the trace's and
+  the maker's line goes before the finder's. What proves a name empty is one rule, empty_at:
+  told ENOENT, or made by the trace, or below a directory it made, before; nothing not the
+  trace's shown there since; none ever brought there or above by a rename, none in flight. Not
+  for an open with O_CREAT and neither O_EXCL nor O_TRUNC. Two siblings in the same window: a
+  second poller, and a stat that returned after another worker removed the file.
+- **Evidence:** a_name_found_before_the_call_that_makes_it_returned_is_the_traces, red on
+  v0.10.6, and a_persons_file_is_not_the_traces_by_a_call_told_earlier_that_none_was_there, red
+  on the fix's first form, which listed a person's file renamed to the name, and another
+  program's log (adversary), and another program's file renamed on (the fixer's simulator).
+  Captures of pollers, flags, mkdirs, claims and loops replay under strace and eBPF, and again
+  with --clean-namespaces on what the first left, the adversary's six among them. The simulated
+  races are with the bug of a rename that returned late, below.

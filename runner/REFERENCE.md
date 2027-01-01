@@ -3399,7 +3399,7 @@ back before the second.
   `mkdir`'s too since 2026-12-31, RC7) shows it, whatever the trace makes there later, and where the
   trace leaves it in doubt the path is not listed: one removed by a call that began before the
   call that made it returned (since 2027-01-01, RC10, not where, as that call began, nothing of a person's can have been there, as said above of a name found early,
-  and the call that made it cut or refused what it found: one of several processes that poll for a file, whose `stat` was in flight as it was made, took it off the list). Of several that raced to make a path, those refused, where the call that made it had begun
+  the call that made it cut or refused what it found, and, where that call only was told `ENOENT` before, one that removes or renames the path did not begin before the one that made it: one of several processes that poll for a file, whose `stat` was in flight as it was made, took it off the list). Of several that raced to make a path, those refused, where the call that made it had begun
   before the first of them returned and nothing removed it or a directory above it since, were refused for what it made: it is listed. A `link`, a `chmod`, a
   `chown`, or a `utime` that succeeded shows its path too, though the export leaves the call out.
   ~~A `rename`'s destination is listed.~~ Since 2026-12-31 (`DESIGN_REVIEW.md` §3.58) it is listed only
