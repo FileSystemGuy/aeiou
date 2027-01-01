@@ -300,7 +300,7 @@ fn clean_namespaces_keeps_what_the_trace_did_not_make() {
 {"lane":0,"op":"close","fd":3}
 "#;
     // this export's header, and v0.10.3's
-    for (tag, lists, old) in [("new", r#""creates":["t","t/a","e","e/a"],"moved_to":["out.old"]"#, false), ("old", r#""creates":["out.old","out/new","t","t/a","e","out/model","out.old/log"]"#, true)] {
+    for (tag, lists) in [("new", r#""creates":["t","t/a","e","e/a"],"moved_to":["out.old"]"#), ("old", r#""creates":["out.old","out/new","t","t/a","e","out/model","out.old/log"]"#)] {
         let p = abstract_with(&d, &format!("{{\"aeiou_trace\":1,\"lanes\":1,{lists}}}\n{ops}"), Some(1));
         let root = d.join(tag);
         std::fs::create_dir_all(root.join("out")).unwrap();
@@ -327,11 +327,39 @@ fn clean_namespaces_keeps_what_the_trace_did_not_make() {
         std::fs::rename(root.join("out.old"), root.join("out")).unwrap();
         let (ok, e) = run();
         assert!(!ok && e.contains("exists, and the trace creates it") && e.contains("e (") && root.join("e/mine").exists(), "{tag}: {e}");
-        // v0.10.3 did not list what is in a directory of the trace's, renamed
-        assert_eq!(root.join("e/a").exists(), old, "{tag}");
+        assert!(root.join("e/a").exists(), "{tag}: refused before anything is removed");
         std::fs::remove_dir_all(root.join("e")).unwrap();
         let (ok, e) = run();
         assert!(ok && root.join("out.old/model").exists(), "{tag}: {e}");
+    }
+}
+
+/// A run that is refused for what is under the root has removed nothing with `--clean-namespaces`,
+/// of this trace's or another's (RC8: the trace's other files went first).
+#[test]
+fn a_refused_clean_removes_nothing() {
+    let d = tmpdir("refused-clean");
+    for (tag, header, there, missing) in [
+        ("in doubt", r#""creates":["out"],"in_doubt":["log"]"#, "log", "log"),
+        ("no input", r#""creates":["out"]"#, "out", "in"),
+        ("renamed over", r#""creates":["out"],"moved_to":["new"]"#, "new", "new"),
+        ("not its own in its directory", r#""creates":["n","n/a","out"]"#, "n/mine", "n"),
+        ("the same", r#""creates":["n","n/s","out"]"#, "n/s/mine", "n/s"),
+    ] {
+        let line = if tag == "no input" { r#"{"lane":0,"op":"stat","path":"in"}"# } else { r#"{"lane":0,"op":"mkdir","path":"x","mode":493}"# };
+        let p = abstract_with(&d, &format!("{{\"aeiou_trace\":1,\"lanes\":1,{header}}}\n{line}\n"), Some(1));
+        let root = d.join(tag);
+        for f in ["out", there] {
+            let f = root.join(f);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, b"mine").unwrap();
+        }
+        let o = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou"))
+            .args(["run", p.to_str().unwrap(), "--replicas", "1", "--root", root.to_str().unwrap(), "--clean-namespaces", "--no-drop-caches"])
+            .env_remove("AEIOU_CONFIG").output().unwrap();
+        let e = String::from_utf8_lossy(&o.stderr);
+        assert!(!o.status.success() && e.contains(&format!("{missing} (")), "{tag}: {e}");
+        assert!(root.join("out").exists() && root.join(there).exists(), "{tag}: {e}");
     }
 }
 

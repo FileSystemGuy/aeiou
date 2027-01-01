@@ -3483,7 +3483,8 @@ check would race that clean; 2026-10-14, RC1 review). `--clean-namespaces`
 directory, and nothing else: a
 trace's root is the application's own data, which the runner never empties. Since 2026-12-31 a listed
 directory is removed only once it is empty: one that still holds anything not listed stays, and the run is refused
-by its name; until then all that was in it went too. A path of `moved_to` that exists, or one an older
+by its name; until then all that was in it went too. Whatever refuses the run for what is under the root is looked for
+before the option removes anything (2026-12-31, RC8: the files of `creates` went first, and the run was then refused). A path of `moved_to` that exists, or one an older
 file lists in `creates` though the trace renames there what was there before the run, is refused with
 the option too: after a replay it is the application's data under its new name, and the tree is to be put back as it was
 before a second one. One that was there before the trace, which the application's rename replaced and no call showed,

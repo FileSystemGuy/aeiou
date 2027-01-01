@@ -2805,6 +2805,9 @@ fn run_connected(
     // open; before the cold start, so that no directory is warm for them
     let marks = std::cell::RefCell::new(run::Marks::default());
     if a.rank == 0 {
+        if a.clean_namespaces {
+            aeiou::trace::check_clean(&traces, &opts)?;
+        }
         marks.replace(run::mark_namespaces(&loaded.ast, &opts)?);
         let cleaned = run::prepare_marked(&loaded.ast, &opts, a.clean_namespaces, &mut marks.borrow_mut())?;
         for c in &cleaned {
