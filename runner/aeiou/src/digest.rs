@@ -3221,16 +3221,38 @@ fn retention_of(tp: &Template, saves: &[Save], touches: &[&Touch]) -> Value {
     json!({"verdict": "keeps", "n": held, "deleted": deleted, "unsafe": 0})
 }
 
+/// What supports a checkpoint where its retention is `keeps`.
+const STABLE_FIRST: &str = "earlier saves deleted only once the next was stable";
+
 /// A retention the trace's `notes` leave in doubt: files written through a symbolic link whose
 /// removals went by another name than theirs, and so were not seen as theirs; or a removal of a
-/// name of a file that a hard link had given another, which removes no save (RC6).
-fn by_other_names(retention: &mut Value, notes: &Value) {
+/// name of a file that a hard link had given another, which removes no save (RC6); or files
+/// removed, or a save renamed over another, by requests of `io_uring`, whose names the trace does
+/// not hold (RC10).
+fn by_other_names(b: &mut Value, notes: &Value) {
+    let seen = |ops: &[&str]| ops.iter().any(|k| !notes[format!("not_counted:{k}")].is_null());
+    let (gone, over) = (seen(&["aeiou_uring_sqe:IORING_OP_UNLINKAT", "aeiou_uring_sqe:IORING_OP_RENAMEAT"]), seen(&["aeiou_uring_sqe:IORING_OP_RENAMEAT"]));
+    if gone {
+        let settles = "the application's source: it used io_uring, and the trace does not hold the names of the files it removed or renamed so (not_counted:aeiou_uring_sqe)";
+        let (deleted, unsafe_) = (b["retention"]["deleted"].clone(), b["retention"]["unsafe"].clone());
+        b["retention"] = json!({"verdict": "undecided", "consistent": ["kept", "keeps", "unsafe"], "deleted": deleted, "unsafe": unsafe_, "settles": settles});
+        if let Some(supports) = b["label"]["supports"].as_array_mut() {
+            supports.retain(|s| !s.as_str().is_some_and(|s| s.starts_with(STABLE_FIRST)));
+        }
+        if over && b["rewrite"]["verdict"] == "new_names" {
+            b["rewrite"]["verdict"] = json!("undecided");
+            b["rewrite"]["consistent"] = json!(["new_names", "replaced"]);
+            b["rewrite"]["settles"] = json!(settles);
+        }
+        return;
+    }
+    let retention = &mut b["retention"];
     if retention["verdict"] == "kept" && !notes[strace::LINKED_WRITES].is_null() {
         retention["verdict"] = json!("undecided");
         retention["consistent"] = json!(["kept", "keeps", "unsafe"]);
         retention["settles"] = json!("a trace of the application given its directories by the names they have, not through a symbolic link: files were written through one, and a removal by the link's name is not told from another file's");
     }
-    if retention["verdict"] == "unsafe" && ["not_counted:link", "not_counted:linkat"].iter().any(|k| !notes[k].is_null()) {
+    if retention["verdict"] == "unsafe" && seen(&["link", "linkat", "aeiou_uring_sqe:IORING_OP_LINKAT"]) {
         retention["verdict"] = json!("undecided");
         retention["consistent"] = json!(["kept", "keeps", "unsafe"]);
         retention["settles"] = json!("the application's source: files were given second names by hard links (not_counted:link), and a removal of one name of a file with another, as a temporary name linked to its last one and removed, deletes no save");
@@ -3362,7 +3384,7 @@ fn bulk_of(tp: &Template, part: &Part) -> Value {
         supports.push(format!("{} file(s) of it read before its first write and never written: a restore", part.restored));
     }
     if retention["verdict"] == "keeps" && rewritten == 0 {
-        supports.push(format!("earlier saves deleted only once the next was stable (keeps {})", retention["n"]));
+        supports.push(format!("{STABLE_FIRST} (keeps {})", retention["n"]));
     }
     let label = if !against.is_empty() {
         json!({"verdict": "output", "refuted": {"checkpoint": against.join("; ")}, "supports": supports, "settles": "decided"})
@@ -3943,7 +3965,7 @@ pub fn analyze(open: &Opener, first: &str, root: Option<&str>, exclude: &[String
     let early = start + (end - start).div_euclid(4);
     let mut parts: Vec<Vec<Part>> = d.by_id.iter().map(|t| parts_of(t, early)).collect();
     for b in parts.iter_mut().flatten().filter_map(|p| p.bulk.as_mut()) {
-        by_other_names(&mut b["retention"], &header["notes"]);
+        by_other_names(b, &header["notes"]);
     }
     let names = d.by_id.iter().map(Template::name).collect();
     Ok(Analysis { header, source, root: root_out, runner_lanes, d, parts, names, metrics })
@@ -5306,6 +5328,41 @@ mod tests {
             let (s, _) = opened_for(&files.iter().enumerate().map(|(k, &i)| (i, read(k))).collect::<Vec<_>>(), &[]);
             assert_eq!(s["selection"]["verdict"], "choose", "{}", s["selection"]);
         }
+    }
+
+    /// RC10: files removed or renamed through io_uring, whose names a trace does not hold, were
+    /// `kept`, decided, and the owner's `keep` refused.
+    #[test]
+    fn a_removal_the_trace_cannot_place_leaves_retention_undecided() {
+        // six saves, and after each a request of the ring (`op`), or the unlink of the one before the last
+        let of = |op: &str, unlinks: bool, format: bool| {
+            let mut text = if format { "0 1700000000.000000 --- aeiou: trace format 1, records aeiou_uring_sqe aeiou_uring_cqe ---\n".to_string() } else { String::new() };
+            text += "9 1700000000.000001 io_uring_setup(64, 0x7ffe) = 5 <0.000010>\n";
+            for i in 0..6 {
+                let (t, p) = (1_700_000_001 + i, format!("ck/s{i}.pt"));
+                text += &format!("9 {t}.000000 {} <0.000001>\n9 {t}.000100 write(3</d/{p}>, \"\"..., 4096) = 4096 <0.000001>\n9 {t}.000200 close(3</d/{p}>) = 0 <0.000001>\n", open_w(&p, 3, "|O_TRUNC"));
+                if !op.is_empty() && i > 1 {
+                    text += &format!("9 {t}.500000 aeiou_uring_sqe(ring=5, id=1, op=IORING_OP_{op}, user_data=0x0) = 0\n9 {t}.500100 aeiou_uring_cqe(ring=5, id=1, user_data=0x0, flags=0) = 0\n");
+                }
+                if unlinks && i > 1 {
+                    text += &format!("9 {t}.600000 unlink(\"/d/ck/s{}.pt\") = 0 <0.000001>\n", i - 2);
+                }
+            }
+            let doc = doc_of_text_answered(&text, &[json!({"template": "ck/s{a}.pt", "fact": "keep", "value": 1})]);
+            let s = &doc["sites"][0];
+            (s["retention"]["verdict"].as_str().unwrap().to_string(), s["rewrite"]["verdict"].as_str().unwrap().to_string(), doc["rejected"] == json!([]), s["label"]["supports"].to_string().contains("deleted only once"))
+        };
+        let (new, asked) = ("new_names".to_string(), "undecided".to_string());
+        assert_eq!(of("UNLINKAT", false, true), (asked.clone(), new.clone(), true, false));
+        assert_eq!(of("UNLINKAT", true, true), (asked.clone(), new.clone(), true, false));
+        // a rename may have put a save over the one before it
+        assert_eq!(of("RENAMEAT", false, true), (asked.clone(), asked.clone(), true, false));
+        // a strace shows no request of a ring, and a ring alone (libuv makes one) is no removal
+        assert_eq!(of("", false, false), ("kept".into(), new.clone(), false, false));
+        // what removes nothing leaves the verdicts
+        assert_eq!(of("MKDIRAT", false, true), ("kept".into(), new.clone(), false, false));
+        assert_eq!(of("", false, true), ("kept".into(), new.clone(), false, false));
+        assert_eq!(of("", true, true), ("keeps".into(), new.clone(), false, true));
     }
 
     /// An answer the trace refuted is refused, though the verdict stays undecided.

@@ -125,3 +125,15 @@ each mending. A fix that moves a published number is not here until the user has
 - **Evidence:** a_killed_strace_capture_is_read_as_incomplete (a real capture killed) and
   an_incomplete_capture_is_said_so_in_every_document_made_of_it (metrics, digest, export,
   compare; the cases that must not warn), both red before; the real captures kg, kgx, k_strace.
+
+## 8. Saves deleted through io_uring were kept, decided
+
+- **Level:** S1, rare
+- **Where:** runner/aeiou/src/digest.rs, by_other_names
+- **Found by:** R10 trace finder, finding 3
+- **Defect:** The notes count a ring's UNLINKAT and RENAMEAT, which name no path, but retention
+  was decided without them and the owner's keep refused.
+- **Fix:** Where the notes count them retention is undecided, a rename leaves new_names
+  undecided too, and a ring's LINKAT counts as linkat does.
+- **Evidence:** a_removal_the_trace_cannot_place_leaves_retention_undecided, red before; the
+  real capture rt_io_uring_ebpf takes the answer keep 2.
