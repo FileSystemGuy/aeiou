@@ -1239,13 +1239,20 @@ const DUMPS_CORE: [i32; 10] = [libc::SIGQUIT, libc::SIGILL, libc::SIGABRT, libc:
 /// wrote in all is read before the trace's size, so a trace written whole is never less. And
 /// whether they are messages for certain: strace ends as its command did, by the same signal, and
 /// where a core goes to a program (systemd-coredump, apport) its own core, which no limit of its
-/// stops there, is counted too, from when the kernel says `CoreDumping` until strace is gone.
+/// stops there, is counted too, from the signal until strace is gone.
 fn strace_wrote_besides(pid: i32, trace: &Path) -> Option<(u64, bool)> {
     let io = std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/io")).ok()?;
     let wrote: u64 = io.lines().find_map(|l| l.strip_prefix("wchar: "))?.trim().parse().ok()?;
     let besides = wrote.saturating_sub(std::fs::metadata(trace).map_or(0, |m| m.len()));
-    let running = std::fs::read_to_string(format!("/proc/{pid}/status")).is_ok_and(|s| s.lines().any(|l| l.strip_prefix("CoreDumping:").is_some_and(|v| v.trim() == "0")));
-    Some((besides, running))
+    Some((besides, std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| unsignalled(&s))))
+}
+
+/// Whether the process of this `/proc/PID/stat` has met no signal that ends it: the kernel's PF_SIGNALED, set before a
+/// core is written and kept to the end. `CoreDumping` of its `status` is 0 again between the core's last byte and the
+/// end, and a core seen there was taken for messages (1 crashing command in 850, 2026-12-31).
+fn unsignalled(stat: &str) -> bool {
+    const PF_SIGNALED: u64 = 0x400;
+    stat.rsplit_once(')').and_then(|(_, r)| r.split_whitespace().nth(6)?.parse::<u64>().ok()).is_some_and(|f| f & PF_SIGNALED == 0)
 }
 
 /// Whether strace's trace ends as strace ends one: a process's end (`+++ exited with 0 +++`),
@@ -2512,6 +2519,23 @@ fn finish(j: &Joined, o: &Opts, summary: Value, dir: Option<&Path>) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Where a core goes to a program its bytes are in `wchar`, and the kernel says `CoreDumping: 0` again before the
+    /// process is gone: one crash in three looked like a strace that
+    /// runs and wrote a megabyte of messages. (A limit of 0 keeps a core out of this directory, and a piped one comes all the same.)
+    #[test]
+    fn a_core_is_never_taken_for_messages() {
+        for _ in 0..50 {
+            let mut c = std::process::Command::new("/bin/sh").args(["-c", "ulimit -c 0; kill -SEGV $$"]).spawn().unwrap();
+            while let Some((n, running)) = strace_wrote_besides(c.id() as i32, Path::new("/nonexistent")) {
+                assert!(!running || n == 0, "{n} bytes of a core");
+                if c.try_wait().unwrap().is_some() {
+                    break;
+                }
+            }
+        }
+        assert!(unsignalled("7 (a) b) S 1 7 7 0 -1 4194304 9") && !unsignalled("7 (a) b) S 1 7 7 0 -1 4195328 9") && !unsignalled(""));
+    }
 
     /// A signal between the fork and the release leaves the command unrun: the tool closes the
     /// pipe and waits for the child (RC4: the child held the pipe's write end too, so its read

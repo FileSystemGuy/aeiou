@@ -148,3 +148,16 @@ not here until the user has accepted it.
   reads less. (The round's first fix refused such an archive, which a loader of both needs.)
 - **Evidence:** test_npz_says_what_lies_past_the_member_and_writes_the_parameters, failing
   before. strace at 1 MiB: a load of both 8,127,142 bytes, the plan's; of one 5,243,068.
+
+## 12. A capture of a command that crashed was now and then called incomplete
+
+- **Level:** S2, rare
+- **Where:** capture.rs (strace_wrote_besides)
+- **Found by:** A test that failed once under load, round 7
+- **Defect:** Strace ends by its command's signal, and its own core, where cores go to a
+  program, was taken for messages of a failed write when looked at between the core's last byte
+  and the process's end: 3 of 2,544 captures, each whole and recorded as incomplete.
+- **Fix:** What strace wrote counts as messages only until it has met the signal (the kernel's
+  PF_SIGNALED), which holds to its end.
+- **Evidence:** a_core_is_never_taken_for_messages: a core of 462,848 bytes taken for messages
+  before, none after; 2,169 real captures, none wrong.
