@@ -2,6 +2,7 @@
 sets, the value rules refuse what the runner refuses, and the safetensors table builder
 reproduces the committed synthetic example."""
 import json
+import math
 import os
 import pathlib
 import re
@@ -295,6 +296,28 @@ def test_safetensors_refuses_a_tensor_the_tp_degree_does_not_divide(tmp_path):
     # rows that do not divide though their bytes do: 12 rows of 2 F32 at tp 8 are 12 bytes a slice, a row and a half
     assert run([("model.layers.0.mlp.up_proj.weight", [12, 2])], "8").returncode == 1
     assert run([("lm_head.weight", [16, 3]), ("model.layers.0.mlp.down_proj.weight", [3, 16])], "8").returncode == 0
+
+
+def test_safetensors_takes_every_dtype(tmp_path):
+    """A tensor's bytes are its data_offsets', whatever its dtype: a file with C64, AMD's FP8, the MX scales, or a dtype newer
+    than this program was refused (RC11). A dtype narrower than a byte has a table where every rank's part is whole bytes."""
+    f, out = tmp_path / "s.safetensors", tmp_path / "s.params.json"
+
+    def run(dtype, bits, shape, tp, name="up_proj"):
+        out.unlink(missing_ok=True)
+        n = math.prod(shape) * bits // 8
+        header = json.dumps({f"model.layers.0.mlp.{name}.weight": {"dtype": dtype, "shape": shape, "data_offsets": [0, n]}}).encode()
+        f.write_bytes(len(header).to_bytes(8, "little") + header + bytes(n))
+        r = _run(["safetensors", ast_path("safetensors_load"), f, "-o", out, "--tp", tp])
+        assert (r.returncode == 0) == out.exists(), r.stdout + r.stderr
+        return params.values_of(params.load(out)) if out.exists() else r.stderr
+
+    for dtype, bits in (("C64", 64), ("F8_E4M3FNUZ", 8), ("F8_E5M2FNUZ", 8), ("F8_E8M0", 8), ("F4", 4), ("NEWER", 16)):
+        t = run(dtype, bits, [8, 16], "8")
+        assert t["bytes"] == [16 * bits] and t["split"] == ["column"], (dtype, t)
+        t = run(dtype, bits, [8, 16], "8", "down_proj")
+        assert t["rows"] == [8] and t["row_bytes"] == [2 * bits], (dtype, t)
+    assert "8 columns, 4 bytes" in run("F4", 4, [8, 8], "8", "down_proj")         # half a byte a rank
 
 
 def test_safetensors_takes_a_vocabulary_the_tp_degree_does_not_divide(tmp_path):

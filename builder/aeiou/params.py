@@ -289,8 +289,6 @@ def file_sha256(path) -> str:
 # safetensors: safetensors_load's tensor table from the real shards (source 1, configuration)
 # ----------------------------------------------------------------------------------------------
 
-DTYPE_BYTES = {"F64": 8, "I64": 8, "U64": 8, "F32": 4, "I32": 4, "U32": 4, "F16": 2, "BF16": 2, "I16": 2,
-               "U16": 2, "I8": 1, "U8": 1, "BOOL": 1, "F8_E4M3": 1, "F8_E5M2": 1}
 # Which tensors a tensor-parallel serving engine slices by column (an output-dimension split:
 # q/k/v and gate/up projections, embeddings, the LM head) or by row (an input-dimension split:
 # the o and down projections). Everything else (norms, biases) is replicated: every rank reads
@@ -419,9 +417,6 @@ def safetensors_table(shards: list, *, tp: int = 8, column: str = COLUMN_RE, row
             end = t["data_offsets"][1]
             nbytes = end - start
             shape = t["shape"]
-            width = DTYPE_BYTES.get(t["dtype"])
-            if width is None:
-                raise BuildError(f"{path.name}: {name}: unknown dtype {t['dtype']}")
             rows = shape[0] if len(shape) >= 2 else 1
             if rows < 1 or nbytes % rows:
                 raise BuildError(f"{path.name}: {name}: {nbytes} bytes do not divide into {rows} rows")
@@ -437,6 +432,8 @@ def safetensors_table(shards: list, *, tp: int = 8, column: str = COLUMN_RE, row
                     padded.append(f"{name}: {rows} rows, {vocab_shares(rows, tp)}")
             elif split != "full" and dim % tp:
                 uneven.append(f"{path.name}: {name}: {dim} {what}")
+            elif split != "full" and (piece := nbytes // rows if split == "row" else nbytes) % tp:      # a dtype narrower than a byte
+                uneven.append(f"{path.name}: {name}: {dim} {what}, {piece} bytes")
             if len(shape) > 1 and not VOCAB_RE.search(name):
                 matrices.append((nbytes, name, split != "full"))
             table["shard"].append(s)
