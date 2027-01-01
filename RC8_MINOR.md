@@ -46,9 +46,9 @@ Reach: common, an ordinary user meets it, or rare. One that is fixed is struck t
   paths"; over one path the two are the same.
 
 ## aeiou-trace: export, replay, compare, object logs
-- S3 common: Python's `stat("")` (ENOENT, where the working directory is under the root) is read as a
+- ~~S3 common: Python's `stat("")` (ENOENT, where the working directory is under the root) is read as a
   stat of the root, so many a Python trace replays with "WARNING: 5 call(s) the trace shows failing
-  succeeded in this run".
+  succeeded in this run".~~ f78b5a03.
 - S3 rare: several processes racing to make one log: it is not in `creates`, as in v0.10.4, so a fresh
   replay now warns falsely that it writes to what it did not make (about 1 run in 6 of such a trace).
 - S3 rare: `mv t cur` over a link the trace made: `cur` counts as there before and is not in `creates`.

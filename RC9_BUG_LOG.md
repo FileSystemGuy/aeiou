@@ -146,7 +146,7 @@ each mending. A fix that moves a published number is not here until the user has
   cases and two runs), red on v0.10.5; 66 captures of 18 threads racing on the same files: no
   file of the trace's own changed its list.
   trace_state::a_file_of_the_traces_own_is_listed_in_whatever_order_its_writes_are_reported, red
-  on 900b9957.
+  before the mending.
 
 ## 10. An export of a trace with two tasks in the same rename at once panicked, or was not the same twice
 
