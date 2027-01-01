@@ -1563,15 +1563,6 @@ impl Tracer {
         !seconds && self.shows_but_renames() && !self.renames_begun(false).iter().chain(&self.renames_begun(true)).any(other)
     }
 
-    /// What the renames in flight may have brought to `p`, which a call now takes away, or above or below it
-    /// (`Exporter::coming`): each one's source as the export names it.
-    fn coming(&mut self, p: &str) -> Vec<Option<String>> {
-        let p = name_key(&self.real(p));
-        let begun: Vec<_> = self.renames_begun(false).into_iter().chain(self.renames_begun(true)).map(|(_, o)| o).collect();
-        let met = |o: &&(Option<String>, Option<String>, bool)| o.2 || o.1.as_deref().map(name_key).is_none_or(|o| is_under(&o, &p) || is_under(&p, &o));
-        begun.iter().filter(met).map(|o| self.under(o.0.as_deref().filter(|_| !o.2)).and_then(|f| self.export.as_ref()?.rel(&f).ok())).collect()
-    }
-
     fn one_node(&self) -> bool {
         self.links.len() < 2 && self.nodes.len() < 2
     }
@@ -3853,11 +3844,11 @@ impl Tracer {
                     let asked = self.export.as_ref().unwrap();
                     let alone = [Some(p), to.as_ref()].into_iter().flatten().any(|p| asked.overlaps(p, when.1, kind == "rename" || kind == "unlink"));
                     let alone = alone && [Some(p), to.as_ref()].into_iter().flatten().all(|p| self.shows_else(p));
-                    let coming = if kind == "rename" && ret == 0 { self.coming(p) } else { vec![] };
+                    let begun = if kind == "rename" { self.pending.values().filter(|c| c.0.starts_with("rename")).filter_map(|c| c.2).fold(f64::INFINITY, f64::min) } else { f64::INFINITY };
                     let made = if kind == "mkdir" { Some(p.as_str()) } else { to.as_deref() };
                     let no_other = ret == 0 && self.export.as_ref().unwrap().finds() && made.is_some_and(|m| self.shows_else(m));
                     let ex = self.export.as_mut().unwrap();
-                    (ex.alone, ex.coming, ex.no_other, ex.bytes) = (alone, coming, no_other, kind == "stat" && a.iter().any(|x| has_bytes(x)));
+                    (ex.alone, ex.begun, ex.no_other, ex.bytes) = (alone, begun, no_other, kind == "stat" && a.iter().any(|x| has_bytes(x)));
                     ex.path_op(when, kind, name, p, a, pi, to.as_deref(), err)?;
                 }
             }

@@ -11,7 +11,7 @@
 //! which `t` counts; the paths the trace created; what each AIO request returned), the second
 //! writes the lines. The header, which carries the counts, is written first.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::{BufRead, Write};
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -421,9 +421,10 @@ pub struct Exporter {
     pub(crate) bytes: bool,
     pub(crate) no_other: bool,
     pub(crate) alone: bool,
-    /// Of a rename: what those in flight may by now have brought to the name it takes away, or to one above or
-    /// below it; `None` where that is not told.
-    pub(crate) coming: Vec<Option<String>>,
+    /// Of a rename: when the first of those still in flight began, infinite where none is; and the renames
+    /// done since the first in flight at their return began, each with its end (`carried_on`).
+    pub(crate) begun: f64,
+    carried: VecDeque<(String, String, f64)>,
     moves: BTreeMap<usize, (Place, Moved)>,
     /// The lines of the second pass, until the driver takes them.
     pub queue: Vec<Event>,
@@ -495,7 +496,8 @@ impl Exporter {
             bytes: false,
             no_other: false,
             alone: false,
-            coming: Vec::new(),
+            begun: f64::INFINITY,
+            carried: VecDeque::new(),
             moves: BTreeMap::new(),
             queue: Vec::new(),
             missing: Vec::new(),
@@ -1124,20 +1126,76 @@ impl Exporter {
         }
     }
 
+    /// Where what came to `names` by a rename that began at `since` and returns now may be instead, by the
+    /// renames that returned meanwhile, each with the end of the last of those.
+    fn carried_on(&self, names: Vec<String>, since: f64) -> Vec<(String, f64)> {
+        let mut at: Vec<(String, f64)> = names.into_iter().map(|k| (k, 0.0)).collect();
+        for (from, to, end) in self.carried.range(self.carried.partition_point(|c| c.2 <= since)..) {
+            for i in 0..at.len() {
+                let k = &at[i].0;
+                if let Some(r) = k.strip_prefix(from.as_str()).filter(|r| r.is_empty() || r.starts_with('/')) {
+                    at[i] = (format!("{to}{r}"), *end);
+                } else if from.strip_prefix(k.as_str()).is_some_and(|r| r.starts_with('/')) {
+                    // something in it
+                    at.push((to.clone(), *end));
+                }
+            }
+        }
+        at.retain(|k| k.1 > 0.0);
+        at
+    }
+
+    /// What a rename that returned at `end` brought to `p` may not be the trace's, whatever was listed there
+    /// by it. Not where the trace has made `p` anew since, or removed it.
+    fn disown(&mut self, p: &str, end: f64) {
+        let listed = self.creates.contains_key(p);
+        if self.own.get(p).map_or(listed, |e| e.0 != end) {
+            return;
+        }
+        if (self.seen.insert(p.to_string()) || listed) && !self.moved_to.iter().any(|m| m == p) {
+            self.moved_to.push(p.to_string());
+        }
+        for k in under(&self.creates, p) {
+            self.creates.remove(&k);
+            self.seen.insert(k);
+        }
+        forget_under(&mut self.own, p);
+        self.brought.insert(p.to_string(), ());
+        self.taken.insert(p.to_string(), (end, usize::MAX, end));
+    }
+
     /// `p` renamed to `to`. What the trace made goes there as its own, and is listed there, each
     /// path below a directory too; anything else is still what was there before the trace, which
     /// `--clean-namespaces` must not remove, and `to` one the run needs absent (`moved_to`). So is what the
     /// trace made at `p` where this call may have moved what was there before it (RC10: `mv out out.old` that
-    /// returns after another process's `mkdir out`), or what a rename still in flight brought over it; and
-    /// what this one brings where another, which returned first, may have replaced it since.
+    /// returns after another process's `mkdir out`); and
+    /// what this one brings where another, which returned first, may have replaced it since. And what this one
+    /// brought that is not the trace's, or is in doubt, may have been moved on before it returned: so is each
+    /// name it may have come to. (One that is refused, a worker's that lost a file to another, brought nothing.)
     fn renamed(&mut self, p: &str, to: &str, issued: Option<f64>, end: End) {
         self.doubt(p, issued, end.1, true);
-        let strange = self.coming.iter().any(|f| f.as_ref().is_none_or(|f| !self.own.contains_key(f)));
         let replaced = self.taken.get(to).is_some_and(|e| before(issued, end.1, *e));
-        let mine = !strange && self.own.get(p).is_some_and(|e| !self.may_precede(p, issued, end.1, *e, true));
+        let mine = self.own.get(p).is_some_and(|e| !self.may_precede(p, issued, end.1, *e, true));
         self.shown(p);
         if p == to {
             return;
+        }
+        if let Some(i) = issued.filter(|i| self.carried.back().is_some_and(|c| c.2 > *i)) {
+            let at = |k: String| format!("{to}{}", &k[p.len()..]);
+            let strange = if mine { under(&self.brought, p) } else { vec![p.to_string()] };
+            for (k, end) in self.carried_on(strange.into_iter().map(at).collect(), i) {
+                self.disown(&k, end);
+            }
+            let doubtful = under(&self.creates, p).into_iter().filter(|k| self.in_doubt.contains_key(k) || self.unsure.contains(k));
+            for (k, _) in self.carried_on(doubtful.map(at).collect(), i) {
+                self.in_doubt.insert(k, ());
+            }
+        }
+        while self.carried.front().is_some_and(|c| c.2 <= self.begun) {
+            self.carried.pop_front();
+        }
+        if self.begun < end.0 {
+            self.carried.push_back((p.to_string(), to.to_string(), end.0));
         }
         if !mine {
             // an open that would have opened a file there may have: it goes with the directory
@@ -1151,7 +1209,7 @@ impl Exporter {
         let at = |k: &str| format!("{to}{}", &k[p.len()..]);
         let doubtful: Vec<String> = under(&self.in_doubt, p).iter().filter(|k| self.own.contains_key(*k)).map(|k| at(k)).collect();
         let sure: Vec<bool> = under(&self.own, p).iter().map(|k| !self.may_precede(k, issued, end.1, self.own[k], true)).collect();
-        let own: Vec<(String, End)> = under(&self.own, p).into_iter().zip(sure).map(|(k, sure)| (at(&k), self.own.remove(&k).unwrap(), sure && !strange && !replaced)).filter(|o| o.2).map(|o| (o.0, o.1)).collect();
+        let own: Vec<(String, End)> = under(&self.own, p).into_iter().zip(sure).map(|(k, sure)| (at(&k), self.own.remove(&k).unwrap(), sure && !replaced)).filter(|o| o.2).map(|o| (o.0, o.1)).collect();
         let brought: Vec<String> = under(&self.brought, p).iter().map(|k| at(k)).collect();
         let taken: Vec<String> = under(&self.taken, p).iter().map(|k| at(k)).collect();
         self.taken.extend(taken.into_iter().map(|k| (k, end)));

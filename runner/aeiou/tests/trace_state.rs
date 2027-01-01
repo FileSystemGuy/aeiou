@@ -980,7 +980,7 @@ fn a_name_found_before_the_call_that_makes_it_returned_is_the_traces() {
         ("an open that appends", with(&[], &[none, &ap, empty, crd]), &[], None),
         ("one that makes or keeps", with(&[], &[none, &cr.replace("|O_TRUNC", ""), empty, crd]), &[], None),
         ("another rename to it in flight", with(&tmp, &[none, r#"4 rename("/d/a", "/d/q" <unfinished ...>"#, ren, there, done]), &["t"], None),
-        ("another of the directory it is in", with(&tmp, &[none, r#"4 rename("/d/a", "/d" <unfinished ...>"#, ren, there, done]), &[], None),
+        ("another of the directory it is in", with(&tmp, &[none, r#"4 rename("/d/a", "/d" <unfinished ...>"#, ren, there, done]), &["t"], None),
         ("lost events", with(&tmp, &["--- aeiou: 3 event(s) lost", none, ren, there, done]), &["t"], None),
         ("a ring", with(&tmp, &["1 io_uring_setup(64, 0x7ffe) = 5", none, ren, there, done]), &["t"], None),
         ("removed meanwhile", with(&tmp, &[none, ren, there, r#"2 unlink("/d/q") = 0"#, done]), &["t"], None),
@@ -1069,16 +1069,26 @@ fn a_rename_that_returns_after_its_name_was_made_again_moved_what_was_there_befo
     for (name, calls, creates, moved) in [
         ("put aside and made anew", vec![there.clone(), begin(1, "out", "old"), mk("out"), end(1), result.clone()], json!([]), json!(["old"])),
         ("not shown there before", vec![begin(1, "out", "old"), mk("out"), end(1), result.clone()], json!([]), json!(["old"])),
-        ("made in before it is told", vec![there, begin(1, "out", "old"), mk("out"), result.clone(), end(1)], json!([]), json!(["old"])),
+        ("made in before it is told", vec![there.clone(), begin(1, "out", "old"), mk("out"), result.clone(), end(1)], json!([]), json!(["old"])),
         ("the trace's own, put aside", vec![mk("out"), begin(1, "out", "old"), mk("out"), end(1), result], json!(["out", "old", "out/result.txt"]), Value::Null),
         ("a person's file brought, moved on, and told last", vec![begin(3, "mine", "slot"), file("slot", "O_EXCL"), mv(1, "slot", "done"), end(3)], json!([]), json!(["done", "slot"])),
         ("the trace's own so brought", vec![file("t", "O_EXCL"), begin(3, "t", "slot"), file("slot", "O_EXCL"), mv(1, "slot", "done"), end(3)], json!(["t", "slot", "done"]), Value::Null),
+        ("one brought, and moved on twice", vec![begin(3, "mine", "slot"), file("slot", "O_EXCL"), mv(1, "slot", "done"), mv(1, "done", "last"), end(3)], json!(["done"]), json!(["last", "slot"])),
+        ("one moved on with the directory it was brought to", vec![mk("w"), begin(3, "mine", "w/f"), mv(1, "w", "v"), mv(1, "v/f", "x"), end(3)], json!(["w", "v"]), json!(["x", "w/f"])),
+        ("a job two workers took, the loser told last", vec![file("job", "O_TRUNC"), begin(3, "job", "run"), mv(1, "job", "run"), mv(1, "run", "done"), "3 <... rename resumed>) = -1 ENOENT (No such file or directory)".into()], json!(["job", "run", "done"]), Value::Null),
+        ("one not cut by what made it", vec![there.replace("/out", "/job").replace("mkdir", "stat").replace(", 0755", ", 0x7ffe").replace("EEXIST (File exists)", "ENOENT (No such file or directory)"), file("job", "O_NOCTTY"), begin(3, "job", "run"), mv(1, "job", "run"), mv(1, "run", "done"), "3 <... rename resumed>) = -1 ENOENT (No such file or directory)".into()], json!(["job", "run", "done"]), Value::Null),
+        ("a person's the trace put back, two workers after it", vec![begin(3, "mine", "run"), mv(1, "mine", "run"), mv(1, "run", "done"), "3 <... rename resumed>) = -1 ENOENT (No such file or directory)".into()], json!([]), json!(["run", "done"])),
+        ("one brought, and moved on over a person's", vec![r#"4 stat("/d/done", {st_mode=S_IFREG|0644, st_size=3, ...}) = 0"#.into(), begin(3, "mine", "slot"), file("slot", "O_EXCL"), mv(1, "slot", "done"), end(3)], json!([]), json!(["slot"])),
         ("one brought over what the trace brings", vec![file("t", "O_EXCL"), begin(1, "t", "slot"), mv(2, "mine", "slot"), end(1), mv(2, "slot", "done")], json!(["t"]), json!(["slot", "done"])),
         ("one brought over a directory just made", vec![r#"1 mkdir("/d/w", 0755 <unfinished ...>"#.into(), mv(2, "mine", "w"), "1 <... mkdir resumed>) = 0".into(), mv(2, "w", "done")], json!([]), json!(["w", "done"])),
     ] {
         let h = exported_only("aside", &strace(&calls.iter().map(String::as_str).collect::<Vec<_>>()));
         assert_eq!((h["creates"].clone(), h["moved_to"].clone()), (creates, moved), "{name}: {h}");
     }
+    // a log in doubt, brought by a rename told last and moved on meanwhile, takes its doubt along
+    let calls = [file("log", "O_APPEND"), file("e", "O_EXCL"), begin(3, "log", "e"), mv(1, "e", "t"), end(3)];
+    let h = exported_only("aside", &strace(&calls.iter().map(String::as_str).collect::<Vec<_>>()));
+    assert_eq!((&h["creates"], &h["in_doubt"]), (&json!([]), &json!(["log", "t", "e"])), "{h}");
 }
 
 /// Under strace a log appended to is in doubt where an `io_uring` of the program's may have done I/O, and not
