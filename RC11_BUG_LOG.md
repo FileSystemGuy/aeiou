@@ -65,3 +65,21 @@ each mending. A fix that moves a published number is not here until the user has
   differ from v0.10.7's, each a file read whole, and the second commit changes none but by the
   note; the attacker's parted captures of Parquet and .h5 are each one set with every epoch
   whole.
+
+## 4. A person's file opened to read and write was listed as the trace's after an ioctl, and a replay with --clean-namespaces removed it
+
+- **Level:** S1, rare
+- **Where:** runner/aeiou/src/export.rs: `fd_op`, `asks`, `sized`; strace.rs: `call`
+- **Found by:** Round 10's replay finder, with bash's `exec 9<>counter; read -u 9 n` and perl's
+  `sysopen`
+- **Defect:** Every ioctl, and a refused ftruncate or fallocate, was taken to change the file in
+  ways not told, so the read that showed the person's bytes told nothing and the file stayed in
+  `creates`.
+- **Fix:** An ioctl whose request is on a list known to change nothing, and a truncate or
+  allocate refused before it began, are passed over; any other is as before. A size asked for
+  while an append returned is no longer taken for the size before the trace, which the first
+  change would have made matter.
+- **Evidence:** `trace_state::a_call_that_changes_nothing_does_not_hide_whose_a_file_is` fails
+  without the fix and passes with it; the finder's rw, rw1, rw2, cnt, and perlrw captures replay
+  to the program's tree. Over 1,000 random programs of 4 processes, v0.10.7 listed 150 persons'
+  files, this branch 22, none of them new.

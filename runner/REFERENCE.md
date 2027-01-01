@@ -3529,7 +3529,9 @@ end of its furthest write at an offset and the lengths of all its appends togeth
 whatever order those reached it, for two calls in flight at once may be shown in the other, so an append,
 a rewrite, and a write past a hole are all within that, and nothing is told of a file the trace has shown
 to be its own (what it did not write is then another program's), after any other call that may change the
-file (a truncate, an allocate, a copy, an asynchronous write, a write of no bytes), by a write at a position another lane or a
+file (a truncate, an allocate, a copy, an asynchronous write, a write of no bytes; since 2027-01-01, RC11, not by a truncate or an allocate refused
+before it began, nor by an `ioctl` known to change nothing, `TCGETS`, `FIOCLEX`, `FIONREAD`, and the like, which bash and perl call before they
+read: a person's counter under a lock was in `creates`, and the option removed it), by a write at a position another lane or a
 descriptor held from before may have moved or through one whose `O_APPEND` was changed, or in a trace that may not show all (two nodes, lost events, a ring, a hard link, a
 mount, a rename left out, a call in flight or killed that writes, an open whose path is not told or is by a link the trace made); and one
 found so where the trace may not show what put them there (lost events, a hard link, an `io_uring` under `strace`, a rename left out), or
@@ -3542,7 +3544,7 @@ empties an output namespace's root it is in, or another trace of the abstract ma
 `strace` is a reason for doubt only where it may have done I/O: a ring the kernel polls (`SQPOLL`) or whose flags the trace does not print,
 or any ring from the first `io_uring_enter` that submits something, whatever it submits, for that is not shown (libuv, in Node and in
 torch's TCPStore, submits `epoll_ctl`s alone unless told otherwise, which its source says and no `strace` does). And where a call showed the
-size of a file in doubt (an `lseek` to its end, an `fstat`, a read shorter than it asked for), its writes all appends and none in flight, the header's `in_doubt_sizes`
+size of a file in doubt (an `lseek` to its end, an `fstat`, a read shorter than it asked for), its writes all appends and none in flight (nor, since 2027-01-01, RC11, returned between that call's start and its end), the header's `in_doubt_sizes`
 has the size it had before the first of them, and a run takes a file there of exactly that size for the one the trace found: it appends
 to it as the program did, and never removes it. One a replay left is longer, and refused as before; the refusal gives both sizes, and says where a ring can be why. An export of v0.10.4 or
 before has both in `creates` (a log appended to was deleted by the option). A trace that removes, renames, or renames

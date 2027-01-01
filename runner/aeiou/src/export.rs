@@ -48,6 +48,14 @@ fn open_flag(f: &str) -> Option<&'static str> {
 
 const IOCTLS: [&str; 3] = ["TCGETS", "FIONREAD", "BLKGETSIZE64"];
 
+/// The `ioctl` requests known to change nothing a file holds, exported or not.
+const ASKS: [&str; 13] = ["TCGETS", "TCGETS2", "TIOCGWINSZ", "TIOCGPGRP", "FIONREAD", "FIONBIO", "FIOCLEX", "FIONCLEX", "FIGETBSZ", "BLKGETSIZE64", "FS_IOC_GETFLAGS", "FS_IOC_FSGETXATTR", "FS_IOC_FIEMAP"];
+
+/// Whether an `ioctl`'s request, as strace prints it (`A or B` where a number has two names), is one of `ASKS`.
+pub(crate) fn asks(request: &str) -> bool {
+    request.split(" or ").any(|r| ASKS.contains(&r))
+}
+
 fn advice(a: &str) -> Option<&'static str> {
     Some(match a {
         "POSIX_FADV_NORMAL" => "NORMAL",
@@ -241,6 +249,8 @@ struct Open {
 struct Most {
     placed: i64,
     appended: i64,
+    /// When the last of those appends was shown to return.
+    last: Option<f64>,
 }
 
 /// The calls refused (`EEXIST`) for a path no line has yet shown made: their lines, when the first
@@ -356,6 +366,8 @@ pub struct Exporter {
     processes: Vec<usize>,
     /// The trace's time at the line being read, and when the last task of a process to end did.
     pub now: Option<f64>,
+    /// When the call that line tells of began.
+    pub issued: Option<f64>,
     ends: HashMap<usize, f64>,
     opens: Vec<Open>,
     t0: Option<f64>,
@@ -466,6 +478,7 @@ impl Exporter {
             nprocesses: 0,
             processes: Vec::new(),
             now: None,
+            issued: None,
             ends: HashMap::new(),
             opens: Vec::new(),
             t0: None,
@@ -966,10 +979,11 @@ impl Exporter {
     }
 
     /// A call showed the file of `bytes_in` to be `end` bytes long, none in flight that changes it: with
-    /// every write shown one to append, what it held before them is known.
+    /// every write shown one to append, what it held before them is known. Not by a call one of them returned
+    /// in the middle of: the size may be from before it.
     pub fn sized(&mut self, oid: usize, path: &str, end: i64) {
         let Some((p, _)) = self.still_fresh(oid, path) else { return };
-        let Some(m) = self.opens[self.opens[oid].of.unwrap_or(oid)].most.filter(|m| m.placed == 0) else { return };
+        let Some(m) = self.opens[self.opens[oid].of.unwrap_or(oid)].most.filter(|m| m.placed == 0 && !m.last.zip(self.issued).is_some_and(|(w, i)| i < w)) else { return };
         let was = Some(end - m.appended);
         self.sizes.entry(p).and_modify(|s| *s = s.filter(|_| *s == was)).or_insert(was);
     }
@@ -991,7 +1005,10 @@ impl Exporter {
         let untold = self.opens[oid].synth || self.opens[oid].turned;
         let (by, known) = (self.opens[oid].of.unwrap_or(oid), n > 0 && at >= 0 && (given || !self.opens[oid].multi));
         match &mut self.opens[by].most {
-            Some(m) if append && n > 0 && !untold => m.appended = m.appended.saturating_add(n),
+            Some(m) if append && n > 0 && !untold => {
+                m.appended = m.appended.saturating_add(n);
+                m.last = self.now;
+            }
             Some(m) if known && !untold => m.placed = m.placed.max(at.saturating_add(n)),
             m => *m = None,
         }
@@ -1457,7 +1474,9 @@ impl Exporter {
     #[allow(clippy::too_many_arguments)]
     pub fn fd_op(&mut self, when: When, kind: &'static str, call: &str, oid: usize, a: &[String], ret: i64, err: Option<&str>) {
         let int = |i: usize| a.get(i).and_then(|x| int0(x));
-        if matches!(kind, "ftruncate" | "fallocate" | "ioctl") {
+        // refused before anything was done to the file
+        let refused = matches!(err, Some("EBADF" | "EINVAL" | "EPERM" | "EFBIG" | "EOPNOTSUPP"));
+        if matches!(kind, "ftruncate" | "fallocate") && !refused || kind == "ioctl" && !a.get(1).is_some_and(|r| asks(r)) {
             self.changed(oid, None); // one left out below too
         }
         let mut fields: Vec<(&str, Value)> = Vec::new();

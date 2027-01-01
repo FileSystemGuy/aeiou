@@ -3022,6 +3022,9 @@ impl Tracer {
     fn call(&mut self, tid: i64, name: &str, a: &[String], ret: i64, ret_path: Option<String>, issued: Option<f64>, done: Option<f64>, err: Option<String>) -> Result<()> {
         let when: When = (tid, issued, done);
         let err = err.as_deref();
+        if let Some(ex) = &mut self.export {
+            ex.issued = issued;
+        }
         if a.first().is_some_and(|t| t.starts_with("AT_FDCWD<")) && self.cwds.get(&tid).is_none_or(|c| c.borrow().as_ref().is_none_or(|n| n.borrow().path.is_empty())) {
             // the working directory by its name, not known until now (RC5: only a `chdir` told
             // it); one known is kept, a call begun before a `chdir` and ended after naming the old

@@ -1139,6 +1139,37 @@ fn what_two_exchanged_names_hold_is_in_doubt_unless_both_are_the_traces() {
     }
 }
 
+/// A call that changes nothing in a file, before the read that shows its bytes, does not hide whose they are
+/// (RC11): bash's `exec 9<>counter; read -u 9 n` and perl's `sysopen` ask TCGETS first, and the person's
+/// counter was in `creates`, which `--clean-namespaces` removes.
+#[test]
+fn a_call_that_changes_nothing_does_not_hide_whose_a_file_is() {
+    let rdwr = r#"1 openat(AT_FDCWD</d>, "/d/a", O_RDWR|O_CREAT, 0666) = 3</d/a>"#;
+    let (read, none_read) = (r#"1 read(3</d/a>, ""..., 4096) = 4096"#, r#"1 read(3</d/a>, "", 4096) = 0"#);
+    let (a, none) = (json!(["a"]), json!([]));
+    for (call, hides) in [
+        ("1 ioctl(3</d/a>, TCGETS, 0x7ffc0) = -1 ENOTTY (Inappropriate ioctl for device)", false),
+        ("1 ioctl(3</d/a>, SNDCTL_TMR_TIMEBASE or TCGETS, 0x7ffc0) = -1 ENOTTY (Inappropriate ioctl for device)", false),
+        ("1 ioctl(3</d/a>, FIOCLEX) = 0", false),
+        ("1 ioctl(3</d/a>, FIONREAD, [4096]) = 0", false),
+        ("1 ioctl(3</d/a>, FS_IOC_GETFLAGS, [FS_EXTENT_FL]) = 0", false),
+        ("1 ftruncate(3</d/a>, -1) = -1 EINVAL (Invalid argument)", false),
+        ("1 fallocate(3</d/a>, 0, 0, 4096) = -1 EOPNOTSUPP (Operation not supported)", false),
+        // what may have put the bytes there
+        ("1 ftruncate(3</d/a>, 4096) = 0", true),
+        ("1 fallocate(3</d/a>, 0, 0, 4096) = 0", true),
+        ("1 fallocate(3</d/a>, 0, 0, 1048576) = -1 ENOSPC (No space left on device)", true),
+        ("1 ioctl(3</d/a>, BTRFS_IOC_CLONE or FICLONE, 5</x/b>) = 0", true),
+        ("1 ioctl(3</d/a>, _IOC(_IOC_WRITE, 0x94, 0x9, 0x4), 0x7ffc0) = 0", true),
+    ] {
+        let h = exported_only("asks", &strace(&[rdwr, call, read]));
+        assert_eq!((&h["creates"], &h["in_doubt"]), (if hides { &a } else { &none }, &Value::Null), "{call}: {h}");
+        // the trace's own, empty as it was opened, is so still
+        let h = exported_only("asks", &strace(&[rdwr, none_read, call, r#"1 pwrite64(3</d/a>, ""..., 10, 0) = 10"#, r#"1 pread64(3</d/a>, ""..., 10, 0) = 10"#]));
+        assert_eq!((&h["creates"], &h["in_doubt"]), (&a, &Value::Null), "{call}: {h}");
+    }
+}
+
 /// Under strace a log appended to is in doubt where an `io_uring` of the program's may have done I/O, and not
 /// where its ring did none (RC10); and where the trace shows the log's size, the header has the one it had
 /// before the trace's first write (Node and torchrun open a ring for epoll's sake, and no tree served).
@@ -1173,6 +1204,7 @@ fn a_ring_casts_doubt_only_where_it_may_have_written_and_the_size_before_is_told
         ("by a read shorter than asked for", vec![log[0], log[1], log[2], log[3], log[5], log[6]], json!({"log": 4})),
         ("a read of all it asked for, that tells no end", vec![log[0], log[1], log[2], log[3], r#"1 read(3</d/log>, ""..., 10) = 10"#, log[6]], Value::Null),
         ("nothing there", vec![log[0], log[1], log[2], log[3], "1 fstat(3</d/log>, {st_mode=S_IFREG|0644, st_size=6, ...}) = 0"], Value::Null),
+        ("an append that returned as the size was asked", vec![log[0], r#"2 openat(AT_FDCWD</d>, "log", O_WRONLY|O_APPEND) = 4</d/log>"#, "1 lseek(3</d/log>, 0, SEEK_END <unfinished ...>", r#"2 write(4</d/log>, ""..., 5) = 5"#, "1 <... lseek resumed>) = 23", log[1], &end(34)], json!({"log": 23})),
         ("another writer in flight", vec![log[0], r#"2 openat(AT_FDCWD</d>, "log", O_WRONLY|O_APPEND) = 4</d/log>"#, r#"2 write(4</d/log>, ""..., 5 <unfinished ...>"#, &end(23), log[1], log[2]], Value::Null),
         ("cut", vec![log[0], "1 ftruncate(3</d/log>, 0) = 0", log[1], log[2], log[3], log[4]], Value::Null),
         ("put aside", vec![log[0], &end(23), log[1], log[2], r#"1 rename("/d/log", "/d/log.1") = 0"#], json!({"log": 23})),
