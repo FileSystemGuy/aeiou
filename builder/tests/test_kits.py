@@ -299,13 +299,26 @@ def test_diskann_build_params_from_a_trace_and_the_files_the_build_left(tmp_path
     r = _run(DISKANN_BUILD / "params.py", trace, base, index, "a doc", "--set", "pq_train=59000000000", "--set", "build_time=2")
     assert r.returncode == 0, r.stderr
     assert values_of(json.loads(r.stdout))["pq_train"] == 59000000000 and values_of(json.loads(r.stdout))["build_time"] == 2
+    # a second build in the trace is not counted with this one, under DiskANN's own names and the short ones (RC8)
+    trace.write_text(plain + plain.replace("/ann_", "/my_ann_") + plain.replace("/ann_", "/ann_2_"))
+    r = _run(DISKANN_BUILD / "params.py", trace, base, index, "a doc")
+    assert r.returncode == 0 and json.loads(r.stdout) == f, r.stdout + r.stderr
+    trace.write_text(plain.replace("ann_subshard", "ann_mem.index_tempFiles_subshard"))
+    r = _run(DISKANN_BUILD / "params.py", trace, base, index, "a doc")
+    assert r.returncode == 0 and json.loads(r.stdout) == f, r.stdout + r.stderr
+    trace.write_text(plain)
+    # the directory built again with pq_disk_bytes since the trace: codes of 16 bytes for 64, a degree of -4
+    (index / "ann_disk.index").write_bytes(disk[:32] + struct.pack("<Q", 52) + disk[40:] + bytes(4096 * 15 - len(disk)))
+    r = _run(DISKANN_BUILD / "params.py", trace, base, index, "a doc")
+    assert r.returncode == 1 and r.stdout == "" and "no room for a vector" in r.stderr, r.stdout + r.stderr
+    (index / "ann_disk.index").write_bytes(disk + bytes(4096 * 26 - len(disk)))
     u8 = tmp_path / "base.u8bin"                            # a byte a value: the degree came out of a node four times too wide (RC7)
     u8.write_bytes(struct.pack("<II", 1000, 16) + bytes(1000 * 16))
     r = _run(DISKANN_BUILD / "params.py", trace, u8, index, "a doc")
     assert r.returncode == 1 and "is 16,008 bytes where its header's 1,000 points of 16 dimensions take 64,008 as fp32" in r.stderr, r.stdout + r.stderr
     trace.write_text("")
     r = _run(DISKANN_BUILD / "params.py", trace, base, index, "a doc")
-    assert r.returncode == 1 and r.stderr.strip() == ("params.py: the trace reads no shard graph (subshard-N_mem.index): "
+    assert r.returncode == 1 and r.stderr.strip() == ("params.py: the trace reads no shard graph of ann (subshard-N_mem.index): "
                                                       "diskann_build models a build that partitions its base (lower --build-gb)"), r.stderr
 
 

@@ -122,3 +122,16 @@ not here until the user has accepted it.
 - **Evidence:** test_diskann_build_params_from_a_trace_and_the_files_the_build_left, extended
   and failing before. Real builds of both refused; a plain build, over such a build's leftovers
   too, gives the parameters it did.
+
+## 10. diskann-build's params.py summed every build of a trace whose prefix ended alike
+
+- **Level:** S1, rare
+- **Where:** diskann-build/kit/params.py
+- **Found by:** The attack on 161db1b3
+- **Defect:** With `ann` and `my_ann` built in one trace, `--prefix ann` counted both: twice the
+  shard graphs' and the merged graph's bytes, exit 0. A directory built again since the trace
+  could give a degree below zero.
+- **Fix:** The prefix is matched whole; a node with no room for a vector and a neighbour is
+  refused.
+- **Evidence:** The same test, extended and failing before; the real trace of two builds gives
+  each build's own parameters.
