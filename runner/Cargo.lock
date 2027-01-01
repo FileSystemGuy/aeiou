@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "aeiou"
-version = "0.10.5"
+version = "0.10.6"
 dependencies = [
  "aeiou-interpose",
  "anyhow",
@@ -28,7 +28,7 @@ dependencies = [
 
 [[package]]
 name = "aeiou-capture-shim"
-version = "0.10.5"
+version = "0.10.6"
 dependencies = [
  "aeiou-interpose",
  "libc",
@@ -36,7 +36,7 @@ dependencies = [
 
 [[package]]
 name = "aeiou-interpose"
-version = "0.10.5"
+version = "0.10.6"
 dependencies = [
  "libc",
 ]
