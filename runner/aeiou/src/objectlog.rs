@@ -495,8 +495,8 @@ fn s3_request(line: &str, no: usize) -> Result<Request> {
         Some(s) if total != "-" => Some(s + int_text(total) as f64 / 1000.0),
         s => s,
     };
-    let key = if key != "-" { unquote(key, false).trim_start_matches('/').to_string() } else { String::new() };
     let target = if uri.contains(' ') { uri.split(' ').nth(1).unwrap_or("") } else { uri };
+    let key = s3_key(op, bucket, key, target.split(['?', '#']).next().unwrap_or(""));
     let query = target.split_once('?').map(|(_, q)| q.split('#').next().unwrap_or("")).unwrap_or("");
     let sent_n = if sent != "-" { int_text(sent) } else { 0 };
     let size_n = if size != "-" { Some(int_text(size)) } else { None };
@@ -525,6 +525,26 @@ fn s3_request(line: &str, no: usize) -> Result<Request> {
         timed: true,
         foreign: (uri == "-").then(|| "requests_without_request_line".to_string()),
     })
+}
+
+/// The key an access log's record names. Its key field is encoded twice, and once for what the store
+/// did itself and a multi-object delete's keys (Yelp, "S3 server access logs at scale", 2025; the
+/// format's own page does not say), so the request line, which is the client's and encoded once, tells
+/// which, by either host style (`path`, its target's: `/BUCKET/KEY` or `/KEY`). Where it names
+/// another (a copy's source, a multi-object delete's `/`) or there is none, the operation does.
+fn s3_key(op: &str, bucket: &str, field: &str, path: &str) -> String {
+    let bare = |s: &str| s.trim_start_matches('/').to_string();
+    let once = unquote(field, false);
+    let (once, twice) = (bare(&once), bare(&unquote(&once, false)));
+    let path = bare(&unquote(path, false));
+    let names = |k: &str| path == k || path.strip_prefix(bucket).and_then(|p| p.strip_prefix('/')).is_some_and(|p| bare(p) == k);
+    let own = op.starts_with("BATCH.") || op.starts_with("S3.");
+    match (names(&twice), names(&once)) {
+        (false, false) if field == "-" => String::new(),
+        (false, true) => once,
+        (false, false) if own => once,
+        _ => twice,
+    }
 }
 
 /// Whether a request is an anchor of `aeiou-trace capture`'s own (`requests::anchor`), a `HEAD` of

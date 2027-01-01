@@ -1394,7 +1394,9 @@ removing nothing; a GET or HEAD answered 304 Not Modified a stat that succeeded,
 completion a close that succeeded); a capture's own anchors left out and counted under
 `anchors_left_out` (2026-12-30, RC7); requests outside the root, without an engine call behind them,
 without a time, or parts without a start are counted under `notes`, as is `ranges_unknown`
-for an access log's partial GET. A MinIO GET is placed by the response's `Content-Range`, else
+for an access log's partial GET. An access log's key is the one its request line names, by either host style (since
+2027-01-01, RC10; its key field is encoded twice for most operations, and was decoded once: `date%3D2026-01-01/`), else its
+key field's, decoded twice, or once for `BATCH.` and `S3.` operations (`s3_key`). A MinIO GET is placed by the response's `Content-Range`, else
 the request's `Range` from a start; a suffix range, a part GET, or several ranges with neither
 place is read from 0 and counted under `ranges_suffix_unknown`, `ranges_part_unknown`, or
 `ranges_multiple` (2026-11-02, `FS_API_SWEEP.md` S-30: a suffix range and a part GET were read

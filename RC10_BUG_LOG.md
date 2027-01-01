@@ -179,3 +179,16 @@ each mending. A fix that moves a published number is not here until the user has
   real captures v0.10.6 refuses the true selection or passes in 43, this in 3 (Parquet row
   groups smaller than the reader's 64 KiB read of the foot). No shape of a table of 115 orders
   and 60 selections moved.
+
+## 11. The keys of an S3 server access log were decoded once, and S3 writes them encoded twice
+
+- **Level:** S1, common
+- **Where:** runner/aeiou/src/objectlog.rs, s3_key
+- **Found by:** Round 9's review of replay, finding 3
+- **Defect:** date%3D2026-01-01/part%20000.parquet was a key's name in metrics, digest, and
+  export, and a listing and the objects it listed were in two directories.
+- **Fix:** The key is the one the request line names, in either host style, whether its field
+  was encoded once or twice. Where that names none, the field's, decoded twice, or once for
+  BATCH. and S3. operations.
+- **Evidence:** an_s3_log_s_key_is_the_one_its_request_line_names, red on v0.10.6; the finder's
+  three logs (requests.jsonl, encoded twice, encoded once) export the same paths

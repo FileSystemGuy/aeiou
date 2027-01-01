@@ -789,6 +789,10 @@ log is an ordinary trace file: the `trace` node runs it against the declared end
 - **Amazon S3 server access log** (space-delimited records: bucket owner, bucket, `[time]`
   to the second, remote IP, requester, request id, `REST.<METHOD>.<RESOURCE>`, key,
   "request URI", status, error, bytes sent, object size, total time in milliseconds, ...).
+  The key is the one the request line names, in either host style: the key field is encoded twice for
+  most operations and once for others, which Amazon's page of the format does not say (Yelp,
+  "S3 server access logs at scale", 2025); where the request line names no such key, or there is none,
+  the field is decoded twice, or once for a `BATCH.` or an `S3.` operation.
   It carries no Range, so a GET that sent fewer bytes than the object holds is read from
   offset 0 and counted under `ranges_unknown`; a record with `-` for its request line (work S3
   did itself, as a lifecycle expiry or a checksum job, or a request whose line it did not have)

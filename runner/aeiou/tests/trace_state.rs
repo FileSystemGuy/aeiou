@@ -848,6 +848,43 @@ fn a_record_of_no_client_s_request_does_not_stop_an_s3_log() {
     assert_eq!((h["notes"]["requests_not_exported:S3.COMPUTE.OBJECT.CHECKSUM"].as_u64(), h["notes"]["requests_not_exported:S3.EXPIRE.OBJECT"].as_u64()), (Some(1), Some(1)), "{h}");
 }
 
+/// The key of an S3 access log's record is the one its request line names, in either host style, whether the
+/// key field was encoded twice, as most operations' are, or once; where that line names none, the operation
+/// tells (RC10: decoded once, a partitioned dataset's `date%3D2026-01-01/` was the digest's and the export's).
+#[test]
+fn an_s3_log_s_key_is_the_one_its_request_line_names() {
+    let record = |op: &str, key: &str, line: &str| format!("{} b [06/Feb/2019:00:00:38 +0000] 1.2.3.4 r R1 {op} {key} {line} 200 - 100 100 70 10 \"-\" \"-\" - x\n", "7".repeat(64));
+    let get = "REST.GET.OBJECT";
+    for (name, op, key, line, want) in [
+        ("encoded twice", get, "run/date%253D2026-01-01/part%2520000.parquet", r#""GET /b/run/date%3D2026-01-01/part%20000.parquet HTTP/1.1""#, "run/date=2026-01-01/part 000.parquet"),
+        ("encoded once", get, "run/date%3D2026-01-01/part%20000.parquet", r#""GET /b/run/date%3D2026-01-01/part%20000.parquet HTTP/1.1""#, "run/date=2026-01-01/part 000.parquet"),
+        ("virtual-hosted", get, "run/date%253D1/x", r#""GET /run/date%3D1/x?x-id=GetObject HTTP/1.1""#, "run/date=1/x"),
+        ("sent as it is", get, "run/date%253D1/x", r#""GET /b/run/date=1/x HTTP/1.1""#, "run/date=1/x"),
+        ("a key that holds a %", get, "a%252541", r#""GET /b/a%2541 HTTP/1.1""#, "a%41"),
+        ("one encoded once", get, "a%2541", r#""GET /b/a%2541 HTTP/1.1""#, "a%41"),
+        ("a plus", get, "a%252Bb", r#""GET /b/a%2Bb HTTP/1.1""#, "a+b"),
+        ("letters outside ASCII", get, "caf%25C3%25A9/%25E6%2597%25A5", r#""GET /b/caf%C3%A9/%E6%97%A5 HTTP/1.1""#, "café/日"),
+        ("a bucket named as the directory", get, "b/x%2520y", r#""GET /b/x%20y HTTP/1.1""#, "b/x y"),
+        ("the same, by its path", get, "b/x%2520y", r#""GET /b/b/x%20y HTTP/1.1""#, "b/x y"),
+        ("a plain key", get, "k", r#""GET /b/k HTTP/1.1""#, "k"),
+        ("an object named -", get, "-", r#""GET /b/- HTTP/1.1""#, "-"),
+        ("no request line", get, "a%253Db", "-", "a=b"),
+        ("the line's is another", get, "a%253Db", r#""PUT /b/other HTTP/1.1""#, "a=b"),
+        ("a part", "REST.HEAD.OBJECT", "a%253Db", r#""HEAD /b/a%3Db?partNumber=1 HTTP/1.1""#, "a=b"),
+    ] {
+        let (_, l) = exported("s3-key", "b", &record(op, key, line));
+        assert_eq!(l[0]["path"], want, "{name}: {l:?}");
+    }
+    // what the store did itself and a multi-object delete's keys are encoded once; neither is a call
+    let root = |op: &str, key: &str, line: &str| exported("s3-own", "b", &(record(op, key, line) + &record(get, "a%3Db/k", r#""GET /b/a%3Db/k HTTP/1.1""#))).0["notes"].clone();
+    for (op, line) in [("BATCH.DELETE.OBJECT", r#""POST /b/?delete HTTP/1.1""#), ("S3.EXPIRE.OBJECT", "-"), ("REST.COPY.OBJECT_GET", r#""PUT /b/other HTTP/1.1""#)] {
+        assert_eq!(root(op, "a%3Db/j", line)[format!("requests_not_exported:{op}")], 1, "{op}");
+    }
+    // a listing has no key; its directory is its prefix's, as the objects' below it are
+    let (_, l) = exported("s3-list", "b", &record("REST.GET.BUCKET", "-", r#""GET /b?list-type=2&prefix=run%2Fdate%3D1%2F&delimiter=%2F HTTP/1.1""#));
+    assert_eq!(l[0]["path"], "run/date=1", "{l:?}");
+}
+
 #[test]
 fn a_character_past_ascii_where_a_log_has_none_does_not_panic() {
     let minio = |time: &str| format!("{{\"time\":\"{time}\",\"api\":{{\"name\":\"GetObject\",\"bucket\":\"b\",\"object\":\"x\",\"statusCode\":200,\"tx\":5}}}}\n");
