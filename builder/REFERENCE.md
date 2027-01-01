@@ -1172,7 +1172,7 @@ draw and still show no pass; and, since 2026-12-31, RC9, passes each over a part
 epochs stopped early are (`p_passes_as_long`, `epochs_of_one_length`): `undecided`, the draw
 refuted where one from the corpus its distinct paths imply would make so few passes less than
 once in 1,000, and not where it may, up to 5 % of the time or where passes of some one length (`LEAST_EPOCH`, 16, or more) would
-hold no path twice; anything else is `choose`); `order` within a pass, `sequential`, `permuted`, or
+hold no path twice; anything else is `choose`, but, since 2027-01-01, RC10, for files whose opens read different parts of them or mapped them (`parts_read`, `selection_by_parts`): a loader that opens a shard for each record touches it again for another record, so the draw stands only where the parts, each a path and where its data began, a lane's opens of one file in a row taken as one, are a draw too, and are no blocks that stdio may have read several records in); `order` within a pass, `sequential`, `permuted`, or
 `other` (*since 2026-12-30, RC5:* `permuted` where a shuffle makes as few or as many ascents,
 as few or as many turns, and as common a step 5 % of the time or more, or past 40 pairs;
 `other` where it makes them less than once in 10,000, and undecided between, so scans in turn

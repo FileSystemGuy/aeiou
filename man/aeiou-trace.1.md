@@ -377,7 +377,11 @@ with the steps an epoch as what settles it, and both are left undecided where a 
 5 % of the time, or where passes of some one length, of 16 files or more, would hold no path
 twice, counted from the first touch or back from the last. So `choose` is decided only where
 every such length finds a path twice within a pass: a draw that repeats too seldom to show it
-(1,600 touches of 20,000 files) stays undecided; no repeat at all decides nothing unless the corpus (`--candidates`) is
+(1,600 touches of 20,000 files) stays undecided; and a file that comes again for another part of it is no
+draw of files: where the opens of one file began their reads at different offsets (a loader that
+opens a shard for each record), or mapped it, which shows no part, the draw stands only where the
+parts, each a file and where in it (`parts` how many), come again as a draw's do and are not
+blocks that may hold several records, else the verdict is the parts'; no repeat at all decides nothing unless the corpus (`--candidates`) is
 small enough that a draw would have repeated (the birthday bound, at 5 %), and then the
 verdict says how many touches would decide it. *Order* within a pass (`sequential`,
 `permuted`, `other`) and the bytes per open (`constant`, `per-path`, `drawn`) are judged

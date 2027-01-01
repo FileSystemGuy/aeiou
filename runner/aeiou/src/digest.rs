@@ -577,10 +577,40 @@ struct Touch {
     perhaps: bool,
     /// Some of its reads were mapped ranges, whose bytes touched the trace does not show (RC9).
     mapped: bool,
+    /// Where its data began in the file (RC10).
+    began_at: BeganAt,
     /// How it moved through its file, where it moved at `WITHIN_MIN_READS` positions or more:
     /// a few numbers, made when it ended (G20, 2026-12-17; before, the offsets themselves, kept
     /// only while it could be the template's one open or one reader).
     within: Option<Box<Within>>,
+}
+
+/// Where an open's data began, its runs joined where they touch: the offsets by their hash, the
+/// power of two they are all multiples of (as a mask, 0 where the one offset is 0), and the
+/// shortest run that begins past the file's first byte.
+#[derive(Default, Clone, Copy)]
+struct BeganAt {
+    offsets: u64,
+    bits: u64,
+    shortest: i64,
+}
+
+impl BeganAt {
+    fn of(runs: &[(i64, i64)]) -> BeganAt {
+        let mut runs = runs.to_vec();
+        runs.sort_unstable();
+        let mut joined: Vec<(i64, i64)> = vec![];
+        for (from, to) in runs {
+            match joined.last_mut() {
+                Some(l) if from <= l.1 => l.1 = l.1.max(to),
+                _ => joined.push((from, to)),
+            }
+        }
+        let mut h = Fx::default();
+        joined.iter().for_each(|r| h.write_u64(r.0 as u64));
+        let past = || joined.iter().filter(|r| r.0 > 0);
+        BeganAt { offsets: h.finish(), bits: past().fold(0, |b, r| b | r.0 as u64), shortest: past().map(|r| r.1 - r.0).min().unwrap_or(i64::MAX) }
+    }
 }
 
 /// One open's moves through its file, summed for a `within` site.
@@ -906,6 +936,9 @@ struct Data {
     run_hist: LogHist,
     counts: HashMap<i64, u64>,
     span: Option<i64>,
+    /// Its first runs that moved bytes, start and end: all of them, in an open that is no
+    /// `within` site's.
+    ranges: Vec<(i64, i64)>,
 }
 
 impl Data {
@@ -922,6 +955,12 @@ impl Data {
             }
             self.cur = 1;
             self.runs += 1;
+        }
+        let n = self.ranges.len() as u64;
+        match self.ranges.last_mut() {
+            Some(r) if r.1 == off => r.1 += moved,
+            _ if moved > 0 && n < WITHIN_MIN_READS => self.ranges.push((off, off + moved)),
+            _ => {}
         }
         self.end = Some(off + moved);
         self.span = Some(self.span.map_or(off + moved, |s| s.max(off + moved)));
@@ -1789,6 +1828,7 @@ impl Digester {
         th.positioned = cls == "positioned";
         th.closed = true;
         th.mapped = u.mapped;
+        th.began_at = BeganAt::of(&u.data.ranges);
         th.rewrote = u.rewrote;
         let sum = |w: &Written| w.0.iter().map(|(s, e)| e - s).sum::<i64>();
         th.perhaps = !th.rewrote && !u.twice.0.is_empty() && 2 * sum(&u.twice) >= sum(&u.own);
@@ -2216,6 +2256,85 @@ fn selection_of(paths: &[u32], epochs: &[Vec<u32>], lanes: usize, candidates: Op
     };
     out["refuted"]["consume"] = json!(format!("{why}: a permutation pass over the set touches each path once"));
     out["settles"] = json!("decided");
+    out
+}
+
+/// What a set's reads of its files read, where they did not read each from the same places.
+struct Parts {
+    /// A number for each read's part, the path and where in it its data began: one of its own for
+    /// a file that was mapped, whose parts the trace does not show.
+    ids: Vec<u32>,
+    mapped: bool,
+    /// The parts begin on blocks, and are no longer than a reader that reads whole blocks (stdio)
+    /// makes of several records in one.
+    blocks: bool,
+}
+
+/// The parts of its files a set read (RC10), or None where each open of a path read it from the
+/// same places: a path touched again for another part, as a loader that opens a shard for each
+/// record touches it, is not the sample touched again. Where a file is opened several times in a
+/// row, its header by an open of its own say, a lane's opens of it in a row are one read of it.
+fn parts_read(touches: &[&Touch]) -> Option<Parts> {
+    let (mut reads, mut last): (Vec<(u32, Vec<u64>)>, HashMap<i64, usize>) = (vec![], HashMap::default());
+    for t in touches {
+        match last.get(&t.lane) {
+            Some(&i) if reads[i].0 == t.path => reads[i].1.push(t.began_at.offsets),
+            _ => {
+                last.insert(t.lane, reads.len());
+                reads.push((t.path, vec![t.began_at.offsets]));
+            }
+        }
+    }
+    let in_rows = touches.len() * 2 >= reads.len() * 3;
+    if !in_rows {
+        reads = touches.iter().map(|t| (t.path, vec![t.began_at.offsets])).collect();
+    }
+    for r in &mut reads {
+        r.1.sort_unstable();
+        r.1.dedup();
+    }
+    let mapped: HashSet<u32> = touches.iter().filter(|t| t.mapped).map(|t| t.path).collect();
+    let mut first: HashMap<u32, &[u64]> = HashMap::default();
+    if mapped.is_empty() && !in_rows && reads.iter().all(|(path, at)| *first.entry(*path).or_insert(at) == at.as_slice()) {
+        return None;
+    }
+    let mut seen: HashMap<(u32, &[u64], usize), u32> = HashMap::default();
+    let ids = reads.iter().enumerate().map(|(i, (path, at))| {
+        let n = seen.len() as u32;
+        *seen.entry((*path, at, if mapped.contains(path) { i + 1 } else { 0 })).or_insert(n)
+    }).collect();
+    let block = 1i64 << touches.iter().fold(0, |b, t| b | t.began_at.bits).trailing_zeros().min(40);
+    let shortest = touches.iter().map(|t| t.began_at.shortest).min().unwrap_or(0);
+    Some(Parts { ids, mapped: !mapped.is_empty(), blocks: block >= 4096 && shortest < 3 * block })
+}
+
+/// A selection of files that came out a draw, by what its opens read of them (RC10): the draw
+/// stands where the parts come again as a draw's do too; else what the parts show, which a file
+/// that comes again for another part is not against.
+fn selection_by_parts(files: Value, parts: &Parts, lanes: usize, tid: usize) -> Value {
+    let by = selection_of(&parts.ids, &epochs_of(&parts.ids), lanes, None, &mut BTreeMap::new(), tid);
+    if by["verdict"] == "choose" && !parts.blocks {
+        return files;
+    }
+    let (k, n) = (parts.ids.len(), parts.ids.iter().collect::<HashSet<_>>().len());
+    let mut out = json!({"verdict": "undecided", "consistent": ["consume", "choose"], "refuted": {}, "consume": {"epoch": files["choose"]["touches_per_path"]["n"]}});
+    let source = "the application's sampler, or the trace of a second whole pass";
+    if parts.mapped {
+        out["settles"] = json!("the application's source: its files were mapped, which shows no part of them read, and a file that comes again may be opened for another record");
+        return out;
+    }
+    (out["parts"], out["consume"]) = (json!(n), by["consume"].clone());
+    if by["verdict"] == "choose" {
+        out["settles"] = json!(format!("the application's source: {k} reads of its files read {n} parts of them, blocks that may each hold several records, so neither a file nor a block that comes again shows a record drawn again"));
+        return out;
+    }
+    for f in ["verdict", "consistent"] {
+        out[f] = by[f].clone();
+    }
+    if let Some(why) = by["refuted"]["choose"].as_str() {
+        out["refuted"]["choose"] = json!(format!("by the parts of its files it read, each a path and where in it: {}", why.replace("paths", "parts")));
+    }
+    out["settles"] = if by["verdict"] == "undecided" { json!(format!("{source}: {k} reads of its files read {n} parts of them, so a file that comes again may be opened for another record")) } else { json!("decided") };
     out
 }
 
@@ -2709,7 +2828,11 @@ fn fact_bound(tp: &Template, part: &Part, fact: &str) -> Option<(i64, String)> {
         }
         "passes" if part.kind == "set" => {
             let paths: Vec<u32> = part.paths(tp).collect();
-            let n = passes_shown(&paths);
+            let mut n = passes_shown(&paths);
+            // files opened again for other parts of them: passes that are no permutation's are the parts'
+            if let Some(parts) = parts_read(&part.touches(tp)).filter(|_| n >= 2 && !equal_passes(full_passes(&epochs_of(&paths)), paths.iter().collect::<HashSet<_>>().len() as i64)) {
+                n = n.min(passes_shown(&parts.ids));
+            }
             Some((n, format!("the trace shows {n} full passes over the set")))
         }
         "passes" => {
@@ -2784,6 +2907,11 @@ fn site_of(tp: &Template, part: &Part, facts: &BTreeMap<String, i64>, candidates
             let c = facts.get("candidates").copied().or(candidates);
             s["epochs"] = json!(epochs_seen.iter().map(Vec::len).collect::<Vec<_>>());
             s["selection"] = selection_of(&paths, &epochs_seen, lanes.len(), c, notes, tp.id);
+            if s["selection"]["verdict"] == "choose" {
+                if let Some(parts) = parts_read(&touches) {
+                    s["selection"] = selection_by_parts(s["selection"].take(), &parts, lanes.len(), tp.id);
+                }
+            }
             s["order"] = order_of(&lanes, &epochs_seen, &ranks);
             s["shares"] = shares_of(&lanes);
             s["size"] = size_of(&touches);
@@ -5097,6 +5225,86 @@ mod tests {
             let ids = shuffled((0..9).collect(), &mut numbers(seed));
             let o = first_set(&ids.iter().map(|i| (100, format!("s/{i:04}.bin"))).collect::<Vec<_>>())["order"].clone();
             assert_ne!(o["verdict"], "sequential", "{ids:?}: {o}");
+        }
+    }
+
+    /// The answers `given` to one document of opens of `s/{i}.bin`, each by its calls (`{f}` its
+    /// descriptor): its set site and what was rejected.
+    fn opened_for(opens: &[(usize, Vec<String>)], given: &[Value]) -> (Value, Value) {
+        let mut calls = vec![];
+        for (k, (i, reads)) in opens.iter().enumerate() {
+            let (pid, f) = (100 + (k / 2 % 2) as u32, format!("3</d/s/{i:04}.bin>"));
+            calls.push((pid, format!("openat(AT_FDCWD</d>, \"/d/s/{i:04}.bin\", O_RDONLY) = {f}")));
+            calls.extend(reads.iter().map(|c| (pid, c.replace("{f}", &f))));
+            calls.push((pid, format!("close({f}) = 0")));
+        }
+        let doc = doc_answered(&calls, given);
+        (doc["sites"].as_array().unwrap().iter().find(|s| s["kind"] == "set").unwrap().clone(), doc["rejected"].clone())
+    }
+
+    /// RC10: a loader that opens a shard for each record it reads (MosaicML's MDSReader, a seek
+    /// and a read in `__getitem__`) touches a shard again for another record, and was `choose`,
+    /// decided, the true answer refused.
+    #[test]
+    fn a_shard_opened_for_each_record_is_no_draw_of_shards() {
+        // 20 shards of 200 records, the last half full: an index entry read, then the record
+        let pread = |at: usize, n: usize| format!("pread64({f}, \"\"..., {n}, {at}) = {n}", f = "{f}");
+        let mds = |r: usize| (r / 200, vec![pread(4 + r % 200 * 4, 8), pread(1000 + r % 200 * 5003, 4000 + r % 7)]);
+        let says = [json!({"template": "s/{a:04}.bin", "question": "selection", "answer": "consume"}), json!({"template": "s/{a:04}.bin", "fact": "passes", "value": 1})];
+        let r = &mut numbers(1);
+        let epoch = |r: &mut _| shuffled((0..3900).collect(), r);
+        for (opens, what) in [(epoch(r), "one epoch"), (epoch(r)[..2000].to_vec(), "one cut short"), ((0..3900).collect(), "a scan")] {
+            let (s, rejected) = opened_for(&opens.iter().map(|&i| mds(i)).collect::<Vec<_>>(), &says);
+            let sel = &s["selection"];
+            assert_eq!((&sel["verdict"], &sel["consistent"], &rejected), (&json!("undecided"), &json!(["consume", "choose"]), &json!([])), "{what}: {sel}");
+            assert!(sel["settles"].as_str().unwrap().contains("parts of them"), "{what}: {sel}");
+        }
+        // every shard full: too even for a draw, and as little a pass a touch of each
+        let (_, rejected) = opened_for(&shuffled((0..4000).collect(), r).into_iter().map(mds).collect::<Vec<_>>(), &says);
+        assert_eq!(rejected, json!([]));
+        // two epochs: each record twice, whatever the shards say
+        let two = [epoch(r), epoch(r)].concat();
+        let (s, rejected) = opened_for(&two.iter().map(|&i| mds(i)).collect::<Vec<_>>(), &says);
+        assert_eq!((&s["selection"]["verdict"], &s["selection"]["consume"]["epoch"]), (&json!("consume"), &json!(3900)), "{}", s["selection"]);
+        assert_eq!(rejected[0]["why"], "the trace shows 2 full passes over the set; 1 is fewer", "{rejected}");
+
+        // records drawn with replacement come again themselves
+        let drawn: Vec<usize> = (0..3900).map(|_| r(3900)).collect();
+        let (s, _) = opened_for(&drawn.iter().map(|&i| mds(i)).collect::<Vec<_>>(), &[]);
+        assert_eq!(s["selection"]["verdict"], "choose", "{}", s["selection"]);
+        // but not where a part is a block that may hold several (stdio reads whole pages)
+        let page = |r: usize| (r / 200, vec![pread(r % 200 * 300 / 4096 * 4096, 4096)]);
+        let (s, _) = opened_for(&epoch(r)[..400].iter().map(|&i| page(i)).collect::<Vec<_>>(), &[]);
+        assert_eq!(s["selection"]["consistent"], json!(["consume", "choose"]), "{}", s["selection"]);
+        // a header read by an open of its own before each record's is the file's, not the record's
+        let header = |r: usize| [(r / 200, vec![pread(0, 64)]), mds(r)];
+        let (s, rejected) = opened_for(&epoch(r)[..2000].iter().flat_map(|&i| header(i)).collect::<Vec<_>>(), &says);
+        assert_eq!((&s["selection"]["verdict"], &rejected), (&json!("undecided"), &json!([])), "{}", s["selection"]);
+        let (s, _) = opened_for(&drawn.iter().flat_map(|&i| header(i)).collect::<Vec<_>>(), &[]);
+        assert_eq!(s["selection"]["verdict"], "choose", "{}", s["selection"]);
+        // nor where the files are mapped, which shows no part
+        let map = |r: usize| (r / 200, vec!["read({f}, \"\"..., 128) = 128".to_string(), "mmap(NULL, 1048576, PROT_READ, MAP_SHARED, {f}, 0) = 0x7f0000000000".to_string()]);
+        let (s, rejected) = opened_for(&epoch(r)[..400].iter().map(|&i| map(i)).collect::<Vec<_>>(), &says);
+        assert_eq!((&s["selection"]["verdict"], &rejected), (&json!("undecided"), &json!([])), "{}", s["selection"]);
+        // as numpy.load maps one, its header read by another open
+        let load = |r: usize| [(r / 200, vec![pread(0, 128)]), map(r)];
+        let (s, rejected) = opened_for(&epoch(r)[..400].iter().flat_map(|&i| load(i)).collect::<Vec<_>>(), &says);
+        assert_eq!((&s["selection"]["verdict"], &rejected), (&json!("undecided"), &json!([])), "{}", s["selection"]);
+
+        // files drawn and read whole, in two reads or in one, some cut short, by two threads' reads
+        // in either order, and by the same pieces each time: a draw of files as before
+        let files: Vec<usize> = (0..400).map(|_| r(64)).collect();
+        let whole = |k: usize| match k % 5 {
+            0 => vec![pread(0, 9000)],
+            1 => vec![pread(0, 4096), pread(4096, 4904)],
+            2 => vec![pread(4096, 4904), pread(0, 4096)],
+            3 => vec![pread(0, 4096)],
+            _ => vec![pread(0, 9000), pread(0, 128)],
+        };
+        let pieces = |_: usize| vec![pread(9000, 22), pread(0, 128), pread(4096, 4000)];
+        for read in [&whole as &dyn Fn(usize) -> Vec<String>, &pieces] {
+            let (s, _) = opened_for(&files.iter().enumerate().map(|(k, &i)| (i, read(k))).collect::<Vec<_>>(), &[]);
+            assert_eq!(s["selection"]["verdict"], "choose", "{}", s["selection"]);
         }
     }
 
