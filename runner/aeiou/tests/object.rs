@@ -1299,6 +1299,53 @@ fn a_trace_writing_an_object_out_of_order_is_refused_before_the_gate() {
     assert!(!listed.contains("<Key>tu/o/p</Key>") && open_uploads(&m, "tu/o/p") == 0, "nothing was sent: {listed}");
 }
 
+/// A prefix exists by its keys, so one the trace lists after it has written keys below it is none of the
+/// application's data (RC11: an object log of PUTs, a LIST of their prefix, and GETs was refused for the prefix
+/// missing). One listed before, or that holds a key the trace did not write, is, as it is in a directory.
+#[test]
+fn a_prefix_only_the_traces_keys_make_is_no_input() {
+    let m = minio("a_prefix_only_the_traces_keys_make_is_no_input");
+    let put = |lane: usize, fd: usize, k: &str| format!(r#"{{"lane":{lane},"op":"open","fd":{fd},"path":"{k}","flags":["WRONLY","CREAT","TRUNC"]}}
+{{"lane":{lane},"op":"write","fd":{fd},"len":10,"ret":10}}
+{{"lane":{lane},"op":"close","fd":{fd}}}"#);
+    let list = |fd: usize, p: &str| format!(r#"{{"lane":0,"op":"open","fd":{fd},"path":"{p}","flags":["RDONLY","DIRECTORY"]}}
+{{"lane":0,"op":"readdir","fd":{fd}}}
+{{"lane":0,"op":"close","fd":{fd}}}"#);
+    let get = |fd: usize, k: &str| format!(r#"{{"lane":0,"op":"open","fd":{fd},"path":"{k}","flags":["RDONLY"]}}
+{{"lane":0,"op":"read","fd":{fd},"len":10,"ret":10}}
+{{"lane":0,"op":"close","fd":{fd}}}"#);
+    let head = r#"{"aeiou_trace":1,"lanes":2,"creates":["o/in/a"]}"#.to_string();
+    for (i, (what, lines, missing)) in [
+        ("filled", vec![put(1, 0, "o/in/a"), list(1, "o/in"), list(2, "o"), get(3, "o/in/a"), list(4, "o/in")], None),
+        ("listed before", vec![list(0, "o/in"), put(1, 1, "o/in/a"), list(2, "o/in")], Some("o/in")),
+        ("another's key in it", vec![put(1, 0, "o/in/a"), list(1, "o/in"), get(2, "o/in/b")], Some("o/in")),
+        ("another's key removed from it", vec![put(1, 0, "o/in/a"), list(1, "o/in"), r#"{"lane":0,"op":"unlink","path":"o/in/b"}"#.to_string()], Some("o/in")),
+        ("beside it", vec![put(1, 0, "o/in/a"), list(1, "o/inn")], Some("o/inn")),
+    ].into_iter().enumerate() {
+        let dir = tmpdir(&format!("prefix-{i}"));
+        let ast = trace_on_objects(&dir, &[vec![head.clone()], lines].concat().join("\n"));
+        let (a, root) = (ast.to_str().unwrap(), dir.join("root"));
+        let r = root.to_str().unwrap();
+        if i == 0 {
+            ok(&aeiou(Some(&m), &["datagen", a, "--root", r, "--endpoint", "d=s3://bench/pf/d", "--endpoint", "o=s3://bench/pf/o"]));
+        }
+        for (s3, posix) in [("blocking", "sync"), ("async", "io_uring")] {
+            let o = format!("o=s3://bench/pf{i}/{s3}");
+            let run = |clean: &str| aeiou(Some(&m), &["run", a, "--replicas", "1", "--root", r, "--endpoint", "d=s3://bench/pf/d", "--endpoint", &o, "--s3", s3, "--posix", posix, "--time-scale", "0", clean]);
+            let Some(p) = missing else {
+                let out = ok(&run("--no-clean-namespaces"));
+                assert!(out.contains("trace t.jsonl: 0 input path(s) present under --root, 1 to be created absent"), "{what}: {out}");
+                ok(&run("--clean-namespaces"));
+                continue;
+            };
+            refused(&run("--clean-namespaces"), &format!("trace `t.jsonl`: {p} (s3://bench/pf{i}/{s3}{}): No such file or directory", &p[1..]));
+        }
+        // in a directory nothing but the directory makes it
+        let e = aeiou::trace::check_root(&aeiou::load(&ast).unwrap().traces["t.jsonl"], &root, true).unwrap_err().to_string();
+        assert!(e.contains(missing.unwrap_or("o/in")) && e.contains("No such file or directory"), "{what}: {e}");
+    }
+}
+
 /// A trace replays what the application called, whatever it was, so on a name placed in an
 /// object store it issues what an abstract may not (V18): each is answered the object way,
 /// with the errno its trace line expects. An upload is written in order from 0 (`ESPIPE`

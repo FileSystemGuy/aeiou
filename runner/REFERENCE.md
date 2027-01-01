@@ -3502,7 +3502,8 @@ within a round. `dry-run --gpu 0` prints the lines as `app#0 [lane,ordinal] op p
 **Before the gate.** The run prints each trace (lines, lanes, opens, creates, sha256), then
 checks under `--root` (a path under the root of a dataset or namespace given an `--endpoint`
 where that places it, as the run issues it; 2026-10-15, RC1 review): every path the trace
-reads without creating must exist, a regular file with at least the farthest read's end as
+reads without creating must exist (but, since 2027-01-01, RC11, a prefix in an object store that it lists only after it
+wrote a key below it, and below which it reads nothing it did not write: its own keys make it), a regular file with at least the farthest read's end as
 its size (of a read that returned bytes: one that returned 0, past the end, says the file
 was no longer; 2026-10-15, RC1 review; nor one that ends within what the trace wrote there, since 2027-01-01, RC11, through an open with `CREAT` of the
 file too, as `>>` and Python's `a` append to a log another process follows with `tail -f`; where the trace does not tell
