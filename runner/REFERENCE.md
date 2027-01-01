@@ -3045,7 +3045,7 @@ host gives `--results` or none does; a host that differs is refused, and the oth
 why. The check is the gate's, for every workload.
 
 ```
-{ "aeiou_report": 1, "runner": "0.10.6",
+{ "aeiou_report": 1, "runner": "0.10.7",
   "abstract": {"name", "sha256"}, "seed", "replicas", "tp", "pp", "gpus", "attributes": {the lock's, a run of one}, "params": {…resolved…}, "posix", "cache", "s3", "posix_declared", "cache_declared", "s3_declared",
   "host", "rank", "ranks", "gpu_ids": [lo, hi], "traces": [{file, sha256, lanes, …}],
   "facts": {host, kernel, cpus, cpus_online, memory, cgroup_memory_max,    this host's (2026-10-13)
