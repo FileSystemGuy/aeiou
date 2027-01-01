@@ -60,7 +60,7 @@ rare. One that is fixed is struck through, with its commit.
 - S3 rare: `dcp-load`'s `params.py` says nothing of its keys where the one a job loads is under a hundredth of the
   bytes (a LoRA adapter beside its base), or where names are flat with a prefix; a model nested by layer under one
   key lists its layers, which helps nobody.
-- S3 rare: `aeiou-params safetensors --tp 4` replicates gpt-oss's fused experts, 82 % of the bytes, without a word.
+- ~~S3 rare: `aeiou-params safetensors --tp 4` replicates gpt-oss's fused experts, 82 % of the bytes, without a word.~~ 46e198a2.
 - S3: `trees.py`'s refusal of blocks that are not 64 tokens does not say that they can be regrouped to 64.
 - S3 rare: `hops.py` prints a negative `degree` for an index of uint8 or int8; the plan is right.
 - S3 rare: `diskann_build`'s merged graph over 1 GiB is written in calls of 1 GiB by DiskANN's source, of 2 GiB by the

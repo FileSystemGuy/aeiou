@@ -100,8 +100,8 @@ is struck through, with its commit.
 - S3 rare: `dcp_load` under a buffer below 4,096 bytes, and items just over a larger one, are a few
   calls off (its README).
 - S3 rare: `io500_counts.py` says how to run a configuration `contest.py` would refuse.
-- S3 rare: `aeiou-params safetensors --tp 8` on names that are not Llama's marks every tensor
-  replicated and does not say that none was split.
+- ~~S3 rare: `aeiou-params safetensors --tp 8` on names that are not Llama's marks every tensor
+  replicated and does not say that none was split.~~ 46e198a2.
 - S3 rare, B200.md: `HOSTS` is to be set on one node only, the others idle, which it does not say.
 - S3 rare, `b200.sh`: a phase run by name after `all` renews the results' tarball and not the
   traces'; packing by hand beside a running engine whose log holds the token cuts that log off; with

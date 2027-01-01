@@ -75,8 +75,8 @@ Reach: common, an ordinary user meets it, or rare. One that is fixed is struck t
   (`buf`, `xfer`), `lmcache_shared_fs` (`buf`). Each is a parameter: `--param NAME=131072`.
 - S3 rare: `dcp_load`'s `read_order` is still described as "sorted by name", wrong for a nested
   checkpoint; the text is in the AST, so correcting it moves four cases' workload ids.
-- S3 rare: `aeiou-params safetensors --tp 4` on Mixtral leaves the experts (w1, w2, w3), 72 % of the
-  bytes, replicated without a word.
+- ~~S3 rare: `aeiou-params safetensors --tp 4` on Mixtral leaves the experts (w1, w2, w3), 72 % of the
+  bytes, replicated without a word.~~ 46e198a2.
 - S3 rare: `npy_per_sample` at a buffer of 8 to 64 KiB plans one read a file too many.
 - S3 rare: an npz of many small members, all loaded: 63 reads planned at 4096 for 60 real.
 - S3 rare: the KV mechanism's README gives `holds --timeline serial` as 39,881 chunk reads at 2 GiB;
