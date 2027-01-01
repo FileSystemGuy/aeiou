@@ -452,7 +452,7 @@ def npz_past_member(archives: list, recs: list, member: str) -> str | None:
     others = ", ".join(f"{name} {n:,} bytes" for n, name in r["others"][:5]) + (f", and {len(r['others']) - 5} more" if len(r["others"]) > 5 else "")
     return (f"{after:,} of the {r['bytes']:,} bytes of {pathlib.Path(path).name} lie past `{member}.npy` ({others})"
             + (f", the most of {len(big)} such archives" if len(big) > 1 else "")
-            + f": the plan reads the whole archive, which is right where the application loads those members too; a load of `{member}` alone "
+            + f": the plan reads the whole archive, which is right where the application loads those members too, if they are few (each of many is seeks, and under a small buffer reads, the plan lacks); a load of `{member}` alone "
             f"reads less, by up to {after:,} bytes (its last buffer fill runs on past the member)")
 
 

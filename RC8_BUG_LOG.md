@@ -135,3 +135,16 @@ not here until the user has accepted it.
   refused.
 - **Evidence:** The same test, extended and failing before; the real trace of two builds gives
   each build's own parameters.
+
+## 11. aeiou-params npz planned a read of every member, where a load of one reads that one
+
+- **Level:** S1, common
+- **Where:** builder/aeiou/params.py (npz_past_member)
+- **Found by:** Review, round 7 (kits)
+- **Defect:** npy_per_sample reads an archive to its end: an image with its mask beside it was
+  planned at 25 to 100 % more bytes than a load of the image alone reads, with no word.
+- **Fix:** The archive cannot say which members are loaded: the parameters are written, and
+  stderr says how much lies past the member, the largest others, and what a load of the one
+  reads less. (The round's first fix refused such an archive, which a loader of both needs.)
+- **Evidence:** test_npz_says_what_lies_past_the_member_and_writes_the_parameters, failing
+  before. strace at 1 MiB: a load of both 8,127,142 bytes, the plan's; of one 5,243,068.

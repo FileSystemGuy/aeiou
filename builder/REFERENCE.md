@@ -534,7 +534,8 @@ them with the abstract's defaults: it prints both, ~~exits 2~~ exits 1 (2026-10-
 suite's usage-error status, `runner/REFERENCE.md` §15) when they differ and no `-o` was given, and writes them as a parameter file with `-o`. It refuses archives that disagree with
 each other, a compressed member, a member that is not first, and a zip64 end record, since
 the abstract reads none of those shapes. The abstract reads an archive to its end, as a loader
-of every member does; one that takes the image and leaves the mask beside it stops at the
+of every member does where they are few (each of many is seeks, and under a small buffer reads,
+that it lacks); one that takes the image and leaves the mask beside it stops at the
 image's end. The archive cannot say which, so where more than 4 KiB and a hundredth of it lie
 past the member the parameters are written and stderr says how much, the largest other members,
 and what a load of the one member reads less (2026-12-31). Traced with NumPy on an array of 3.5 MB
