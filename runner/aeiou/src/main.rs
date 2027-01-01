@@ -1978,6 +1978,9 @@ fn run_checked(a: &mut RunOptions, layers: &mut Layers, doc: &mut aeiou::report:
     cfg.hosts = a.ranks; // contract 0.41's `hosts`
     // the run is the process: the abstract and the model live for the threads' lifetime
     let loaded: &'static aeiou::Loaded = Box::leak(Box::new(aeiou::load(&a.abstract_path)?));
+    if let Some((t, why)) = unfilled(loaded).first() {
+        bail!("trace `{t}` {why}");
+    }
     warn_incomplete(loaded);
     // an option that would change nothing, by one rule: from the command line, refused; from the
     // environment or the config file, which may serve other runs, passed over with a warning (RC3
@@ -3259,6 +3262,7 @@ fn check(files: Vec<PathBuf>, config: Option<&Path>) -> Result<()> {
             Ok(loaded) => {
                 let ops: Vec<String> = loaded.ops.iter().map(|(k, v)| format!("{k}={v}")).collect();
                 writeln!(out, "ok   {name}  sha256={}…  ops: {}", &loaded.sha256[..16], ops.join(" "))?;
+                warn_unfilled(&loaded);
             }
             Err(e) => {
                 failed += 1;
@@ -3802,8 +3806,23 @@ mod tests {
     }
 }
 
+/// Each `trace` node's file whose reads a replay could not serve, and why (RC8).
+fn unfilled(loaded: &aeiou::Loaded) -> Vec<(&str, String)> {
+    let mut v: Vec<_> = loaded.traces.values().filter_map(|t| Some((t.name.as_str(), aeiou::trace::unfilled(&t.header.unfilled)?))).collect();
+    v.sort();
+    v
+}
+
+/// The same, said by what issues nothing: the plan is the trace's whatever a replay would read.
+fn warn_unfilled(loaded: &aeiou::Loaded) {
+    for (t, why) in unfilled(loaded) {
+        aeiou::eprint_or_drop!("aeiou: WARNING: trace `{t}` {why}; `aeiou run` refuses it\n");
+    }
+}
+
 /// Each `trace` node's file that is incomplete, or changes what it did not make, named on stderr before the run goes on.
 fn warn_incomplete(loaded: &aeiou::Loaded) {
+    warn_unfilled(loaded);
     let mut v: Vec<_> = loaded.traces.values().collect();
     v.sort_by(|x, y| x.name.cmp(&y.name));
     for t in v {

@@ -198,7 +198,7 @@ name in the header's `notes` (a `link`, so a trace that uses the name it makes, 
 replayed; a `renameat2` with a flag other than `RENAME_NOREPLACE`, `mv`'s, which is a rename; a `symlink`, with every rename, removal, and stat of the link it made, a
 path through that link being the one it leads to; a `copy_file_range`, a `sendfile`, a `splice`, a
 `FICLONE`: a trace that later reads what only such a copy wrote is warned of, its header lists the files under
-`"unfilled"`, and `aeiou` refuses it, since a replay's files would be empty there: `--exclude` leaves them out). An `O_PATH` open (a handle on the path that moves no data) and an
+`"unfilled"`, and `aeiou run` refuses it (`aeiou dry-run` warns), since a replay's files would be empty there: `--exclude` leaves them out). An `O_PATH` open (a handle on the path that moves no data) and an
 `O_TMPFILE` one (an unnamed file in the directory it names) are left out and noted
 (`not_exported:open:O_PATH`), never written as an open of the file or the directory, and the
 calls on the descriptor with them; a flag of an open the trace file has no name for is left

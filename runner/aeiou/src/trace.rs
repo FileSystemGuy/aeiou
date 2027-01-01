@@ -434,9 +434,6 @@ impl TraceFile {
         for p in header.creates.iter().chain(&header.in_doubt).chain(&header.moved_to) {
             check_path(name, h + 1, p, false)?;
         }
-        if let Some(why) = unfilled(&header.unfilled) {
-            bail!("trace `{name}` {why}");
-        }
         // the header's count is a hint, never trusted for an allocation
         let mut lines = Vec::with_capacity(header.lines.min(text.len() / 32));
         for (i, l) in it {

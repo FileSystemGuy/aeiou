@@ -271,3 +271,17 @@ not here until the user has accepted it.
   with neither, or no api, is refused as before.
 - **Evidence:** trace_state::a_minio_entry_with_no_name_does_not_stop_the_log, red before; the
   real pyarrow log exports, its three such entries counted.
+
+## 20. A trace that read back a file the kernel had copied was replayed on an empty one
+
+- **Level:** S1, common
+- **Where:** runner/aeiou/src/strace.rs, Shown and read_back; export.rs; trace.rs, load
+- **Found by:** Finder replay, safetensors after shutil.copy, cp then cat, zip
+- **Defect:** copy_file_range, sendfile, splice, and FICLONE have no line, so their file is
+  empty in a replay: a read stopped the run and a mapped read moved half the bytes and passed.
+- **Fix:** The header's unfilled names each file read where only such a copy wrote it; export
+  warns, and the run refuses it. Mended by the coordinator's decision: aeiou check and dry-run
+  warn and give the plan; only aeiou run refuses, before it cleans or issues anything.
+- **Evidence:** trace_state::a_read_of_what_a_left_out_copy_wrote_is_said (18 cases),
+  trace::a_trace_that_reads_a_left_out_copy_is_refused, red before; of 28 captures the four that
+  read a copy back are flagged. Mend: the refusal test changed, red before.

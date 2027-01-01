@@ -749,7 +749,7 @@ fn export_cmd(a: ExportArgs) -> Result<()> {
     aeiou::eprint_or_drop!("{}", strace::linked("aeiou-trace export", &h["notes"]));
     aeiou::eprint_or_drop!("{}", incomplete_of("aeiou-trace export", h));
     if let Some(why) = h["unfilled"].as_array().and_then(|f| aeiou::trace::unfilled(f)) {
-        aeiou::eprint_or_drop!("aeiou-trace export: WARNING: the trace {why}, and `aeiou` refuses this file\n");
+        aeiou::eprint_or_drop!("aeiou-trace export: WARNING: the trace {why}, and `aeiou run` refuses this file\n");
     }
     print_out(&format!(
         "{} line(s) on {} lane(s), {} open(s), {} path(s) created under {}; {}\nsha256 {}\n{}",
