@@ -2521,12 +2521,15 @@ fn half(tp: &Template, kind: &'static str, phase: &'static str, touches: Vec<usi
     if kind == "set" && touches.len() >= 2 {
         return reads_apart(tp, Some(phase), touches);
     }
-    // a restore of one file is one, at however many positions it is read (RC9)
-    if touches.len() >= 2 || kind == "restore" && !touches.is_empty() {
+    // a restore of one file is one, at however many positions it is read (RC9), unless it read
+    // less than half of what it spans or came back to a tenth of its offsets, as a search does;
+    // where only the first, it may be either, which the within site says (`restored`)
+    let (few, whole) = touches.first().and_then(|&i| Some((tp.touches[i].within.as_ref()?, tp.touches[i].bytes[0]))).map_or((true, true), |(w, b)| (10 * (w.n - w.distinct) < w.n, 2 * b >= w.span));
+    if touches.len() >= 2 || kind == "restore" && !touches.is_empty() && few && whole {
         return vec![Part::new(tp, kind, Some(phase), touches, read_after, restored)];
     }
     if kind != "bulk_write" && is_within(tp, &touches) {
-        return vec![Part::new(tp, "within", Some(phase), touches, false, 0)];
+        return vec![Part::new(tp, "within", Some(phase), touches, false, usize::from(kind == "restore" && few))];
     }
     vec![]
 }
@@ -2592,7 +2595,7 @@ fn parts_of(tp: &Template, early: i64) -> Vec<Part> {
         if !both && t(*r.last().unwrap()) < t(w[0]) && rp.is_disjoint(&wp) {
             if r.iter().all(|&i| tp.touches[i].first <= early) {
                 let mut out = half(tp, "restore", "read", r, false, 0);
-                let restored = if out.is_empty() { 0 } else { rp.len() };
+                let restored = if out.iter().any(|p| p.kind == "restore") { rp.len() } else { 0 };
                 out.extend(half(tp, "bulk_write", "write", w, false, restored));
                 return out;
             }
@@ -2772,6 +2775,9 @@ fn site_of(tp: &Template, part: &Part, facts: &BTreeMap<String, i64>, candidates
             }
             if touches.len() > 1 {
                 s["opens"] = json!(touches.len());
+            }
+            if part.restored > 0 {
+                s["note"] = json!("read before this template's first write, few offsets twice: a restore of a part of the file, as one rank's of a checkpoint is, fits it as well as a search");
             }
             s["projection"] = json!({"size": fact("size"), "requests": fact("requests")});
         }
@@ -3936,7 +3942,7 @@ impl Analysis {
                 let of: HashSet<u32> = if tp.from.is_empty() { HashSet::default() } else { p.paths(tp).collect() };
                 let mut renamed: BTreeMap<(bool, usize), usize> = BTreeMap::new();
                 of.iter().filter_map(|q| tp.from.get(q)).for_each(|&(t, wrote)| *renamed.entry((!wrote, t)).or_insert(0) += 1);
-                if s["note"].is_string() && !renamed.is_empty() {
+                if p.kind == "set" && s["note"].is_string() && !renamed.is_empty() {
                     let rest = of.len() - renamed.values().sum::<usize>();
                     let each: Vec<String> = renamed.iter().map(|(&(there, t), n)| format!("{n} of {} {} {} and renamed", of.len(), if there { "there as" } else { "written as" }, self.names[t])).collect();
                     let rest = if rest > 0 { format!("; the other {rest} read and never written: a keyed store written elsewhere fits them as well") } else { String::new() };
@@ -4179,6 +4185,9 @@ fn kind_lines(s: &Value) -> Vec<String> {
             out.push(format!("    reuse: {:.2} of the reads revisit an offset; runs p50 {} max {}", s["reuse_share"].as_f64().unwrap_or(0.0), p50(&s["runs"]), s["runs"]["max"]));
             for q in ["skew", "memory", "dependency"] {
                 out.push(verdict_line(q, &s[q]));
+            }
+            if let Some(n) = s["note"].as_str() {
+                out.push(format!("    note: {n}"));
             }
         }
     }
@@ -5663,9 +5672,10 @@ mod tests {
     /// one process's `torch.load` was a `within` site, asked about its queries.
     #[test]
     fn a_restore_of_one_file_is_a_restore() {
-        for positions in [1, 10] {
+        // the offsets of 4 KiB reads, in order, of `step_5.pt` before three saves beside it
+        let of = |offsets: &[usize]| {
             let mut calls = vec![(100, "openat(AT_FDCWD</d>, \"/d/ck/step_5.pt\", O_RDONLY) = 3</d/ck/step_5.pt>".to_string())];
-            calls.extend((0..positions).map(|i| (100, format!("pread64(3</d/ck/step_5.pt>, \"x\"..., 4096, {}) = 4096", 8192 * ((i * 7) % 10)))));
+            calls.extend(offsets.iter().map(|i| (100, format!("pread64(3</d/ck/step_5.pt>, \"x\"..., 4096, {}) = 4096", 4096 * i))));
             calls.push((100, "close(3</d/ck/step_5.pt>) = 0".to_string()));
             calls.extend((0..60).map(|_| (100, "stat(\"/d/other\", {}) = 0".to_string())));
             for s in 6..9 {
@@ -5674,12 +5684,28 @@ mod tests {
                 calls.push((100, format!("write(3</d/{p}>, \"x\"..., 40960) = 40960")));
                 calls.push((100, format!("close(3</d/{p}>) = 0")));
             }
-            let sites = sites_of_calls(&calls);
-            let sites: Vec<&Value> = sites.iter().filter(|s| s["phase"].is_string()).collect();
-            assert_eq!(sites.iter().map(|s| s["kind"].as_str().unwrap()).collect::<Vec<_>>(), ["restore", "bulk_write"], "{positions} positions: {sites:?}");
+            let doc = doc_of_calls(&calls);
+            let sites: Vec<Value> = doc["sites"].as_array().unwrap().iter().filter(|s| s["phase"].is_string()).cloned().collect();
+            (sites.iter().map(|s| s["kind"].as_str().unwrap().to_string()).collect::<Vec<_>>(), sites, render(&doc))
+        };
+        for positions in [1, 10] {
+            let (kinds, sites, _) = of(&(0..positions).map(|i| 2 * ((i * 7) % 10)).collect::<Vec<_>>());
+            assert_eq!(kinds, ["restore", "bulk_write"], "{positions} positions: {sites:?}");
             assert_eq!(sites[0]["restore"], json!({"files": 1, "bytes": positions * 4096}));
             assert!(sites[1]["label"]["supports"].to_string().contains("a restore"), "{}", sites[1]["label"]);
         }
+        // an index searched, then added to: a seventh of its reads come back to an offset
+        let r = &mut numbers(1);
+        let (kinds, sites, _) = of(&(0..300).map(|_| r(1024)).collect::<Vec<_>>());
+        assert_eq!(kinds, ["within", "bulk_write"], "{sites:?}");
+        assert!(sites[0].get("note").is_none() && !sites[1]["label"]["supports"].to_string().contains("a restore"), "{sites:?}");
+        // one rank's quarter of a checkpoint, a tensor's part at a time: either, and it says so
+        let (kinds, sites, report) = of(&(0..100).map(|i| 4 * ((i * 7) % 100)).collect::<Vec<_>>());
+        assert_eq!(kinds, ["within", "bulk_write"], "{sites:?}");
+        assert!(sites[0]["note"].as_str().unwrap().contains("a restore of a part") && report.contains("a restore of a part"), "{report}");
+        // most of it, in no order, a few offsets twice, as a zip's directory is
+        let (kinds, sites, _) = of(&(0..100).map(|i| (i * 7) % 100).chain([99, 98, 99]).collect::<Vec<_>>());
+        assert_eq!(kinds, ["restore", "bulk_write"], "{sites:?}");
     }
 
     /// A mapped range is not bytes read (RC9, 2026-12-31): a token file mapped at every batch for a
