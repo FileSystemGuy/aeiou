@@ -1452,6 +1452,56 @@ fn an_incomplete_capture_is_said_so_in_every_document_made_of_it() {
     every(&n1.join("trace.txt"), None);
 }
 
+/// RC10: a node lost during the capture left a set with `"nodes": []`, read by nothing: the nodes
+/// that ended well are found beside rank 0's, by their own records, and the rest named.
+#[test]
+fn a_set_that_lost_a_node_is_read_by_the_nodes_there_are() {
+    let d = tmp("set-lost");
+    let dir = |r: i64| d.join(format!("cap-{r}"));
+    let write = |r: i64, f: &dyn Fn(&mut Value)| {
+        let t = 1_700_000_000.0 + r as f64 * 2.0;
+        node_capture(&dir(r), &(0..4).map(|k| format!("100 {:.6} openat(AT_FDCWD</d>, \"/d/f{r}{k}\", O_RDONLY) = 3</d/f{r}{k}> <0.000010>\n100 {:.6} read(3</d/f{r}{k}>, \"x\"..., 4096) = 4096 <0.000100>\n100 {:.6} close(3</d/f{r}{k}>) = 0 <0.000005>\n", t + k as f64, t + k as f64 + 0.1, t + k as f64 + 0.2)).collect::<String>());
+        let mut rec: Value = serde_json::from_str(&std::fs::read_to_string(dir(r).join("capture.json")).unwrap()).unwrap();
+        rec["complete"] = serde_json::json!(true);
+        for (k, v) in [("rank", serde_json::json!(r)), ("ranks", serde_json::json!(4)), ("capture_id", Value::Null), ("coordinator", serde_json::json!("n0:29871")), ("barrier", serde_json::json!({"released": t - 1.0})), ("host", serde_json::json!({"name": format!("n{r}")})), ("clock", serde_json::json!({"offset_to_rank_0": {"offset_s": r as f64 * 2.0, "bound_s": 0.001}}))] {
+            rec[k] = v;
+        }
+        f(&mut rec);
+        std::fs::write(dir(r).join("capture.json"), rec.to_string()).unwrap();
+    };
+    write(0, &|_| {});
+    // rank 1 was killed; rank 3's directory is another run's
+    write(1, &|r| {
+        r["trace"] = serde_json::json!({"file": "trace.txt"});
+        r["complete"] = serde_json::json!(false);
+        for k in ["barrier", "clock", "coordinator"] {
+            r.as_object_mut().unwrap().remove(k).unwrap();
+        }
+    });
+    write(2, &|_| {});
+    write(3, &|r| r["barrier"]["released"] = serde_json::json!(1_700_000_300.0));
+    std::fs::write(dir(0).join("capture-set.json"), serde_json::json!({"aeiou_capture_set": 1, "capture_id": null, "ranks": 4, "coordinator": "n0:29871", "nodes": [], "clock_end": null, "status": "incomplete: rank 1 (n1): connection closed"}).to_string()).unwrap();
+    for cmd in [&["metrics"][..], &["digest", "--no-questions"]] {
+        let o = tool(&[cmd, &[s(&dir(0)), "--root", "/d"]].concat());
+        assert_eq!(o.status.code(), Some(0), "{}", text(&o).1);
+        let doc: Value = serde_json::from_slice(&o.stdout).unwrap();
+        let nodes: Vec<(i64, f64, &str)> = doc["capture_set"]["nodes"].as_array().unwrap().iter().map(|n| (n["rank"].as_i64().unwrap(), n["offset_s"].as_f64().unwrap(), n["host"].as_str().unwrap())).collect();
+        assert_eq!(nodes, [(0, 0.0, "n0"), (2, 4.0, "n2")]);
+        let why = doc["notes"]["capture_incomplete"].as_str().unwrap();
+        assert!(why.contains("rank 1 (n1): connection closed") && why.contains("no capture of 2 of its 4 ranks (1, 3)"), "{why}");
+        assert!(text(&o).1.contains(why), "{}", text(&o).1);
+    }
+    // a trace changed since, or two directories that both say they are a rank's: not guessed
+    std::fs::create_dir(d.join("cap-2b")).unwrap();
+    std::fs::copy(dir(2).join("capture.json"), d.join("cap-2b").join("capture.json")).unwrap();
+    std::fs::write(d.join("cap-2b").join("trace.txt"), "").unwrap();
+    let ranks = || serde_json::from_slice::<Value>(&tool(&["metrics", s(&dir(0)), "--root", "/d"]).stdout).unwrap()["capture_set"]["nodes"].as_array().unwrap().len();
+    assert_eq!(ranks(), 2);
+    std::fs::remove_file(d.join("cap-2b").join("capture.json")).unwrap();
+    std::fs::write(dir(2).join("trace.txt"), "").unwrap();
+    assert_eq!(ranks(), 1);
+}
+
 #[test]
 fn digest_usage_errors_and_failures() {
     let d = tmp("digest-usage");

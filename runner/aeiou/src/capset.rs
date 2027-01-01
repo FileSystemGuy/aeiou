@@ -78,6 +78,35 @@ fn sha256_file(path: &Path) -> Result<String> {
     Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
+/// The nodes a set's record leaves out, as it would hold them (RC10): a rank lost during the
+/// capture ended the coordinator, which then had no node's end to record, and the others' captures
+/// are whole. Rank 0's is `dir`; another's is beside it, where its own record says it is of this
+/// capture (its identity, its coordinator, and a start let go at the same time) and its trace is
+/// the one it recorded.
+fn left_out(dir: &Path, doc: &Value) -> Vec<Value> {
+    let read = |d: &Path| std::fs::read_to_string(d.join("capture.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok());
+    // when the rank was let go, on rank 0's clock
+    let began = |r: &Value| Some(r["barrier"]["released"].as_f64()? - if r["rank"] == 0 { 0.0 } else { r["clock"]["offset_to_rank_0"]["offset_s"].as_f64()? });
+    let Some((zero, start)) = read(dir).and_then(|r| began(&r).map(|b| (r, b))) else { return vec![] };
+    let mut beside: Vec<PathBuf> = dir.canonicalize().ok().and_then(|d| std::fs::read_dir(d.parent()?).ok()).into_iter().flatten().filter_map(|e| Some(e.ok()?.path())).collect();
+    beside.sort();
+    let mut known: Vec<Value> = doc["nodes"].as_array().into_iter().flatten().map(|n| n["rank"].clone()).collect();
+    let mut nodes = vec![];
+    for d in std::iter::once(dir.to_path_buf()).chain(beside) {
+        let Some(r) = read(&d) else { continue };
+        let same = ["capture_id", "ranks", "coordinator"].iter().all(|k| r[k] == doc[k]) && began(&r).is_some_and(|b| (b - start).abs() < 5.0);
+        if !same || !r["rank"].is_i64() || (r["rank"] == 0 && r != zero) || known.contains(&r["rank"]) || sha256_file(&d.join("trace.txt")).ok().as_deref() != r["trace"]["sha256"].as_str() {
+            continue;
+        }
+        known.push(r["rank"].clone());
+        let waived: Vec<Value> = r["checks"].as_array().into_iter().flatten().filter(|c| c["waived"] == true).map(|c| json!({"name": c["name"], "node": c["node"]})).collect();
+        let offset = &r["clock"]["offset_to_rank_0"];
+        nodes.push(json!({"rank": r["rank"], "host": r["host"]["name"], "directory": d, "source": r["source"]["name"], "complete": r["complete"],
+                          "clock_offset_s": offset["offset_s"], "clock_bound_s": offset["bound_s"], "trace_sha256": r["trace"]["sha256"], "waived": waived}));
+    }
+    nodes
+}
+
 impl Set {
     /// The set whose record is in `dir`: every node's trace found, where the set recorded it or,
     /// collected from the nodes, beside `dir` under its own directory's name, and checked to be
@@ -95,7 +124,7 @@ impl Set {
         if status != "complete" {
             incomplete.push(status.trim_start_matches("incomplete: ").to_string());
         }
-        for n in doc["nodes"].as_array().into_iter().flatten() {
+        for n in doc["nodes"].as_array().into_iter().flatten().chain(&left_out(dir, &doc)) {
             let rank = n["rank"].as_i64().ok_or_else(|| anyhow!("{}: a node without its rank", path.display()))?;
             let recorded = PathBuf::from(n["directory"].as_str().unwrap_or(""));
             let beside = dir.parent().zip(recorded.file_name()).map(|(p, f)| p.join(f));
@@ -137,7 +166,7 @@ impl Set {
             });
         }
         if nodes.is_empty() {
-            return Err(anyhow!("{}: a capture set with no node", path.display()));
+            return Err(anyhow!("{}: a capture set with no node, and no rank's capture is here or beside this directory: give a node's own trace.txt", path.display()));
         }
         nodes.sort_by_key(|n| n.rank);
         let absent: Vec<String> = (0..doc["ranks"].as_i64().unwrap_or(0).min(1 << 20)).filter(|r| nodes.binary_search_by_key(r, |n| n.rank).is_err()).map(|r| r.to_string()).collect();

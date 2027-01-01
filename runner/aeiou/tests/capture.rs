@@ -892,6 +892,23 @@ fn a_killed_strace_capture_is_read_as_incomplete() {
     }
 }
 
+/// A set of three ranks that lost one is read from the two there are (RC10): it was refused.
+#[test]
+fn a_set_that_lost_a_rank_is_read_from_the_others() {
+    let d = tmp("set-read");
+    let root = d.join("data");
+    std::fs::create_dir(&root).unwrap();
+    let job = format!("for i in $(seq 20); do echo x > {}/$$-$i; sleep 0.05; done", s(&root));
+    // rank 1's command kills rank 1's capture tool
+    let outs = ranks(&d, 3, |r| d.join(format!("r{r}")), |r| if r == 1 { "kill -KILL $(awk '{print $4}' /proc/$PPID/stat)".to_string() } else { job.clone() });
+    assert_eq!(outs[2].status.code(), Some(1), "{}", text(&outs[2]).1);
+    let (doc, err) = read(&d.join("r0"), &root, &["metrics"]);
+    let why = doc["notes"]["capture_incomplete"].as_str().unwrap_or("none");
+    let found: Vec<i64> = doc["capture_set"]["nodes"].as_array().unwrap().iter().map(|n| n["rank"].as_i64().unwrap()).collect();
+    assert_eq!((found, &doc["instances"], &doc["total"]["counts"]["write"]), (vec![0, 2], &serde_json::json!(2), &serde_json::json!(40)));
+    assert!(why.contains("rank 1") && why.contains("no capture of 1 of its 3 ranks (1)") && err.contains(why), "{why} {err}");
+}
+
 #[test]
 fn a_program_outside_the_command_is_not_in_a_strace_capture() {
     let t = tmp("others");

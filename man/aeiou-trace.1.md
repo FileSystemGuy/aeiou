@@ -840,7 +840,9 @@ them, keeps every lane; a capture of `--argv none`, which keeps the program's na
 A capture set's directory, rank 0's capture with its `capture-set.json` (several nodes, or one
 capture a rank inside a launcher's line), is read as one capture: every node's `trace.txt`,
 where the set recorded it or, collected from the nodes, beside rank 0's directory under its
-own name, each checked to be the trace the set recorded. The nodes' lines merge by time on
+own name, each checked to be the trace the set recorded. A set whose coordinator failed, a node
+lost during the capture, records no node: rank 0's capture is read, and those beside its
+directory whose own records say they are of the same capture, with a warning that names the ranks missing. The nodes' lines merge by time on
 rank 0's clock, each node's stamps less the offset rank 0 measured at the start, each node's
 own lines in their order; a node's pids, a clone's result among them, become `rank ×
 10,000,000 + pid`, so a lane's pid names its node; and each node's first process is an

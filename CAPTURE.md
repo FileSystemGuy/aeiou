@@ -165,6 +165,8 @@ its capture: each node's directory, source, clock offset, exit status, and trace
 traces stay on each node's disk; collect them from there, each node's directory beside rank
 0's. Then give rank 0's directory to `aeiou-trace metrics`, `digest`, or `export`: the set is
 read as one capture, every node's calls on rank 0's clock, each node's processes an instance.
+A node lost during the capture leaves the set incomplete: it is read the same way from the nodes
+there are, with a warning that names those missing.
 
 When your application has its own launcher (`mpirun`, `srun`), put the capture inside its
 line and give each node `--ranks`, `--rank`, and `--coordinator HOST:PORT` from the
