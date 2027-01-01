@@ -137,3 +137,19 @@ each mending. A fix that moves a published number is not here until the user has
   undecided too, and a ring's LINKAT counts as linkat does.
 - **Evidence:** a_removal_the_trace_cannot_place_leaves_retention_undecided, red before; the
   real capture rt_io_uring_ebpf takes the answer keep 2.
+
+## 9. A capture set that lost a node was refused
+
+- **Level:** S2, rare
+- **Where:** runner/aeiou/src/capset.rs, Set::open, left_out
+- **Found by:** R10 trace finder, finding 4
+- **Defect:** A rank lost during the capture ends the coordinator before any node's end is
+  recorded, so the set's record holds no node and every reader stopped.
+- **Fix:** The nodes are found by their own records: rank 0's, and those beside its directory of
+  the same capture: a node let go between rank 0's coming to the start and its command's end, by
+  the records, within the clocks' bounds (0.2 s at the least), since a coordinator has its
+  address to itself; the warning names the ranks missing.
+- **Evidence:** a_set_that_lost_a_rank_is_read_from_the_others (three real ranks, one killed)
+  and a_set_that_lost_a_node_is_read_by_the_nodes_there_are, both red before; the real set s2
+  reads ranks 0 and 2. A real job killed and started again 1 s later on the same port: ranks 0
+  and 2 read, rank 1 said to be missing.

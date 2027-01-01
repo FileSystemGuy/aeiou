@@ -78,23 +78,34 @@ fn sha256_file(path: &Path) -> Result<String> {
     Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
+/// A node hears that it may start within these seconds of rank 0, as a job started again does not.
+const LET_GO_WITHIN: f64 = 0.2;
+
 /// The nodes a set's record leaves out, as it would hold them (RC10): a rank lost during the
 /// capture ended the coordinator, which then had no node's end to record, and the others' captures
 /// are whole. Rank 0's is `dir`; another's is beside it, where its own record says it is of this
-/// capture (its identity, its coordinator, and a start let go at the same time) and its trace is
-/// the one it recorded.
+/// capture (its identity, its coordinator, and its start) and its trace is the one it recorded. No
+/// other capture was let go by this coordinator, at its one address, between rank 0's coming to
+/// the start and its command's end: one before or after it, the job started again with no
+/// `--capture-id`, began outside that.
 fn left_out(dir: &Path, doc: &Value) -> Vec<Value> {
     let read = |d: &Path| std::fs::read_to_string(d.join("capture.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok());
-    // when the rank was let go, on rank 0's clock
-    let began = |r: &Value| Some(r["barrier"]["released"].as_f64()? - if r["rank"] == 0 { 0.0 } else { r["clock"]["offset_to_rank_0"]["offset_s"].as_f64()? });
-    let Some((zero, start)) = read(dir).and_then(|r| began(&r).map(|b| (r, b))) else { return vec![] };
+    let Some(zero) = read(dir) else { return vec![] };
+    let (Some(came), Some(start)) = (zero["barrier"]["arrived"].as_f64(), zero["barrier"]["released"].as_f64()) else { return vec![] };
+    // a command that ended at once may end before a slow node hears that it may start
+    let end = zero["end"]["realtime"].as_f64().unwrap_or(start).max(start + LET_GO_WITHIN);
+    // when the rank was let go, on rank 0's clock, and how far off that may be
+    let began = |r: &Value| match &r["clock"]["offset_to_rank_0"] {
+        _ if r["rank"] == 0 => Some((start, 0.0)),
+        offset => Some((r["barrier"]["released"].as_f64()? - offset["offset_s"].as_f64()?, offset["bound_s"].as_f64().unwrap_or(0.0))),
+    };
     let mut beside: Vec<PathBuf> = dir.canonicalize().ok().and_then(|d| std::fs::read_dir(d.parent()?).ok()).into_iter().flatten().filter_map(|e| Some(e.ok()?.path())).collect();
     beside.sort();
     let mut known: Vec<Value> = doc["nodes"].as_array().into_iter().flatten().map(|n| n["rank"].clone()).collect();
     let mut nodes = vec![];
     for d in std::iter::once(dir.to_path_buf()).chain(beside) {
         let Some(r) = read(&d) else { continue };
-        let same = ["capture_id", "ranks", "coordinator"].iter().all(|k| r[k] == doc[k]) && began(&r).is_some_and(|b| (b - start).abs() < 5.0);
+        let same = ["capture_id", "ranks", "coordinator"].iter().all(|k| r[k] == doc[k]) && began(&r).is_some_and(|(b, off)| b >= came - off && b <= end + off);
         if !same || !r["rank"].is_i64() || (r["rank"] == 0 && r != zero) || known.contains(&r["rank"]) || sha256_file(&d.join("trace.txt")).ok().as_deref() != r["trace"]["sha256"].as_str() {
             continue;
         }

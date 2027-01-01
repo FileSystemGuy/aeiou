@@ -1463,14 +1463,16 @@ fn a_set_that_lost_a_node_is_read_by_the_nodes_there_are() {
         node_capture(&dir(r), &(0..4).map(|k| format!("100 {:.6} openat(AT_FDCWD</d>, \"/d/f{r}{k}\", O_RDONLY) = 3</d/f{r}{k}> <0.000010>\n100 {:.6} read(3</d/f{r}{k}>, \"x\"..., 4096) = 4096 <0.000100>\n100 {:.6} close(3</d/f{r}{k}>) = 0 <0.000005>\n", t + k as f64, t + k as f64 + 0.1, t + k as f64 + 0.2)).collect::<String>());
         let mut rec: Value = serde_json::from_str(&std::fs::read_to_string(dir(r).join("capture.json")).unwrap()).unwrap();
         rec["complete"] = serde_json::json!(true);
-        for (k, v) in [("rank", serde_json::json!(r)), ("ranks", serde_json::json!(4)), ("capture_id", Value::Null), ("coordinator", serde_json::json!("n0:29871")), ("barrier", serde_json::json!({"released": t - 1.0})), ("host", serde_json::json!({"name": format!("n{r}")})), ("clock", serde_json::json!({"offset_to_rank_0": {"offset_s": r as f64 * 2.0, "bound_s": 0.001}}))] {
+        for (k, v) in [("rank", serde_json::json!(r)), ("ranks", serde_json::json!(4)), ("capture_id", Value::Null), ("coordinator", serde_json::json!("n0:29871")), ("barrier", serde_json::json!({"arrived": t - 1.1, "released": t - 1.0})), ("end", serde_json::json!({"realtime": t - 0.2})), ("host", serde_json::json!({"name": format!("n{r}")})), ("clock", serde_json::json!({"offset_to_rank_0": {"offset_s": r as f64 * 2.0, "bound_s": 0.001}}))] {
             rec[k] = v;
         }
         f(&mut rec);
         std::fs::write(dir(r).join("capture.json"), rec.to_string()).unwrap();
     };
+    // when rank 3's clock showed rank 0's start
+    let at = 1_700_000_005.0;
     write(0, &|_| {});
-    // rank 1 was killed; rank 3's directory is another run's
+    // rank 1 was killed; rank 3's directory is of the job started again, 1.2 s after this start
     write(1, &|r| {
         r["trace"] = serde_json::json!({"file": "trace.txt"});
         r["complete"] = serde_json::json!(false);
@@ -1479,7 +1481,7 @@ fn a_set_that_lost_a_node_is_read_by_the_nodes_there_are() {
         }
     });
     write(2, &|_| {});
-    write(3, &|r| r["barrier"]["released"] = serde_json::json!(1_700_000_300.0));
+    write(3, &|r| r["barrier"]["released"] = serde_json::json!(at + 1.2));
     std::fs::write(dir(0).join("capture-set.json"), serde_json::json!({"aeiou_capture_set": 1, "capture_id": null, "ranks": 4, "coordinator": "n0:29871", "nodes": [], "clock_end": null, "status": "incomplete: rank 1 (n1): connection closed"}).to_string()).unwrap();
     for cmd in [&["metrics"][..], &["digest", "--no-questions"]] {
         let o = tool(&[cmd, &[s(&dir(0)), "--root", "/d"]].concat());
@@ -1491,15 +1493,21 @@ fn a_set_that_lost_a_node_is_read_by_the_nodes_there_are() {
         assert!(why.contains("rank 1 (n1): connection closed") && why.contains("no capture of 2 of its 4 ranks (1, 3)"), "{why}");
         assert!(text(&o).1.contains(why), "{}", text(&o).1);
     }
+    let ranks = || serde_json::from_slice::<Value>(&tool(&["metrics", s(&dir(0)), "--root", "/d"]).stdout).unwrap()["capture_set"]["nodes"].as_array().unwrap().iter().map(|n| n["rank"].as_i64().unwrap()).collect::<Vec<_>>();
+    // one let go before this start, and one this start was slow to reach while its command ran
+    write(3, &|r| r["barrier"]["released"] = serde_json::json!(at - 1.2));
+    assert_eq!(ranks(), [0, 2]);
+    write(3, &|r| r["barrier"]["released"] = serde_json::json!(at + 0.6));
+    assert_eq!(ranks(), [0, 2, 3]);
+    std::fs::remove_file(dir(3).join("capture.json")).unwrap();
     // a trace changed since, or two directories that both say they are a rank's: not guessed
     std::fs::create_dir(d.join("cap-2b")).unwrap();
     std::fs::copy(dir(2).join("capture.json"), d.join("cap-2b").join("capture.json")).unwrap();
     std::fs::write(d.join("cap-2b").join("trace.txt"), "").unwrap();
-    let ranks = || serde_json::from_slice::<Value>(&tool(&["metrics", s(&dir(0)), "--root", "/d"]).stdout).unwrap()["capture_set"]["nodes"].as_array().unwrap().len();
-    assert_eq!(ranks(), 2);
+    assert_eq!(ranks(), [0, 2]);
     std::fs::remove_file(d.join("cap-2b").join("capture.json")).unwrap();
     std::fs::write(dir(2).join("trace.txt"), "").unwrap();
-    assert_eq!(ranks(), 1);
+    assert_eq!(ranks(), [0]);
 }
 
 #[test]
