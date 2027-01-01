@@ -776,6 +776,8 @@ pub struct OpenFile {
     /// `fstat` of it, else the one the `mmap` backend issues before its first map, then the
     /// end of every write through it. The length a mapping is made at.
     size: AtomicI64,
+    /// `undirect` has been done.
+    buffered: std::sync::atomic::AtomicBool,
 }
 
 // SAFETY: a `Mapping` is a read-only shared mapping that is not unmapped while the
@@ -801,14 +803,27 @@ impl From<OwnedFd> for OpenFile {
     fn from(fd: OwnedFd) -> Self {
         let now = OPEN_FILES.fetch_add(1, Ordering::Relaxed) + 1;
         OPEN_FILES_PEAK.fetch_max(now, Ordering::Relaxed);
-        OpenFile { fd: Some(fd), object: None, map: AtomicPtr::new(std::ptr::null_mut()), all: Mutex::new(Vec::new()), size: AtomicI64::new(-1) }
+        OpenFile { fd: Some(fd), object: None, map: AtomicPtr::new(std::ptr::null_mut()), all: Mutex::new(Vec::new()), size: AtomicI64::new(-1), buffered: Default::default() }
     }
 }
 
 impl OpenFile {
+    /// Take `O_DIRECT` off the descriptor, as `fcntl(F_SETFL)` does; once. An object has none.
+    pub fn undirect(&self) -> io::Result<()> {
+        let Some(fd) = self.fd.as_ref().filter(|_| !self.buffered.load(Ordering::Acquire)) else { return Ok(()) };
+        // SAFETY: two calls on a descriptor this holds open
+        unsafe {
+            let flags = libc::fcntl(fd.as_raw_fd(), libc::F_GETFL);
+            check_int(flags)?;
+            check_int(libc::fcntl(fd.as_raw_fd(), libc::F_SETFL, flags & !libc::O_DIRECT))?;
+        }
+        self.buffered.store(true, Ordering::Release);
+        Ok(())
+    }
+
     /// An object's handle: no descriptor, so not counted among the open files.
     pub fn object(h: crate::object::Handle) -> OpenFile {
-        OpenFile { fd: None, object: Some(h), map: AtomicPtr::new(std::ptr::null_mut()), all: Mutex::new(Vec::new()), size: AtomicI64::new(-1) }
+        OpenFile { fd: None, object: Some(h), map: AtomicPtr::new(std::ptr::null_mut()), all: Mutex::new(Vec::new()), size: AtomicI64::new(-1), buffered: Default::default() }
     }
 
     pub fn as_object(&self) -> Option<&crate::object::Handle> {

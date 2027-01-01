@@ -1201,11 +1201,12 @@ fn trace_walk(tf: &crate::trace::TraceFile, base: &crate::trace::OwnedCtx, sink:
             *m.fan_out.entry(n as u64).or_insert(0) += 1;
             Ok(())
         }
-        Step::Op { lane, op, oid, indices } => {
+        Step::Op { lane, op, oid, buffered, indices } => {
             sink.lane = lanes[lane];
             sink.op(&op, &base.ctx(indices))?;
             if let Some(w) = sink.emitted.as_mut().and_then(|e| e.last_mut()) {
                 w.traced = oid.map(|o| (lanes[0], o));
+                w.buffered = buffered;
             }
             Stream::record(&mut runs[lane], &mut files, m, &op, oid)
         }

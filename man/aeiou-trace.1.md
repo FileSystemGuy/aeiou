@@ -205,7 +205,11 @@ path through that link being the one it leads to; a `copy_file_range`, a `sendfi
 `O_TMPFILE` one (an unnamed file in the directory it names) are left out and noted
 (`not_exported:open:O_PATH`), never written as an open of the file or the directory, and the
 calls on the descriptor with them; a flag of an open the trace file has no name for is left
-out and noted by name (`open_flags_dropped:O_NONBLOCK`). The file's sha256 is printed, for the abstract's
+out and noted by name (`open_flags_dropped:O_NONBLOCK`). A read or a write after the program took
+`O_DIRECT` off its open (`fcntl` with `F_SETFL`, as `dd oflag=direct` does before its last, partial block)
+is written with `"direct": false`, and a run takes it off its descriptor before the first of them; `O_DIRECT` put on
+by `F_SETFL` is not followed, only noted (`not_counted:fcntl:F_SETFL ...`), and an open it is taken off and then
+put on again is marked nowhere. The file's sha256 is printed, for the abstract's
 `w.trace("app.jsonl", sha256)`; the runner refuses the file when it differs. The trace is read
 twice (the first pass learns which opens several lanes shared, the earliest start, and what each
 AIO request returned; the second writes), so standard input is first copied to a temporary

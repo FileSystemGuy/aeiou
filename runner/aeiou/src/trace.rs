@@ -92,9 +92,10 @@ pub enum LineOp {
     Open { fd: usize, path: String, flags: Vec<OpenFlag>, #[serde(default)] mode: Option<u32>, #[serde(default)] synthesized: bool, #[serde(default)] ret: Ret },
     Close { fd: usize, #[serde(default)] ret: Ret },
     /// `mapped`: an `mmap` of the range (`mmap_as_read`), which a file may end inside of; the run
-    /// takes what is there (2026-12-30).
-    Read { fd: usize, #[serde(default)] offset: Option<i64>, len: i64, #[serde(default)] ret: Ret, #[serde(default)] mapped: bool },
-    Write { fd: usize, #[serde(default)] offset: Option<i64>, len: i64, #[serde(default)] ret: Ret },
+    /// takes what is there (2026-12-30). `direct`, of a read or a write: false where the program had taken
+    /// `O_DIRECT` off the open by then (`F_SETFL`), which the run does before it (`Built::undirect`).
+    Read { fd: usize, #[serde(default)] offset: Option<i64>, len: i64, #[serde(default)] ret: Ret, #[serde(default)] mapped: bool, #[serde(default = "as_opened")] direct: bool },
+    Write { fd: usize, #[serde(default)] offset: Option<i64>, len: i64, #[serde(default)] ret: Ret, #[serde(default = "as_opened")] direct: bool },
     Lseek { fd: usize, offset: i64, whence: Whence, #[serde(default)] ret: Ret },
     Fstat { fd: usize, #[serde(default)] ret: Ret },
     Fsync { fd: usize, #[serde(default)] ret: Ret },
@@ -115,6 +116,10 @@ pub enum LineOp {
     /// An `io_submit`: positioned reads and writes issued together and reaped before the
     /// lane's next line.
     Submit { ops: Vec<LineOp> },
+}
+
+fn as_opened() -> bool {
+    true
 }
 
 impl LineOp {
@@ -858,7 +863,7 @@ impl TraceFile {
                 let off = offset.unwrap_or_else(|| cur(*fd));
                 Op { kind: OpKind::Read, path: path(fd), path2: None, offset: off, len: *len, bytes: ret.count().max(0), aux: 0, expect: ret.expect(), positioned: offset.is_some(), seed: 0, capped: false, content: None }
             }
-            LineOp::Write { fd, offset, len, ret } => {
+            LineOp::Write { fd, offset, len, ret, .. } => {
                 let off = offset.unwrap_or_else(|| cur(*fd));
                 Op { kind: OpKind::Write, path: path(fd), path2: None, offset: off, len: *len, bytes: ret.count().max(0), aux: 0, expect: ret.expect(), positioned: offset.is_some(), seed: 0, capped: false, content: None }
             }
@@ -884,7 +889,7 @@ impl TraceFile {
         };
         // `index` walked the same ops in the same order and refused an overflow
         let pos_after = op.fd().and_then(|fd| moved(op, cur(fd)).expect("index checked every position"));
-        Built { op: built, oid, pos_after, mapped: matches!(op, LineOp::Read { mapped: true, .. }) }
+        Built { op: built, oid, pos_after, mapped: matches!(op, LineOp::Read { mapped: true, .. }), buffered: matches!(op, LineOp::Read { direct: false, .. } | LineOp::Write { direct: false, .. }) }
     }
 }
 
@@ -908,8 +913,20 @@ pub struct Built<'c> {
     pub pos_after: Option<i64>,
     /// A mapping's read: fewer bytes than its range are the file's end (`LineOp::Read`).
     pub mapped: bool,
+    /// `O_DIRECT` was off its open by then (`LineOp::Read`'s `direct`).
+    pub buffered: bool,
 }
 
+impl Built<'_> {
+    /// Before the op is issued on `file`: `O_DIRECT` taken off the descriptor where the program had
+    /// it off, once an open, in no op's time; not where the backend makes every open direct.
+    pub fn undirect(&self, file: &crate::backend::OpenFile, every: bool) -> Result<()> {
+        if !self.buffered || every {
+            return Ok(());
+        }
+        file.undirect().map_err(|e| anyhow!("taking O_DIRECT off {}: {e}", self.op.path))
+    }
+}
 
 /// An `OpCtx` that owns its parts: the enclosing position of a `trace` node, from which each
 /// op's context is made by appending the lane and the line's ordinal in it.
@@ -937,7 +954,8 @@ pub enum Step<'c> {
     /// A group of `n` ops issued together follows (the members come as `Op`s).
     Group { lane: usize, n: usize },
     /// `oid`: the open id the op names, an open its own.
-    Op { lane: usize, op: Op<'c>, oid: Option<usize>, indices: &'c [i64] },
+    /// `buffered` as `Built`'s.
+    Op { lane: usize, op: Op<'c>, oid: Option<usize>, buffered: bool, indices: &'c [i64] },
 }
 
 /// Walk the file in line order (the order the calls returned), tracking positions per open
@@ -971,7 +989,7 @@ pub fn walk(tf: &TraceFile, base: &[i64], mut f: impl FnMut(Step<'_>) -> Result<
             if let (Some(fd), Some(p)) = (b.oid, b.pos_after) {
                 pos[fd] = p;
             }
-            f(Step::Op { lane, op: b.op, oid: b.oid, indices: &idx })?;
+            f(Step::Op { lane, op: b.op, oid: b.oid, buffered: b.buffered, indices: &idx })?;
         }
     }
     Ok(())

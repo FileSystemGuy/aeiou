@@ -111,3 +111,19 @@ each mending. A fix that moves a published number is not here until the user has
 - **Evidence:** trace_state::a_call_on_the_empty_name_is_on_nothing (18 cases), red on v0.10.5;
   cmake, rm -f, rmdir, a redirection, and os.makedirs replay to the program's own tree under
   sync and io_uring.
+
+## 8. A replay of dd oflag=direct stopped at its last, partial block
+
+- **Level:** S2, common
+- **Where:** runner/aeiou/src/export.rs, direct; trace.rs, Built::undirect; backend.rs; run.rs;
+  uring.rs
+- **Found by:** Finder replay, dd of a file that is no multiple of its block size
+- **Defect:** GNU dd takes O_DIRECT off its descriptor (F_SETFL) before its last, partial block.
+  The export only noted it, so the run wrote that block with the flag on and stopped after the
+  gate, EINVAL.
+- **Fix:** The reads and writes after the change carry "direct": false, and the run takes the
+  flag off its descriptor before the first of them, as no op and in no number. Putting O_DIRECT
+  on stays noted only.
+- **Evidence:** trace_state::a_call_after_o_direct_is_taken_off_is_marked, red on v0.10.5;
+  trace::a_write_after_o_direct_is_taken_off_runs_with_it_off under four backends; dd and a
+  Python writer replay to the program's own tree under each.

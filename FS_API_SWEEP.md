@@ -78,7 +78,8 @@ work item of its own.
   turning `O_DIRECT`/`O_APPEND`/`O_NOATIME` on after the open, `F_SETLK`/`F_SETLKW`/`F_GETLK`,
   the OFD locks, leases, `F_SET_RW_HINT`. *Status: fixed 2026-11-02 with S-1: noted
   `not_counted:fcntl:<command>`, `F_SETFL` with its flags; none for `F_GETFD`, `F_SETFD`,
-  `F_GETFL`, and the owner and signal commands.*
+  `F_GETFL`, and the owner and signal commands. Since 2026-12-31 (RC9) one that takes `O_DIRECT` off is followed by the
+  export and the run (`runner/REFERENCE.md` §13, `"direct":false`).*
 - **S-3** (A) An `io_uring_setup` on a traced task is not noted: the application's ring I/O is
   invisible to strace and nothing says so. *Status: fixed 2026-11-02 with S-1: noted
   `not_counted:io_uring_setup` in every instance.*

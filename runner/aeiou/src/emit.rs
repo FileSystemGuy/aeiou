@@ -51,6 +51,8 @@ pub struct Walked {
     /// An op of a `trace` node on an open: the node's first lane, its own of each walk of one, and
     /// the open's id in its file.
     pub traced: Option<(usize, usize)>,
+    /// A `trace` node's read or write after `O_DIRECT` was taken off its open (`trace::Built`).
+    pub buffered: bool,
 }
 
 impl Walked {
@@ -68,6 +70,7 @@ impl Walked {
             plan: None,
             above: Vec::new(),
             traced: None,
+            buffered: false,
         }
     }
 }
@@ -186,6 +189,9 @@ impl Emitter {
                         }
                         put("len", json!(w.len));
                         put("ret", json!(w.bytes));
+                        if w.buffered {
+                            put("direct", json!(false));
+                        }
                     }
                     OpKind::Lseek => {
                         put("offset", json!(w.offset));
@@ -313,7 +319,7 @@ mod tests {
     use super::*;
 
     fn w(lane: usize, kind: OpKind, path: &str) -> Walked {
-        Walked { lane, kind, path: path.into(), path2: None, offset: 0, len: 0, bytes: 0, aux: 0, positioned: false, plan: None, above: Vec::new(), traced: None }
+        Walked { lane, kind, path: path.into(), path2: None, offset: 0, len: 0, bytes: 0, aux: 0, positioned: false, plan: None, above: Vec::new(), traced: None, buffered: false }
     }
 
     /// A trace's op is on the open its file says: closed twice and used after the first close

@@ -548,6 +548,38 @@ fn r0_of(fd: i64) -> String {
     format!(r#"1 read({fd}</d/a>, "", 98304) = 0"#)
 }
 
+/// A read or a write after the program took `O_DIRECT` off its open (GNU `dd oflag=direct`, before its last,
+/// partial block) is marked, whatever descriptor and lane it is by, and is no other number (RC9); an open
+/// it is put on again is marked nowhere, nor one that did not have it from its open.
+#[test]
+fn a_call_after_o_direct_is_taken_off_is_marked() {
+    let open = r#"1 openat(AT_FDCWD</d>, "/d/a", O_RDWR|O_CREAT|O_TRUNC|O_DIRECT, 0644) = 3</d/a>"#;
+    let plain = r#"1 openat(AT_FDCWD</d>, "/d/a", O_RDWR|O_CREAT|O_TRUNC, 0644) = 3</d/a>"#;
+    let (off, on) = ("1 fcntl(3</d/a>, F_SETFL, O_RDWR|O_LARGEFILE) = 0", "1 fcntl(3</d/a>, F_SETFL, O_RDWR|O_DIRECT|O_LARGEFILE) = 0");
+    let write = r#"1 write(3</d/a>, ""..., 4096) = 4096"#;
+    let last = r#"1 write(3</d/a>, ""..., 10) = 10"#;
+    for (tag, calls, marks) in [
+        ("dd", vec![open, write, off, last, "1 fsync(3</d/a>) = 0", r#"1 pread64(3</d/a>, ""..., 10, 0) = 10"#], vec![false, true, true]),
+        ("never", vec![open, write, write], vec![false, false]),
+        ("other flags", vec![open, write, "1 fcntl(3</d/a>, F_SETFL, O_RDWR|O_APPEND|O_DIRECT) = 0", write], vec![false, false]),
+        ("a call that failed", vec![open, "1 fcntl(3</d/a>, F_SETFL, O_RDWR) = -1 EPERM (Operation not permitted)", write], vec![false]),
+        ("by a duplicate", vec![open, "1 dup(3</d/a>) = 4</d/a>", "1 fcntl(4</d/a>, F_SETFL, O_RDWR) = 0", last], vec![true]),
+        ("by another process", vec![open, "1 clone(child_stack=NULL, flags=SIGCHLD) = 2", write, off, r#"2 write(3</d/a>, ""..., 10) = 10"#], vec![false, true]),
+        ("put on again", vec![open, write, off, last, on, write], vec![false, false, false]),
+        ("only put on", vec![plain, write, on, write], vec![false, false]),
+        ("put on, and taken off", vec![plain, on, write, off, last], vec![false, false]),
+        ("another open", vec![open, off, last, r#"1 openat(AT_FDCWD</d>, "/d/a", O_RDONLY|O_DIRECT) = 5</d/a>"#, r#"1 read(5</d/a>, ""..., 4096) = 10"#], vec![true, false]),
+        ("submitted", vec![open, off, r#"1 io_submit(0x7f0000000000, 1, [{aio_data=0, aio_lio_opcode=IOCB_CMD_PWRITE, aio_fildes=3</d/a>, aio_buf=""..., aio_nbytes=10, aio_offset=0}]) = 1"#], vec![true]),
+    ] {
+        let (_, lines) = exported("direct-off", "/d", &strace(&calls));
+        let marked: Vec<bool> = lines.iter().flat_map(|l| l["ops"].as_array().cloned().unwrap_or(vec![l.clone()])).filter(|l| l["op"] == "read" || l["op"] == "write").map(|l| match l.get("direct") {
+            None => false,
+            Some(v) => { assert_eq!(v, &json!(false), "{tag}"); true }
+        }).collect();
+        assert_eq!(marked, marks, "{tag}: {lines:?}");
+    }
+}
+
 /// The header of `input`'s export under `/d`.
 fn exported_only(tag: &str, input: &str) -> Value {
     exported_and_said(tag, input).0

@@ -5063,6 +5063,7 @@ impl Runner {
             _ => match b_oid {
                 Some(oid) => {
                     let fd = table.acquire(oid, o.path, &self.sh.aborted)?;
+                    b.undirect(&fd, self.sh.opts.backend.direct())?;
                     self.a.fds.own.insert(key.clone(), fd);
                     let (r, ns) = issue_timed(&mut *self.be, &self.sh, &mut self.a, &mut self.rbuf, &mut self.wbuf, o);
                     self.a.fds.own.remove(key);
@@ -5104,6 +5105,7 @@ impl Runner {
                         let Some(oid) = b.oid else { return Ok((Err(std::io::Error::from_raw_os_error(libc::EINVAL)), 0, Stats::default())) };
                         tables.before(tf, g0 + j, o.path, &sh.aborted)?;
                         let fd = table.acquire(oid, o.path, &sh.aborted)?;
+                        b.undirect(&fd, sh.opts.backend.direct())?;
                         a.fds.own.insert(Arc::from(o.path), fd);
                         a.enter(ctx.phase);
                         let (r, ns) = issue_timed(&mut *be, sh, &mut a, &mut rbuf, &mut wbuf, o);

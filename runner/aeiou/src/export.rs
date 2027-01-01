@@ -85,6 +85,7 @@ pub struct Member {
     pub offset: i64,
     pub len: i64,
     pub ret: Value,
+    pub buffered: bool,
 }
 
 /// One line of the trace file.
@@ -116,7 +117,11 @@ pub struct Event {
     pub at: Option<i64>,
     /// A read that is an `mmap` of the range (`trace::LineOp::Read`).
     pub mapped: bool,
+    /// A read or a write after the program took `O_DIRECT` off its open (`Exporter::direct`).
+    pub buffered: bool,
 }
+
+const BUFFERED: &str = r#","direct":false"#;
 
 fn esc(s: &str, out: &mut Vec<u8>) {
     serde_json::to_writer(&mut *out, s).expect("a string serializes");
@@ -177,7 +182,7 @@ impl Event {
         if let Some(ops) = &self.ops {
             out.extend_from_slice(br#","ops":["#);
             for (i, m) in ops.iter().enumerate() {
-                let _ = write!(out, r#"{}{{"op":"{}","fd":{},"offset":{},"len":{},"ret":{}}}"#, if i > 0 { "," } else { "" }, m.op, m.fd, m.offset, m.len, m.ret);
+                let _ = write!(out, r#"{}{{"op":"{}","fd":{},"offset":{},"len":{},"ret":{}{}}}"#, if i > 0 { "," } else { "" }, m.op, m.fd, m.offset, m.len, m.ret, if m.buffered { BUFFERED } else { "" });
             }
             out.push(b']');
         }
@@ -186,6 +191,9 @@ impl Event {
         }
         if self.mapped {
             out.extend_from_slice(br#","mapped":true"#);
+        }
+        if self.buffered {
+            out.extend_from_slice(BUFFERED.as_bytes());
         }
         out.push(b'}');
     }
@@ -218,6 +226,10 @@ struct Open {
     most: Option<i64>,
     of: Option<usize>,
     append: bool,
+    /// Opened with `O_DIRECT`; that taken off it since, and then put on again (`Exporter::direct`).
+    direct: bool,
+    cleared: bool,
+    again: bool,
 }
 
 /// The calls refused (`EEXIST`) for a path no line has yet shown made: their lines, when the first
@@ -265,6 +277,8 @@ impl Open {
 pub struct Plan {
     t0: Option<f64>,
     positioned: Vec<bool>,
+    /// The opens `O_DIRECT` was taken off for good.
+    cleared: Vec<bool>,
     rets: HashMap<(usize, usize), Value>,
     /// Where a member that appends went, when its line did not know (`member_at`).
     ats: HashMap<(usize, usize), i64>,
@@ -609,7 +623,10 @@ impl Exporter {
                         e.offset = Some(at);
                     }
                 }
+                let buffered = |fd: usize| self.opens[fd].cleared && plan.cleared[fd];
+                e.buffered = matches!(e.op, "read" | "write") && e.fd.is_some_and(buffered);
                 if let Some(ops) = &mut e.ops {
+                    ops.iter_mut().for_each(|m| m.buffered = buffered(m.fd));
                     for (j, m) in ops.iter_mut().enumerate() {
                         if let Some(r) = plan.rets.get(&(index, j)) {
                             m.ret = r.clone();
@@ -985,10 +1002,19 @@ impl Exporter {
             return Ok(None);
         }
         let oid = self.opens.len();
-        self.opens.push(Open { creat: names.contains(&"CREAT") && err.is_none(), append: names.contains(&"APPEND"), ..Default::default() });
+        self.opens.push(Open { creat: names.contains(&"CREAT") && err.is_none(), append: names.contains(&"APPEND"), direct: names.contains(&"DIRECT"), ..Default::default() });
         let mode = mode.filter(|m| !m.is_empty() && m.bytes().all(|c| c.is_ascii_digit())).and_then(|m| u32::from_str_radix(m, 8).ok());
         self.event(when, Event { op: "open", fd: Some(oid), path: Some(rel), flags: Some(names), mode, ret: ret_of(Value::Null, err), ..Default::default() });
         Ok(Some(oid))
+    }
+
+    /// `O_DIRECT` taken off open `oid` (`F_SETFL`), or put `on` it. The reads and writes after the first are
+    /// marked, and the run takes it off its descriptor too; an open it is put on again is marked
+    /// nowhere, for the run never puts it on (`FS_API_SWEEP.md` S-2).
+    pub fn direct(&mut self, oid: usize, on: bool) {
+        let o = &mut self.opens[oid];
+        o.again |= on && o.cleared;
+        o.cleared |= o.direct && !on;
     }
 
     /// An op on an open; `fields` its own (`offset`, `whence`, `len`, `advice`, `request`).
@@ -1050,7 +1076,7 @@ impl Exporter {
             }
             // `ret` is filled when the result is reaped; a result the trace never shows is
             // taken as complete, as the metrics take it
-            ops.push(Member { op, fd: *oid, offset: *off, len: *nbytes, ret: json!(nbytes) });
+            ops.push(Member { op, fd: *oid, offset: *off, len: *nbytes, ret: json!(nbytes), buffered: false });
         }
         let index = self.events;
         let n = ops.len();
@@ -1236,7 +1262,7 @@ impl Exporter {
         for ((at, side, _), m) in moves {
             beside.entry(*at).or_default()[usize::from(*side == 2)].push(m.clone());
         }
-        let plan = Plan { t0: self.t0, positioned: self.opens.iter().map(|o| o.multi || o.pinned).collect(), rets: self.rets.clone(), ats: self.ats.clone(), dropped: self.dropped.clone(), synth, beside, moved: self.moves.keys().copied().collect(), ids: self.ids() };
+        let plan = Plan { t0: self.t0, positioned: self.opens.iter().map(|o| o.multi || o.pinned).collect(), cleared: self.opens.iter().map(|o| o.cleared && !o.again).collect(), rets: self.rets.clone(), ats: self.ats.clone(), dropped: self.dropped.clone(), synth, beside, moved: self.moves.keys().copied().collect(), ids: self.ids() };
         let mut creates: Vec<(&String, usize)> = self.creates.iter().map(|(p, c)| (p, c.0)).collect();
         creates.sort_unstable_by_key(|c| c.1);
         let (doubt, sure): (Vec<_>, Vec<_>) = creates.into_iter().partition(|c| self.in_doubt.contains_key(c.0));
@@ -1467,13 +1493,13 @@ impl FileMetrics {
                 }
             }
             LineOp::Read { fd, offset, len, ret: r, .. } => self.data(lane, R, *fd, *offset, *len, &ret(r))?,
-            LineOp::Write { fd, offset, len, ret: r } => self.data(lane, W, *fd, *offset, *len, &ret(r))?,
+            LineOp::Write { fd, offset, len, ret: r, .. } => self.data(lane, W, *fd, *offset, *len, &ret(r))?,
             LineOp::Submit { ops } => {
                 *self.m.m.fan_out.entry(ops.len() as u64).or_insert(0) += 1;
                 for sub in ops {
                     match sub {
                         LineOp::Read { fd, offset, len, ret: r, .. } => self.data(lane, R, *fd, *offset, *len, &ret(r))?,
-                        LineOp::Write { fd, offset, len, ret: r } => self.data(lane, W, *fd, *offset, *len, &ret(r))?,
+                        LineOp::Write { fd, offset, len, ret: r, .. } => self.data(lane, W, *fd, *offset, *len, &ret(r))?,
                         _ => bail!("a `submit` member that is not a read or a write"),
                     }
                 }
@@ -1894,7 +1920,7 @@ mod tests {
             t: 2,
             dur: 3,
             op: "submit",
-            ops: Some(vec![Member { op: "read", fd: 0, offset: 0, len: 4, ret: json!("EIO") }]),
+            ops: Some(vec![Member { op: "read", fd: 0, offset: 0, len: 4, ret: json!("EIO"), buffered: false }]),
             ..Default::default()
         };
         let mut b = Vec::new();

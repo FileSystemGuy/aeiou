@@ -3250,6 +3250,13 @@ impl Tracer {
                 // by its command, `F_SETFL` with the flags it set; none for those that change
                 // nothing on the file
                 let cmd = a.get(1).map(String::as_str).unwrap_or("");
+                if let (true, 0, Some(flags)) = (cmd == "F_SETFL" && self.export.is_some(), ret, a.get(2)) {
+                    let (fd, path) = fd_arg(&a[0]);
+                    let oid = self.file(tid, fd, path.as_deref()).and_then(|f| f.borrow().oid);
+                    if let (Some(oid), Some(ex)) = (oid, self.export.as_mut()) {
+                        ex.direct(oid, flags.split('|').any(|f| f.trim() == "O_DIRECT"));
+                    }
+                }
                 if !matches!(cmd, "F_GETFD" | "F_SETFD" | "F_GETFL" | "F_GETOWN" | "F_SETOWN" | "F_GETOWN_EX" | "F_SETOWN_EX" | "F_GETSIG" | "F_SETSIG") && inst.is_some() && (self.names_a_root_path(tid, &a[..1]) || self.names_a_root_fd(tid, name, a)) {
                     let what = if cmd == "F_SETFL" { format!("F_SETFL {}", a.get(2).map(String::as_str).unwrap_or("")) } else { cmd.to_string() };
                     self.note(&format!("not_counted:fcntl:{what}"), 1);

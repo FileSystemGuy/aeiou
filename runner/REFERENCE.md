@@ -3356,7 +3356,15 @@ back before the second.
   v0.10.4 or before has no such list. A call refused (`ENOENT`) for the empty name, either name of a rename too, is on nothing: it is
   left out and noted (`not_exported:mkdir:the empty name`), and not counted by `aeiou-trace metrics` (`not_counted:…`), since
   2026-12-31 (RC9: it was written on the working directory, which the replay of a cmake build then made, and that of an
-  `rmdir ""` removed). One with `AT_EMPTY_PATH` is on its descriptor. Nothing that frees or moves a
+  `rmdir ""` removed). One with `AT_EMPTY_PATH` is on its descriptor. A `read` or a `write`, a `submit`'s too, that came after the program took `O_DIRECT` off an open
+  made with it (`F_SETFL`; GNU `dd oflag=direct`, before a last block that is no multiple of the sector) carries
+  `"direct":false` (2026-12-31, RC9: the run stopped at that write, `EINVAL`), and the run, under every API that takes such a trace, takes
+  the flag off its descriptor before the first of them (`Built::undirect`), in no op's time and as no op: it is in no count,
+  metric, or fingerprint, and `dry-run --emit-trace` writes it again. An op of another lane that the trace has before the
+  change may so come after it in the run, and is then buffered. Nothing else of `F_SETFL` is followed (`FS_API_SWEEP.md` S-2):
+  an open that `O_DIRECT` is put on is replayed as it was opened, and one it is taken off and put on again is marked nowhere, so a
+  write between the two that is no multiple of the sector still stops the run. Under `--cache direct` the mark is not followed. A
+  runner of v0.10.5 or before refuses a file that has the mark as it loads it (`unknown field`). Nothing that frees or moves a
   file's space is dropped: the filesystem's work of taking a file's extents apart and
   reclaiming them, deferred, is a load of its own. The runner issues both as the trace made
   them under every API (`truncate` inline under `io_uring`, which has no opcode for a path;

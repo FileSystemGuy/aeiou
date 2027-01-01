@@ -928,6 +928,51 @@ fn a_traced_direct_open_is_refused_under_mmap() {
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
 }
 
+/// A write after the program took `O_DIRECT` off its open runs with it off, in a lane of its own and
+/// in a group too, under every backend that runs such a trace, and the mark is in no number (RC9: `dd
+/// oflag=direct` of a file that is no multiple of its block size stopped at its last write, `EINVAL`).
+/// The same lines written by `dry-run --emit-trace` run too.
+#[test]
+fn a_write_after_o_direct_is_taken_off_runs_with_it_off() {
+    let lines = r#"
+{"aeiou_trace":1,"lanes":2,"creates":["f","g"]}
+{"lane":0,"op":"open","fd":0,"path":"f","flags":["RDWR","CREAT","TRUNC","DIRECT"],"mode":420}
+{"lane":0,"op":"write","fd":0,"len":1048576,"ret":1048576}
+{"lane":0,"op":"write","fd":0,"len":562816,"ret":562816,"direct":false}
+{"lane":1,"op":"write","fd":0,"offset":1611392,"len":11,"ret":11,"direct":false}
+{"lane":1,"op":"read","fd":0,"offset":1,"len":5,"ret":5,"direct":false}
+{"lane":0,"op":"close","fd":0}
+{"lane":0,"op":"open","fd":1,"path":"g","flags":["WRONLY","CREAT","TRUNC","DIRECT"],"mode":420}
+{"lane":0,"op":"submit","ops":[{"op":"write","fd":1,"offset":0,"len":7,"ret":7,"direct":false},{"op":"write","fd":1,"offset":7,"len":8,"ret":8,"direct":false}]}
+{"lane":0,"op":"close","fd":1}
+"#;
+    let d = tmpdir("direct-off");
+    let p = abstract_with(&d, lines, Some(1));
+    let (_, model) = leaked(&p, 1);
+    let dry = dryrun::run(model, 1, None).unwrap();
+    let plain = tmpdir("direct-off-plain");
+    let (_, model0) = leaked(&abstract_with(&plain, &lines.replace(r#","direct":false"#, ""), Some(1)), 1);
+    assert_eq!(dryrun::run(model0, 1, None).unwrap().total.fingerprint, dry.total.fingerprint, "the mark is no op and no part of one");
+    let again = tmpdir("direct-off-again");
+    let o = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou")).args(["dry-run", "--replicas", "1", "--emit-trace"]).arg(d.join("e.jsonl")).arg(&p).env_remove("AEIOU_CONFIG").output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let emitted = std::fs::read_to_string(d.join("e.jsonl")).unwrap();
+    assert_eq!(emitted.matches(r#""direct":false"#).count(), 5, "{emitted}");
+    let (_, model1) = leaked(&abstract_with(&again, &emitted, Some(1)), 1);
+    let root = d.join("root");
+    for (model, same) in [(model, true), (model1, false)] {
+        for be in [BackendKind::Sync, BackendKind::PosixAio, BackendKind::Uring, BackendKind::LibAio] {
+            std::fs::create_dir_all(&root).unwrap();
+            for f in ["f", "g"] {
+                let _ = std::fs::remove_file(root.join(f));
+            }
+            let rep = run::run(model, opts(&root, be, false)).unwrap_or_else(|e| panic!("{}: {e:#}", be.describe()));
+            assert!(!same || rep.stats.fingerprint == dry.total.fingerprint, "{}", be.describe());
+            assert_eq!(["f", "g"].map(|f| std::fs::metadata(root.join(f)).unwrap().len()), [1611403, 15], "{}", be.describe());
+        }
+    }
+}
+
 /// A `fallocate` runs with its mode (`DESIGN_REVIEW.md` §3.92): a hole punched frees the range
 /// and keeps the size, never an allocation, under every API; the mode is in the fingerprint.
 #[test]

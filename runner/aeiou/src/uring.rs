@@ -2695,6 +2695,7 @@ impl<E: Engine> Loop<E> {
                                 bail!("{}: open #{oid} of {} {}", l.label(), b.op.path, crate::run::OPEN_FAILED);
                             }
                             let Some(fd) = s.fd.clone() else { return Ok(Advance::Blocked(On::Open(oid))) };
+                            b.undirect(&fd, sh.opts.backend.direct())?;
                             t.io.a.fds.own.insert(Arc::from(b.op.path), fd);
                         }
                     }
