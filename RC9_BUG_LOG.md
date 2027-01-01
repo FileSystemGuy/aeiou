@@ -223,3 +223,20 @@ each mending. A fix that moves a published number is not here until the user has
   function that did not exist; the release's report on the capture nano shows the defect). nano
   and nanoe warn; transformers' safetensors load keeps its selection and order. The warning now
   allows for a mapping that was only written.
+
+## 15. A resume by one process was an index search
+
+- **Level:** S1, common
+- **Where:** runner/aeiou/src/digest.rs half
+- **Found by:** A reviewer of the trace tools, on real applications counted another way first.
+- **Defect:** A restore of one open that read at many positions, as torch.load does, became a
+  `within` site, asked how many queries it will run; one read in one run was no site at all.
+- **Fix:** A restore of one open is a restore where it read three quarters of the bytes it spans
+  or more and came back to an offset three times at most, or at under a quarter of its reads;
+  else a `within` site, its note saying, as every one read before the first write, that it may
+  be a restore.
+- **Evidence:** digest::tests::a_restore_of_one_file_is_a_restore failed before. Real captures
+  res2 and resb2: restore, 1 file, 3.0 and 30.2 MiB. An index searched by 300 random reads, then
+  added to, failed before the mending, where it was a restore. A torch.load of one tensor and a
+  one-process DCP load failed before the mending in the reviewer's real captures, now restores;
+  every search there stays `within`.

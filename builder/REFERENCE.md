@@ -1204,7 +1204,7 @@ before: since 2026-12-30, RC5), re-reads and the top tenth's share, the lag from
 of nanoseconds and of touches; verdicts `lag`, `origin`, `reuse`, `size`); every write
 before every read is a `bulk_write` part and a `set` part; every read before the first
 write, of paths never written, starting in the trace's first quarter (`parts_of`'s `early`,
-from the first call of any lane to the last), a `restore` part, since 2026-12-31 (RC9) of one open too, but a `within` part where that open read under half its span or came back to an offset at a tenth of its reads or more, its `note` saying, where only the first, that a restore of a part fits as well (`half`) (later, a `set` part) (files and bytes; `size`) and a
+from the first call of any lane to the last), a `restore` part, since 2026-12-31 (RC9) of one open too, but a `within` part where that open read under three quarters of its span or came back to an offset more than three times and at a quarter of its reads or more (`half`), the `note` of every `within` part read before the first write saying that a restore fits as well (later, a `set` part) (files and bytes; `size`) and a
 `bulk_write` part; `bulk_write` (opened twice or more and only written: `bulk_of` finds
 the saves, `saves_of`'s bursts, an open beginning the next once it starts later after the
 burst than the burst has lasted, and since 2026-12-31 (RC8) `a_directory_a_save` joining the
