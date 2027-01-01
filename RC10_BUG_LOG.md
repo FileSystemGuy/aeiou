@@ -153,3 +153,29 @@ each mending. A fix that moves a published number is not here until the user has
   and a_set_that_lost_a_node_is_read_by_the_nodes_there_are, both red before; the real set s2
   reads ranks 0 and 2. A real job killed and started again 1 s later on the same port: ranks 0
   and 2 read, rank 1 said to be missing.
+
+## 10. A loader that opens a shard for each record was decided a draw of shards
+
+- **Level:** S1, common
+- **Where:** runner/aeiou/src/digest.rs, selection_of's caller site_of, fact_bound,
+  Parts::judged, selection_by_parts, alike_but_a_few, come_to_once
+- **Found by:** Round 9's review of the trace tools (MosaicML's MDSReader, numpy's mmap_mode);
+  the attack on the first version of the fix (an indexed tar, a shard's index read by each
+  worker, nanoGPT's get_batch, one Parquet file)
+- **Defect:** Selection was judged by the files alone, so a shard opened again for another
+  record read as a file drawn again: choose, decided, and the true answer consume and the true
+  count of passes refused. An indexed tar was refused the same way, and one file mapped anew for
+  each batch (nanoGPT) was hundreds of whole passes, decided.
+- **Fix:** Each open keeps where its data began. Where a file's opens read different parts of it
+  or mapped it, a draw stands only where the parts come again as a draw's do, without each
+  file's first and last part and a lane's second touch running of one part; else undecided, or
+  consume, and a least number of passes only where the parts are consume. One file's parts never
+  decide choose; a file each process comes to once is judged by its passes as before. A part of
+  an epoch with a row group or a whole file read for each record is still choose, as before: the
+  trace does not tell it from a draw (RC10_MINOR.md).
+- **Evidence:** a_shard_opened_for_each_record_is_no_draw_of_shards,
+  what_is_read_again_for_other_records_is_no_draw and
+  a_file_each_process_loads_once_is_passes_over_it, each red before its part of the fix. Of 45
+  real captures v0.10.6 refuses the true selection or passes in 43, this in 3 (Parquet row
+  groups smaller than the reader's 64 KiB read of the foot). No shape of a table of 115 orders
+  and 60 selections moved.

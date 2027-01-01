@@ -384,10 +384,13 @@ draw of files: where the opens of one file began their reads at different offset
 opens a shard for each record), or mapped it, which shows no part, the draw stands only where the
 parts, each a file and where in it (`parts` how many), come again as a draw's do, each file's first and last
 part (a head or an index, which each worker may read) left aside, and are not blocks that may hold several records, else the verdict is the
-parts'; no draw either where most of the files, or of their parts, were touched the same number of times and the
+parts'; no draw of several files either where most of the files, or of their parts, were touched the same number of times and the
 rest fewer, as a loader that reads a whole file or row group for each record of it makes them in a whole epoch
 (in a part of one a trace cannot tell it from a draw, and the verdict is
-still `choose`); and one file opened again for other parts of it, or mapped again, is no pass over a set; no repeat at all decides nothing unless the corpus (`--candidates`) is
+still `choose`); and one file opened again for other parts of it, or mapped again, is no pass over a set, nor is it
+shown to be a draw: its parts that come again leave the verdict `undecided`, `choose` refuted only where they come too evenly for one, while a file each
+process comes to once (a second open made while the first is held counted with it, as safetensors
+loads a file) is judged by its passes, `consume` from six opens on; no repeat at all decides nothing unless the corpus (`--candidates`) is
 small enough that a draw would have repeated (the birthday bound, at 5 %), and then the
 verdict says how many touches would decide it. *Order* within a pass (`sequential`,
 `permuted`, `other`) and the bytes per open (`constant`, `per-path`, `drawn`) are judged

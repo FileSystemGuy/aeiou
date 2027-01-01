@@ -2357,20 +2357,27 @@ impl Parts {
     }
 }
 
+/// Whether each lane came to its one file once (RC10): by one open, or by a second while the first
+/// was held, as safetensors makes them, one for the header and one for the tensors.
+fn come_to_once(touches: &[&Touch]) -> bool {
+    let mut held: HashMap<i64, (i64, usize)> = HashMap::default();
+    touches.iter().all(|t| {
+        let h = held.entry(t.lane).or_insert((t.last, 0));
+        h.1 += 1;
+        h.1 == 1 || h.1 == 2 && t.t <= h.0
+    })
+}
+
 /// A selection that came out a draw of files, or passes over one file, by what its opens read of
 /// them (RC10): a draw stands where the parts come again as a draw's do too; else what the parts
 /// show, which a file that comes again for another part is not against. Over one file (nanoGPT's
-/// `get_batch`, a memory map made for each batch) every touch is a pass, whatever it reads.
+/// `get_batch`, a memory map made for each batch) every touch is a pass, whatever it reads, so its
+/// parts may show that it was not, but never decide a draw.
 fn selection_by_parts(files: Value, d: usize, parts: &Parts, lanes: usize) -> Value {
     let (by, ids) = parts.judged(lanes);
     let (k, n) = (ids.len(), ids.iter().collect::<HashSet<_>>().len());
-    if by["verdict"] == "choose" && !parts.blocks {
-        if files["verdict"] == "choose" {
-            return files;
-        }
-        let mut out = by;
-        out["parts"] = json!(n);
-        return out;
+    if by["verdict"] == "choose" && !parts.blocks && files["verdict"] == "choose" {
+        return files;
     }
     let mut out = json!({"verdict": "undecided", "consistent": ["consume", "choose"], "refuted": {}, "consume": {"epoch": d}});
     let source = "the application's sampler, or the trace of a second whole pass";
@@ -2379,6 +2386,12 @@ fn selection_by_parts(files: Value, d: usize, parts: &Parts, lanes: usize) -> Va
         return out;
     }
     (out["parts"], out["consume"]) = (json!(n), by["consume"].clone());
+    if by["verdict"] == "choose" && !parts.blocks {
+        // a part of one file that holds several records is read again for each, and no count of
+        // one file's few parts tells that from a draw
+        out["settles"] = json!(format!("the application's source: {k} reads of its one file read {n} parts of it, and a part that comes again may be read for each record it holds (`consume`), or its record drawn again (`choose`)"));
+        return out;
+    }
     if by["verdict"] == "choose" {
         out["settles"] = json!(format!("the application's source: {k} reads of its files read {n} parts of them, blocks that may each hold several records, so neither a file nor a block that comes again shows a record drawn again"));
         return out;
@@ -2997,7 +3010,7 @@ fn site_of(tp: &Template, part: &Part, facts: &BTreeMap<String, i64>, candidates
             s["epochs"] = json!(epochs_seen.iter().map(Vec::len).collect::<Vec<_>>());
             s["selection"] = selection_of(&paths, &epochs_seen, lanes.len(), c, notes, tp.id);
             let (draw, d) = (s["selection"]["verdict"] == "choose", paths.iter().collect::<HashSet<_>>().len());
-            let parts = if draw || d == 1 && s["selection"]["verdict"] == "consume" { parts_read(&touches) } else { None };
+            let parts = if draw || d == 1 && s["selection"]["verdict"] == "consume" && !come_to_once(&touches) { parts_read(&touches) } else { None };
             if let Some(parts) = &parts {
                 s["selection"] = selection_by_parts(s["selection"].take(), d, parts, lanes.len());
             }
@@ -5457,14 +5470,51 @@ mod tests {
             assert_eq!(s["selection"]["verdict"], "choose", "{}", s["selection"]);
         }
 
-        // one file: mapped anew for each batch, or its records drawn; read whole it is passes as before
+        // one file: mapped anew for each batch; read whole it is passes as before
         let chosen = [json!({"template": "s/{a:04}.bin", "question": "selection", "answer": "choose"})];
         let map = vec!["mmap(NULL, 1048576, PROT_READ, MAP_SHARED, {f}, 0) = 0x7f0000000000".to_string()];
         let (s, rejected) = opened_for(&vec![(0, map); 300], &chosen);
         assert_eq!((&s["selection"]["verdict"], &s["selection"]["consistent"], &rejected), (&json!("undecided"), &json!(["consume", "choose"]), &json!([])), "{}", s["selection"]);
+        // a row group read whole for each of its records, the last group short, or half an epoch
+        let all = shuffled((0..2000).collect(), r);
+        for (records, what) in [(&all[..], "an epoch"), (&all[..1000], "half of one"), (&(0..2000).collect::<Vec<_>>()[..], "a scan")] {
+            let opens: Vec<_> = records.iter().map(|&i| (0, pread(4 + i / 375 * 150_001, 150_000))).collect();
+            for (given, answer) in [(&says[..], "consume"), (&chosen[..], "choose")] {
+                let (s, rejected) = opened_for(&opens, given);
+                assert_eq!((&s["selection"]["verdict"], &rejected), (&json!("undecided"), &json!([])), "{what}, {answer}: {}", s["selection"]);
+            }
+        }
+        // or its records drawn
         let (s, rejected) = opened_for(&(0..900).map(|_| (0, rec(r(900)).1)).collect::<Vec<_>>(), &chosen);
-        assert_eq!((&s["selection"]["verdict"], &rejected), (&json!("choose"), &json!([])), "{}", s["selection"]);
+        assert_eq!((&s["selection"]["verdict"], &rejected), (&json!("undecided"), &json!([])), "{}", s["selection"]);
         assert_eq!(opened_for(&vec![head(0); 30], &[]).0["selection"]["verdict"], "consume");
+    }
+
+    /// RC10: one file loaded once by each process, as safetensors maps it (a second open while the
+    /// first is held), is a pass of each; mapped anew for each batch it is not shown to be.
+    #[test]
+    fn a_file_each_process_loads_once_is_passes_over_it() {
+        let f = |fd: u32| format!("{fd}</d/s/0000.bin>");
+        let open = |fd: u32| format!("openat(AT_FDCWD</d>, \"/d/s/0000.bin\", O_RDONLY) = {}", f(fd));
+        let map = |fd: u32| format!("mmap(NULL, 1048576, PROT_READ, MAP_PRIVATE, {}, 0) = 0x7f0000000000", f(fd));
+        let close = |fd: u32| format!("close({}) = 0", f(fd));
+        let of = |ranks: u32, loads: usize, load: &[String]| {
+            let calls: Vec<(u32, String)> = (0..loads).flat_map(|_| load.iter().flat_map(|c| (0..ranks).map(|r| (100 + r, c.clone()))).collect::<Vec<_>>()).collect();
+            let doc = doc_answered(&calls, &[json!({"template": "s/{a:04}.bin", "question": "selection", "answer": "consume"}), json!({"template": "s/{a:04}.bin", "fact": "passes", "value": ranks})]);
+            assert_eq!(doc["rejected"], json!([]), "{ranks} {loads}");
+            doc["sites"].as_array().unwrap().iter().find(|s| s["kind"] == "set").unwrap()["selection"]["verdict"].clone()
+        };
+        let held = [open(3), map(3), open(4), map(4), close(4), close(3)];
+        // the array of the batch before let go only once the next is made
+        let (first, rest) = ([open(3), map(3)], [open(4), map(4), close(3), open(3), map(3), close(4)]);
+        // one process's two opens are too few to decide by, loaded once or not
+        for (ranks, once) in [(1, "undecided"), (4, "consume")] {
+            assert_eq!(of(ranks, 1, &held), once, "{ranks}");
+            assert_eq!(of(ranks, 20, &held), "undecided", "{ranks}");
+            assert_eq!(of(ranks, 20, &[open(3), map(3), close(3)]), "undecided", "{ranks}");
+            let chain: Vec<String> = first.iter().cloned().chain((0..20).flat_map(|_| rest.clone())).collect();
+            assert_eq!(of(ranks, 1, &chain), "undecided", "{ranks}");
+        }
     }
 
     /// RC10: files removed or renamed through io_uring, whose names a trace does not hold, were
