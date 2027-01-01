@@ -361,7 +361,11 @@ workers) the paths' touches decide, every path touched equally often, or once le
 last pass cut short, a permutation where a draw would touch them that evenly less than 5 %
 of the time, the verdict saying by how much the passes overlap, and undecided where it may,
 where no pass is to be seen, or where the lanes are too many for the set, four files a lane or
-fewer, for their passes to show; no repeat at all decides nothing unless the corpus (`--candidates`) is
+fewer, for their passes to show; passes that each take a part of the set, as epochs stopped
+early do, refute the draw where one from the corpus its distinct paths imply (or `--candidates`,
+where smaller) would make so few passes less than once in 1,000, `consume` then left undecided
+with the steps an epoch as what settles it, and both are left undecided where a draw would up to
+5 % of the time, or where passes of one length, half the mean of those seen or more, would hold no path twice; no repeat at all decides nothing unless the corpus (`--candidates`) is
 small enough that a draw would have repeated (the birthday bound, at 5 %), and then the
 verdict says how many touches would decide it. *Order* within a pass (`sequential`,
 `permuted`, `other`) and the bytes per open (`constant`, `per-path`, `drawn`) are judged

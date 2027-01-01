@@ -40,7 +40,7 @@ use serde_json::{json, Map, Value};
 use crate::export::{self, FileMetrics, Opener, TRACE_FORMAT};
 use crate::metrics::LogHist;
 use crate::objectlog;
-use crate::odds::{ln_fact, ln_touch_all, met_if_skewed, normal_below, p_agree, p_passes, p_shuffled, rate_of, top_if_even, top_if_skewed, MANY_PATHS};
+use crate::odds::{ln_fact, ln_touch_all, met_if_skewed, normal_below, p_agree, p_as_few, p_passes, p_shuffled, rate_of, top_if_even, top_if_skewed, MANY_PATHS};
 use crate::strace;
 use crate::trace::Line;
 
@@ -1918,7 +1918,7 @@ fn clean_passes_to_decide(l: usize, d: usize) -> usize {
 
 /// The chance below which touches that differ by two or more are too even for a draw: stricter
 /// than `P_REFUTE`, for they show no pass, and a draw that came out even by chance is to be
-/// called one.
+/// called one. So too for passes longer than a draw's, undecided up to `P_REFUTE` (RC9).
 const P_UNEVEN: f64 = 0.001;
 
 /// The files a lane may be ahead of the others by: over a set of no more a lane, the lanes'
@@ -2001,6 +2001,26 @@ fn passes_shown(paths: &[u32]) -> i64 {
     }
     let ps = Passes::of(paths);
     if ps.even() || ps.refute_a_draw() { n.min(ps.whole() as i64) } else { n }
+}
+
+/// The corpus a draw with replacement would have been from (RC9), to touch `d` distinct paths in
+/// `k < d` touches or more, no larger than `candidates`; and the chance that it then makes as few
+/// greedy passes as these: each touch repeats one of its pass by the files the pass holds over the
+/// corpus, so a draw's repeats are a Poisson count whose mean is their sum.
+fn p_passes_as_long(epochs: &[Vec<u32>], k: i64, d: i64, candidates: Option<i64>) -> (f64, f64) {
+    let implied = k as f64 / rate_of(k as f64 / d as f64);
+    let n = candidates.map_or(implied, |c| implied.min(c as f64));
+    let pairs: f64 = epochs.iter().map(|e| e.len() as f64 * (e.len() as f64 - 1.0) / 2.0).sum();
+    (n, p_as_few(epochs.len() as u64 - 1, pairs / n))
+}
+
+/// Whether passes of one length, half the greedy passes' mean or more, would hold no path twice:
+/// the steps an epoch stopped after, if it is one (RC9).
+fn epochs_of_one_length(paths: &[u32], epochs: &[Vec<u32>]) -> bool {
+    let mut last: HashMap<u32, usize> = HashMap::default();
+    let before: Vec<Option<usize>> = paths.iter().enumerate().map(|(i, &p)| last.insert(p, i)).collect();
+    let least = paths.len().div_ceil(2 * epochs.len());
+    (least.max(2)..=epochs[0].len()).any(|l| before.iter().enumerate().all(|(i, b)| b.is_none_or(|b| b < i - i % l)))
 }
 
 fn top_share(mut counts: Vec<u64>, total: f64) -> f64 {
@@ -2112,6 +2132,21 @@ fn selection_of(paths: &[u32], epochs: &[Vec<u32>], lanes: usize, candidates: Op
         out["consume"] = json!({"epoch": d, "overlap": ps.overlap});
         out["consistent"] = json!(["consume", "choose"]);
         out["settles"] = json!(format!("{} passes over the {d} paths: each touched as often as the others is a permutation whose passes overlap; touches that differ by two or more, a draw with replacement", passes_to_decide(d as usize, ps.most)));
+        return out;
+    }
+    // passes that each take a part of the set, as epochs stopped early do (RC9)
+    let (n, p) = p_passes_as_long(epochs, k, d, candidates);
+    if p < P_REFUTE || epochs_of_one_length(paths, epochs) {
+        const SETTLES: &str = "the steps an epoch takes, or the application's sampler: a pass may take a part of the set, as an epoch stopped early does";
+        out["consistent"] = json!(["consume", "choose"]);
+        out["settles"] = json!(SETTLES);
+        if p < P_UNEVEN {
+            out["consistent"] = json!(["consume"]);
+            let p = if p < 1e-6 { "below 1e-06".to_string() } else { fmt_g(p, 2) };
+            out["refuted"]["choose"] = json!(format!("{k} touches of {d} paths in {} passes without a repeat: a draw with replacement from about {n:.0} candidates, which so many distinct paths imply, repeats as seldom with probability {p}", epochs.len()));
+        } else {
+            out["choose"] = choose;
+        }
         return out;
     }
     out["verdict"] = json!("choose");
@@ -4529,12 +4564,15 @@ mod tests {
     /// more than one weight.
     #[test]
     fn a_draw_with_replacement_is_still_one() {
+        let mut between = 0;
         for seed in 1..40 {
             let r = &mut numbers(seed);
             for (n, k) in [(64, 256), (50, 120), (400, 600), (12, 60)] {
                 let ids: Vec<usize> = (0..k).map(|_| r(n)).collect();
                 let sel = &set_of(&ids)["selection"];
-                assert_eq!(sel["verdict"], "choose", "seed {seed}, {k} of {n}: {sel}");
+                // one in some thirty is as a few passes over a part of the set would be (RC9)
+                between += i32::from(sel["verdict"] == "undecided");
+                assert!(sel["verdict"] == "choose" || sel["consistent"] == json!(["consume", "choose"]), "seed {seed}, {k} of {n}: {sel}");
             }
             // 8 files of 64 weighing four times the others, each pass a shuffle of the weighted list
             let list: Vec<usize> = (0..64).chain((0..8).cycle().take(24)).collect();
@@ -4543,8 +4581,10 @@ mod tests {
                 ids.extend(shuffled(list.clone(), r));
             }
             let sel = &set_of(&ids)["selection"];
-            assert_eq!(sel["verdict"], "choose", "seed {seed}, two weights: {sel}");
+            between += i32::from(sel["verdict"] == "undecided");
+            assert!(sel["verdict"] == "choose" || sel["consistent"] == json!(["consume", "choose"]), "seed {seed}, two weights: {sel}");
         }
+        assert!(between <= 8, "{between} of 195 undecided");
     }
 
     /// Passes of one length are a permutation's only where a draw with replacement would seldom
@@ -4757,6 +4797,64 @@ mod tests {
         assert!(p_even(&[2; 29]) < 1e-3 && p_even(&[2; 30]) < 1e-3);
         // three paths e times each: 9.3 % at 3, 6.7 % at 4, 5.3 % at 5, 4.4 % at 6
         assert_eq!(passes_to_decide(3, 2), 6);
+    }
+
+    /// Epochs stopped early, each a part of a new shuffle, are not a draw (RC9, 2026-12-31): three
+    /// of 160 files of 1,000 were `choose`, decided, and the true answer refused. Where a draw
+    /// makes passes as long too seldom it is refuted; where they may be either, undecided.
+    #[test]
+    fn epochs_stopped_early_are_no_draw() {
+        let of = |n: usize, take: usize, e: usize, seed: u64| -> Vec<usize> {
+            let r = &mut numbers(seed);
+            (0..e).flat_map(|_| shuffled((0..n).collect(), r).into_iter().take(take)).collect()
+        };
+        let judge = |ids: &[usize], c: Option<i64>| {
+            let paths: Vec<u32> = ids.iter().map(|&i| i as u32).collect();
+            selection_of(&paths, &epochs_of(&paths), 1, c, &mut BTreeMap::new(), 0)
+        };
+        for seed in 1..40 {
+            // the last two: a rank's quarter of each epoch, and all but a tenth
+            for (n, take, e) in [(1000, 160, 3), (5000, 500, 3), (50_000, 2000, 3), (1000, 250, 4), (1000, 900, 3)] {
+                // the corpus at scale, more than the trace's, makes no draw of them
+                for c in [None, Some(n as i64), Some(10_000_000)] {
+                    let sel = judge(&of(n, take, e, seed), c);
+                    assert_eq!(sel["consistent"], json!(["consume"]), "seed {seed}, {e} of {take} of {n}, {c:?}: {sel}");
+                    assert!(sel["refuted"]["choose"].is_string() && sel["refuted"].get("consume").is_none(), "{sel}");
+                }
+            }
+            for (n, take, e) in [(1000, 80, 5), (2000, 96, 4), (10_000, 160, 6), (1000, 40, 10)] {
+                let sel = judge(&of(n, take, e, seed), None);
+                assert_eq!(sel["verdict"], "undecided", "seed {seed}, {e} of {take} of {n}: {sel}");
+            }
+        }
+        // a draw is refuted once in 200 at most, its corpus given or not, small or large, its files of one weight
+        // or a tenth of them ten times the rest's, and is called one nine times in ten
+        for (n, k) in [(64, 256), (200, 400), (1000, 480), (1000, 1200), (5000, 3000), (5000, 20_000)] {
+            for hot in [false, true] {
+                for c in [None, Some(n as i64)] {
+                    let (mut choose, mut refuted) = (0, 0);
+                    for seed in 0..200 {
+                        let r = &mut numbers(7000 + seed);
+                        let ids: Vec<usize> = (0..k).map(|_| if hot && r(19) < 10 { r(n / 10) } else { r(n) }).collect();
+                        let sel = judge(&ids, c);
+                        assert_ne!(sel["verdict"], "consume", "seed {seed}, {k} of {n}, hot {hot}, {c:?}: {sel}");
+                        refuted += i32::from(sel["refuted"]["choose"].is_string());
+                        choose += i32::from(sel["verdict"] == "choose");
+                    }
+                    assert!(choose >= 180 && refuted <= 1, "{k} of {n}, hot {hot}, {c:?}: {choose} of 200 draws called one, {refuted} refuted");
+                }
+            }
+        }
+        // the owner's answer: the true one taken, the other refused with why
+        let mut calls = vec![];
+        for i in of(1000, 160, 3, 1) {
+            calls.push((100, format!("openat(AT_FDCWD</d>, \"/d/s/{i:04}.bin\", O_RDONLY) = 3</d/s/{i:04}.bin>")));
+            calls.push((100, format!("read(3</d/s/{i:04}.bin>, \"\"..., 100) = 100")));
+            calls.push((100, format!("close(3</d/s/{i:04}.bin>) = 0")));
+        }
+        let ask = |answer: &str| doc_answered(&calls, &[json!({"template": "s/{a:04}.bin", "question": "selection", "answer": answer})]);
+        assert_eq!(ask("consume")["asserted"][0]["answer"], "consume");
+        assert!(ask("choose")["rejected"][0]["why"].as_str().unwrap().contains("without a repeat"), "{}", ask("choose")["rejected"]);
     }
 
     /// An answer the trace refuted is refused, though the verdict stays undecided.

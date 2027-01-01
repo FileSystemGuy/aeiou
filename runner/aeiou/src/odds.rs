@@ -77,6 +77,11 @@ pub(crate) fn p_passes(lens: &[usize], d: usize) -> f64 {
     (ways - k as f64 * (d as f64).ln() - ln_touch_all(k, d)).exp().min(1.0)
 }
 
+/// The chance of `r` events or fewer where a Poisson count's mean is `m`.
+pub(crate) fn p_as_few(r: u64, m: f64) -> f64 {
+    if m <= 0.0 { 1.0 } else { (0..=r).map(|i| (i as f64 * m.ln() - m - ln_fact(i)).exp()).sum::<f64>().min(1.0) }
+}
+
 /// The most touches whose ascents and turns are counted exactly.
 const EXACT: usize = 64;
 
