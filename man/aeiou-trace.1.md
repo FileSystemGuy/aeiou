@@ -317,7 +317,7 @@ when a key is read again, else undecided), and *size*. All of a template's write
 all its reads is two phases, a *bulk write* and a reader (a vector database's leaves,
 written by a build and read by a search); reads before its first write, of paths it never
 writes, starting in the trace's first quarter (from its first call to its last), are a
-*restore* (a load of an earlier checkpoint, after the application's start-up I/O and its
+*restore* (a load of an earlier checkpoint, of one file or many, after the application's start-up I/O and its
 model) and the writes after it a bulk write; starting later, they are a reader. A *bulk write* site, opened at least twice and only written (a checkpoint, an index
 build), finds its *saves*: bursts of opens, each starting within the burst's own length of
 the one before, and bursts a pause parted in one save's directory (`checkpoint-{a}/`) joined, where

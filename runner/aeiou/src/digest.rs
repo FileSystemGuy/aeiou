@@ -2463,7 +2463,8 @@ fn half(tp: &Template, kind: &'static str, phase: &'static str, touches: Vec<usi
     if kind == "set" && touches.len() >= 2 {
         return reads_apart(tp, Some(phase), touches);
     }
-    if touches.len() >= 2 {
+    // a restore of one file is one, at however many positions it is read (RC9)
+    if touches.len() >= 2 || kind == "restore" && !touches.is_empty() {
         return vec![Part::new(tp, kind, Some(phase), touches, read_after, restored)];
     }
     if kind != "bulk_write" && is_within(tp, &touches) {
@@ -5534,6 +5535,29 @@ mod tests {
         }
         let s = &bulk_sites(&calls)[0];
         assert_eq!((&s["saves"]["count"], &s["retention"]), (&json!(4), &json!({"verdict": "kept", "deleted": 0, "unsafe": 0})));
+    }
+
+    /// A restore of one file is a restore, at however many positions it is read (RC9, 2026-12-31):
+    /// one process's `torch.load` was a `within` site, asked about its queries.
+    #[test]
+    fn a_restore_of_one_file_is_a_restore() {
+        for positions in [1, 10] {
+            let mut calls = vec![(100, "openat(AT_FDCWD</d>, \"/d/ck/step_5.pt\", O_RDONLY) = 3</d/ck/step_5.pt>".to_string())];
+            calls.extend((0..positions).map(|i| (100, format!("pread64(3</d/ck/step_5.pt>, \"x\"..., 4096, {}) = 4096", 8192 * ((i * 7) % 10)))));
+            calls.push((100, "close(3</d/ck/step_5.pt>) = 0".to_string()));
+            calls.extend((0..60).map(|_| (100, "stat(\"/d/other\", {}) = 0".to_string())));
+            for s in 6..9 {
+                let p = format!("ck/step_{s}.pt");
+                calls.push((100, open_w(&p, 3, "")));
+                calls.push((100, format!("write(3</d/{p}>, \"x\"..., 40960) = 40960")));
+                calls.push((100, format!("close(3</d/{p}>) = 0")));
+            }
+            let sites = sites_of_calls(&calls);
+            let sites: Vec<&Value> = sites.iter().filter(|s| s["phase"].is_string()).collect();
+            assert_eq!(sites.iter().map(|s| s["kind"].as_str().unwrap()).collect::<Vec<_>>(), ["restore", "bulk_write"], "{positions} positions: {sites:?}");
+            assert_eq!(sites[0]["restore"], json!({"files": 1, "bytes": positions * 4096}));
+            assert!(sites[1]["label"]["supports"].to_string().contains("a restore"), "{}", sites[1]["label"]);
+        }
     }
 
     /// G20 (stage B, 2026-12-17): the opens of a template that read at many positions are a
