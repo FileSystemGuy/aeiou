@@ -172,3 +172,23 @@ each mending. A fix that moves a published number is not here until the user has
   `kept` the saves left are said (`held`), and the fact keep is bound by them.
 - **Evidence:** digest::tests::a_save_written_over_is_held_no_more failed before (5 for 1).
   Keras's BackupAndRestore and torch.save over last.pt: keeps 1.
+
+## 12. Epochs stopped early were decided to be a draw with replacement
+
+- **Level:** S1, common
+- **Where:** runner/aeiou/src/digest.rs selection_of, new p_passes_as_long and
+  epochs_of_one_length; odds.rs p_as_few
+- **Found by:** A reviewer of the trace tools, on real applications counted another way first.
+- **Defect:** Three epochs of 160 files of 1,000 from DataLoader(shuffle=True) were `choose`,
+  decided, and the true answer was refused: any unequal greedy passes were called a draw.
+- **Fix:** The draw is refuted, and consume left undecided, where one from the corpus its
+  distinct paths imply (or --candidates, where smaller) would make so few passes less than once
+  in 1,000. Both are undecided up to 5 %, or where passes of any one length of 16 files or more,
+  counted from the first touch or the last, would hold no path twice: a draw is decided only
+  where every such length is refuted.
+- **Evidence:** digest::tests::epochs_stopped_early_are_no_draw failed before. The finder's
+  lim5, lim6, and lim7 are undecided; 12 seeds each of torch's own RandomSampler with
+  replacement, WeightedRandomSampler, and DistributedSampler: 83 of 84 draws `choose`, no
+  stopped epoch `choose`. The mending's test, 40 epochs of 160 of 100,000 files, 30 of 16 of
+  1,000, and a few files read before the first epoch, failed before the mending; the reviewer's
+  five real captures of 40x160 of 100,000 are undecided.

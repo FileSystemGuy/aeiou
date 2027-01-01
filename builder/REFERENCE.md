@@ -1157,7 +1157,7 @@ less than 5 % of the time, and `undecided` when it may, or when the touches are 
 draw and still show no pass; and, since 2026-12-31, RC9, passes each over a part of the set, as
 epochs stopped early are (`p_passes_as_long`, `epochs_of_one_length`): `undecided`, the draw
 refuted where one from the corpus its distinct paths imply would make so few passes less than
-once in 1,000, and not where it may, up to 5 % of the time or where passes of one length would
+once in 1,000, and not where it may, up to 5 % of the time or where passes of some one length (`LEAST_EPOCH`, 16, or more) would
 hold no path twice; anything else is `choose`); `order` within a pass, `sequential`, `permuted`, or
 `other` (*since 2026-12-30, RC5:* `permuted` where a shuffle makes as few or as many ascents,
 as few or as many turns, and as common a step 5 % of the time or more, or past 40 pairs;

@@ -370,7 +370,10 @@ fewer, for their passes to show; passes that each take a part of the set, as epo
 early do, refute the draw where one from the corpus its distinct paths imply (or `--candidates`,
 where smaller) would make so few passes less than once in 1,000, `consume` then left undecided
 with the steps an epoch as what settles it, and both are left undecided where a draw would up to
-5 % of the time, or where passes of one length, half the mean of those seen or more, would hold no path twice; no repeat at all decides nothing unless the corpus (`--candidates`) is
+5 % of the time, or where passes of some one length, of 16 files or more, would hold no path
+twice, counted from the first touch or back from the last. So `choose` is decided only where
+every such length finds a path twice within a pass: a draw that repeats too seldom to show it
+(1,600 touches of 20,000 files) stays undecided; no repeat at all decides nothing unless the corpus (`--candidates`) is
 small enough that a draw would have repeated (the birthday bound, at 5 %), and then the
 verdict says how many touches would decide it. *Order* within a pass (`sequential`,
 `permuted`, `other`) and the bytes per open (`constant`, `per-path`, `drawn`) are judged
