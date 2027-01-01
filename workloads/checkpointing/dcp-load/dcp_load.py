@@ -71,7 +71,7 @@ with w.actor("gpu", count=P.gpus) as gpu:   # every rank its own shard, as DCP s
             gpu.fstat(c)
             gpu.ioctl(c, "TCGETS", expect=["ENOTTY"])
             gpu.lseek(c, 0, "CUR")
-            with gpu.loop("k", P.items) as k:                                           # one torch.load per item, in name order
+            with gpu.loop("k", P.items) as k:                                           # one torch.load per item, in the state dict's order
                 t = gpu.let("t", P.read_order[k])
                 o = gpu.let("o", P.item_off[t])
                 n = gpu.let("n", P.hdr + P.item_bytes[t] + P.trailer - P.item_bytes[t] % 64)   # the item: a zip archive of one storage
