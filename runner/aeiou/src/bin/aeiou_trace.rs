@@ -440,8 +440,9 @@ fn capture_incomplete(trace: &str, set: Option<&capset::Set>) -> Option<String> 
                 (aeiou::requests::incomplete_because(&rec["requests"]), "its requests")
             } else {
                 let why = capset::incomplete_because(&rec);
-                // a capture killed before its end recorded no trace: strace's is this one
-                let its = if rec["trace"].is_object() {
+                // a capture killed before its end recorded no trace, or (strace's) its name and no
+                // sum (RC10): this one
+                let its = if rec["trace"]["sha256"].is_string() {
                     path.file_name()?.to_str() == rec["trace"]["file"].as_str() && !why.is_empty() && sha256_of(trace).ok()?.as_str() == rec["trace"]["sha256"].as_str()?
                 } else {
                     path.file_name()? == "trace.txt"

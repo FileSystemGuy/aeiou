@@ -113,3 +113,15 @@ each mending. A fix that moves a published number is not here until the user has
 - **Evidence:** test_a_trace_whose_block_ids_hold_over_all_its_sessions_is_refused fails before
   and passes after; twelve AgentX sessions give the same bytes as before from every command
   changed, and the whole corpus the committed trees.fit.json and sessions.fit.json.
+
+## 7. A strace capture that was killed was read as whole
+
+- **Level:** S1, common
+- **Where:** runner/aeiou/src/bin/aeiou_trace.rs, capture_incomplete
+- **Found by:** R10 trace finder, finding 2
+- **Defect:** The record written at the start names trace.txt but has no sum of it, and the
+  missing sum was taken for another trace's: no warning and no note.
+- **Fix:** A record without a sum is of the trace.txt beside it, as it was for the eBPF source.
+- **Evidence:** a_killed_strace_capture_is_read_as_incomplete (a real capture killed) and
+  an_incomplete_capture_is_said_so_in_every_document_made_of_it (metrics, digest, export,
+  compare; the cases that must not warn), both red before; the real captures kg, kgx, k_strace.

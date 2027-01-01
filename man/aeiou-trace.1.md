@@ -1246,7 +1246,7 @@ of each node's trace and offset. A set's requests are not read as one: read a no
   does not end with the last process's end, `incomplete_because` saying which;
   while the capture runs, and when it was killed, the record has `in_progress` (`pid`,
   `started_ticks`, `host`, `began`), `complete` false, and what was known at the start alone
-  (since 2026-12-29);
+  (since 2026-12-29), and the readers of its `trace.txt` warn of it as of any incomplete capture;
   under eBPF `processes_traced_at_end`, the processes still in the tree when the command has
   ended (0: every one has left it); `paths_not_copied`, those the probe could not read though the kernel did (since 2026-12-29 they
   make the capture incomplete); under eBPF `reader` (`records`, `bytes`, `seconds`,

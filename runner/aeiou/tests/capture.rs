@@ -863,6 +863,35 @@ fn a_rank_lost_during_the_capture_leaves_rank_0_s_set_incomplete() {
     assert_eq!(record(&d.join("r0"))["exit"], serde_json::json!({"status": 0}));
 }
 
+/// What `cmd` makes of the capture `cap`, and its standard error.
+fn read(cap: &Path, root: &Path, cmd: &[&str]) -> (Value, String) {
+    let o = Command::new(bin()).args(cmd).args([s(cap), "--root", s(root)]).output().unwrap();
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o).1);
+    (serde_json::from_slice(&o.stdout).unwrap(), text(&o).1)
+}
+
+/// What is left of a strace capture killed with its strace is read with a warning (RC10): it had
+/// none, its record naming a trace with no sum of it.
+#[test]
+fn a_killed_strace_capture_is_read_as_incomplete() {
+    use std::os::unix::process::CommandExt;
+    let d = tmp("killed-read");
+    let (root, out) = (d.join("data"), d.join("cap"));
+    std::fs::create_dir(&root).unwrap();
+    let job = format!("for i in $(seq 400); do echo x > {}/$$-$i; sleep 0.05; done", s(&root));
+    let mut c = Command::new(bin());
+    c.args(["capture", "--source", "strace", "--root", s(&root), "-o", s(&out)]).args(WAIVE).args(["--", "sh", "-c", &job]);
+    let mut child = c.process_group(0).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    wait_for("the command never wrote", 60, || std::fs::read_dir(&root).unwrap().count() > 4);
+    unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+    child.wait().unwrap();
+    for cmd in [&["metrics"][..], &["digest", "--no-questions"]] {
+        let (doc, err) = read(&out, &root, cmd);
+        let why = doc["notes"]["capture_incomplete"].as_str().unwrap_or("none");
+        assert!(why.contains("the capture did not finish") && err.contains(why), "{cmd:?}: {why} {err}");
+    }
+}
+
 #[test]
 fn a_program_outside_the_command_is_not_in_a_strace_capture() {
     let t = tmp("others");

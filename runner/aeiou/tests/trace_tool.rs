@@ -1417,6 +1417,36 @@ fn an_incomplete_capture_is_said_so_in_every_document_made_of_it() {
     every(&n0, Some("rank 1: 3 path(s) not copied"));
     set(vec![&ok], "incomplete: rank 1 was lost");
     every(&n0, Some("rank 1 was lost; no capture of 1 of its 2 ranks (1)"));
+    std::fs::remove_file(n0.join("capture-set.json")).unwrap();
+    // a strace capture killed before its end: its record names a trace and has no sum of it
+    let recorded = |dir: &Path, f: &dyn Fn(&mut Value)| {
+        let path = dir.join("capture.json");
+        let mut rec: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        f(&mut rec);
+        std::fs::write(&path, rec.to_string()).unwrap();
+    };
+    recorded(&n0, &|r| {
+        r["trace"] = serde_json::json!({"file": "trace.txt"});
+        r["in_progress"] = serde_json::json!({"pid": 1});
+        r["complete"] = serde_json::json!(false);
+        r["incomplete_because"] = serde_json::json!(["the capture did not finish"]);
+    });
+    every(&n0, Some("the capture did not finish"));
+    every(&n0.join("trace.txt"), Some("the capture did not finish"));
+    // another trace beside it, or one with no record, is not that one
+    std::fs::copy(n0.join("trace.txt"), n0.join("mine.txt")).unwrap();
+    every(&n0.join("mine.txt"), None);
+    std::fs::copy(n0.join("trace.txt"), d.join("trace.txt")).unwrap();
+    every(&d.join("trace.txt"), None);
+    // one that ended well, whatever its record lacks
+    for lacks in ["sha256", "trace", "complete"] {
+        node(0, &n0, None);
+        recorded(&n0, &|r| {
+            let of = if lacks == "sha256" { &mut r["trace"] } else { r };
+            of.as_object_mut().unwrap().remove(lacks).unwrap();
+        });
+        every(&n0.join("trace.txt"), None);
+    }
     // a trace that is not the one the record is of
     std::fs::write(n1.join("trace.txt"), (0..5).map(|k| line(100, 10 * k)).collect::<String>()).unwrap();
     every(&n1.join("trace.txt"), None);
