@@ -83,6 +83,10 @@ type HashSet<K> = std::collections::HashSet<K, BuildHasherDefault<Fx>>;
 const P_REFUTE: f64 = 0.05; // a candidate whose chance of producing the evidence is below this is refuted
 const MAX_PERIOD: usize = 4; // the longest cycle of ops collapsed in a motif
 const WITHIN_MIN_READS: u64 = 8;
+/// A loader goes over its file a few times at most (`torch.load` two or three, `h5py` one), or once
+/// a column and mostly forward (Parquet); `n` reads in no order go over it some n/3 times, back at
+/// every second (RC11).
+const SCAN_TIMES: f64 = 5.0;
 /// The most separate ranges a path's written bytes are kept as (G19); past it, the path's
 /// rewrites are judged by its opens, as before, and the digest says so.
 const MAX_WRITTEN_RANGES: usize = 1 << 16;
@@ -628,6 +632,8 @@ struct Within {
     /// many a skewed spread would have met.
     met: (f64, f64),
     span: i64,
+    /// It went over its file a few times at most, or forward at two jumps in three or more.
+    onward: bool,
     runs: LogHist,
 }
 
@@ -640,7 +646,20 @@ impl Within {
         let first = data.counts.keys().min().copied().unwrap_or(0);
         let (last, apart) = data.counts.keys().fold((first, 0), |(m, g), &o| (m.max(o), gcd(g, (o - first).unsigned_abs())));
         let of = (last - first).unsigned_abs() as f64 / apart.max(1) as f64 + 1.0;
-        Within { n, distinct: d, top: counts.iter().take(top).sum(), tenth: top as u64, even: top_if_even(n, d, top as u64), met: met_if_skewed(n, of), span: data.span.unwrap_or(0), runs: data.run_hist.clone() }
+        let onward = data.travel <= SCAN_TIMES * data.span.unwrap_or(0) as f64 || 3 * data.back < data.runs;
+        Within { n, distinct: d, top: counts.iter().take(top).sum(), tenth: top as u64, even: top_if_even(n, d, top as u64), met: met_if_skewed(n, of), span: data.span.unwrap_or(0), onward, runs: data.run_hist.clone() }
+    }
+
+    /// Of an open that moved `bytes` of a file of `size`: it was read whole, three quarters of it, and
+    /// it came back to an offset three times at most (a zip's directory, `torch.load`) or at under
+    /// a quarter of its reads (DCP, at a sixth), as no search does (RC9).
+    fn whole(&self, bytes: i64, size: i64) -> bool {
+        4 * bytes >= 3 * size && (self.n - self.distinct <= 3 || 4 * (self.n - self.distinct) < self.n)
+    }
+
+    /// Read whole as a loader reads, and not block by block in no order (IO500's rnd4K) (RC11).
+    fn scanned(&self, bytes: i64, size: i64) -> bool {
+        self.whole(bytes, size) && self.onward
     }
 }
 
@@ -940,6 +959,14 @@ struct Data {
     /// Its first runs that moved bytes, start and end: all of them, in an open that is no
     /// `within` site's.
     ranges: Vec<(i64, i64)>,
+    /// The bytes moved so far, and how far apart the offsets of its moves lie, one to the next,
+    /// summed: of the moves of half the mean of those before or more, so a format's headers, read
+    /// between its data, count for nothing (RC11).
+    moved: i64,
+    at: i64,
+    travel: f64,
+    /// Its runs that began before the end of the one before.
+    back: u64,
 }
 
 impl Data {
@@ -954,6 +981,7 @@ impl Data {
             if self.cur > 0 {
                 self.run_hist.add(self.cur, 1);
             }
+            self.back += self.end.is_some_and(|e| off < e) as u64;
             self.cur = 1;
             self.runs += 1;
         }
@@ -962,6 +990,11 @@ impl Data {
             Some(r) if r.1 == off => r.1 += moved,
             _ if moved > 0 && n < WITHIN_MIN_READS => self.ranges.push((off, off + moved)),
             _ => {}
+        }
+        self.moved += moved;
+        if 2.0 * moved as f64 * self.n as f64 >= self.moved as f64 {
+            self.travel += (off - self.at).abs() as f64;
+            self.at = off;
         }
         self.end = Some(off + moved);
         self.span = Some(self.span.map_or(off + moved, |s| s.max(off + moved)));
@@ -2779,11 +2812,9 @@ fn half(tp: &Template, kind: &'static str, phase: &'static str, touches: Vec<usi
     if kind == "set" && touches.len() >= 2 {
         return reads_apart(tp, Some(phase), touches, restored);
     }
-    // a restore of one file is one, at however many positions it is read (RC9), where it read three
-    // quarters of what it spans and came back to an offset three times at most (a zip's directory,
-    // `torch.load`) or at under a quarter of its reads (DCP, at a sixth), as no search does; a
-    // part's restore reads as a search, which the within site says (`restored`)
-    let whole = |i: usize| tp.touches[i].within.as_ref().is_none_or(|w| 4 * tp.touches[i].bytes[0] >= 3 * w.span && (w.n - w.distinct <= 3 || 4 * (w.n - w.distinct) < w.n));
+    // a restore of one file is one, at however many positions it is read (RC9), where it read it
+    // whole; a part's restore reads as a search, which the within site says (`restored`)
+    let whole = |i: usize| tp.touches[i].within.as_ref().is_none_or(|w| w.whole(tp.touches[i].bytes[0], w.span));
     if touches.len() >= 2 || kind == "restore" && touches.first().is_some_and(|&i| whole(i)) {
         return vec![Part::new(tp, kind, Some(phase), touches, read_after, restored)];
     }
@@ -2794,9 +2825,23 @@ fn half(tp: &Template, kind: &'static str, phase: &'static str, touches: Vec<usi
 }
 
 /// A set's opens, those that read at many positions apart (G20): a `within` site of their own,
-/// and the rest a set where two or more are left.
+/// and the rest a set where two or more are left. Those that read their file whole as a loader does
+/// (`torch.load`, an `.npz`, `h5py`) are the set's, where three in four of the files read at many
+/// positions were read so, and it is a set (RC11).
 fn reads_apart(tp: &Template, phase: Option<&'static str>, touches: Vec<usize>, restored: usize) -> Vec<Part> {
-    let (within, rest): (Vec<usize>, Vec<usize>) = touches.iter().partition(|&&i| tp.touches[i].within.is_some() && tp.touches[i].bytes[1] == 0 && tp.touches[i].bytes[0] > 0);
+    // how far into each file any of them read: an open that read a file's beginning read no whole file
+    let mut size: HashMap<u32, i64> = HashMap::default();
+    for t in touches.iter().map(|&i| &tp.touches[i]) {
+        size.entry(t.path).and_modify(|s| *s = t.span.max(*s)).or_insert(t.span);
+    }
+    let many = |t: &Touch| t.within.is_some() && t.bytes[1] == 0 && t.bytes[0] > 0;
+    let scanned = |t: &Touch| t.within.as_ref().is_some_and(|w| w.scanned(t.bytes[0], size[&t.path]));
+    let files = |of: &dyn Fn(&Touch) -> bool| touches.iter().map(|&i| &tp.touches[i]).filter(|t| of(t)).map(|t| t.path).collect::<HashSet<u32>>().len();
+    let scans = 4 * files(&|t| many(t) && scanned(t)) >= 3 * files(&many);
+    let (mut within, mut rest): (Vec<usize>, Vec<usize>) = touches.iter().partition(|&&i| many(&tp.touches[i]) && !(scans && scanned(&tp.touches[i])));
+    if rest.len() < 2 {
+        (within, rest) = touches.iter().partition(|&&i| many(&tp.touches[i]));
+    }
     if within.is_empty() {
         return vec![Part::new(tp, "set", phase, touches, false, 0)];
     }
@@ -2825,7 +2870,8 @@ fn moving(tp: &Template, touches: &[usize]) -> Vec<usize> {
 ///
 /// The opens that only read, each at `WITHIN_MIN_READS` positions or more, are a `within` site
 /// of their own however many (G20, 2026-12-17: IO500's rnd4K reads a file ior-easy wrote and read
-/// whole, and fell into that read's set), and the rest are judged as before.
+/// whole, and fell into that read's set), but for those that read their file whole as a loader
+/// does (`Within::scanned`, RC11), and the rest are judged as before.
 fn parts_of(tp: &Template, early: i64) -> Vec<Part> {
     let mut touches: Vec<usize> = (0..tp.touches.len()).collect();
     touches.sort_by_key(|&i| tp.touches[i].t);
@@ -6292,6 +6338,82 @@ mod tests {
         assert_eq!(sites[1]["size"]["verdict"], "constant", "the whole-file reads alone: {}", sites[1]["size"]);
         let w = &sites[2];
         assert_eq!((w["reads"].as_i64(), w["distinct_offsets"].as_i64(), w["reuse_share"].as_f64(), w["opens"].as_i64()), (Some(64), Some(64), Some(0.0), Some(4)), "{w}");
+    }
+
+    /// A training set of one file a sample, read whole by `torch.load`, `np.load` of an `.npz`, or
+    /// `h5py`, is a set (RC11, 2027-01-01): each read at eight places or more, they were a search,
+    /// with no selection, order, or passes. The reads are those of real captures, and the same
+    /// bytes read in no order stay a `within` site.
+    #[test]
+    fn a_file_a_loader_reads_whole_is_a_sets_however_many_places_it_reads() {
+        let torch = vec![(0, 4096), (0, 4096), (56610, 4096), (60684, 22), (60664, 42), (60608, 98), (60152, 554), (59986, 720), (59920, 786), (271, 4096), (0, 4096), (4096, 55808)];
+        let npz = vec![(0, 4096), (70364, 22), (70344, 42), (70262, 124), (0, 4096), (4096, 4096), (8192, 61440), (69632, 754)];
+        let h5 = vec![(0, 8), (0, 48), (48, 48), (96, 512), (136, 544), (1072, 328), (680, 512), (800, 512), (2048, 72192), (1400, 512), (74240, 8), (1672, 512), (74248, 72)];
+        // twenty datasets, the header of each at the file's start and read before it
+        let many: Vec<(i64, i64)> = (0..20).flat_map(|k| [(800 + 272 * k, 512), (8192 + 50_000 * k, 50_000)]).collect();
+        // a Parquet file of ten columns in six row groups, a column at a time
+        let columns: Vec<(i64, i64)> = (0..60).map(|i| ((i % 6 * 10 + i / 6) * 9000, 9000)).collect();
+        let blocks: Vec<(i64, i64)> = (0..64).map(|i| ((i * 37) % 64 * 4096, 4096)).collect();
+        // small records in no order, and records of eight pages
+        let records: Vec<(i64, i64)> = (0..500).map(|i| ((i * 181) % 500 * 300, 300)).collect();
+        let pages: Vec<(i64, i64)> = (0..512).map(|i| (((i / 8 * 37) % 64 * 8 + i % 8) * 4096, 4096)).collect();
+        for (reads, kind) in [(torch, "set"), (npz, "set"), (h5, "set"), (many, "set"), (columns, "set"), (blocks, "within"), (records, "within"), (pages, "within")] {
+            let mut calls = vec![];
+            for step in [7, 11] {
+                for i in 0..40 {
+                    let p = format!("/d/s/{:04}.bin", (i * step) % 40);
+                    calls.push((100, format!("openat(AT_FDCWD</d>, \"{p}\", O_RDONLY) = 3<{p}>")));
+                    calls.extend(reads.iter().map(|(o, n)| (100, format!("pread64(3<{p}>, \"x\"..., {n}, {o}) = {n}"))));
+                    calls.push((100, format!("close(3<{p}>) = 0")));
+                }
+            }
+            let sites = sites_of_calls(&calls);
+            assert_eq!((sites.len(), sites[0]["kind"].as_str(), sites[0]["touches"].as_i64()), (1, Some(kind), Some(80)), "{reads:?}: {sites:?}");
+            if kind == "set" {
+                assert_eq!((&sites[0]["selection"]["verdict"], &sites[0]["epochs"]), (&json!("consume"), &json!([40, 40])), "{reads:?}: {}", sites[0]);
+            }
+        }
+    }
+
+    /// Files of which a few opens alone read all they span are a search's still: one population is
+    /// not parted by the reads' chance (RC11). And a pass over the files' headers is no pass of the
+    /// set's that reads them whole.
+    #[test]
+    fn a_few_opens_that_read_their_files_whole_make_no_set() {
+        let of = |reads: &dyn Fn(usize, usize) -> Vec<i64>| {
+            let mut calls = vec![];
+            for pass in 0..3 {
+                for i in 0..40 {
+                    let p = format!("/d/s/{:04}.bin", (i * 7) % 40);
+                    calls.push((100, format!("openat(AT_FDCWD</d>, \"{p}\", O_RDONLY) = 3<{p}>")));
+                    calls.extend(reads(pass, i).iter().map(|o| (100, format!("pread64(3<{p}>, \"x\"..., 4096, {}) = 4096", o * 4096))));
+                    calls.push((100, format!("close(3<{p}>) = 0")));
+                }
+            }
+            sites_of_calls(&calls).iter().map(|s| (s["kind"].as_str().unwrap().to_string(), s["touches"].as_i64().unwrap())).collect::<Vec<_>>()
+        };
+        // three columns of sixty-four, in files where two of the forty hold no more
+        let sites = of(&|_, i| (0..12).map(|k| if i < 2 { (k + 1) % 12 } else { k * 5 + k % 2 }).collect());
+        assert_eq!(sites, [("within".to_string(), 120)]);
+        let sites = of(&|pass, _| (0..if pass == 0 { 9 } else { 40 }).map(|k| k * 2 % if pass == 0 { 9 } else { 41 }).collect());
+        assert_eq!(sites, [("within".to_string(), 40), ("set".to_string(), 80)]);
+    }
+
+    /// One sample an open from a few files, as `h5py.File` opened for each item: an open that read a
+    /// sample near its file's beginning read all it spans, and no whole file (RC11).
+    #[test]
+    fn an_open_that_reads_a_files_beginning_did_not_read_it_whole() {
+        let mut calls = vec![];
+        let r = &mut numbers(1);
+        for _ in 0..400 {
+            let (p, k) = (format!("/d/s/{:04}.h5", r(4)), r(100) as i64);
+            calls.push((100, format!("openat(AT_FDCWD</d>, \"{p}\", O_RDONLY) = 3<{p}>")));
+            let header = [(0, 8), (0, 48), (48, 48), (96, 512), (136, 544), (1072, 328), (680, 512), (800, 512)];
+            calls.extend(header.iter().chain(&[(2048 + 3000 * k, 3000)]).map(|(o, n)| (100, format!("pread64(3<{p}>, \"x\"..., {n}, {o}) = {n}"))));
+            calls.push((100, format!("close(3<{p}>) = 0")));
+        }
+        let sites = sites_of_calls(&calls);
+        assert_eq!((sites.len(), sites[0]["kind"].as_str(), sites[0]["touches"].as_i64()), (1, Some("within"), Some(400)), "{sites:?}");
     }
 
     /// One phase of one template may hold two sites since G20 (a set and a `within`): an answer

@@ -356,7 +356,12 @@ after the first write decides as `output` and nothing in a trace decides as `che
 with the evidence that supports it listed; and *size*. A *within* site is one open read at
 eight or more offsets in more than one run (an index traversal), or, where the template has
 other opens, every open of it that only reads so, however many, the rest judged apart (a file
-read whole and then at random positions is a set and a within site; `opens` says how many):
+read whole and then at random positions is a set and a within site; `opens` says how many), but
+for the opens that read their file whole as a loader does (`torch.load`, an `.npz`, `h5py`, a
+Parquet file's every column), which are the set's: three quarters or more of what any open read
+of the file, few reads coming back to an offset, and the file gone over five times at most, or
+forward at two jumps in three, as reads in no order do not. They are the set's where three in
+four or more of the files read at many offsets were read so. Of a *within* site it gives
 the reads, the distinct offsets (each open's own) and the share that revisit one, the span read, the sequential runs, *skew* (the top
 tenth of the offsets' share of the reads against a uniform spread's; undecided under fifty
 reads, and where a uniform spread would show such a share, or one whose hottest tenth takes half

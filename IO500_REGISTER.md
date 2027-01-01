@@ -450,7 +450,8 @@ directory, no truncation. The gaps the run found:
   `within` site, 4 opens, 32,768 reads, 32,768 distinct, reuse 0, uniform, under strace and
   eBPF (25,660 stonewalled), and ior-easy-read's set `size: constant` in all four captures, so
   G26's stonewalled `size` is gone (strace against eBPF: `structure: same`); ior-hard's read, four
-  ranks reading stripes of one file, a `within` site too. **Found while building, fixed:** the
+  ranks reading stripes of one file, a `within` site too. *2027-01-01 (RC11):* an open that reads its
+  whole file as a loader does stays the set's; rnd4K's, over its file some 1,500 times, is none. **Found while building, fixed:** the
   digest read an exported `lseek` with no `ret` (a 0, left out as every call's 0 is) as no
   move, so the read after a seek to 0 was placed after the read before: rnd4K showed 32,764
   distinct offsets of 32,768, one block a rank "read twice", which the trace does not do
