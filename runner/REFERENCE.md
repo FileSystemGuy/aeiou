@@ -3355,7 +3355,9 @@ back before the second.
   (`not_exported:fallocate:mode …`), never written as another. A `renameat2` with `RENAME_NOREPLACE`,
   today's `mv`, is a `rename` line (2026-12-31, RC7: it was left out, and the names it made were taken for
   inputs), but where it was refused for what is there (`EEXIST`, which a plain one would replace) or for the flag
-  (`EINVAL`), noted `not_exported:renameat2:RENAME_NOREPLACE refused`; with another flag it is left out and noted (`not_exported:renameat2:…`). A
+  (`EINVAL`), noted `not_exported:renameat2:RENAME_NOREPLACE refused`; with another flag it is left out and noted (`not_exported:renameat2:…`), and since
+  2027-01-01 (RC10) what the trace had made at either name of a `RENAME_EXCHANGE`, or below it, or makes there later, is in `in_doubt` unless both were the trace's: the
+  other's content, a person's `cur` exchanged with the trace's `cur.new`, may be there on the tree the program left, and `--clean-namespaces` removed it. A
   `link` is left out too (`not_counted:link`): a trace that uses the name it makes, git's, cannot be replayed,
   and the refusal before the gate names the calls. A `symlink` is left out as well, and the replay makes no
   link; what the trace does to the link itself since (a rename of it, its removal, a stat or an access of its name) is

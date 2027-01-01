@@ -378,6 +378,8 @@ pub struct Exporter {
     /// The paths the trace renamed away and had not made: what was below before the trace is not
     /// known (a directory it removed was empty, and what emptied it is shown).
     gone: HashSet<String>,
+    /// Names whose content an exchange, which no line has, took elsewhere (`exchanged`).
+    traded: HashSet<String>,
     /// The paths it renamed there and did not make, in order, for the header.
     moved_to: Vec<String>,
     /// Of `creates`, the paths an open would have made or found (`CREAT`, no `EXCL` or `TRUNC`),
@@ -474,6 +476,7 @@ impl Exporter {
             brought: BTreeMap::new(),
             taken: BTreeMap::new(),
             gone: HashSet::new(),
+            traded: HashSet::new(),
             moved_to: Vec::new(),
             fresh: BTreeMap::new(),
             unfilled: BTreeMap::new(),
@@ -1052,7 +1055,9 @@ impl Exporter {
     /// such an open and does not cut what is there either. A `mkdir` or an open with `O_EXCL` begun before a
     /// rename that brought something there returned (RC10) may have made what that replaced or moved on.
     fn make(&mut self, p: &str, issued: Option<f64>, end: End, sure: bool, keeps: bool) {
-        if sure {
+        if self.was_traded(p) {
+            self.brought.remove(p);
+        } else if sure {
             if self.taken.get(p).is_some_and(|e| before(issued, end.1, *e)) {
                 return;
             }
@@ -1069,13 +1074,22 @@ impl Exporter {
 
     /// `p`, made by the trace, is what `--clean-namespaces` may remove, unless an earlier call
     /// found one there (an atomic replace of a file the application had read), or it is at or below
-    /// a path of `gone`: `mv out out.old; mkdir out; >out/a` over an `out/a` that was there.
+    /// a path of `gone`: `mv out out.old; mkdir out; >out/a` over an `out/a` that was there. At one exchanged
+    /// it is in doubt: a replay exchanges nothing, and a person's may still be there.
     fn list(&mut self, p: &str, end: End, sure: bool, keeps: bool) {
+        if self.was_traded(p) {
+            self.seen.remove(p);
+            self.in_doubt.insert(p.to_string(), ());
+        }
         let unknown = || !self.gone.is_empty() && p.char_indices().filter(|c| c.1 == '/').map(|c| &p[..c.0]).chain([p]).any(|d| self.gone.contains(d));
         if !self.seen.contains(p) && !self.creates.contains_key(p) && !unknown() {
             self.listed += 1;
             self.creates.insert(p.to_string(), (self.listed, end, sure, keeps));
         }
+    }
+
+    fn was_traded(&self, p: &str) -> bool {
+        !self.traded.is_empty() && p.match_indices('/').map(|(i, _)| &p[..i]).chain([p]).any(|d| self.traded.contains(d))
     }
 
     /// Whether a rename ever brought what the trace had not made to `p`, or to a directory above it.
@@ -1162,6 +1176,31 @@ impl Exporter {
         forget_under(&mut self.own, p);
         self.brought.insert(p.to_string(), ());
         self.taken.insert(p.to_string(), (end, usize::MAX, end));
+    }
+
+    /// `path` and `to` exchanged, or otherwise renamed by a flag no line has (`RENAME_EXCHANGE`, RC10): what
+    /// was at either, and below it, is at the other, as no replay does. Where not all of both is the trace's,
+    /// what is listed at them may now be a person's: it is in doubt, and so is what is made there later.
+    pub fn exchanged(&mut self, when: When, path: &str, to: Option<&str>) {
+        let (tid, Some(issued), true) = (when.0, when.1, self.first_pass()) else { return };
+        let end = (when.2.unwrap_or(issued), self.lane(tid), issued);
+        let names: Vec<String> = [Some(path), to].into_iter().flatten().filter_map(|p| self.rel(p).ok()).collect();
+        let doubtful = |k: &String| self.in_doubt.contains_key(k) || self.unsure.contains(k);
+        let whole = |p: &String| self.own.get(p).is_some_and(|e| !self.may_precede(p, Some(issued), end.1, *e, true)) && under(&self.brought, p).is_empty() && !under(&self.creates, p).iter().any(doubtful);
+        if self.alone && names.len() == 2 && names.iter().all(whole) {
+            return;
+        }
+        for (k, end) in self.carried_on(names.clone(), issued) {
+            self.disown(&k, end);
+        }
+        for p in names {
+            for k in under(&self.creates, &p) {
+                self.in_doubt.insert(k, ());
+            }
+            forget_under(&mut self.own, &p);
+            forget_under(&mut self.fresh, &p);
+            self.traded.insert(p);
+        }
     }
 
     /// `p` renamed to `to`. What the trace made goes there as its own, and is listed there, each

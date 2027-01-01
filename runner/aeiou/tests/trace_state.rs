@@ -1088,7 +1088,34 @@ fn a_rename_that_returns_after_its_name_was_made_again_moved_what_was_there_befo
     // a log in doubt, brought by a rename told last and moved on meanwhile, takes its doubt along
     let calls = [file("log", "O_APPEND"), file("e", "O_EXCL"), begin(3, "log", "e"), mv(1, "e", "t"), end(3)];
     let h = exported_only("aside", &strace(&calls.iter().map(String::as_str).collect::<Vec<_>>()));
-    assert_eq!((&h["creates"], &h["in_doubt"]), (&json!([]), &json!(["log", "t", "e"])), "{h}");
+    assert_eq!((&h["creates"], &h["in_doubt"]), (&json!([]), &json!(["log", "e", "t"])), "{h}");
+}
+
+/// Two names exchanged hold each other's: what the trace made at the one is no longer there, and a person's
+/// directory may be (RC10: `cur.new/a` stayed in `creates`, and a replay with the option on the tree the program
+/// left removed the person's file of that name). Where both are the trace's, nothing of a person's is at either.
+#[test]
+fn what_two_exchanged_names_hold_is_in_doubt_unless_both_are_the_traces() {
+    let mk = |n: &str| format!(r#"1 mkdir("/d/{n}", 0755) = 0"#);
+    let file = |n: &str| format!(r#"1 openat(AT_FDCWD</d>, "{n}", O_WRONLY|O_CREAT|O_TRUNC, 0644) = 3</d/{n}>"#);
+    let swap = |a: &str, b: &str| format!(r#"1 renameat2(AT_FDCWD</d>, "{a}", AT_FDCWD</d>, "{b}", RENAME_EXCHANGE) = 0"#);
+    let mv = |a: &str, b: &str| format!(r#"1 rename("/d/{a}", "/d/{b}") = 0"#);
+    for (name, calls, creates, doubt, moved) in [
+        ("a person's directory", vec![mk("new"), file("new/a"), swap("new", "cur")], json!([]), json!(["new", "new/a"]), Value::Null),
+        ("the other way about", vec![mk("new"), file("new/a"), swap("cur", "new")], json!([]), json!(["new", "new/a"]), Value::Null),
+        ("written to since", vec![mk("new"), swap("new", "cur"), file("new/a"), file("cur/b")], json!([]), json!(["new", "new/a", "cur/b"]), Value::Null),
+        ("brought there since", vec![mk("t"), swap("new", "cur"), mv("t", "cur")], json!(["t"]), json!(["cur"]), Value::Null),
+        ("put aside since", vec![mk("new"), file("new/a"), swap("new", "cur"), mv("new", "old")], json!([]), json!(["new"]), json!(["old"])),
+        ("both the trace's", vec![mk("new"), file("new/a"), mk("cur"), swap("new", "cur")], json!(["new", "new/a", "cur"]), Value::Null, Value::Null),
+        ("both the trace's, a person's file on its way to one", vec![file("new"), file("cur"), r#"2 rename("/d/mine", "/d/new" <unfinished ...>"#.into(), swap("new", "cur"), "2 <... rename resumed>) = 0".into()], json!([]), json!(["cur"]), json!(["new"])),
+        ("one the trace's, with a person's file in it", vec![mk("new"), mk("cur"), mv("mine", "cur/a"), file("new/a"), swap("new", "cur")], json!([]), json!(["new", "cur", "new/a"]), json!(["cur/a"])),
+        ("refused", vec![mk("new"), swap("new", "cur").replace("= 0", "= -1 ENOENT (No such file or directory)")], json!(["new"]), Value::Null, Value::Null),
+        ("moved on before the exchange is told", vec![mk("new"), swap("new", "cur").replace("1 ", "2 ").replace(") = 0", " <unfinished ...>"), mv("new", "old"), "2 <... renameat2 resumed>) = 0".into()], json!([]), json!(["new"]), json!(["old"])),
+    ] {
+        let h = exported_only("swap", &strace(&calls.iter().map(String::as_str).collect::<Vec<_>>()));
+        let of = |k: &str| h.get(k).cloned().unwrap_or_default();
+        assert_eq!((of("creates"), of("in_doubt"), of("moved_to")), (creates, doubt, moved), "{name}: {h}");
+    }
 }
 
 /// Under strace a log appended to is in doubt where an `io_uring` of the program's may have done I/O, and not

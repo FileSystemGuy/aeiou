@@ -3825,6 +3825,9 @@ impl Tracer {
             if let (Some(_), Some(p)) = (inst, &p) {
                 self.count(tid, kind);
                 let refused = if flags.is_some() && err == Some("EEXIST") { self.rename_target(tid, a, di, pi) } else { None };
+                let other = if flags.is_some() && ret == 0 { self.rename_target(tid, a, di, pi) } else { None };
+                // no rename in flight may have brought something to either name exchanged
+                let alone = other.as_ref().is_some_and(|o| self.shows_else(p) && self.shows_else(o));
                 if let (true, Some(ex)) = (link, self.export.as_mut()) {
                     // no line makes the link, so none is on it
                     ex.note("calls_not_exported", 1);
@@ -3835,6 +3838,10 @@ impl Tracer {
                     ex.note(&format!("not_exported:renameat2:{f}{}", if err.is_some() { crate::trace::REFUSED } else { "" }), 1);
                     if let Some(to) = refused {
                         (ex.shown_at(p), ex.shown_at(&to));
+                    }
+                    if ret == 0 {
+                        ex.alone = alone;
+                        ex.exchanged(when, p, other.as_deref());
                     }
                 } else if self.export.is_some() {
                     let to = if kind == "rename" { self.rename_target(tid, a, di, pi) } else { None };
