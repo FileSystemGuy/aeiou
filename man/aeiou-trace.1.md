@@ -339,8 +339,8 @@ side by side write a save each, whether or not two of their writes met,
 save keeps it, else undecided until one; its *rewrite* (a checkpoint is never overwritten,
 so a byte of a path written again, by any other open, truncated or unlinked between or not, is
 evidence against one; bytes one open wrote again itself are a header filled in before the close,
-unless they come to half its file or more, when they are such evidence if it had synced them
-first and *rewrite* is undecided if it had not; several opens writing apart, `writers`, are not; and a save written under
+unless they come to half its file or more, each byte counted once, when *rewrite* is undecided
+(zeros written first, or a save over the last); several opens writing apart, `writers`, are not; and a save written under
 another name and renamed over the one before it, `replaced`, is not either), the share of opens with an `fsync`, their own or one of another open of the file after they wrote;
 *retention*, from its unlinks, a file followed through its renames and its directory's:
 `kept` (nothing deleted; `held` how many are left where a later save wrote over every file of an

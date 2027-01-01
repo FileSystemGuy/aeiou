@@ -192,3 +192,18 @@ each mending. A fix that moves a published number is not here until the user has
   stopped epoch `choose`. The mending's test, 40 epochs of 160 of 100,000 files, 30 of 16 of
   1,000, and a few files read before the first epoch, failed before the mending; the reviewer's
   five real captures of 40x160 of 100,000 are undecided.
+
+## 13. A checkpoint whose header is filled in before the close was decided not to be one
+
+- **Level:** S1, common
+- **Where:** runner/aeiou/src/digest.rs Digester::data, Digester::retire, bulk_of
+- **Found by:** A reviewer of the trace tools, on real applications counted another way first.
+- **Defect:** A byte written again counted as a rewrite though the same open had written it. Zip
+  and HDF5 writers go back to fill in a header, so Keras, npz, and h5py saves of a new name each
+  were `overwrite` and `output`, and the answer checkpoint was refused.
+- **Fix:** Only bytes another open wrote count. Where one open wrote half its file or more
+  again, each byte counted once, the rewrite is undecided.
+- **Evidence:** digest::tests::a_header_filled_in_by_its_own_open_is_no_rewrite failed before.
+  Real captures of .keras, .weights.h5, np.savez, and h5py: new_names, label undecided and
+  asked. The mending's cases (a save in place synced between, 64 chunks with a header rewritten
+  after each) failed before the mending.

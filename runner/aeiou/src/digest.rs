@@ -92,6 +92,12 @@ const MAX_WRITTEN_RANGES: usize = 1 << 16;
 struct Written(BTreeMap<i64, i64>);
 
 impl Written {
+    /// The parts of `[start, end)` written before.
+    fn held(&self, start: i64, end: i64) -> Vec<(i64, i64)> {
+        let first = self.0.range(..=start).next_back().into_iter();
+        first.chain(self.0.range(start.saturating_add(1)..end)).map(|(&s, &e)| (s.max(start), e.min(end))).filter(|(s, e)| s < e).collect()
+    }
+
     /// `[start, end)` written: how many bytes of it had been written before.
     fn add(&mut self, start: i64, end: i64) -> i64 {
         let (mut lo, mut hi, mut again) = (start, end, 0);
@@ -565,10 +571,9 @@ struct Touch {
     ndata: u64,
     positioned: bool,
     closed: bool,
-    /// It wrote a byte of its path another open had written, or, its own once synced, as many as
-    /// half its file.
+    /// It wrote a byte of its path another open had written.
     rewrote: bool,
-    /// It wrote again, of its own bytes, as many as half its file, and had not synced them (RC9).
+    /// It wrote again, of its own bytes, half or more of them (RC9).
     perhaps: bool,
     /// Some of its reads were mapped ranges, whose bytes touched the trace does not show (RC9).
     mapped: bool,
@@ -961,10 +966,10 @@ struct Open {
     /// Opened `O_APPEND`: a write with no offset goes after the file's end, never over a byte.
     append: bool,
     rewrote: bool,
-    /// What it wrote, and how many of those bytes it wrote again before it synced and after: a
-    /// header filled in before the close, or a save over the one before (RC9).
+    /// What it wrote, and which of it it wrote again: a header filled in before the close, or a
+    /// save over the one before (RC9).
     own: Written,
-    again: [i64; 2],
+    twice: Written,
     mapped: bool,
     /// Closed by a line, and named by later ones (`Digester::late`).
     closed: bool,
@@ -1562,12 +1567,17 @@ impl Digester {
                     self.note("rewrites_judged_by_opens");
                 }
                 let u = self.opens.get_mut(&oid).unwrap();
+                if again > 0 {
+                    for (s, e) in u.own.held(off, off + n) {
+                        u.twice.add(s, e);
+                    }
+                }
                 let own = u.own.add(off, off + n);
-                if u.own.0.len() > MAX_WRITTEN_RANGES {
+                if u.own.0.len().max(u.twice.0.len()) > MAX_WRITTEN_RANGES {
                     u.own.0.clear(); // what it writes again of these is then taken for another's
+                    u.twice.0.clear();
                 }
                 u.rewrote |= again > own;
-                u.again[usize::from(u.synced)] += own;
             }
         }
     }
@@ -1628,7 +1638,7 @@ impl Digester {
                 tp.touches.push(Touch { t, path: p, lane, process, first: t, last: t + dur, makes, ..Default::default() });
                 let touch = tp.touches.len() - 1;
                 let append = e.flags.as_ref().is_some_and(|f| f.iter().any(|x| x == "APPEND"));
-                let o = Open { lane, slot, tpl, touch, path: p, ops: vec![open], first: t, last: t + dur, bytes: [0, 0], began: [0, 0], synced: false, pos: 0, data: Data::default(), append, rewrote: false, own: Written::default(), again: [0, 0], mapped: false, closed: false };
+                let o = Open { lane, slot, tpl, touch, path: p, ops: vec![open], first: t, last: t + dur, bytes: [0, 0], began: [0, 0], synced: false, pos: 0, data: Data::default(), append, rewrote: false, own: Written::default(), twice: Written::default(), mapped: false, closed: false };
                 if let Some(old) = self.opens.insert(e.fd.unwrap_or(-1), o) {
                     self.retire(old, false);
                 }
@@ -1778,10 +1788,10 @@ impl Digester {
         th.ndata = u.data.n;
         th.positioned = cls == "positioned";
         th.closed = true;
-        let half = |again: i64| again > 0 && 2 * again >= u.own.0.iter().map(|(s, e)| e - s).sum::<i64>();
         th.mapped = u.mapped;
-        th.rewrote = u.rewrote || half(u.again[1]);
-        th.perhaps = !th.rewrote && half(u.again[0] + u.again[1]);
+        th.rewrote = u.rewrote;
+        let sum = |w: &Written| w.0.iter().map(|(s, e)| e - s).sum::<i64>();
+        th.perhaps = !th.rewrote && !u.twice.0.is_empty() && 2 * sum(&u.twice) >= sum(&u.own);
         if th.positioned && th.ndata >= WITHIN_MIN_READS {
             th.within = Some(Box::new(Within::of(&u.data)));
         }
@@ -3156,7 +3166,7 @@ fn bulk_of(tp: &Template, part: &Part) -> Value {
     if rewrite["verdict"] == "new_names" && perhaps > 0 {
         rewrite["verdict"] = json!("undecided");
         rewrite["consistent"] = json!(["new_names", "overwrite"]);
-        rewrite["settles"] = json!(format!("the application's source: {perhaps} path(s) had half or more of their bytes written again by the one open that made them, a small file's headers filled in or a save over the last"));
+        rewrite["settles"] = json!(format!("the application's source: {perhaps} path(s) had half or more of their bytes written again by the one open that made them, a small file's headers filled in, zeros written first, or a save over the last"));
     }
     let (mut against, mut supports): (Vec<String>, Vec<String>) = (vec![], vec![]);
     if rewritten > 0 {
@@ -5595,8 +5605,8 @@ mod tests {
 
     /// Bytes one open wrote again are no rewrite by themselves (RC9, 2026-12-31): zip and HDF5
     /// fill in a header before they close, and a Keras checkpoint of a new name each save was
-    /// `output`, decided. An open that wrote most of its file again is a save in place where it had
-    /// synced the first, and else undecided.
+    /// `output`, decided. An open that wrote half its file again or more, each byte counted once, is
+    /// undecided, synced between or not: zeros and then the data, or a save in place.
     #[test]
     fn a_header_filled_in_by_its_own_open_is_no_rewrite() {
         // two files, each written by one open: `first` bytes, a sync or none, then `again` at 0, `times`
@@ -5620,7 +5630,9 @@ mod tests {
         let is = |v: &str, n: i64, l: &str| (v.to_string(), n, l.to_string());
         assert_eq!(of(4096, 30, 1, false), is("new_names", 0, "undecided"));
         assert_eq!(of(4096, 30, 1, true), is("new_names", 0, "undecided"), "a header filled in once the body is stable");
-        assert_eq!(of(4096, 4096, 3, true), is("overwrite", 2, "output"), "saved in place, each stable before the next");
+        assert_eq!(of(4096, 4096, 3, true), is("undecided", 0, "undecided"), "saved in place, or zeros made stable first");
+        assert_eq!(of(65536, 4096, 64, true), is("new_names", 0, "undecided"), "a header of a sixteenth written again 64 times");
+        assert_eq!(of(65536, 4096, 64, false), is("new_names", 0, "undecided"));
         assert_eq!(of(4096, 4096, 3, false), is("undecided", 0, "undecided"));
 
         // two opens of one file at once, writing the same bytes: another's, whichever closed first
