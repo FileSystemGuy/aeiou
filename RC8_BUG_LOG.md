@@ -347,3 +347,19 @@ not here until the user has accepted it.
   os.fdopen(os.open('state.json', O_WRONLY|O_CREAT)) over a file there replays to the program's
   own tree with and without the option; files 4 processes and 8 threads make together stay in
   creates and replay twice.
+
+## 24. A replay wrote over the person's files and did not say so
+
+- **Level:** S1, common
+- **Where:** runner/aeiou/src/trace.rs, index and changes
+- **Found by:** Finder replay, SQLite, h5py, and an in-place edit
+- **Defect:** The warning of a trace that changes what it did not make counted removes and
+  renames, not writes, truncates, holes, or O_TRUNC opens.
+- **Fix:** These count in the same one warning, before the dry run and the run, on a file a
+  CREAT open found there too. A file such an open found keeps its name for later opens,
+  truncates, removals, and renames (before its last commit, `touch s; echo x >> s` over a
+  person's log gave no warning).
+- **Evidence:** trace::a_trace_that_writes_to_what_was_there_says_so, red before; of 28 captures
+  exported and planned again, the ones that write to a file there before warn (one false, a lock
+  file several processes raced to make). Its last commit: new rows of the same test, red before;
+  `touch s t; echo x >> s` traced and replayed on the tree before it warns.

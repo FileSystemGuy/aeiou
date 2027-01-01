@@ -488,6 +488,10 @@ impl TraceFile {
         // (`creates` and `in_doubt` have those it may have made), until the first op that changes what is in it
         let listed: HashSet<&str> = self.header.creates.iter().chain(&self.header.in_doubt).map(String::as_str).collect();
         let mut holds: Vec<Option<String>> = Vec::new();
+        // per path a `CREAT` open found in no list, its name before: `names` has it as made, so that it
+        // is no input, and what a later call does to it is still done to what was there; one removed
+        // or cut since may stay, its name in `lost` already
+        let mut kept: BTreeMap<String, String> = BTreeMap::new();
         // per open id, the ordinal of the last op that names it, whether any closes it, and its
         // lane: its descriptor lives until then, or, never closed or let go by another lane,
         // which may come to it at any time, to the end
@@ -526,7 +530,13 @@ impl TraceFile {
                     by.push(line.lane);
                     if !failed {
                         let made = flags.contains(&OpenFlag::CREAT) && (flags.contains(&OpenFlag::EXCL) || listed.contains(path.as_str()) || names.in_made(path));
-                        holds[*fd] = names.input(path).filter(|_| !made);
+                        if made {
+                            kept.remove(path);
+                        }
+                        holds[*fd] = names.input(path).filter(|_| !made).or_else(|| kept.get(path).cloned());
+                        if let (true, Some(o)) = (flags.contains(&OpenFlag::CREAT), &holds[*fd]) {
+                            kept.insert(path.clone(), o.clone());
+                        }
                         if flags.contains(&OpenFlag::TRUNC) {
                             lost.extend(holds[*fd].take().map(|o| (o, true)));
                         }
@@ -623,7 +633,7 @@ impl TraceFile {
                                 *e = (*e).max(*len);
                             }
                             if let LineOp::Unlink { .. } | LineOp::Rmdir { .. } | LineOp::Truncate { .. } = op {
-                                lost.extend(names.input(path).map(|o| (o, true)));
+                                lost.extend(names.input(path).or_else(|| kept.get(path).cloned()).map(|o| (o, true)));
                             }
                         }
                     }
@@ -642,6 +652,11 @@ impl TraceFile {
                             if path != to {
                                 lost.extend(names.input(path).map(|o| (o, true)));
                                 lost.extend(names.input(to).map(|o| (o, false)));
+                                lost.extend([path, to].into_iter().filter_map(|p| kept.get(p)).map(|o| (o.clone(), true)));
+                                for k in kept.keys().filter(|k| *k == path || k.strip_prefix(path.as_str()).is_some_and(|r| r.starts_with('/'))).cloned().collect::<Vec<_>>() {
+                                    let o = kept.remove(&k).unwrap();
+                                    kept.insert(format!("{to}{}", &k[path.len()..]), o);
+                                }
                             }
                             names.rename(path, to);
                         }
@@ -1251,7 +1266,7 @@ fn check_kept(tf: &TraceFile, place: &(impl Place + ?Sized), creates: bool, goin
     }
     for p in tf.header.in_doubt.iter().filter(|p| creates && !going(p)) {
         if let (at, Ok(Some(_))) = found(place, p) {
-            bail!("trace `{}`: {} ({at}) exists, and the trace writes to a file it found there or made, and does not show which: it may be your own, so --clean-namespaces does not remove it, unless another trace of this abstract makes it. Remove it if a replay left it; else move it aside, or replay on a copy without it", tf.name, p);
+            bail!("trace `{}`: {} ({at}) exists, and the trace writes to a file it found there or made, and does not show which: it may be your own, so --clean-namespaces does not remove it, unless another trace of this abstract makes it or it is in an output namespace's root. Remove it if a replay left it; else move it aside, or replay on a copy without it", tf.name, p);
         }
     }
     Ok(())

@@ -340,6 +340,8 @@ fn a_file_appended_to_is_the_traces_only_where_it_shows_so() {
         ("the other grows it", vec![creat, creat2, "2 ftruncate(3</d/a>, 4096) = 0", r#"1 fstat(3</d/a>, {st_mode=S_IFREG|0600, st_size=4096, ...}) = 0"#, write], &a, &none),
         ("the other submits a write", vec![creat, creat2, "2 io_setup(8, [0x7f0000000000]) = 0", r#"2 io_submit(0x7f0000000000, 1, [{aio_data=0, aio_lio_opcode=IOCB_CMD_PWRITE, aio_fildes=3</d/a>, aio_buf=""..., aio_nbytes=10, aio_offset=0}]) = 1"#, r#"1 fstat(3</d/a>, {st_mode=S_IFREG|0600, st_size=10, ...}) = 0"#, write], &a, &none),
         ("the other copies into it", vec![creat, creat2, "2 sendfile(3</d/a>, 5</x/b>, NULL, 10) = 10", r#"1 fstat(3</d/a>, {st_mode=S_IFREG|0600, st_size=10, ...}) = 0"#, write], &a, &none),
+        ("a writer killed in its write", vec![creat, r#"1 write(3</d/a>, ""..., 1000000) = ?"#, creat2, r#"2 fstat(3</d/a>, {st_mode=S_IFREG|0600, st_size=4096, ...}) = 0"#, &write2], &a, &none),
+        ("a ring grows it", vec![creat, "1 io_uring_setup(64, 0x7ffe) = 5", "1 aeiou_uring_sqe(ring=5, id=1, op=IORING_OP_FALLOCATE, fd=3</d/a>, off=0, len=0, user_data=0x0) = 0", "1 aeiou_uring_cqe(ring=5, id=1, user_data=0x0, flags=0) = 0", r#"1 fstat(3</d/a>, {st_mode=S_IFREG|0600, st_size=4096, ...}) = 0"#, write], &a, &none),
         ("made by two nodes", vec![creat, "1 close(5</d/b>) = 0", &creat2n, r#"20000001 fstat(3</d/a>, {st_mode=S_IFREG|0600, st_size=10, ...}) = 0"#, write], &a, &none),
         ("emptied by the trace", vec![app, "1 ftruncate(3</d/a>, 0) = 0", &e0, write], &none, &a),
         ("being emptied by the trace", vec![clone, app, "2 ftruncate(3</d/a>, 0 <unfinished ...>", &e0, "2 <... ftruncate resumed>) = 0", write], &none, &a),

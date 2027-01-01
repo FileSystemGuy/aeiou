@@ -2439,6 +2439,12 @@ impl Tracer {
         let ret_s = &body[r..];
         let Some((tok, tl)) = ret_token(ret_s) else { return };
         if tok == "?" {
+            // killed in it: how much it wrote is not told
+            if WRITES.contains(&name) {
+                if let Some(x) = split_args(&body[i + 1..k]).first() {
+                    self.altered(tid, fd_arg(x));
+                }
+            }
             return;
         }
         let Some(ret) = int0(tok) else { return };
@@ -2696,7 +2702,10 @@ impl Tracer {
             // as strace prints statx: on a descriptor (AT_EMPTY_PATH) an fstat, on a path a stat
             "STATX" => Some(("statx", vec![file("dirfd").unwrap_or("AT_FDCWD".into()), file("path").unwrap_or_default(), file("flags").unwrap_or("0".into()), file("mask").unwrap_or("0".into()), "0x1".into()])),
             _ => {
-                let (_, path) = self.uring_file(&u.args);
+                let (fd, path) = self.uring_file(&u.args);
+                if ret >= 0 && matches!(u.op.as_str(), "FALLOCATE" | "FTRUNCATE" | "SPLICE") {
+                    self.altered(u.tid, (fd, path.clone()));
+                }
                 // an operation on paths the record does not hold: whether they are under a root is not known
                 let pathless = matches!(u.op.as_str(), "RENAMEAT" | "UNLINKAT" | "MKDIRAT" | "SYMLINKAT" | "LINKAT" | "SETXATTR" | "GETXATTR");
                 if (pathless || self.under(path.as_deref()).is_some()) && self.instance(u.tid).is_some() {
@@ -2711,6 +2720,14 @@ impl Tracer {
         match call {
             Some((name, a)) => self.call(u.tid, name, &a, ret, ret_path, u.issued, done, err.map(str::to_string)),
             None => Ok(()),
+        }
+    }
+
+    /// A call no line covers may have changed the file of a descriptor.
+    fn altered(&mut self, tid: i64, (fd, path): (Option<i64>, Option<String>)) {
+        let oid = self.file(tid, fd, path.as_deref()).and_then(|f| f.borrow().oid);
+        if let (Some(oid), Some(ex)) = (oid, self.export.as_mut()) {
+            ex.changed(oid);
         }
     }
 

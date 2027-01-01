@@ -457,11 +457,21 @@ fn a_trace_that_writes_to_what_was_there_says_so() {
     let write = r#"{"lane":0,"op":"write","fd":0,"offset":0,"len":5,"ret":5}"#;
     let read = r#"{"lane":0,"op":"read","fd":0,"offset":0,"len":5,"ret":5}"#;
     let (rw, creat) = (r#""RDWR""#, r#""RDWR","CREAT""#);
+    let again = |flags: &str, p: &str| on(flags, write).replace(r#""fd":0"#, r#""fd":1"#).replace(r#""path":"f""#, &format!(r#""path":"{p}""#));
     for (tag, creates, ops, want) in [
         ("write", "", on(rw, write), 1),
         ("two writes", "", on(rw, &format!("{write}\n{write}")), 1),
         ("submit", "", on(rw, &format!(r#"{{"lane":0,"op":"submit","ops":[{}]}}"#, write.replace(r#""lane":0,"#, ""))), 1),
         ("creat of what is there", "", on(creat, write), 1),
+        ("creat, then another open writes", "", on(creat, read) + &again(r#""WRONLY","CREAT","APPEND""#, "f"), 1),
+        ("creat, then one that only writes", "", on(creat, read) + &again(r#""WRONLY""#, "f"), 1),
+        ("creat, then one that truncates", "", on(creat, read) + &again(r#""WRONLY","TRUNC""#, "f"), 1),
+        ("creat, renamed, and another open writes", "", on(creat, read) + r#"{"lane":0,"op":"rename","path":"f","to":"g"}"# + "\n" + &again(creat, "g"), 1),
+        ("creat, and truncated by its path", "", on(creat, read) + r#"{"lane":0,"op":"truncate","path":"f","len":9}"# + "\n", 1),
+        ("creat, and made anew once gone", "", on(creat, read) + &again(r#""WRONLY","CREAT","EXCL""#, "f"), 0),
+        ("creat, and removed", "", on(creat, read) + r#"{"lane":0,"op":"unlink","path":"f"}"# + "\n", 1),
+        ("creat of it twice, and no write", "", on(creat, read) + &again(creat, "f").replace("write", "read"), 0),
+        ("creat of its own, twice", "\"f\"", on(creat, read) + &again(creat, "f"), 0),
         ("creat of its own", "\"f\"", on(creat, write), 0),
         ("trunc", "", on(r#""WRONLY","CREAT","TRUNC""#, read), 1),
         ("refused trunc", "", on(rw, read) + "{\"lane\":0,\"op\":\"open\",\"fd\":1,\"path\":\"f\",\"flags\":[\"WRONLY\",\"TRUNC\"],\"ret\":\"EACCES\"}\n", 0),
@@ -503,7 +513,7 @@ fn a_file_in_doubt_is_never_removed() {
     };
     std::fs::write(root.join("log"), b"mine").unwrap();
     let (ok, e) = run();
-    assert!(!ok && e.contains("may be your own") && e.contains("--clean-namespaces does not remove it"), "{e}");
+    assert!(!ok && e.contains("may be your own") && e.contains("--clean-namespaces does not remove it") && e.contains("output namespace's root"), "{e}");
     assert_eq!(std::fs::read(root.join("log")).unwrap(), b"mine");
     std::fs::remove_file(root.join("log")).unwrap();
     let (ok, e) = run();
