@@ -115,6 +115,9 @@ impl Written {
 const SIMULTANEOUS: f64 = 0.25; // a save's lanes start together when their first opens fall within this share of its length
 pub const UNKNOWN: &str = "unknown";
 
+/// By how much bursts must be told from one another for whole seconds to tell them.
+const WHOLE_MARGIN: i64 = 5_000_000_000;
+
 /// What settles a verdict made of times, where the trace has none.
 const NEEDS_TIMES: &str = "a trace with each call's time in microseconds (strace -ttt -T, as aeiou-trace capture takes it)";
 
@@ -129,7 +132,7 @@ pub fn times_not_told(header: &Value) -> Option<String> {
     } else {
         return None;
     };
-    Some(format!("{what}: orders are its lines', and what is made of times (a bulk write's saves, what it keeps of them, lags, lifetimes) is undecided or left out; -ttt settles it"))
+    Some(format!("{what}: orders are its lines', and what is made of times (a bulk write's saves, what it keeps of them, lags, lifetimes) is undecided or left out{}; -ttt settles it", if n(export::WHOLE_SECONDS) > 0 { ", but for saves and pauses many seconds long" } else { "" }))
 }
 
 fn ln_refute() -> f64 {
@@ -648,6 +651,8 @@ struct Template {
     untracked: HashSet<u32>,
     /// `Digester::untimed`.
     untimed: bool,
+    /// Its calls' seconds are told.
+    seconds: bool,
 }
 
 /// What a template's calls did to the space its files hold (`DESIGN_REVIEW.md` §3.92): a
@@ -1355,6 +1360,7 @@ impl Digester {
                     life_at: HashMap::default(),
                     called: 0,
                     untimed: false,
+                    seconds: false,
                     born: Vec::new(),
                 });
                 self.templates.insert(key, id);
@@ -2763,13 +2769,16 @@ impl Save {
     }
 }
 
-/// The bursts: an open starting later after the burst than the burst has lasted begins the next.
-fn saves_of(tp: &Template, touches: &[&Touch]) -> Vec<Save> {
+/// The bursts: an open starting later after the burst than the burst has lasted begins the next. With
+/// them, by how little time the nearest of those was told.
+fn saves_of(tp: &Template, touches: &[&Touch]) -> (Vec<Save>, i64) {
+    let mut margin = i64::MAX;
     let mut sorted: Vec<&&Touch> = touches.iter().collect();
     sorted.sort_by_key(|t| t.first);
     let mut out: Vec<Save> = Vec::new();
     let mut lanes: HashSet<i64> = HashSet::default(); // the last save's
     for u in sorted {
+        margin = out.last().map_or(margin, |cur| margin.min(((u.first - cur.last) - (cur.last - cur.first)).abs()));
         match out.last_mut() {
             Some(cur) if u.first - cur.last <= cur.last - cur.first => {
                 cur.last = cur.last.max(u.last);
@@ -2788,7 +2797,7 @@ fn saves_of(tp: &Template, touches: &[&Touch]) -> Vec<Save> {
             }
         }
     }
-    a_directory_a_save(tp, out)
+    (a_directory_a_save(tp, out), margin)
 }
 
 /// The bursts, those of one save's directory joined (RC8): files a pause parts, as rank 0's written
@@ -2925,11 +2934,14 @@ fn by_other_names(retention: &mut Value, notes: &Value) {
 /// checkpoint, which the trace refutes (a rewrite, a read after the first write) but never decides.
 fn bulk_of(tp: &Template, part: &Part) -> Value {
     let touches = part.touches(tp);
-    let saves = if tp.untimed {
+    let (saves, margin) = saves_of(tp, &touches);
+    // whole seconds tell bursts that seconds enough part: each of the three stamps a second early
+    let untimed = tp.untimed && !(tp.seconds && margin >= WHOLE_MARGIN);
+    let saves = if untimed {
         // how many there were is not known: one that holds them all, never told of
         vec![Save { first: i64::MIN, last: i64::MAX, lanes: vec![(0, 0)], processes: vec![(0, 0)], paths: vec![] }]
     } else {
-        saves_of(tp, &touches)
+        saves
     };
     let mut per_path: HashMap<u32, u64> = HashMap::default();
     for p in part.paths(tp) {
@@ -2950,7 +2962,7 @@ fn bulk_of(tp: &Template, part: &Part) -> Value {
             } else {
                 let name = o["name"].as_str().unwrap().to_string();
                 o.insert("verdict".into(), json!("undecided"));
-                o.insert("settles".into(), if tp.untimed { json!(NEEDS_TIMES) } else { json!(format!("a second save: a field keeping its one value over the saves is the same in every save's name; how many values it takes at scale is the fact values:{name}")) });
+                o.insert("settles".into(), if untimed { json!(NEEDS_TIMES) } else { json!(format!("a second save: a field keeping its one value over the saves is the same in every save's name; how many values it takes at scale is the fact values:{name}")) });
             }
             Value::Object(o)
         })
@@ -2972,16 +2984,18 @@ fn bulk_of(tp: &Template, part: &Part) -> Value {
     } else {
         "mixed"
     };
+    // how near to one another lanes start, no whole second tells
+    let verdict = if untimed || tp.untimed && verdict != "one_writer" { "undecided" } else { verdict };
     let (mut lanes, mut spread, mut length, mut interval) = (LogHist::default(), LogHist::default(), LogHist::default(), LogHist::default());
     for (i, sv) in saves.iter().enumerate() {
-        if tp.untimed {
+        if untimed {
             break;
         }
         lanes.add(sv.lanes.len() as u64, 1);
-        add(&mut spread, sv.spread());
-        add(&mut length, sv.last - sv.first);
+        add(&mut spread, told(sv.spread(), tp.untimed));
+        add(&mut length, told(sv.last - sv.first, tp.untimed));
         if i > 0 {
-            add(&mut interval, sv.first - saves[i - 1].first);
+            add(&mut interval, told(sv.first - saves[i - 1].first, tp.untimed));
         }
     }
     // a save written under another name and renamed over the one before (RC4 review): each name
@@ -2991,7 +3005,7 @@ fn bulk_of(tp: &Template, part: &Part) -> Value {
     let mut retention = retention_of(tp, &saves, &touches);
     if retention["deleted"] == 0 && !over.is_empty() {
         retention = json!({"verdict": "keeps", "n": 1, "deleted": over.len(), "unsafe": 0});
-    } else if tp.untimed && retention["deleted"] != 0 {
+    } else if untimed && retention["deleted"] != 0 {
         retention = json!({"verdict": "undecided", "consistent": ["keeps", "unsafe"], "deleted": retention["deleted"], "unsafe": 0, "settles": NEEDS_TIMES});
     }
     let synced = touches.iter().filter(|t| t.synced).count();
@@ -3016,7 +3030,7 @@ fn bulk_of(tp: &Template, part: &Part) -> Value {
     }
     if verdict == "simultaneous" {
         supports.push("every save starts on all its lanes together".into());
-    } else if verdict == "one_writer" && !tp.untimed {
+    } else if verdict == "one_writer" {
         let lane = if saves.iter().all(|s| s.lanes[0].0 == saves[0].lanes[0].0) {
             "lane"
         } else if alone.len() > 1 {
@@ -3042,8 +3056,11 @@ fn bulk_of(tp: &Template, part: &Part) -> Value {
     };
     let mut found = json!({"verdict": verdict, "count": saves.len(), "lanes": hist(&lanes), "start_spread_ns": hist(&spread),
                            "duration_ns": hist(&length), "interval_ns": hist(&interval)});
-    if tp.untimed {
-        (found["verdict"], found["count"], found["settles"]) = (json!("undecided"), Value::Null, json!(NEEDS_TIMES));
+    if untimed {
+        found["count"] = Value::Null;
+    }
+    if verdict == "undecided" {
+        found["settles"] = json!(NEEDS_TIMES);
         found["consistent"] = json!(["one_writer", "simultaneous", "staggered", "mixed"]);
     }
     json!({"fields": fields, "rewrite": rewrite, "sync": {"fsync_share": synced as f64 / touches.len() as f64, "opens": touches.len()},
@@ -3296,7 +3313,7 @@ impl Reader {
             };
             ev.path.iter().chain(&ev.to).try_for_each(|p| crate::trace::no_nul(p)).with_context(|| format!("line {no}"))?;
             if self.d.untimed {
-                (ev.t, ev.dur) = (ev.t + no as i64, 0);
+                (ev.t, ev.dur) = (ev.t + no as i64, told(ev.dur, true));
             }
             self.d.event(&ev);
             // the metrics read the line as the runner does; a line it refuses is counted, not read
@@ -3606,7 +3623,7 @@ pub fn analyze(open: &Opener, first: &str, root: Option<&str>, exclude: &[String
         }
     };
     let untimed = d.untimed;
-    d.by_id.iter_mut().for_each(|t| t.untimed = untimed);
+    d.by_id.iter_mut().for_each(|t| (t.untimed, t.seconds) = (untimed, !header["notes"][export::WHOLE_SECONDS].is_null()));
     let (start, end) = d.span.unwrap_or((0, 0));
     let early = start + (end - start).div_euclid(4);
     let mut parts: Vec<Vec<Part>> = d.by_id.iter().map(|t| parts_of(t, early)).collect();
@@ -5069,6 +5086,7 @@ mod tests {
             lines.push(format!("mkdir(\"/d/m{i}\", 0777) = 0"));
             lines.push(format!("newfstatat(AT_FDCWD</d>, \"/d/m{i}\", {{st_mode=S_IFDIR|0755, st_size=0}}, 0) = 0"));
             lines.push(format!("access(\"/d/m{i}\", F_OK) = 0"));
+            lines.push(format!("rmdir(\"/d/m{i}\") = 0"));
         }
         for i in 0..8 {
             lines.push(open_w(&format!("kv/{i:04}.bin"), 3, ""));
@@ -5081,7 +5099,11 @@ mod tests {
         for stamp in ["", "10:00:01 "] {
             let doc = doc_of_text(&lines.iter().map(|l| format!("9 {stamp}{l}\n")).collect::<String>());
             let (m, k) = (&doc["sites"][0], &doc["sites"][1]);
-            assert_eq!(m["life"]["verdict"], "mkdir > stat > access", "{m}");
+            assert_eq!(m["life"]["verdict"], "mkdir > stat > access > rmdir", "{m}");
+            assert_eq!((&m["lifetime"]["removed"], &m["lifetime"]["ns"]["n"]), (&json!(4), &json!(0)), "no lifetime is known: {m}");
+            // nor does a line's number show in a time
+            let p = &doc["lanes"][0]["phases"][0];
+            assert_eq!([&p["first"], &p["last"], &m["life"]["stages"][1]["first_ns"], &m["life"]["stages"][1]["last_ns"]], [&json!(0); 4], "{m}");
             assert_eq!((&k["kind"], &k["origin"]["verdict"], &k["access"]["read_after_write"]), (&json!("keyed"), &json!("traced"), &json!(8)), "{k}");
             assert_eq!(k["lag"]["ns"]["n"], 0, "no lag is known: {k}");
             assert_eq!(k["lag"]["touches"]["n"], 8);
@@ -5121,6 +5143,51 @@ mod tests {
         // renamed there from a name the trace did not write: from where, and no claim of who wrote it
         let moved = of(&|i| vec![format!("rename(\"/d/in/{i}.part\", \"/d/{}\") = 0", name(i))]);
         assert!(moved.contains("in/{a}.part") && !moved.contains("never written"), "{moved}");
+    }
+
+    /// RC8's review: `strace -t` of a long job tells its saves, a pause of minutes between them, as well
+    /// as -ttt does; not which lanes began together, nor saves a second or two apart.
+    #[test]
+    fn whole_seconds_tell_saves_that_are_minutes_apart() {
+        // `ranks` files of `dur` seconds a save, each made by a lane of its own, a save every `every`;
+        // three kept, the oldest removed as the next is whole
+        let of = |ranks: u32, dur: f64, every: f64, keep: u32, before: f64| {
+            let mut calls = vec![];
+            for s in 0..8u32 {
+                let t = 0.7 + every * f64::from(s);
+                (0..ranks).for_each(|r| file_written(&mut calls, 9 + r, t + f64::from(r) * 0.01, &format!("ckpt/s{s}-{r}.pt"), dur));
+                if s >= keep {
+                    (0..ranks).for_each(|r| calls.push((t + dur + 0.2 - before, 9, format!("unlink(\"/d/ckpt/s{}-{r}.pt\") = 0", s - keep))));
+                }
+            }
+            let fine = traced(&[10, 11], FORK, calls);
+            let whole: String = fine
+                .lines()
+                .map(|l| {
+                    let mut p = l.splitn(3, ' ');
+                    let (pid, t, call) = (p.next().unwrap(), p.next().unwrap().parse::<f64>().unwrap() as u64 % 86_400, p.next().unwrap());
+                    format!("{pid} {:02}:{:02}:{:02} {call}\n", t / 3600, t / 60 % 60, t % 60)
+                })
+                .collect();
+            [fine, whole].map(|t| doc_of_text(&t)["sites"][0].take())
+        };
+        let [f, w] = of(1, 41.0, 600.0, 3, 0.0);
+        assert_eq!((&w["saves"]["verdict"], &w["saves"]["count"], &w["saves"]["interval_ns"]), (&json!("one_writer"), &json!(8), &f["saves"]["interval_ns"]), "{w}");
+        assert_eq!((&w["retention"], &w["retention"]["n"]), (&f["retention"], &json!(3)));
+        assert!((w["saves"]["duration_ns"]["mean"].as_f64().unwrap() - 41e9).abs() <= 1e9, "{w}");
+        // several lanes: how many saves, and what is kept, not how they start
+        let [f, w] = of(3, 41.0, 600.0, 3, 0.0);
+        assert_eq!((&f["saves"]["verdict"], &w["saves"]["verdict"], &w["saves"]["count"]), (&json!("simultaneous"), &json!("undecided"), &json!(8)), "{w}");
+        assert_eq!(w["retention"], f["retention"]);
+        assert!(w["saves"]["settles"].as_str().unwrap().contains("-ttt") && !w["label"]["supports"].to_string().contains("together"), "{w}");
+        // the one before removed within the second the next is made whole in: the lines tell
+        assert_eq!(of(1, 41.0, 600.0, 1, 0.0).map(|s| s["retention"]["verdict"].clone()), ["keeps", "keeps"]);
+        assert_eq!(of(1, 41.0, 600.0, 1, 0.3).map(|s| s["retention"]["verdict"].clone()), ["unsafe", "unsafe"]);
+        // pauses of a few seconds more than a save, and files of a second: not told
+        for (dur, every) in [(10.0, 24.0), (0.5, 600.0)] {
+            let [_, w] = of(2, dur, every, 3, 0.0);
+            assert_eq!((&w["saves"]["verdict"], &w["saves"]["count"], &w["retention"]["verdict"]), (&json!("undecided"), &Value::Null, &json!("undecided")), "{w}");
+        }
     }
 
     /// An open that failed is a call on its path and opened nothing (RC2, 2026-12-29): counted

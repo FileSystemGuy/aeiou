@@ -78,7 +78,9 @@ error once their output is written; the trace's digest holds none of it. `-ttt -
 for `--chain-gap-us`, for `export`'s timings, and for what `digest` makes of times (`-tt` serves it
 too): without times, or with whole seconds (`-t`), it warns on standard error and in its notes
 (`times_not_told`), takes every order from the lines, and leaves a bulk write's saves and what it
-keeps of them undecided and lags and lifetimes out. A trace with clock times (`-t`, `-tt`) may
+keeps of them undecided and lags and lifetimes out; whole seconds still tell how many saves there
+were, their interval, and what was kept where every save and every pause told them apart by five
+seconds or more, and that one process wrote them, never whether lanes began together. A trace with clock times (`-t`, `-tt`) may
 run past midnight: a time more than twelve hours before the latest is the next day's.
 The command names `-Y` puts behind process numbers are read past.
 

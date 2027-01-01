@@ -195,3 +195,22 @@ not here until the user has accepted it.
   digest::tests::writers_that_end_before_the_next_are_one,
   objectlog::tests::a_request_s_thread_is_its_process_s; the reviewer's afork, restart, and
   s3pool are one_writer again.
+
+## 15. A trace without times, or of whole seconds, was digested as if every call were at once
+
+- **Level:** S2, common
+- **Where:** runner/aeiou/src/digest.rs Reader::line, bulk_of, keyed_of, metadata_of; export.rs;
+  strace.rs Tracer::line; bin/aeiou_trace.rs
+- **Found by:** The finder of area trace, round 7
+- **Defect:** With no stamps or strace -t, eight checkpoints were one or two saves, a bulk write
+  became a keyed site, and lives were alphabetical, with no warning.
+- **Fix:** A warning on stderr and the note times_not_told; orders are the lines'; saves, and a
+  retention with deletions, are undecided until -ttt; lags and lifetimes are left out. Whole
+  seconds are told by the stamps' text. Mended after the review: where 5 s or more tell every
+  burst of a -t trace from the next, the saves, their interval, retention, and one writer are
+  said again.
+- **Evidence:** digest::tests::a_trace_without_times_says_so_and_keeps_the_lines_order failed
+  before; trace_tool::a_trace_of_whole_seconds_is_warned_of_by_digest. Six programs traced with
+  and without times now have the same site kinds. The mend:
+  digest::tests::whole_seconds_tell_saves_that_are_minutes_apart; the reviewer's long.t.t reads
+  as its -ttt twin.

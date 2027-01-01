@@ -1237,7 +1237,9 @@ trace decides, `memory` and `dependency`). A trace with no times, or whole secon
 (`times_not_told`, from the header's notes `lines_without_timestamps` and, of an strace's own
 stamps, `lines_with_whole_seconds`; since 2026-12-31, RC8), is read with each call at its
 line's number, so every order, `early`'s quarter included, is the lines', and a bulk write's
-`saves` (its `count` null) and a `retention` with deletions are undecided. `facts_of` names each part's facts
+`saves` (its `count` null) and a `retention` with deletions are undecided, but for whole seconds
+where every burst is told from the next by `WHOLE_MARGIN` (5 s) or more: then only whether the
+lanes began together is. `facts_of` names each part's facts
 (`candidates` and `passes`; `keys` and `requests`; `values:<field>` per int field not
 constant, `passes`, `keep`, and `writers` for one writer; none for a restore; `size`
 and `requests`), `fact_check` holds each to the part, `questions_of` a site's questions
