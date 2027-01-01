@@ -113,6 +113,19 @@ import gaps
 BLOCK = 64                                            # tokens per hash id
 
 
+WHOLE = ("its block ids hold over the whole trace, and the kit takes what a prompt shares from its own session's prompts only: what its sessions "
+         "share would be each one's own. To take it without that, say so in the file: blocks \"session\" in a prompt trace's first line, "
+         "hash_id_scope \"local\" in each session of an AgentX corpus")
+
+
+def own_ids(line, path):
+    """The session on a line of the corpus at `path`, its block ids its own."""
+    d = json.loads(line)
+    if d.get("hash_id_scope") == "global":
+        raise SystemExit("%s: %s" % (path, WHOLE))
+    return d
+
+
 def shares(values, n):
     v = sorted(values)
     n = min(n, len(v))
@@ -200,7 +213,7 @@ def main_blocks(path):
     with open(path) as f:
         for line in f:
             flat = []
-            flatten(json.loads(line)["requests"], flat)
+            flatten(own_ids(line, path)["requests"], flat)
             cuts(flat, kept)
     return most_kept(kept)
 
@@ -247,7 +260,7 @@ def walk(path, traces, chunk_tokens, context, played=None, main=0):
                 break
             stores = collections.defaultdict(set)     # the session's store per model (one under a replay)
             flat = []
-            flatten(json.loads(line)["requests"], flat)
+            flatten(own_ids(line, path)["requests"], flat)
             sys_blocks = collections.Counter()         # per store, the session's shared prefix, in blocks: the longest a sub-agent's first prompt found stored
             lead = prefixes(flat, per, main, played is not None)
             kinds = {}                                 # chain -> its kind

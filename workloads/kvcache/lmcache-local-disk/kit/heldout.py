@@ -285,9 +285,12 @@ def generate(D, seed):
 
 
 def of_blocks(doc, path):
-    """`doc`, a common prompt trace's header or a fit, when its blocks are of `BL` tokens: everything here counts a block as so many."""
+    """`doc`, a common prompt trace's header or a fit, when its blocks are of `BL` tokens and its block ids each session's own:
+    everything here counts a block as so many, and keys it by its session."""
     if doc.get('block_tokens', BL) != BL:
         raise ValueError('%s: its blocks are of %s tokens, and the kit replays blocks of %d' % (path, doc['block_tokens'], BL))
+    if doc.get('blocks') == 'trace':
+        raise ValueError('%s: %s' % (path, agentx.WHOLE))
     return doc
 
 
