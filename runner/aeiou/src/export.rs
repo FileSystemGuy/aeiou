@@ -321,6 +321,11 @@ fn looks(e: &Event) -> bool {
     matches!(e.op, "stat" | "access") || e.op == "open" && !e.flags.as_ref().is_some_and(|f| f.contains(&"CREAT"))
 }
 
+/// Whether an op is an open that makes a file or keeps the one it finds: neither cuts it nor is refused for it.
+fn keeps(e: &Event) -> bool {
+    e.op == "open" && !looks(e) && !e.flags.as_ref().is_some_and(|f| f.contains(&"TRUNC") || f.contains(&"EXCL"))
+}
+
 /// `p` and every path below it, of `m`'s.
 pub(crate) fn under<T>(m: &BTreeMap<String, T>, p: &str) -> Vec<String> {
     if m.is_empty() {
@@ -359,13 +364,17 @@ pub struct Exporter {
     /// The paths a call showed there that the trace had not made.
     seen: HashSet<String>,
     /// The paths the trace made, each with its place among them, its first making, and
-    /// whether that was a call that fails where one is there.
-    creates: BTreeMap<String, (usize, End, bool)>,
+    /// whether that was a call that fails where one is there; and whether it was an open that keeps one
+    /// there (`CREAT`, no `EXCL` or `TRUNC`).
+    creates: BTreeMap<String, (usize, End, bool, bool)>,
     listed: usize,
     /// What the trace made that is there now, each with its making; and what it renamed there and
     /// did not make (`renamed`).
     own: BTreeMap<String, End>,
     brought: BTreeMap<String, ()>,
+    /// Every path the trace ever renamed something to that it had not made, or not for certain, with the last
+    /// such rename's end: nothing said of the name before, or since, tells that no person's file is there.
+    taken: BTreeMap<String, End>,
     /// The paths the trace renamed away and had not made: what was below before the trace is not
     /// known (a directory it removed was empty, and what emptied it is shown).
     gone: HashSet<String>,
@@ -381,11 +390,9 @@ pub struct Exporter {
     /// person's looks the same, so the header lists them apart.
     unsure: HashSet<String>,
     /// The paths a call found nothing at (`nothing_at`), with when the first such returned, and whether the
-    /// trace shows all that may have put a file there by now (`Tracer::shows_all`), or all but the renames
-    /// in flight.
+    /// trace shows all that may have put a file there by now (`Tracer::shows_all`).
     absent: HashMap<String, f64>,
     pub(crate) shows_all: bool,
-    pub(crate) shows_rest: bool,
     /// Whether the trace is of one node so far: another's clock does not order its writes.
     pub(crate) one_node: bool,
     in_doubt: BTreeMap<String, ()>,
@@ -408,10 +415,12 @@ pub struct Exporter {
     named: BTreeMap<String, usize>,
     /// The paths the trace made and then removed or renamed, each with that call's line and its end.
     left: HashMap<String, (usize, End)>,
-    /// Of the call being read: a `stat` that showed bytes; and whether the trace shows whatever else may
-    /// have made the name it makes (`Tracer::shows_else`).
+    /// Of the call being read: a `stat` that showed bytes; whether the trace shows whatever else may
+    /// have made the name it makes (`Tracer::shows_else`), and the names it finds or takes away, where that
+    /// is asked (`overlaps`).
     pub(crate) bytes: bool,
     pub(crate) no_other: bool,
+    pub(crate) alone: bool,
     moves: BTreeMap<usize, (Place, Moved)>,
     /// The lines of the second pass, until the driver takes them.
     pub queue: Vec<Event>,
@@ -459,6 +468,7 @@ impl Exporter {
             listed: 0,
             own: BTreeMap::new(),
             brought: BTreeMap::new(),
+            taken: BTreeMap::new(),
             gone: HashSet::new(),
             moved_to: Vec::new(),
             fresh: BTreeMap::new(),
@@ -466,7 +476,6 @@ impl Exporter {
             unsure: HashSet::new(),
             absent: HashMap::new(),
             shows_all: false,
-            shows_rest: false,
             one_node: true,
             in_doubt: BTreeMap::new(),
             sizes: BTreeMap::new(),
@@ -482,6 +491,7 @@ impl Exporter {
             left: HashMap::new(),
             bytes: false,
             no_other: false,
+            alone: false,
             moves: BTreeMap::new(),
             queue: Vec::new(),
             missing: Vec::new(),
@@ -772,16 +782,19 @@ impl Exporter {
 
     /// The first pass's bookkeeping of a name another lane found while the call that makes it, a `rename`, a
     /// `mkdir`, or an open with `O_CREAT`, had begun and not returned (RC10): a poller's `stat` of a file
-    /// handed over by a rename. Where a call was told before that nothing is there (or the trace had made it
-    /// before, and removed it, or made a directory above it), and nothing but such calls has shown it since, they found what this one
+    /// handed over by a rename. Where nothing of a person's can have been there (`empty_at`), and nothing but
+    /// such calls has shown it since, they found what this one
     /// made: it is not one `seen`, and its line is written before the first of theirs, which is returned.
+    /// Not for an open that keeps what it finds (a log appended to): it may have found another program's.
     /// Not where its lane, what it renames, or a directory it is in has had a line since; nor for an open,
     /// where bytes were found before it returned, which it cannot have written.
     fn met(&mut self, index: usize, issued: Option<f64>, e: &Event, before_it: Option<usize>) -> Option<usize> {
         let p = e.path.as_ref()?;
         let creat = e.op == "open" && !looks(e);
         let mut at = None;
-        if creat || matches!(e.op, "mkdir" | "rename") {
+        if creat && keeps(e) {
+            self.found.remove(p);
+        } else if creat || matches!(e.op, "mkdir" | "rename") {
             let to = e.to.as_ref().unwrap_or(p);
             let keys = if e.op == "rename" { under(&self.found, to) } else { vec![to.clone()] };
             let met: Vec<(String, Found)> = keys.into_iter().filter_map(|k| self.found.get(&k).map(|f| (k.clone(), *f))).filter(|(_, f)| before(issued, e.lane, f.1) && !(creat && f.2)).collect();
@@ -800,9 +813,9 @@ impl Exporter {
             }
             self.found.remove(to);
         } else if let (true, Some(i)) = (looks(e), issued) {
-            let above = || p.match_indices('/').any(|(i, _)| self.found.contains_key(&p[..i]) || self.own.contains_key(&p[..i]));
-            let absent = || self.absent.contains_key(p) || self.creates.contains_key(p) || above();
-            if !self.seen.contains(p) && !self.own.contains_key(p) && absent() {
+            // (one below a directory so found goes as that does)
+            let above = || !self.strange(p) && p.match_indices('/').any(|(i, _)| self.found.contains_key(&p[..i]));
+            if !self.seen.contains(p) && !self.own.contains_key(p) && (self.empty_at(p, f64::INFINITY) || above()) {
                 self.found.insert(p.clone(), (index, (i + e.dur as f64 / 1e9, e.lane), self.bytes));
             }
         }
@@ -859,7 +872,7 @@ impl Exporter {
                 let (fd, n) = (e.fd.unwrap(), self.listed);
                 self.opens[fd].of = self.fresh.get(p).copied();
                 if self.opens[fd].creat {
-                    self.make(p, end, has("EXCL"));
+                    self.make(p, end, has("EXCL"), keeps(e));
                 }
                 if self.listed > n && !has("EXCL") && !has("TRUNC") {
                     if !self.was_absent(p) {
@@ -873,7 +886,7 @@ impl Exporter {
                 }
                 self.found(p, issued, e.lane, left);
             }
-            "mkdir" if ok => self.make(p, end, true),
+            "mkdir" if ok => self.make(p, end, true, false),
             "rename" if ok => self.renamed(p, e.to.as_deref().unwrap_or_default(), issued, end),
             "unlink" | "rmdir" if ok => {
                 self.doubt(p, issued, e.lane);
@@ -1028,8 +1041,9 @@ impl Exporter {
 
     /// `p` made by an open or a `mkdir` that returned at `end.0` on lane `end.1`. An open that would
     /// have opened a file there (not `sure`) made it unless a call showed one there, or it is in a
-    /// directory the trace brought there and did not make, whose contents it does not show.
-    fn make(&mut self, p: &str, end: End, sure: bool) {
+    /// directory the trace brought there and did not make, whose contents it does not show. `keeps`: it is
+    /// such an open and does not cut what is there either.
+    fn make(&mut self, p: &str, end: End, sure: bool, keeps: bool) {
         if sure {
             self.brought.remove(p);
         } else {
@@ -1039,27 +1053,52 @@ impl Exporter {
             }
         }
         self.own.insert(p.to_string(), end);
-        self.list(p, end, sure);
+        self.list(p, end, sure, keeps);
     }
 
     /// `p`, made by the trace, is what `--clean-namespaces` may remove, unless an earlier call
     /// found one there (an atomic replace of a file the application had read), or it is at or below
     /// a path of `gone`: `mv out out.old; mkdir out; >out/a` over an `out/a` that was there.
-    fn list(&mut self, p: &str, end: End, sure: bool) {
+    fn list(&mut self, p: &str, end: End, sure: bool, keeps: bool) {
         let unknown = || !self.gone.is_empty() && p.char_indices().filter(|c| c.1 == '/').map(|c| &p[..c.0]).chain([p]).any(|d| self.gone.contains(d));
         if !self.seen.contains(p) && !self.creates.contains_key(p) && !unknown() {
             self.listed += 1;
-            self.creates.insert(p.to_string(), (self.listed, end, sure));
+            self.creates.insert(p.to_string(), (self.listed, end, sure, keeps));
         }
     }
 
+    /// Whether a rename ever brought what the trace had not made to `p`, or to a directory above it.
+    fn strange(&self, p: &str) -> bool {
+        !self.taken.is_empty() && p.match_indices('/').map(|(i, _)| &p[..i]).chain([p]).any(|d| self.taken.contains_key(d))
+    }
+
+    /// What proves that nothing of a person's can have been at `p` at time `at` or since (RC10), asked where
+    /// the trace shows every call that may put something there and has none in flight (`alone`, `no_other`):
+    /// (1) at a time before `at` nothing was there but what the trace made: a call had been told that nothing
+    /// is at `p`, or one of the trace's had returned that made `p` itself (not an open that keeps what is
+    /// there), or made a directory above it, which was empty then; (2) no call has shown something there
+    /// since that the trace had not made; and (3) no rename has ever brought such a thing there, in a
+    /// directory above it neither. What a program the trace does not show put there after (1) is not told.
+    fn empty_at(&self, p: &str, at: f64) -> bool {
+        let made = |d: &str| self.own.get(d).is_some_and(|e| e.0 <= at) || !self.seen.contains(d) && self.creates.get(d).is_some_and(|c| c.1.0 <= at);
+        let above = || p.match_indices('/').rev().map(|(i, _)| &p[..i]).find(|d| made(d) || self.seen.contains(*d)).is_some_and(made);
+        let told = || self.absent.get(p).is_some_and(|a| *a <= at) || self.creates.get(p).is_some_and(|c| !c.3 && c.1.0 <= at);
+        !self.seen.contains(p) && !self.strange(p) && !self.renames_left_out() && (told() || above())
+    }
+
     /// Whether a call issued at `issued` on `lane` may have met another `p` than the one made by a call that
-    /// returned at `end`: it had begun by then, and not after a call was told that nothing is there, or after
-    /// one of the trace's had made a directory above it (RC10:
-    /// of several processes that poll for a file, one's `stat` in flight as it is made took it off the list).
+    /// returned at `end`: it had begun by then, and `p` is not shown to have been empty as it began (RC10: of
+    /// several processes that poll for a file, one's `stat` in flight as it is made took it off the list),
+    /// or was made by an open that keeps what it finds.
     fn may_precede(&self, p: &str, issued: Option<f64>, lane: usize, end: End) -> bool {
-        let empty = |i: f64| self.absent.get(p).is_some_and(|a| *a <= i) || p.match_indices('/').any(|(k, _)| self.own.get(&p[..k]).is_some_and(|d| d.0 <= i));
-        before(issued, lane, end) && !(self.shows_rest && !self.renames_left_out() && issued.is_some_and(empty))
+        before(issued, lane, end) && !(self.alone && self.creates.get(p).is_none_or(|c| !c.3) && issued.is_some_and(|i| self.empty_at(p, i)))
+    }
+
+    /// Whether `may_precede` may be asked of a call on `p` issued at `issued`, and below it where it takes `p` away.
+    pub(crate) fn overlaps(&self, p: &str, issued: Option<f64>, takes: bool) -> bool {
+        let (Some(i), Ok(p), true) = (issued, self.rel(p), self.first_pass()) else { return false };
+        let met = |k: &str| self.creates.get(k).is_some_and(|c| c.1.0 > i) || self.own.get(k).is_some_and(|e| e.0 > i);
+        met(&p) || takes && (under(&self.creates, &p).iter().any(|k| met(k)) || under(&self.own, &p).iter().any(|k| met(k)))
     }
 
     /// `p` was removed or renamed by a call issued at `issued`: where that was before the call that
@@ -1097,6 +1136,8 @@ impl Exporter {
         let sure: Vec<bool> = under(&self.own, p).iter().map(|k| !self.may_precede(k, issued, end.1, self.own[k])).collect();
         let own: Vec<(String, End)> = under(&self.own, p).into_iter().zip(sure).map(|(k, sure)| (at(&k), self.own.remove(&k).unwrap(), sure)).filter(|o| o.2).map(|o| (o.0, o.1)).collect();
         let brought: Vec<String> = under(&self.brought, p).iter().map(|k| at(k)).collect();
+        let taken: Vec<String> = under(&self.taken, p).iter().map(|k| at(k)).collect();
+        self.taken.extend(taken.into_iter().map(|k| (k, end)));
         for k in [p, to] {
             forget_under(&mut self.brought, k);
         }
@@ -1114,12 +1155,13 @@ impl Exporter {
                 self.moved_to.push(to.to_string());
             }
             self.brought.insert(to.to_string(), ());
+            self.taken.insert(to.to_string(), end);
         }
         for k in doubtful {
             self.in_doubt.insert(k, ());
         }
         for (k, _) in own {
-            self.list(&k, end, true);
+            self.list(&k, end, true, false);
             self.own.insert(k, end);
         }
     }

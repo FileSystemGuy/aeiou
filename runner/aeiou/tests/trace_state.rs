@@ -960,7 +960,6 @@ fn a_name_found_before_the_call_that_makes_it_returned_is_the_traces() {
         ("a mkdir", with(&[], &[none, mk, empty, mkd]), &["q"], Some("stat")),
         ("a mkdir another was refused for too", with(&[], &[none, mk, empty, r#"3 mkdir("/d/q", 0755) = -1 EEXIST (File exists)"#, mkd]), &["q"], Some("stat")),
         ("an open that truncates", with(&[], &[none, cr, empty, crd, "1 close(3</d/q>) = 0"]), &["q"], Some("stat")),
-        ("an open that appends", with(&[], &[none, &ap, empty, crd]), &["q"], Some("stat")),
         ("an open with O_EXCL", with(&[], &[none, &excl, empty, crd]), &["q"], Some("stat")),
         ("a directory of the trace's", with(&dir, &[none, ren, there, &x, done]), &["t", "t/x", "q", "q/x"], Some("stat")),
         ("a file in one, polled for itself", with(&dir, &[&nx, ren, &x, done]), &["t", "t/x", "q", "q/x"], Some("stat")),
@@ -978,6 +977,8 @@ fn a_name_found_before_the_call_that_makes_it_returned_is_the_traces() {
         ("found before the rename began", with(&tmp, &[none, there, ren, done]), &["t"], None),
         ("the rename refused", with(&tmp, &[none, ren, there, "1 <... rename resumed>) = -1 EACCES (Permission denied)"]), &["t"], None),
         ("bytes an open cannot have written", with(&[], &[none, cr, there, crd]), &[], None),
+        ("an open that appends", with(&[], &[none, &ap, empty, crd]), &[], None),
+        ("one that makes or keeps", with(&[], &[none, &cr.replace("|O_TRUNC", ""), empty, crd]), &[], None),
         ("another rename to it in flight", with(&tmp, &[none, r#"4 rename("/d/a", "/d/q" <unfinished ...>"#, ren, there, done]), &["t"], None),
         ("another of the directory it is in", with(&tmp, &[none, r#"4 rename("/d/a", "/d" <unfinished ...>"#, ren, there, done]), &["t"], None),
         ("lost events", with(&tmp, &["--- aeiou: 3 event(s) lost", none, ren, there, done]), &["t"], None),
@@ -1007,6 +1008,47 @@ fn a_name_found_before_the_call_that_makes_it_returned_is_the_traces() {
         for lane in 0..5 {
             let t: Vec<i64> = l.iter().filter(|e| e["lane"] == lane).map(|e| e["t"].as_i64().unwrap()).collect();
             assert!(t.is_sorted(), "{name}: {t:?}");
+        }
+    }
+}
+
+/// What is at a name is taken for the trace's, where a call that looked at it or moved it overlapped the one that
+/// made it, only where nothing of a person's can have been there (RC10's own fix listed them): not once a rename
+/// brought such a thing to the name, or to a directory above it, though a call was told before that nothing is
+/// there or the directory is the trace's; nor for an open that keeps what it finds.
+#[test]
+fn a_persons_file_is_not_the_traces_by_a_call_told_earlier_that_none_was_there() {
+    let none = |n: &str| format!(r#"1 stat("/d/{n}", 0x7ffe) = -1 ENOENT (No such file or directory)"#);
+    let mv = |lane: u32, a: &str, b: &str| format!(r#"{lane} rename("/d/{a}", "/d/{b}") = 0"#);
+    let excl = |n: &str| format!(r#"1 openat(AT_FDCWD</d>, "{n}", O_WRONLY|O_CREAT|O_EXCL, 0644) = 3</d/{n}>"#);
+    let [mvs, mvd] = ["2 rename(\"/d/SLOT\", \"/d/done\" <unfinished ...>", "2 <... rename resumed>) = 0"];
+    let taken = |n: &str| mvs.replace("SLOT", n);
+    let mk = |n: &str| format!(r#"1 mkdir("/d/{n}", 0755) = 0"#);
+    for (name, calls, creates, moved) in [
+        ("a name a person's file was moved to", vec![none("slot"), mv(1, "mine", "slot"), taken("slot"), excl("slot"), mvd.into()], json!([]), json!(["slot", "done"])),
+        ("one in a directory the trace made", vec![mk("w"), mv(1, "mine", "w/slot"), taken("w/slot"), excl("w/slot"), mvd.into()], json!(["w"]), json!(["w/slot", "done"])),
+        ("one in a directory moved there", vec![none("x"), none("x/f"), mv(1, "dir", "x"), taken("x/f"), excl("x/f"), mvd.into()], json!([]), json!(["x", "done"])),
+        ("one moved on with the directory it is in", vec![mk("w"), mv(1, "mine", "w/f"), mv(1, "w", "v"), taken("v/f"), excl("v/f"), mvd.into()], json!(["w", "v"]), json!(["w/f", "done"])),
+        ("shown there since by another program", vec![none("slot"), r#"3 stat("/d/slot", {st_mode=S_IFREG|0644, st_size=5, ...}) = 0"#.into(), taken("slot"), excl("slot"), mvd.into()], json!([]), json!(["done"])),
+        ("moved there by a rename in flight", vec![none("slot"), r#"4 rename("/d/mine", "/d/slot" <unfinished ...>"#.into(), taken("slot"), excl("slot"), mvd.into()], json!([]), json!(["done"])),
+        ("the trace's own, told so", vec![none("slot"), taken("slot"), excl("slot"), mvd.into()], json!(["slot", "done"]), Value::Null),
+    ] {
+        let h = exported_only("strange", &strace(&calls.iter().map(String::as_str).collect::<Vec<_>>()));
+        assert_eq!((h["creates"].clone(), h["moved_to"].clone()), (creates, moved), "{name}: {h}");
+    }
+    // a log another program made since: 500 bytes no call of the trace's wrote
+    let (app, appd) = (r#"2 openat(AT_FDCWD</d>, "log", O_WRONLY|O_CREAT|O_APPEND, 0644 <unfinished ...>"#, "2 <... openat resumed>) = 3</d/log>");
+    let (w, c) = (r#"2 write(3</d/log>, ""..., 2) = 2"#, "2 close(3</d/log>) = 0");
+    let none = none("log");
+    for (name, calls) in [
+        ("a stat begun before", vec![&none, r#"1 stat("/d/log",  <unfinished ...>"#, app, appd, r#"1 <... stat resumed>{st_mode=S_IFREG|0644, st_size=500, ...}) = 0"#, w, c]),
+        ("an access", vec![&none, app, r#"1 access("/d/log", F_OK) = 0"#, appd, w, c]),
+        ("one that reads it", vec![&none, app, r#"1 openat(AT_FDCWD</d>, "log", O_RDONLY) = 4</d/log>"#, r#"1 read(4</d/log>, ""..., 4096) = 500"#, appd, w, c]),
+    ] {
+        for flags in ["O_WRONLY|O_CREAT|O_APPEND", "O_WRONLY|O_CREAT", "O_RDWR|O_CREAT|O_CLOEXEC"] {
+            let calls: Vec<String> = calls.iter().map(|l| l.replace("O_WRONLY|O_CREAT|O_APPEND", flags)).collect();
+            let h = exported_only("log", &strace(&calls.iter().map(String::as_str).collect::<Vec<_>>()));
+            assert_eq!(h["creates"], json!([]), "{name}, {flags}: {h}");
         }
     }
 }

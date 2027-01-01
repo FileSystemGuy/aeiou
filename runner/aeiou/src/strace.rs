@@ -3253,11 +3253,11 @@ impl Tracer {
                         self.nothing_at(dir, &a[pi], p, done);
                     }
                     let (all, one) = (told && self.shows_all(), self.one_node());
-                    let rest = self.shows_but_renames();
+                    let alone = self.export.as_ref().unwrap().overlaps(p, when.1, false) && self.shows_else(p);
                     let finds = ret >= 0 && flags.contains("O_CREAT") && self.export.as_ref().unwrap().finds();
                     let no_other = finds && told && self.shows_else(p);
                     let ex = self.export.as_mut().unwrap();
-                    (ex.shows_all, ex.shows_rest, ex.one_node, ex.no_other, ex.bytes) = (all, rest, one, no_other, false);
+                    (ex.shows_all, ex.alone, ex.one_node, ex.no_other, ex.bytes) = (all, alone, one, no_other, false);
                     if let Some(r) = &resolve {
                         // how the path was resolved, never what the open does to the file
                         ex.note(&format!("not_exported:openat2:resolve {r}"), 1);
@@ -3841,11 +3841,13 @@ impl Tracer {
                     if err == Some("ENOENT") && matches!(kind, "stat" | "access" | "unlink") {
                         self.nothing_at(di.map(|d| a[d].as_str()), &a[pi], p, done);
                     }
-                    let rest = self.shows_but_renames();
+                    let asked = self.export.as_ref().unwrap();
+                    let alone = [Some(p), to.as_ref()].into_iter().flatten().any(|p| asked.overlaps(p, when.1, kind == "rename" || kind == "unlink"));
+                    let alone = alone && [Some(p), to.as_ref()].into_iter().flatten().all(|p| self.shows_else(p));
                     let made = if kind == "mkdir" { Some(p.as_str()) } else { to.as_deref() };
                     let no_other = ret == 0 && self.export.as_ref().unwrap().finds() && made.is_some_and(|m| self.shows_else(m));
                     let ex = self.export.as_mut().unwrap();
-                    (ex.shows_rest, ex.no_other, ex.bytes) = (rest, no_other, kind == "stat" && a.iter().any(|x| has_bytes(x)));
+                    (ex.alone, ex.no_other, ex.bytes) = (alone, no_other, kind == "stat" && a.iter().any(|x| has_bytes(x)));
                     ex.path_op(when, kind, name, p, a, pi, to.as_deref(), err)?;
                 }
             }

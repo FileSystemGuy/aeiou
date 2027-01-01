@@ -3287,13 +3287,15 @@ Lines: a header, then one op per line in the order the calls returned; but since
 with `EEXIST` for it that returned first, which a replay would have let make it and then failed on
 the one that did. Where its lane had a line since, or its directory was made since, those of them
 that are still their lane's last are written after it instead, so every lane's lines keep their order.
-Since 2027-01-01 (RC10) so is a `rename`, a `mkdir`, or an open with `O_CREAT` that made a name which others
+Since 2027-01-01 (RC10) so is a `rename`, a `mkdir`, or an open with `O_CREAT` and `O_EXCL` or `O_TRUNC` that made a name which others
 found (a `stat`, an `access`, an open) before it returned, as a process does that polls for a file handed over by a rename: its line
 is before the first of theirs, and the name is the trace's (until then it was taken for the application's data, in no
-list, and no tree served the replay). That is so only where the name was shown not to be there before
-(a call was told `ENOENT` at it, or the trace had made it and removed it, or made a directory above it), where the call that
-found it overlapped in time the one that made it, and where nothing else shown, lost, or in flight may have made it: not in
-a set of several nodes, nor by stamps of whole seconds. Otherwise all is as it was. And a `stat`, an `access`, or an open that found a
+list, and no tree served the replay). That is so only where nothing of a person's can have been at the name (`empty_at`): a call was told `ENOENT` at it,
+or the trace had made it and removed it, or made a directory above it; no call has shown something there since that the trace had not made; and no
+rename ever brought such a thing to the name, or to a directory above it. The call that
+found it must overlap in time the one that made it, and nothing else lost or in flight may have made it: not in
+a set of several nodes, nor by stamps of whole seconds. Otherwise all is as it was: so for an open with `O_CREAT` alone or with `O_APPEND`, which keeps what
+it finds, another program's log too. A file that a program the trace does not show puts there after that `ENOENT` is not told from the trace's. And a `stat`, an `access`, or an open that found a
 path of the trace's and returned after the call that removed or renamed it, but had begun before that returned (one of several workers that
 take files from one queue), is written before that call.
 The metrics of the strace keep the order of the returns, so those of such an export can differ from them in the reuse and popularity of a file opened before its rename returned.
@@ -3396,8 +3398,8 @@ back before the second.
   file lists). A call refused because the path was there (`EEXIST`, `EISDIR`, `ETXTBSY`, `ENOTEMPTY`; a
   `mkdir`'s too since 2026-12-31, RC7) shows it, whatever the trace makes there later, and where the
   trace leaves it in doubt the path is not listed: one removed by a call that began before the
-  call that made it returned (since 2027-01-01, RC10, not where that call began after one was told that nothing is there, or after
-  the trace had made a directory above it: one of several processes that poll for a file, whose `stat` was in flight as it was made, took it off the list). Of several that raced to make a path, those refused, where the call that made it had begun
+  call that made it returned (since 2027-01-01, RC10, not where, as that call began, nothing of a person's can have been there, as said above of a name found early,
+  and the call that made it cut or refused what it found: one of several processes that poll for a file, whose `stat` was in flight as it was made, took it off the list). Of several that raced to make a path, those refused, where the call that made it had begun
   before the first of them returned and nothing removed it or a directory above it since, were refused for what it made: it is listed. A `link`, a `chmod`, a
   `chown`, or a `utime` that succeeded shows its path too, though the export leaves the call out.
   ~~A `rename`'s destination is listed.~~ Since 2026-12-31 (`DESIGN_REVIEW.md` §3.58) it is listed only
