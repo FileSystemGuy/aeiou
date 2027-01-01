@@ -2237,8 +2237,10 @@ const P_ORDERED: f64 = 1e-4;
 
 /// The verdict of pairs: `sequential` when nine in ten step by one step (`step`, 1 a scan of
 /// the set, more a lane's share of a scan split among lanes), or by one and one other, its `skip`
-/// (a scan split among lanes by the batch); `other` where a shuffle all but
-/// never makes the ascents, the turns, or the commonest step they have (`p_shuffled`, less than
+/// (a scan split among lanes by the batch), and none goes back, as the steps between shuffled
+/// blocks of neighbours do; undecided where nine in ten step by one step and some go back, or where
+/// so few skips would all go forward by chance, each as a coin falls (RC9); `other` where a shuffle
+/// all but never makes the ascents, the turns, or the commonest step they have (`p_shuffled`, less than
 /// `P_ORDERED`); `permuted` where it does so `P_REFUTE` of the time or more, or the pairs are
 /// more than `MANY_PAIRS`; else undecided (RC5: until then a share of ascents near a half was a
 /// shuffle, as two scans in turn have, and any share was near it below ten pairs).
@@ -2255,16 +2257,26 @@ fn order_verdict(out: &mut Value, (pairs, asc, one, steps): (i64, i64, i64, BTre
     // the commonest step, the smallest among equals
     let (step, n) = steps.iter().fold((0i64, 0i64), |best, (&k, &c)| if c > best.1 { (k, c) } else { best });
     if n as f64 / pairs as f64 >= 0.9 {
-        out["verdict"] = json!("sequential");
-        out["step"] = json!(step);
+        if asc == pairs {
+            out["verdict"] = json!("sequential");
+            out["step"] = json!(step);
+        } else {
+            out["verdict"] = json!("undecided");
+            out["settles"] = json!(format!("the application's source: {} of {pairs} steps go back, which a scan that begins again elsewhere does, and blocks of neighbours read in a shuffled order", pairs - asc));
+        }
         return;
     }
     // a batch in a row and a skip over the other workers' (RC9): steps of one and of one other
     let (skip, m) = steps.iter().filter(|(&k, _)| k > 1).fold((0i64, 0i64), |best, (&k, &c)| if c > best.1 { (k, c) } else { best });
-    if one > 0 && (one + m) as f64 / pairs as f64 >= 0.9 {
-        out["verdict"] = json!("sequential");
-        out["step"] = json!(1);
-        out["skip"] = json!(skip);
+    if one > 0 && asc == pairs && (one + m) as f64 / pairs as f64 >= 0.9 {
+        if 0.5f64.powi((pairs - one) as i32) < P_REFUTE {
+            out["verdict"] = json!("sequential");
+            out["step"] = json!(1);
+            out["skip"] = json!(skip);
+        } else {
+            out["verdict"] = json!("undecided");
+            out["settles"] = json!(format!("five or more skips: blocks of neighbours read in a shuffled order go forward at each of {} by chance", pairs - one));
+        }
         return;
     }
     let p = p();
@@ -4990,6 +5002,19 @@ mod tests {
                 assert_eq!(o["skip"].as_i64(), Some((batch * (workers - 1) + 1) as i64), "{o}");
             }
         }
+        // blocks of neighbours, the blocks in a shuffled order, read by one process or dealt to
+        // several, are no scan; nor are four shards in turn, eight files of each
+        let order = |reads: &[(u32, usize)]| first_set(&reads.iter().map(|&(l, i)| (l, format!("s/{i:04}.bin"))).collect::<Vec<_>>())["order"].clone();
+        for seed in 0..40 {
+            for (n, block, workers) in [(80, 8, 1), (64, 8, 1), (200, 5, 1), (128, 16, 1), (1000, 100, 1), (200, 8, 4), (64, 8, 2), (64, 8, 4), (16, 4, 1)] {
+                let ids = shuffled((0..n / block).collect(), &mut numbers(seed));
+                let o = order(&ids.iter().enumerate().flat_map(|(k, b)| (0..block).map(move |i| (100 + k as u32 % workers, *b as usize * block as usize + i as usize))).collect::<Vec<_>>());
+                // a shuffle of four blocks may leave them in their order, each step then one
+                assert!(o["verdict"] != "sequential" || o["step_of_one"] == 1.0, "seed {seed}, {n} in blocks of {block} on {workers}: {o}");
+            }
+        }
+        let o = order(&(0..5).flat_map(|r| (0..4).flat_map(move |s| (0..8).map(move |i| (100, s * 40 + r * 8 + i)))).collect::<Vec<_>>());
+        assert_ne!(o["verdict"], "sequential", "{o}");
         for seed in 0..200 {
             let ids = shuffled((0..9).collect(), &mut numbers(seed));
             let o = first_set(&ids.iter().map(|i| (100, format!("s/{i:04}.bin"))).collect::<Vec<_>>())["order"].clone();
