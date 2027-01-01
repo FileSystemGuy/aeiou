@@ -93,7 +93,8 @@ the use case names (`DESIGN_REVIEW.md` §3.78).
   The shard files of one model, in dataset id order. A directory that holds the model twice, as
   Mistral's do (`consolidated.safetensors` beside the files `model.safetensors.index.json`
   names), is refused when both are given: give those your loader reads. Such a file that
-  holds other tensors is counted, and standard error says so.
+  holds other tensors (told by name and shape; in `consolidated*.safetensors`, whose names are
+  its own, by shape) is counted, and standard error says so.
 - **-o**, **--out** *FILE*
 
   Required. The parameter file to write.
@@ -114,7 +115,12 @@ the use case names (`DESIGN_REVIEW.md` §3.78).
 - **--row** *REGEX*
 
   A regex of the tensors split row-parallel. Default: Llama-shaped names. Tensors matching
-  neither are replicated.
+  neither are replicated: every rank is planned to read them whole. Where the two match under a
+  tenth of the weight matrices' bytes, the vocabulary's aside, standard error says so (GPT-2,
+  GPT-NeoX, BLOOM, GPTQ models); more of a model left unmatched is not said (OPT's `fc1` and
+  `fc2`, Mixtral's experts). For Mistral's `consolidated*.safetensors`:
+  `--column '(wv|w1|w3|tok_embeddings|output)\.weight$' --row '(wo|w2)\.weight$'`
+  (not `wq` and `wk`, which vLLM reads whole on every rank to reorder their rows).
 - **--doc** *TEXT*
 
   The set's `doc` line.

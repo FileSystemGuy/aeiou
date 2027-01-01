@@ -373,12 +373,14 @@ def test_safetensors_refuses_a_model_given_twice(tmp_path):
             name = name.replace(a, b)
         return name
     whole = f32_shard(d / "consolidated.safetensors", [(renamed(n), s) for p in parts for n, s in p])
-    extra = f32_shard(d / "mtp.safetensors", layer(2))
+    extra = f32_shard(d / "mtp.safetensors", [("model.layers.2.embed_tokens.weight", [256, 64])] + layer(2))
     index = d / "model.safetensors.index.json"
 
     def run(*files):
         out.unlink(missing_ok=True)
         return _run(["safetensors", ast_path("safetensors_load"), *files, "-o", out, "--tp", "2"])
+
+    import shlex
 
     def twice(r, name="consolidated.safetensors"):
         assert r.returncode == 1 and not out.exists(), r.stdout + r.stderr
@@ -392,19 +394,57 @@ def test_safetensors_refuses_a_model_given_twice(tmp_path):
     r = run(*shards, small)
     assert r.returncode == 0 and "consolidated-extra.safetensors beside model-00001-of-00002.safetensors and 1 more" in r.stderr, r.stderr
     index.write_text(json.dumps({"weight_map": {n: s.name for s, p in zip(shards, parts) for n, _ in p}}))
-    twice(run(whole, *shards))
+    r = run(whole, *shards)
+    twice(r)
     once(run(*shards), 6)
-    once(run(whole), 6)
+    # consolidated alone has Mistral's names, which the defaults do not match: said, with the options that do, as typed
+    bare = run(whole)
+    assert bare.returncode == 0 and "match none of" in bare.stderr and "for Mistral's names" in bare.stderr, bare.stderr
+    split = params.values_of(params.load(out))["split"]
+    assert set(split) == {"full"}
+    for said in (r.stderr, bare.stderr):
+        typed = re.search(r"--column '[^']*' --row '[^']*'", said)[0]
+        once(run(whole, *shlex.split(typed)), 6)
+        assert params.values_of(params.load(out))["split"] == ["column", "full", "row", "full", "row", "column"]     # wq whole: vLLM permutes it before the slice
     once(run(shards[0]), 3)
     single = f32_shard(d / "model.safetensors", [t for p in parts for t in p])
-    twice(run(*shards, single), "model.safetensors")
-    r = run(*shards, extra)
-    assert r.returncode == 0 and "does not name mtp.safetensors" in r.stderr, r.stderr
-    assert len(params.values_of(params.load(out))["shard"]) == 8
+    r = run(*shards, single)
+    twice(r, "model.safetensors")
+    assert "consolidated" not in r.stderr
+    # an extra layer of the shapes of the one shard given is no copy: the names are there to read
+    for given, n in ((shards, 9), (shards[:1], 6)):
+        r = run(*given, extra)
+        assert r.returncode == 0 and "does not name mtp.safetensors" in r.stderr, r.stderr
+        assert len(params.values_of(params.load(out))["shard"]) == n
     for text in ("{", "[]", '{"weight_map": []}'):                                # an index that says nothing
         index.write_text(text)
         once(run(*shards), 6)
         twice(run(*shards, whole))
+
+
+def test_safetensors_says_so_where_the_ranks_split_little_of_the_model(tmp_path):
+    """GPT-2's, GPT-NeoX's, BLOOM's, and a GPTQ model's names match neither default regex, so every rank was planned to read the
+    model whole without a word. Said where under a tenth of the weight matrices' bytes, the vocabulary's aside, is split;
+    Mixtral (27 %) and OPT (a quarter) do not hear it."""
+    out = tmp_path / "s.params.json"
+
+    def run(tensors, *more):
+        return _run(["safetensors", ast_path("safetensors_load"), f32_shard(tmp_path / "s.safetensors", tensors), "-o", out, *(more or ("--tp", "2"))])
+
+    llama = [(f"model.layers.0.self_attn.{x}_proj.weight", [64, 64]) for x in "qkvo"]
+    vocab = [("model.embed_tokens.weight", [256, 64]), ("model.norm.weight", [64]), ("lm_head.weight", [256, 64])]
+    gpt2 = [("transformer.wte.weight", [256, 64]), ("transformer.h.0.attn.c_attn.weight", [64, 192]), ("transformer.h.0.ln_1.weight", [64])]
+    gptq = vocab + [("model.layers.0.self_attn.q_proj.qweight", [64, 8])]
+    experts = [(f"model.layers.0.block_sparse_moe.experts.{e}.w1.weight", [64, 64]) for e in range(11)]
+    for tensors, words in [(gpt2, "match none of"), (gptq, "match none of"), (llama + [("model.layers.0.mlp.fused", [64, 64 * 50])], "match 7.4 % of")]:
+        r = run(tensors)
+        assert r.returncode == 0 and words in r.stderr and "every one of the 2 ranks is planned to read the rest whole" in r.stderr, r.stderr
+        assert "wq" not in r.stderr                                             # Mistral's options are for Mistral's names
+        r = run(tensors, "--tp", "1")
+        assert r.returncode == 0 and not r.stderr, r.stderr
+    for tensors in (llama + vocab, vocab, llama + vocab + experts, [("model.norm.weight", [64])]):
+        r = run(tensors)
+        assert r.returncode == 0 and not r.stderr, r.stderr
 
 
 def test_shards_that_hold_no_tensor_are_refused(tmp_path):

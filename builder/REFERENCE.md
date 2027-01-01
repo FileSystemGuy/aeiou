@@ -557,10 +557,13 @@ of 64 and shares, its last ranks reading fewer: its table is written where `--tp
 padded rows, each rank's part equal to a byte, and stderr says vLLM's (2027-01-01);
 Whisper's `decoder.embed_tokens`, told from OPT's by the encoder beside it, is whole on every rank
 in vLLM, so it is refused, or named on stderr where `--tp` divides its rows. Files that hold
-one model twice (those `model.safetensors.index.json` names beside others of the same dtypes and
-shapes, or `consolidated*.safetensors` beside the rest) are refused, since loaders differ in which
-they read; such a file that holds other tensors is counted, and stderr says so (2027-01-01). The
-runner takes the file with `aeiou run --params-file FILE` (repeatable; `--param` still wins).
+one model twice (those `model.safetensors.index.json` names beside others of the same names, dtypes
+and shapes, or beside `consolidated*.safetensors` of the same dtypes and shapes, with an index or
+without) are refused, since loaders differ in which they read; such a file that holds other tensors
+is counted, and stderr says so (2027-01-01). Where the two regexes match under a tenth (`LITTLE`)
+of the weight matrices' bytes, the vocabulary's aside, stderr says that every rank is planned to
+read the rest whole, and for Mistral's own names which options fit (2027-01-01). The runner takes
+the file with `aeiou run --params-file FILE` (repeatable; `--param` still wins).
 `python -m aeiou.params` is the same program.
 
 **`params_version` 2 and the lock** (contract 0.11, `DESIGN_REVIEW.md` §3.78, 2026-10-22).

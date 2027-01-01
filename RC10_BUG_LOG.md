@@ -31,3 +31,18 @@ each mending. A fix that moves a published number is not here until the user has
   test_safetensors_does_not_take_a_speech_decoder_s_embedding_for_a_split_vocabulary fail before
   and pass after; the ranks' total is vLLM 0.30's own loader's for models of 260 and 32,001
   tokens.
+
+## 2. aeiou-params safetensors counted a model twice where its directory holds it twice
+
+- **Level:** S1, rare
+- **Where:** `builder/aeiou/params.py` (`model_twice`); aeiou-params(1), `builder/REFERENCE.md`
+- **Found by:** A glob over a directory with the sharded files and consolidated.safetensors.
+- **Defect:** Both copies went into the table, 68.79 MiB planned for 34.28, with exit 0 and
+  nothing on stderr.
+- **Fix:** Files the index does not name that hold the same tensors by name and shape, or
+  consolidated*.safetensors that does by shape, are refused beside the others, since vLLM 0.30
+  and transformers read different ones. The message gives the `--column` and `--row` Mistral's
+  names need. Files that hold other tensors are counted as before, and stderr says so.
+- **Evidence:** test_safetensors_refuses_a_model_given_twice fails before and passes after; with
+  the options as the message gives them the plan of a consolidated file at tp 2 is vLLM's
+  loader's to the byte, 36,312,064.

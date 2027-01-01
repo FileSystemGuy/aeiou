@@ -300,8 +300,15 @@ ROW_RE = r"(o_proj|down_proj)\.weight$"
 # The token embedding and the LM head, by the names checkpoints give them: the only tensors an engine splits at a degree
 # that does not divide their rows. vLLM pads the rows to a multiple of 64 and shares those, so its last ranks read fewer
 # (vllm/model_executor/layers/vocab_parallel_embedding.py, 0.30); its other layers assert that the degree divides.
-VOCAB_RE = re.compile(r"(^|\.)(embed_tokens|lm_head|wte|word_embeddings|tok_embeddings|embed_in|embed_out)\.weight$")
+VOCAB_RE = re.compile(r"(^|\.)(embed_tokens|lm_head|wte|word_embeddings|tok_embeddings|embed_in|embed_out)\.weight$|^output\.weight$")
 VOCAB_PAD = 64
+# The same two for the names of Mistral's own format, consolidated*.safetensors (vLLM's mistral.py, `mistral_mapping`). Not
+# wq and wk: vLLM permutes their rows before it slices them (`maybe_remap_mistral`), so every rank reads those whole.
+MISTRAL_OPTIONS = r"--column '(wv|w1|w3|tok_embeddings|output)\.weight$' --row '(wo|w2)\.weight$'"
+MISTRAL_RE = re.compile(r"(^|\.)attention\.wq\.weight$")
+# Under this part of the weight matrices' bytes, the vocabulary's aside, split between the ranks: the names are not those the
+# regexes are for. Llama's kin split nearly all, OPT and Mixtral a quarter; GPT-2, GPT-NeoX, BLOOM, and GPTQ models none.
+LITTLE = 0.1
 
 
 def whole_embedding(name: str, names: set) -> bool:
@@ -351,14 +358,17 @@ def read_safetensors_header(path) -> tuple[int, dict]:
 def model_twice(shards: list, headers: list) -> list:
     """Refuses shard files that hold one model twice: of one directory's, those its `model.safetensors.index.json` does not
     name beside those it names (or, where it names none, `consolidated*.safetensors`, Mistral's own format, beside the rest),
-    holding the same tensors by dtype and shape, since the two formats name them differently. Returns a sentence for each
+    holding the same tensors by dtype and shape, and by name but in Mistral's format, which has its own. Returns a sentence for each
     directory where they hold others: a loader does not read both."""
-    def tensors(files):
-        return collections.Counter((t["dtype"], tuple(t["shape"]), t["data_offsets"][1] - t["data_offsets"][0])
+    def tensors(files, named):
+        return collections.Counter((t["dtype"], tuple(t["shape"]), t["data_offsets"][1] - t["data_offsets"][0], k if named else None)
                                    for f in files for k, t in headers[f].items() if k != "__metadata__")
 
     def size(c):
         return sum(k[2] * n for k, n in c.items())
+
+    def mistral(i):
+        return shards[i].name.startswith("consolidated")
 
     def words(files):
         return shards[files[0]].name + (f" and {len(files) - 1} more" if len(files) > 1 else "")
@@ -373,14 +383,17 @@ def model_twice(shards: list, headers: list) -> list:
         known = [i for i in here if shards[i].name in named]
         by_index = bool(known)
         if not by_index:
-            known = [i for i in here if not shards[i].name.startswith("consolidated")]
+            known = [i for i in here if not mistral(i)]
         rest = [i for i in here if i not in known]
         if not known or not rest:
             continue
-        a, b = tensors(known), tensors(rest)
-        if 2 * size(a & b) > max(size(a), size(b)):
-            raise BuildError(f"{words(rest)} and {words(known)} hold the same tensors, so the table would have the model twice: give the files of one of the two, "
-                             "those your loader reads (where there are both, transformers reads the files model.safetensors.index.json names, and vLLM 0.30 by default consolidated*.safetensors)")
+        for own in (True, False):
+            group = [i for i in rest if mistral(i) == own]
+            a, b = tensors(known, not own), tensors(group, not own)
+            if 2 * size(a & b) > max(size(a), size(b)):
+                raise BuildError(f"{words(group)} and {words(known)} hold the same tensors, so the table would have the model twice: give the files of one of the two, those your loader reads"
+                                 + (f" (transformers does not read consolidated*.safetensors; vLLM 0.30 by default reads those alone, whose table takes {MISTRAL_OPTIONS})" if own else
+                                    " (a loader that goes by model.safetensors.index.json reads those it names)"))
         others = ", ".join(shards[i].name for i in rest[:5]) + (f", and {len(rest) - 5} more" if len(rest) > 5 else "")
         notes.append(f"{d / 'model.safetensors.index.json'} does not name {others}: the table has the tensors, which a loader that goes by the index does not read" if by_index else
                      f"{others} beside {words(known)}: the table has the tensors of both, and a loader reads the one or the other")
@@ -394,7 +407,7 @@ def safetensors_table(shards: list, *, tp: int = 8, column: str = COLUMN_RE, row
     col_re, row_re = re.compile(column), re.compile(row)
     shards = [pathlib.Path(s) for s in shards]
     table = {k: [] for k in ("shard", "off", "bytes", "split", "rows", "row_bytes")}
-    hdr_len, sizes, uneven, padded, whole = [], [], [], [], []
+    hdr_len, sizes, uneven, padded, whole, matrices = [], [], [], [], [], []
     read = [read_safetensors_header(path) for path in shards]
     headers = [header for _, header in read]
     names = {k for header in headers for k in header}
@@ -424,6 +437,8 @@ def safetensors_table(shards: list, *, tp: int = 8, column: str = COLUMN_RE, row
                     padded.append(f"{name}: {rows} rows, {vocab_shares(rows, tp)}")
             elif split != "full" and dim % tp:
                 uneven.append(f"{path.name}: {name}: {dim} {what}")
+            if len(shape) > 1 and not VOCAB_RE.search(name):
+                matrices.append((nbytes, name, split != "full"))
             table["shard"].append(s)
             table["off"].append(8 + n + start)
             table["bytes"].append(nbytes)
@@ -439,6 +454,12 @@ def safetensors_table(shards: list, *, tp: int = 8, column: str = COLUMN_RE, row
         more = f", and {len(uneven) - 5} more" if len(uneven) > 5 else ""
         raise BuildError(f"--tp {tp} does not divide the split dimension of {len(uneven)} tensor(s), and an engine gives every rank an equal part: "
                          f"{'; '.join(uneven[:5])}{more} (another --tp, or --column and --row that leave them replicated)")
+    part = sum(n for n, _, cut in matrices if cut) / max(1, sum(n for n, _, _ in matrices))
+    if tp > 1 and matrices and part < LITTLE and notes is not None:
+        most = max((n, name) for n, name, cut in matrices if not cut)[1]
+        ours = f"{MISTRAL_OPTIONS}, for Mistral's names" if any(MISTRAL_RE.search(k) for k in names) else "--column and --row in the model's own names"
+        notes.append(f"--column and --row match {f'{100 * part:.1f} %' if part else 'none'} of the weight matrices' bytes (the vocabulary's aside; not {most}), so every one of the {tp} ranks "
+                     f"is planned to read the rest whole, where an engine splits them: give {ours}")
     if whole and notes is not None:
         notes.append(f"vLLM reads {', '.join(whole)} whole on every rank, and the table splits it: give a --column that does not match it")
     if padded and notes is not None:
