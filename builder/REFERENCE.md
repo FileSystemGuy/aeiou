@@ -1245,12 +1245,14 @@ the refuting evidence (a rewrite, a read after the first write) or undecided wit
 template that moves no data, opened twice or more or of two items or more: `metadata_of`, its
 items, `life` judged as each lane's order of stages (since 2026-12-31, RC8, those begun at one
 time in the lines' order, not by name) with the overlap over all lanes shown as
-`phases`, `items_a_lane` shown, `lifetime`, one fact, `items`), or `within` (one open read at eight or more offsets in
+`phases`, `items_a_lane` shown, `lifetime`, one fact, `items`), or `within` (one open of eight or more reads in
 more than one run, and *since 2026-12-17, register G20,* every open of a set that only reads
 so, however many, apart from the set's other opens (`reads_apart`), but, since 2027-01-01 (RC11), for the opens
-that read their file whole as a loader does (`Within::scanned`: three quarters or more of the most any open spans of
-it, as a restore's few reads back to an offset, and the file gone over `SCAN_TIMES`, 5, times at most, or under a third
-of its runs going back), which stay the set's where three in four of the files read at many offsets were read so; pooled over its opens: `within_of` gives reuse, span, sequential runs, `skew` against a uniform
+that read their file whole as a loader does, which stay the set's, all or none: `Within::whole`, three quarters or more
+of the most any open spans of it, as a restore's few reads back to an offset, and not `strewn` (over the file 20 times or
+more and back at two runs in five), in three in four of the files read at many places, where half or more of them are
+`onward` (the file gone over `SCAN_TIMES`, 5, times at most, or under a third of the runs going back); its `note`, over
+two files or more, says that it is not asked which file is opened next (`files_not_asked`); pooled over its opens: `within_of` gives reuse, span, sequential runs, `skew` against a uniform
 spread's top-tenth share, ~~0.1 (1 + 1.75 / sqrt(reads per offset))~~ since 2026-12-30 (RC5)
 that of the offsets there are, from the counts a uniform spread gives them, `skewed` where it
 gives such a share less than 5 % of the time and `uniform` where a spread whose hottest tenth

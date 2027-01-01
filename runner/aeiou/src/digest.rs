@@ -634,6 +634,9 @@ struct Within {
     span: i64,
     /// It went over its file a few times at most, or forward at two jumps in three or more.
     onward: bool,
+    /// It read in no order past doubt: over its file four times as often as that, and back at two
+    /// jumps in five or more.
+    strewn: bool,
     runs: LogHist,
 }
 
@@ -646,8 +649,10 @@ impl Within {
         let first = data.counts.keys().min().copied().unwrap_or(0);
         let (last, apart) = data.counts.keys().fold((first, 0), |(m, g), &o| (m.max(o), gcd(g, (o - first).unsigned_abs())));
         let of = (last - first).unsigned_abs() as f64 / apart.max(1) as f64 + 1.0;
-        let onward = data.travel <= SCAN_TIMES * data.span.unwrap_or(0) as f64 || 3 * data.back < data.runs;
-        Within { n, distinct: d, top: counts.iter().take(top).sum(), tenth: top as u64, even: top_if_even(n, d, top as u64), met: met_if_skewed(n, of), span: data.span.unwrap_or(0), onward, runs: data.run_hist.clone() }
+        let times = data.travel / data.span.unwrap_or(0).max(1) as f64;
+        let onward = times <= SCAN_TIMES || 3 * data.back < data.runs;
+        let strewn = times > 4.0 * SCAN_TIMES && 5 * data.back >= 2 * data.runs;
+        Within { n, distinct: d, top: counts.iter().take(top).sum(), tenth: top as u64, even: top_if_even(n, d, top as u64), met: met_if_skewed(n, of), span: data.span.unwrap_or(0), onward, strewn, runs: data.run_hist.clone() }
     }
 
     /// Of an open that moved `bytes` of a file of `size`: it was read whole, three quarters of it, and
@@ -655,11 +660,6 @@ impl Within {
     /// a quarter of its reads (DCP, at a sixth), as no search does (RC9).
     fn whole(&self, bytes: i64, size: i64) -> bool {
         4 * bytes >= 3 * size && (self.n - self.distinct <= 3 || 4 * (self.n - self.distinct) < self.n)
-    }
-
-    /// Read whole as a loader reads, and not block by block in no order (IO500's rnd4K) (RC11).
-    fn scanned(&self, bytes: i64, size: i64) -> bool {
-        self.whole(bytes, size) && self.onward
     }
 }
 
@@ -2826,8 +2826,10 @@ fn half(tp: &Template, kind: &'static str, phase: &'static str, touches: Vec<usi
 
 /// A set's opens, those that read at many positions apart (G20): a `within` site of their own,
 /// and the rest a set where two or more are left. Those that read their file whole as a loader does
-/// (`torch.load`, an `.npz`, `h5py`) are the set's, where three in four of the files read at many
-/// positions were read so, and it is a set (RC11).
+/// (`torch.load`, an `.npz`, `h5py`) are the set's, all of them or none (RC11): where three in four
+/// of the files read at many positions were read whole, and half or more of the opens that read
+/// them so went `onward`. One population's opens lie on both sides of any limit (Parquet's column
+/// chunks, read on Arrow's threads), so no open is judged by its order alone but one `strewn`.
 fn reads_apart(tp: &Template, phase: Option<&'static str>, touches: Vec<usize>, restored: usize) -> Vec<Part> {
     // how far into each file any of them read: an open that read a file's beginning read no whole file
     let mut size: HashMap<u32, i64> = HashMap::default();
@@ -2835,10 +2837,11 @@ fn reads_apart(tp: &Template, phase: Option<&'static str>, touches: Vec<usize>, 
         size.entry(t.path).and_modify(|s| *s = t.span.max(*s)).or_insert(t.span);
     }
     let many = |t: &Touch| t.within.is_some() && t.bytes[1] == 0 && t.bytes[0] > 0;
-    let scanned = |t: &Touch| t.within.as_ref().is_some_and(|w| w.scanned(t.bytes[0], size[&t.path]));
+    let whole = |t: &Touch| many(t) && t.within.as_ref().is_some_and(|w| w.whole(t.bytes[0], size[&t.path]) && !w.strewn);
     let files = |of: &dyn Fn(&Touch) -> bool| touches.iter().map(|&i| &tp.touches[i]).filter(|t| of(t)).map(|t| t.path).collect::<HashSet<u32>>().len();
-    let scans = 4 * files(&|t| many(t) && scanned(t)) >= 3 * files(&many);
-    let (mut within, mut rest): (Vec<usize>, Vec<usize>) = touches.iter().partition(|&&i| many(&tp.touches[i]) && !(scans && scanned(&tp.touches[i])));
+    let wholes: Vec<&Within> = touches.iter().map(|&i| &tp.touches[i]).filter(|t| whole(t)).filter_map(|t| t.within.as_deref()).collect();
+    let scans = 4 * files(&whole) >= 3 * files(&many) && 2 * wholes.iter().filter(|w| w.onward).count() >= wholes.len();
+    let (mut within, mut rest): (Vec<usize>, Vec<usize>) = touches.iter().partition(|&&i| many(&tp.touches[i]) && !(scans && whole(&tp.touches[i])));
     if rest.len() < 2 {
         (within, rest) = touches.iter().partition(|&&i| many(&tp.touches[i]));
     }
@@ -2871,7 +2874,7 @@ fn moving(tp: &Template, touches: &[usize]) -> Vec<usize> {
 /// The opens that only read, each at `WITHIN_MIN_READS` positions or more, are a `within` site
 /// of their own however many (G20, 2026-12-17: IO500's rnd4K reads a file ior-easy wrote and read
 /// whole, and fell into that read's set), but for those that read their file whole as a loader
-/// does (`Within::scanned`, RC11), and the rest are judged as before.
+/// does (`reads_apart`, RC11), and the rest are judged as before.
 fn parts_of(tp: &Template, early: i64) -> Vec<Part> {
     let mut touches: Vec<usize> = (0..tp.touches.len()).collect();
     touches.sort_by_key(|&i| tp.touches[i].t);
@@ -3108,6 +3111,9 @@ fn site_of(tp: &Template, part: &Part, facts: &BTreeMap<String, i64>, candidates
             }
             if part.restored > 0 {
                 s["note"] = json!("read before this template's first write: a restore, of a part of the file as one rank's of a checkpoint is, or begun after the trace's first quarter, fits it as well as a search");
+            }
+            if let Some(n) = files_not_asked(&paths) {
+                s["note"] = json!(s["note"].as_str().map_or(n.clone(), |was| format!("{was}; {n}")));
             }
             s["projection"] = json!({"size": fact("size"), "requests": fact("requests")});
         }
@@ -3610,6 +3616,16 @@ fn metadata_of(tp: &Template) -> Value {
         "items_a_lane": by_lane.values().collect::<Vec<_>>(),
         "lifetime": {"removed": tp.removes.len(), "ns": hist(&lived)},
     })
+}
+
+/// What a `within` site over several files is not asked, said beside what it is (RC11): an index of
+/// several files is searched so, and a training set's are read so, some columns of each.
+fn files_not_asked(paths: &[u32]) -> Option<String> {
+    let mut opens: HashMap<u32, u64> = HashMap::default();
+    paths.iter().for_each(|p| *opens.entry(*p).or_insert(0) += 1);
+    let (least, most) = (opens.values().min()?, opens.values().max()?);
+    let times = if least == most { format!("{most}") } else { format!("{least} to {most}") };
+    (opens.len() >= 2).then(|| format!("{} files, each opened {times} time(s): this site says where in its files the reads fall, and is asked nothing of which file is opened next (selection, order, epochs); where the files are a data set read in passes, as a training set's are, describe that by hand", opens.len()))
 }
 
 /// Reuse and skew of the offsets one open read, and the sequential runs.
@@ -6373,6 +6389,59 @@ mod tests {
                 assert_eq!((&sites[0]["selection"]["verdict"], &sites[0]["epochs"]), (&json!("consume"), &json!([40, 40])), "{reads:?}: {}", sites[0]);
             }
         }
+    }
+
+    /// One population's opens are the set's all or none (RC11): whole Parquet files of thirty column
+    /// chunks, read on Arrow's threads in an order that differs at each open, go over their files
+    /// three to seven times, and were parted at five, 42 opens a set and 18 a search. Opens in no
+    /// order past doubt are a search beside them.
+    #[test]
+    fn opens_of_one_population_are_not_parted_by_their_order() {
+        let of = |strewn: bool| {
+            let r = &mut numbers(1);
+            let mut calls = vec![];
+            for pass in 0..2 {
+                for i in 0..40i64 {
+                    let p = format!("/d/s/{:04}.bin", (i * 7) % 40);
+                    calls.push((100, format!("openat(AT_FDCWD</d>, \"{p}\", O_RDONLY) = 3<{p}>")));
+                    // in order, but each up to fifteen places late
+                    let mut chunks: Vec<(usize, i64)> = (0..30).map(|k| (k as usize + r(16), k)).collect();
+                    chunks.sort();
+                    let mut chunks: Vec<i64> = chunks.iter().map(|c| c.1).collect();
+                    if strewn && pass == 1 {
+                        chunks = (0..480).map(|k| k * 241 % 480).collect();
+                    }
+                    let n = 480 * 4096 / chunks.len() as i64;
+                    calls.extend(chunks.iter().map(|c| (100, format!("pread64(3<{p}>, \"x\"..., {n}, {}) = {n}", c * n))));
+                    calls.push((100, format!("close(3<{p}>) = 0")));
+                }
+            }
+            let sites = sites_of_calls(&calls);
+            sites.iter().map(|s| (s["kind"].as_str().unwrap().to_string(), s["touches"].as_i64().unwrap())).collect::<Vec<_>>()
+        };
+        assert_eq!(of(false), [("set".to_string(), 80)]);
+        assert_eq!(of(true), [("set".to_string(), 40), ("within".to_string(), 40)]);
+    }
+
+    /// A `within` site over several files says what it is not asked of them
+    /// (RC11), and one over a file does not.
+    #[test]
+    fn a_within_site_of_several_files_says_what_it_is_not_asked() {
+        let of = |files: usize| {
+            let mut calls = vec![];
+            for i in 0..2 * files {
+                let p = format!("/d/s/{:04}.bin", i % files);
+                calls.push((100, format!("openat(AT_FDCWD</d>, \"{p}\", O_RDONLY) = 3<{p}>")));
+                calls.extend((0..12).map(|k| (100, format!("pread64(3<{p}>, \"x\"..., 4096, {}) = 4096", k * 5 % 12 * 1_000_000))));
+                calls.push((100, format!("close(3<{p}>) = 0")));
+            }
+            doc_of_calls(&calls)
+        };
+        let doc = of(5);
+        assert!(doc["sites"][0]["note"].as_str().unwrap().starts_with("5 files, each opened 2 time(s): "), "{}", doc["sites"][0]);
+        assert!(render(&doc).contains("5 files, each opened 2 time(s): "), "{}", render(&doc));
+        let one = of(1);
+        assert_eq!((&one["sites"][0]["kind"], &one["sites"][0]["note"]), (&json!("within"), &Value::Null));
     }
 
     /// Files of which a few opens alone read all they span are a search's still: one population is

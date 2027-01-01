@@ -38,3 +38,30 @@ each mending. A fix that moves a published number is not here until the user has
   fix and passes with it. Over 1,950 combinations of shape, name, width, and tp only shapes of
   no rows differ from before; such a table passes `check`, and its run's fingerprint is its dry
   run's.
+
+## 3. A training set of files a loader reads whole at many places was digested as a search inside one file
+
+- **Level:** S1, common
+- **Where:** runner/aeiou/src/digest.rs: `reads_apart`, `Within`, `files_not_asked`
+- **Found by:** Round 10's trace finder, with a torch DataLoader over one .pt, .npz, or .h5 file
+  a sample, its truth counted from the strace; that one population was parted by chance, by the
+  attacker of 819f4779, with whole Parquet files read on Arrow's threads and .h5 shards of
+  shuffled samples
+- **Defect:** Every open that only read at eight places or more was taken out of its set as a
+  `within` site, so such a training set, the shards of a model loaded by two processes, and a
+  resume run twice had no selection, order, or passes, and the true answers were refused.
+- **Fix:** The opens that read three quarters or more of their file are the set's, all of them
+  or none: where three in four of the files read at many places have one, and half or more of
+  them went over their file five times at most or had under a third of their runs going back.
+  One in no order past doubt, as IO500's rnd4K (some 1,500 times over its file), stays a
+  `within` site. Left, the true answers still refused: a few columns of Parquet files, whole
+  ones of many column chunks on threads, .h5 files of many datasets, LZW TIFFs; such a site over
+  several files now says in its note that selection, order, and epochs are not asked of it and
+  are to be described by hand.
+- **Evidence:**
+  `digest::tests::a_file_a_loader_reads_whole_is_a_sets_however_many_places_it_reads` and
+  `opens_of_one_population_are_not_parted_by_their_order` (69 opens a set and 11 a search with
+  the opens judged singly) fail without the rule and pass with it. Of 501 kept captures 21
+  differ from v0.10.7's, each a file read whole, and the second commit changes none but by the
+  note; the attacker's parted captures of Parquet and .h5 are each one set with every epoch
+  whole.

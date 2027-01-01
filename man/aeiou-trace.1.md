@@ -353,15 +353,19 @@ several may have been the later one, a hard link gave files second names, or the
 or renamed files through `io_uring`, whose names the trace does not hold (a strace shows no request of a
 ring, so a removal by one is not seen: `not_counted:io_uring_setup` says there was a ring); *label*, `checkpoint` or `output`, which a rewrite or a read
 after the first write decides as `output` and nothing in a trace decides as `checkpoint`,
-with the evidence that supports it listed; and *size*. A *within* site is one open read at
-eight or more offsets in more than one run (an index traversal), or, where the template has
+with the evidence that supports it listed; and *size*. A *within* site is one open of
+eight or more reads in more than one run (an index traversal), or, where the template has
 other opens, every open of it that only reads so, however many, the rest judged apart (a file
 read whole and then at random positions is a set and a within site; `opens` says how many), but
-for the opens that read their file whole as a loader does (`torch.load`, an `.npz`, `h5py`, a
-Parquet file's every column), which are the set's: three quarters or more of what any open read
-of the file, few reads coming back to an offset, and the file gone over five times at most, or
-forward at two jumps in three, as reads in no order do not. They are the set's where three in
-four or more of the files read at many offsets were read so. Of a *within* site it gives
+for the opens that read their file whole as a loader does (`torch.load`, an `.npz`, `h5py`),
+which are the set's, all of them or none: three quarters or more of what any open read of the
+file, few reads coming back to an offset, in three in four or more of the files read so often,
+where half or more of those opens went over their file five times at most, or forward at two
+jumps in three, as reads in no order do not. Files read whole in more parts and in less order
+(Parquet of many column chunks on Arrow's threads, an HDF5 file of many datasets), a few columns
+of each, or a mapped TIFF's directory read again and again, are a *within* site still; one over
+several files says in its `note` how many, how often each was opened, and that it is not asked
+which file is opened next, so a training set read so is to be described by hand. Of a *within* site it gives
 the reads, the distinct offsets (each open's own) and the share that revisit one, the span read, the sequential runs, *skew* (the top
 tenth of the offsets' share of the reads against a uniform spread's; undecided under fifty
 reads, and where a uniform spread would show such a share, or one whose hottest tenth takes half
