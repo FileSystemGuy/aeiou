@@ -99,3 +99,19 @@ each mending. A fix that moves a published number is not here until the user has
 - **Evidence:** `trace::what_a_creat_open_adds_to_an_input_is_not_asked_of_it` fails without the
   fix and passes with it; the finder's tail1, tail2, tail3, and tailf captures replay to the
   program's tree, and a file one byte short is still refused before the gate.
+
+## 6. An existing log appended to was in doubt where another process's stat, access, or execve was in flight
+
+- **Level:** S2, common
+- **Where:** runner/aeiou/src/strace.rs: `held_bytes`, `only_looks`
+- **Found by:** Round 10's replay finder, with 4 mpi4py ranks logging to the last run's files
+- **Defect:** A call in flight was passed over only if a short list had its name or its text
+  named a descriptor; `stat("/path")`, `access`, `readlink`, `execve`, and an anonymous `mmap`
+  are neither, so the replay on the tree from before was refused.
+- **Fix:** The list has the calls known to make, move, and remove no name and to change no file,
+  whatever their path. rename, link, mkdir, unlink, truncate, and msync are not on it. mremap
+  and madvise with advice on huge pages or read-ahead are on it too; MADV_REMOVE and MADV_FREE
+  are not.
+- **Evidence:** `trace_state::a_call_in_flight_that_only_looks_casts_no_doubt` (17 calls that
+  look, 10 that do not) fails without the fix and passes with it; the finder's ranks and logst
+  captures, refused before, replay to the program's tree.

@@ -1194,6 +1194,8 @@ fn a_call_in_flight_that_only_looks_casts_no_doubt() {
         ("mmap(NULL, 8192, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0", ") = 0x7f0000000000", false),
         ("munmap(0x7f0000000000, 46468", ") = 0", false),
         ("madvise(0x7f0000000000, 8368128, MADV_DONTNEED", ") = 0", false),
+        ("madvise(0x7f0000000000, 8368128, MADV_HUGEPAGE", ") = 0", false),
+        ("mremap(0x7f0000000000, 135168, 266240, MREMAP_MAYMOVE", ") = 0x7f0000100000", false),
         (r#"write(5</d/r.log>, ""..., 13"#, ") = 13", true),
         ("ftruncate(5</d/r.log>, 13", ") = 0", true),
         (r#"truncate("/d/r.log", 13"#, ") = 0", true),
@@ -1202,6 +1204,7 @@ fn a_call_in_flight_that_only_looks_casts_no_doubt() {
         (r#"link("/d/x", "/d/r.log""#, ") = -1 EEXIST (File exists)", true),
         (r#"unlink("/d/r.log""#, ") = 0", true),
         ("madvise(0x7f0000000000, 4096, MADV_REMOVE", ") = 0", true),
+        ("madvise(0x7f0000000000, 4096, MADV_FREE", ") = 0", true),
         ("msync(0x7f0000000000, 4096, MS_SYNC", ") = 0", true),
     ] {
         let name = begun.split('(').next().unwrap();

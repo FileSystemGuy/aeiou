@@ -1026,13 +1026,13 @@ fn only_looks(name: &str, head: &str) -> bool {
     READS.contains(&name)
         || OPENS.contains(&name)
         || CLONES.contains(&name)
-        || matches!(name, "lseek" | "close" | "dup" | "dup2" | "dup3" | "fsync" | "fdatasync" | "flock" | "munmap")
+        || matches!(name, "lseek" | "close" | "dup" | "dup2" | "dup3" | "fsync" | "fdatasync" | "flock" | "munmap" | "mremap")
         || matches!(name, "fstat" | "stat" | "lstat" | "newfstatat" | "statx" | "access" | "faccessat" | "faccessat2" | "readlink" | "readlinkat" | "statfs" | "fstatfs" | "getxattr" | "lgetxattr" | "listxattr" | "llistxattr")
         || matches!(name, "execve" | "execveat" | "chdir" | "fchdir")
         || name == "fcntl" && !head.contains("F_SETFL")
         || name == "ioctl" && split_args(&head[name.len() + 1..]).get(1).is_some_and(|r| crate::export::asks(r.trim()))
         || name == "mmap" && head.contains("MAP_ANONYMOUS") && !head.contains('<')
-        || name == "madvise" && head.contains("MADV_DONTNEED")
+        || name == "madvise" && ["MADV_DONTNEED", "HUGEPAGE", "MADV_WILLNEED", "MADV_NORMAL", "MADV_RANDOM", "MADV_SEQUENTIAL"].iter().any(|a| head.contains(a))
 }
 
 /// Descriptor calls that are one op of the abstract language each.
