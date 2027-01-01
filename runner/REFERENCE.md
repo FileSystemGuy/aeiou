@@ -3404,7 +3404,9 @@ back before the second.
   `chown`, or a `utime` that succeeded shows its path too, though the export leaves the call out.
   ~~A `rename`'s destination is listed.~~ Since 2026-12-31 (`DESIGN_REVIEW.md` §3.58) it is listed only
   where the trace made what it renames, and with a directory each path the trace made below it, under
-  the new name; `mv out out.old` of what was there before moves the application's own data. That
+  the new name; `mv out out.old` of what was there before moves the application's own data, also (since 2027-01-01, RC10) where
+  another process's `mkdir out` began after it and returned first, as far as the trace does not show `out` to have been its own before; and so does a rename of a
+  name to which one still in flight may have brought such data. That
   destination is in the header's **`moved_to`** instead (absent when there is none): it must not exist
   before the run, and `--clean-namespaces` never removes it. The header's **`processes`** (the same day;
   absent where every lane is a process of its own that the trace does not show ending) is each lane's

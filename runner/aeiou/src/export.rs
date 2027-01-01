@@ -421,6 +421,9 @@ pub struct Exporter {
     pub(crate) bytes: bool,
     pub(crate) no_other: bool,
     pub(crate) alone: bool,
+    /// Of a rename: what those in flight may by now have brought to the name it takes away, or to one above or
+    /// below it; `None` where that is not told.
+    pub(crate) coming: Vec<Option<String>>,
     moves: BTreeMap<usize, (Place, Moved)>,
     /// The lines of the second pass, until the driver takes them.
     pub queue: Vec<Event>,
@@ -492,6 +495,7 @@ impl Exporter {
             bytes: false,
             no_other: false,
             alone: false,
+            coming: Vec::new(),
             moves: BTreeMap::new(),
             queue: Vec::new(),
             missing: Vec::new(),
@@ -872,7 +876,7 @@ impl Exporter {
                 let (fd, n) = (e.fd.unwrap(), self.listed);
                 self.opens[fd].of = self.fresh.get(p).copied();
                 if self.opens[fd].creat {
-                    self.make(p, end, has("EXCL"), keeps(e));
+                    self.make(p, issued, end, has("EXCL"), keeps(e));
                 }
                 if self.listed > n && !has("EXCL") && !has("TRUNC") {
                     if !self.was_absent(p) {
@@ -886,7 +890,7 @@ impl Exporter {
                 }
                 self.found(p, issued, e.lane, left);
             }
-            "mkdir" if ok => self.make(p, end, true, false),
+            "mkdir" if ok => self.make(p, issued, end, true, false),
             "rename" if ok => self.renamed(p, e.to.as_deref().unwrap_or_default(), issued, end),
             "unlink" | "rmdir" if ok => {
                 self.doubt(p, issued, e.lane);
@@ -1042,9 +1046,13 @@ impl Exporter {
     /// `p` made by an open or a `mkdir` that returned at `end.0` on lane `end.1`. An open that would
     /// have opened a file there (not `sure`) made it unless a call showed one there, or it is in a
     /// directory the trace brought there and did not make, whose contents it does not show. `keeps`: it is
-    /// such an open and does not cut what is there either.
-    fn make(&mut self, p: &str, end: End, sure: bool, keeps: bool) {
+    /// such an open and does not cut what is there either. A `mkdir` or an open with `O_EXCL` begun before a
+    /// rename that brought something there returned (RC10) may have made what that replaced or moved on.
+    fn make(&mut self, p: &str, issued: Option<f64>, end: End, sure: bool, keeps: bool) {
         if sure {
+            if self.taken.get(p).is_some_and(|e| before(issued, end.1, *e)) {
+                return;
+            }
             self.brought.remove(p);
         } else {
             let strange = || p.char_indices().filter(|c| c.1 == '/').map(|c| &p[..c.0]).chain([p]).rev().find_map(|d| if self.brought.contains_key(d) { Some(true) } else { self.own.contains_key(d).then_some(false) });
@@ -1115,14 +1123,20 @@ impl Exporter {
 
     /// `p` renamed to `to`. What the trace made goes there as its own, and is listed there, each
     /// path below a directory too; anything else is still what was there before the trace, which
-    /// `--clean-namespaces` must not remove, and `to` one the run needs absent (`moved_to`).
+    /// `--clean-namespaces` must not remove, and `to` one the run needs absent (`moved_to`). So is what the
+    /// trace made at `p` where this call may have moved what was there before it (RC10: `mv out out.old` that
+    /// returns after another process's `mkdir out`), or what a rename still in flight brought over it; and
+    /// what this one brings where another, which returned first, may have replaced it since.
     fn renamed(&mut self, p: &str, to: &str, issued: Option<f64>, end: End) {
         self.doubt(p, issued, end.1);
+        let strange = self.coming.iter().any(|f| f.as_ref().is_none_or(|f| !self.own.contains_key(f)));
+        let replaced = self.taken.get(to).is_some_and(|e| before(issued, end.1, *e));
+        let mine = !strange && self.own.get(p).is_some_and(|e| !self.may_precede(p, issued, end.1, *e));
         self.shown(p);
         if p == to {
             return;
         }
-        if !self.own.contains_key(p) {
+        if !mine {
             // an open that would have opened a file there may have: it goes with the directory
             for k in under(&self.creates, p).into_iter().filter(|k| !self.creates[k].2).collect::<Vec<_>>() {
                 self.creates.remove(&k);
@@ -1134,7 +1148,7 @@ impl Exporter {
         let at = |k: &str| format!("{to}{}", &k[p.len()..]);
         let doubtful: Vec<String> = under(&self.in_doubt, p).iter().filter(|k| self.own.contains_key(*k)).map(|k| at(k)).collect();
         let sure: Vec<bool> = under(&self.own, p).iter().map(|k| !self.may_precede(k, issued, end.1, self.own[k])).collect();
-        let own: Vec<(String, End)> = under(&self.own, p).into_iter().zip(sure).map(|(k, sure)| (at(&k), self.own.remove(&k).unwrap(), sure)).filter(|o| o.2).map(|o| (o.0, o.1)).collect();
+        let own: Vec<(String, End)> = under(&self.own, p).into_iter().zip(sure).map(|(k, sure)| (at(&k), self.own.remove(&k).unwrap(), sure && !strange && !replaced)).filter(|o| o.2).map(|o| (o.0, o.1)).collect();
         let brought: Vec<String> = under(&self.brought, p).iter().map(|k| at(k)).collect();
         let taken: Vec<String> = under(&self.taken, p).iter().map(|k| at(k)).collect();
         self.taken.extend(taken.into_iter().map(|k| (k, end)));
