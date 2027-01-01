@@ -375,7 +375,8 @@ verdict says how many touches would decide it. *Order* within a pass (`sequentia
 the same way, each decided only where chance would show the like less than 5 % of the time, each `undecided` with what settles it. The order is each lane's, over the
 lane's own passes and the paths' natural order (a number in a name as the number, a hex key
 as text), so lanes that each scan their share are `sequential`, with the `step` a lane takes
-through the set (1 a scan; more where lanes split one scan); the lanes' interleaving, the
+through the set (1 a scan; more where lanes split one scan; 1 with a `skip` where they split it by
+the batch, each taking some in a row and passing over the others'); the lanes' interleaving, the
 run's, is shown as `merged` and never the verdict. `shares` says how the lanes share the set:
 `one_lane`, `disjoint`, `same`, or `overlapping`, with each lane's touches. **Facts**: every site lists the facts a
 person can give about it at scale (below, under asking), each with its question and, where the

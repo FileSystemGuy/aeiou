@@ -2202,7 +2202,8 @@ const MANY_PAIRS: i64 = 40;
 const P_ORDERED: f64 = 1e-4;
 
 /// The verdict of pairs: `sequential` when nine in ten step by one step (`step`, 1 a scan of
-/// the set, more a lane's share of a scan split among lanes); `other` where a shuffle all but
+/// the set, more a lane's share of a scan split among lanes), or by one and one other, its `skip`
+/// (a scan split among lanes by the batch); `other` where a shuffle all but
 /// never makes the ascents, the turns, or the commonest step they have (`p_shuffled`, less than
 /// `P_ORDERED`); `permuted` where it does so `P_REFUTE` of the time or more, or the pairs are
 /// more than `MANY_PAIRS`; else undecided (RC5: until then a share of ascents near a half was a
@@ -2222,6 +2223,14 @@ fn order_verdict(out: &mut Value, (pairs, asc, one, steps): (i64, i64, i64, BTre
     if n as f64 / pairs as f64 >= 0.9 {
         out["verdict"] = json!("sequential");
         out["step"] = json!(step);
+        return;
+    }
+    // a batch in a row and a skip over the other workers' (RC9): steps of one and of one other
+    let (skip, m) = steps.iter().filter(|(&k, _)| k > 1).fold((0i64, 0i64), |best, (&k, &c)| if c > best.1 { (k, c) } else { best });
+    if one > 0 && (one + m) as f64 / pairs as f64 >= 0.9 {
+        out["verdict"] = json!("sequential");
+        out["step"] = json!(1);
+        out["skip"] = json!(skip);
         return;
     }
     let p = p();
@@ -4291,6 +4300,9 @@ pub fn render(doc: &Value) -> String {
         if let Some(k) = o.get("step").and_then(Value::as_i64).filter(|&k| k != 1) {
             line += &format!(", a step of {k}");
         }
+        if let Some(k) = o.get("skip").and_then(Value::as_i64) {
+            line += &format!(", in runs a step of {k} apart");
+        }
         // a lane's order over several lanes (G24): the lanes' interleaving beside it, the run's
         if let Some(n) = o.get("lanes").and_then(Value::as_i64).filter(|&n| n > 1) {
             line += &format!("; each lane's, over {n} lanes (merged, the run's interleaving: {})", py(&o["merged"]["verdict"]));
@@ -4898,6 +4910,28 @@ mod tests {
         let ask = |answer: &str| doc_answered(&calls, &[json!({"template": "s/{a:04}.bin", "question": "selection", "answer": answer})]);
         assert_eq!(ask("consume")["asserted"][0]["answer"], "consume");
         assert!(ask("choose")["rejected"][0]["why"].as_str().unwrap().contains("without a repeat"), "{}", ask("choose")["rejected"]);
+    }
+
+    /// A loader's workers each read a batch in a row and skip the others' (RC9, 2026-12-31): a scan
+    /// split by batches, `other` where a batch had fewer than ten files, and `sequential` refused.
+    #[test]
+    fn a_scan_split_by_batches_is_sequential() {
+        for (batch, workers) in [(2, 2), (8, 4), (8, 2), (16, 4)] {
+            let mut reads = vec![];
+            for _ in 0..2 {
+                reads.extend((0..batch * workers * 5 + 3).map(|i| (100 + (i / batch % workers) as u32, format!("s/{i:04}.bin"))));
+            }
+            let o = first_set(&reads)["order"].clone();
+            assert_eq!((o["verdict"].as_str(), o["step"].as_i64()), (Some("sequential"), Some(1)), "{workers} workers, batches of {batch}: {o}");
+            if batch < 10 {
+                assert_eq!(o["skip"].as_i64(), Some((batch * (workers - 1) + 1) as i64), "{o}");
+            }
+        }
+        for seed in 0..200 {
+            let ids = shuffled((0..9).collect(), &mut numbers(seed));
+            let o = first_set(&ids.iter().map(|i| (100, format!("s/{i:04}.bin"))).collect::<Vec<_>>())["order"].clone();
+            assert_ne!(o["verdict"], "sequential", "{ids:?}: {o}");
+        }
     }
 
     /// An answer the trace refuted is refused, though the verdict stays undecided.

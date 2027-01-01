@@ -1163,7 +1163,7 @@ hold no path twice; anything else is `choose`); `order` within a pass, `sequenti
 as few or as many turns, and as common a step 5 % of the time or more, or past 40 pairs;
 `other` where it makes them less than once in 10,000, and undecided between, so scans in turn
 and an order from both ends, half of whose pairs ascend, are no shuffle; *since 2026-12-17, `IO500_REGISTER.md` G24:* each lane's, over its own passes and the
-paths' natural order, with its `step`, the merged order shown beside it, and the set's
+paths' natural order, with its `step` (and, since 2026-12-31, RC9, its `skip` where lanes split a scan by the batch: nine steps in ten of one or of that), the merged order shown beside it, and the set's
 `shares` among its lanes); `size` per open, `constant`, `per-path` (a
 repeated path's bytes the same each time, where sizes drawn per open from those seen would
 agree so less than 5 % of the time, since 2026-12-30, RC5; else undecided), or `drawn`. `open`: every undecided verdict
