@@ -418,8 +418,9 @@ def safetensors_table(shards: list, *, tp: int = 8, column: str = COLUMN_RE, row
             nbytes = end - start
             shape = t["shape"]
             rows = shape[0] if len(shape) >= 2 else 1
-            if rows < 1 or nbytes % rows:
+            if rows < (nbytes > 0) or nbytes % max(1, rows):     # a tensor of no rows has no bytes
                 raise BuildError(f"{path.name}: {name}: {nbytes} bytes do not divide into {rows} rows")
+            row_bytes = nbytes // max(1, rows)
             split = "column" if col_re.search(name) else "row" if row_re.search(name) else "full"
             # the dimension the ranks share: a column split's rows, a row split's columns
             dim, what = (rows, "rows") if split == "column" and len(shape) >= 2 else (shape[min(1, len(shape) - 1)] if shape else 1, "columns")
@@ -432,7 +433,7 @@ def safetensors_table(shards: list, *, tp: int = 8, column: str = COLUMN_RE, row
                     padded.append(f"{name}: {rows} rows, {vocab_shares(rows, tp)}")
             elif split != "full" and dim % tp:
                 uneven.append(f"{path.name}: {name}: {dim} {what}")
-            elif split != "full" and (piece := nbytes // rows if split == "row" else nbytes) % tp:      # a dtype narrower than a byte
+            elif split != "full" and (piece := row_bytes if split == "row" else nbytes) % tp:      # a dtype narrower than a byte
                 uneven.append(f"{path.name}: {name}: {dim} {what}, {piece} bytes")
             if len(shape) > 1 and not VOCAB_RE.search(name):
                 matrices.append((nbytes, name, split != "full"))
@@ -441,7 +442,7 @@ def safetensors_table(shards: list, *, tp: int = 8, column: str = COLUMN_RE, row
             table["bytes"].append(nbytes)
             table["split"].append(split)
             table["rows"].append(rows if split == "row" else 1)
-            table["row_bytes"].append(nbytes // rows if split == "row" else nbytes)
+            table["row_bytes"].append(row_bytes if split == "row" else nbytes)
     if not table["shard"]:
         raise BuildError("no tensors found")
     unnamed = model_twice(shards, headers)

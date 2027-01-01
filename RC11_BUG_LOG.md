@@ -24,3 +24,17 @@ each mending. A fix that moves a published number is not here until the user has
 - **Evidence:** `test_params.py::test_safetensors_takes_every_dtype` fails without the fix and
   passes with it; files of the five dtypes written by safetensors 0.8 give tables at tp 1 and 4;
   17 other files' tables are the same to the byte as v0.10.7's.
+
+## 2. `aeiou-params safetensors` refused a file with a tensor of no rows
+
+- **Level:** S2, rare
+- **Where:** builder/aeiou/params.py: `safetensors_table`
+- **Found by:** Round 10's attacker of 30d6d336, with torch.zeros(0, 8) saved by safetensors 0.8
+- **Defect:** A tensor of shape [0, 8] gave "0 bytes do not divide into 0 rows" and no table at
+  any --tp and split, where shapes [0] and [8, 0] were taken.
+- **Fix:** A tensor of no rows and no bytes is taken; split by row it has no pieces. Bytes in no
+  rows are still refused.
+- **Evidence:** `test_params.py::test_safetensors_takes_a_tensor_of_no_rows` fails without the
+  fix and passes with it. Over 1,950 combinations of shape, name, width, and tp only shapes of
+  no rows differ from before; such a table passes `check`, and its run's fingerprint is its dry
+  run's.

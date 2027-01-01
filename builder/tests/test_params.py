@@ -318,6 +318,27 @@ def test_safetensors_takes_every_dtype(tmp_path):
         t = run(dtype, bits, [8, 16], "8", "down_proj")
         assert t["rows"] == [8] and t["row_bytes"] == [2 * bits], (dtype, t)
     assert "8 columns, 4 bytes" in run("F4", 4, [8, 8], "8", "down_proj")         # half a byte a rank
+    assert "8 columns, 4 bytes" in run("F4", 4, [8], "8")                         # the same of a tensor of one dimension, split by column
+
+
+def test_safetensors_takes_a_tensor_of_no_rows(tmp_path):
+    """torch.zeros(0, 8) is saved and loaded, and was refused at any --tp, "0 bytes do not divide into 0 rows" (RC11): it has a
+    table whatever its split. Bytes in no rows are still refused."""
+    f, out = tmp_path / "s.safetensors", tmp_path / "s.params.json"
+    real = [("model.layers.0.mlp.up_proj.weight", [16, 8]), ("model.norm.weight", [8])]
+    none = [("model.layers.1.input.weight", [0, 8]), ("model.layers.1.mlp.up_proj.weight", [0, 8]), ("model.layers.1.mlp.down_proj.weight", [0, 8]),
+            ("model.embed_tokens.weight", [0, 8])]
+    for tp in ("1", "4"):
+        r = _run(["safetensors", ast_path("safetensors_load"), f32_shard(f, real[:1] + none + real[1:]), "-o", out, "--tp", tp])
+        assert r.returncode == 0 and not r.stderr, r.stderr
+        t = params.values_of(params.load(out))
+        assert t["bytes"] == [512, 0, 0, 0, 0, 32] and t["split"] == ["column", "full", "column", "row", "column", "full"]
+        assert t["rows"] == [1, 1, 1, 0, 1, 1] and t["row_bytes"] == t["bytes"]
+        assert _run(["check", ast_path("safetensors_load"), out]).returncode == 0
+    header = json.dumps({"model.norm.weight": {"dtype": "F32", "shape": [0, 8], "data_offsets": [0, 32]}}).encode()
+    f.write_bytes(len(header).to_bytes(8, "little") + header + bytes(32))
+    r = _run(["safetensors", ast_path("safetensors_load"), f, "-o", out])
+    assert r.returncode == 1 and "32 bytes do not divide into 0 rows" in r.stderr, r.stderr
 
 
 def test_safetensors_takes_a_vocabulary_the_tp_degree_does_not_divide(tmp_path):
