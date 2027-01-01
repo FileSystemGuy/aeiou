@@ -285,3 +285,16 @@ not here until the user has accepted it.
 - **Evidence:** trace_state::a_read_of_what_a_left_out_copy_wrote_is_said (18 cases),
   trace::a_trace_that_reads_a_left_out_copy_is_refused, red before; of 28 captures the four that
   read a copy back are flagged. Mend: the refusal test changed, red before.
+
+## 21. A mapped read that ended short of the trace's was not reported
+
+- **Level:** S2, common
+- **Where:** runner/aeiou/src/run.rs, settle_line
+- **Found by:** Finder replay, the same safetensors trace
+- **Defect:** A mapped read may end with its file, and how much it lacked was never said.
+- **Fix:** One ending a page or more short is counted in the report (mapped_short) and warned of
+  after the run. Mended after the attack: only a mapping that got no byte is counted, since
+  ld.so maps a library past its file's end.
+- **Evidence:** trace::a_mapped_read_past_the_files_end_replays, red before; v0.10.4's export of
+  the safetensors trace now warns of 6.11 MiB. Mend: the same test, red before; a library under
+  the root replays with no warning.

@@ -3332,8 +3332,9 @@ back before the second.
   range, marked `"mapped":true` (`mmap_as_read`; the faults inside it are not in an `strace`).
   A mapping may pass its file's end (one rounded to pages, a reservation), so its `ret` stops
   at the size where the trace knows it, the root check holds no input to it, and the run takes
-  the bytes there are (2026-12-30: it was held to the whole range); one whose file ends a page or more before
-  what the trace read is counted (`mapped_short`) and warned of after the run (2026-12-31, RC8: it was silent). Calls the schema has
+  the bytes there are (2026-12-30: it was held to the whole range); one that gets
+  none, its file ending before it, is counted (`mapped_short`) and warned of after the run (2026-12-31, RC8: it was silent;
+  one that gets fewer than the trace's is not told from a mapping longer than its file, as `ld.so` makes of a shared library). Calls the schema has
   no op for are dropped and counted by name. ~~A `truncate(2)` by path was one of them~~
   (until 2026-11-02, `DESIGN_REVIEW.md` §3.92): it is a `truncate` line with its `path` and
   `len`, and a `fallocate` carries its `mode` by flag name (`"mode":["KEEP_SIZE","PUNCH_HOLE"]`,
