@@ -260,39 +260,75 @@ def test_safetensors_table_matches_committed(tmp_path):
     assert t["shard_bytes"] == max(p.stat().st_size for p in shards)
 
 
+def f32_shard(path, tensors):
+    """A safetensors file of these (name, shape) F32 tensors, all zero."""
+    header, off = {}, 0
+    for name, shape in tensors:
+        n = 4
+        for x in shape:
+            n *= x
+        header[name] = {"dtype": "F32", "shape": shape, "data_offsets": [off, off + n]}
+        off += n
+    hj = json.dumps(header).encode()
+    path.write_bytes(len(hj).to_bytes(8, "little") + hj + bytes(off))
+    return path
+
+
 def test_safetensors_refuses_a_tensor_the_tp_degree_does_not_divide(tmp_path):
     """An engine gives every rank an equal part, so a table is not made at a degree that does not divide a split
     dimension: refused, each such tensor named with its dimension, and written at a degree that divides. The reason is
     the engine's, not bytes left unread: since RC3 the abstract's ranks read all of an uneven tensor between them."""
-    def shard(tensors):
-        header, off = {}, 0
-        for name, shape in tensors:
-            n = 4
-            for x in shape:
-                n *= x
-            header[name] = {"dtype": "F32", "shape": shape, "data_offsets": [off, off + n]}
-            off += n
-        hj = json.dumps(header).encode()
-        p = tmp_path / "s.safetensors"
-        p.write_bytes(len(hj).to_bytes(8, "little") + hj + bytes(off))
-        return p
-
     out = tmp_path / "s.params.json"
 
     def run(tensors, tp):
         out.unlink(missing_ok=True)
-        return _run(["safetensors", ast_path("safetensors_load"), shard(tensors), "-o", out, "--tp", tp])
+        return _run(["safetensors", ast_path("safetensors_load"), f32_shard(tmp_path / "s.safetensors", tensors), "-o", out, "--tp", tp])
 
-    odd = [("model.embed_tokens.weight", [50257, 8]), ("model.layers.0.self_attn.o_proj.weight", [4, 25]), ("model.norm.weight", [25])]
+    odd = [("model.layers.0.self_attn.q_proj.weight", [50257, 8]), ("model.layers.0.self_attn.o_proj.weight", [4, 25]), ("model.norm.weight", [25])]
     r = run(odd, "8")
     assert r.returncode == 1 and not out.exists(), r.stdout + r.stderr
-    assert "model.embed_tokens.weight: 50257 rows" in r.stderr and "model.layers.0.self_attn.o_proj.weight: 25 columns" in r.stderr
+    assert "model.layers.0.self_attn.q_proj.weight: 50257 rows" in r.stderr and "model.layers.0.self_attn.o_proj.weight: 25 columns" in r.stderr
     assert "--tp 8" in r.stderr and "model.norm" not in r.stderr           # a replicated tensor is read whole
     assert "an engine gives every rank an equal part" in r.stderr and "no rank would read" not in r.stderr, r.stderr
     assert run(odd, "1").returncode == 0
     # rows that do not divide though their bytes do: 12 rows of 2 F32 at tp 8 are 12 bytes a slice, a row and a half
-    assert run([("lm_head.weight", [12, 2])], "8").returncode == 1
+    assert run([("model.layers.0.mlp.up_proj.weight", [12, 2])], "8").returncode == 1
     assert run([("lm_head.weight", [16, 3]), ("model.layers.0.mlp.down_proj.weight", [3, 16])], "8").returncode == 0
+
+
+def test_safetensors_takes_a_vocabulary_the_tp_degree_does_not_divide(tmp_path):
+    """vLLM pads the vocabulary's rows to a multiple of 64 and its last ranks read fewer, so a model of 32,001 tokens is
+    served at tp 2 (vocab_parallel_embedding.py); the table was refused (RC10). Written, and said on stderr with the
+    engine's shares; any other tensor, and a degree the padded rows do not divide by, are refused as before."""
+    out = tmp_path / "s.params.json"
+
+    def run(tensors, tp, *more):
+        out.unlink(missing_ok=True)
+        return _run(["safetensors", ast_path("safetensors_load"), f32_shard(tmp_path / "s.safetensors", tensors), "-o", out, "--tp", tp, *more])
+
+    q = ("model.layers.0.self_attn.q_proj.weight", [64, 8])
+    for name in ("model.embed_tokens.weight", "lm_head.weight", "language_model.model.embed_tokens.weight", "language_model.lm_head.weight"):
+        r = run([(name, [32001, 8]), q], "2")
+        assert r.returncode == 0, r.stderr
+        assert f"{name}: 32001 rows, 16032 a rank and 15969 at the last" in r.stderr and "q_proj" not in r.stderr, r.stderr
+        t = params.values_of(params.load(out))
+        assert t["split"] == ["column", "column"] and t["bytes"][0] == 32001 * 32 and t["tp"] == 2
+    r = run([("lm_head.weight", [260, 8])], "8")                                # 320 padded, 40 a rank: the last is all padding
+    assert r.returncode == 0 and "260 rows, 40 a rank and 0 at the last" in r.stderr, r.stderr
+    r = run([("lm_head.weight", [100, 8])], "2")                                # an even 50 each here, 64 and 36 there
+    assert r.returncode == 0 and "100 rows, 64 a rank and 36 at the last" in r.stderr, r.stderr
+    for tensors, tp in [([("lm_head.weight", [32000, 8]), q], "2"), ([("lm_head.weight", [32001, 8])], "1")]:
+        r = run(tensors, tp)
+        assert r.returncode == 0 and not r.stderr, r.stderr
+    r = run([("transformer.wte.weight", [50257, 8])], "2", "--column", r"wte\.weight$")
+    assert r.returncode == 0 and "50257 rows, 25152 a rank and 25105 at the last" in r.stderr, r.stderr
+    for name, shape, tp, more in [("lm_head.weight", [32001, 8], "5", ()),           # 32,064 padded: vLLM asserts
+                                  ("model.layers.0.self_attn.q_proj.weight", [65, 8], "2", ()),
+                                  ("model.text_lm_head.weight", [65, 8], "2", ()),
+                                  ("lm_head.weight", [65], "2", ("--row", "lm_head")),
+                                  ("model.layers.0.mlp.experts.weight", [65, 8], "2", ("--column", "experts"))]:
+        r = run([("lm_head.weight", [32001, 8]), (name, shape)] if name != "lm_head.weight" else [(name, shape)], tp, *more)
+        assert r.returncode == 1 and not out.exists() and name in r.stderr, (name, r.stdout + r.stderr)
 
 
 def test_shards_that_hold_no_tensor_are_refused(tmp_path):

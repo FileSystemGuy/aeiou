@@ -551,9 +551,12 @@ or distribution); `safetensors` reads real shard headers and emits `safetensors_
 table (`shard`, `off`, `bytes`, `split`, `rows`, `row_bytes`, `hdr_len`, `shards`,
 `shard_bytes`, `tp`), deciding column- or row-parallel by tensor name (`--column`, `--row`,
 Llama-shaped defaults) and marking the rest replicated; a `--tp` that does not divide a split
-tensor's dimension is refused with the tensor named (2026-12-29). The runner takes the file with
-`aeiou run --params-file FILE` (repeatable; `--param` still wins). `python -m aeiou.params` is the
-same program.
+tensor's dimension is refused with the tensor named (2026-12-29), except a vocabulary's
+(`VOCAB_RE`: `embed_tokens`, `lm_head`, and their other names), whose rows vLLM pads to a multiple
+of 64 and shares, its last ranks reading fewer: its table is written where `--tp` divides the
+padded rows, each rank's part equal to a byte, and stderr says vLLM's (2027-01-01). The runner
+takes the file with `aeiou run --params-file FILE` (repeatable; `--param` still wins).
+`python -m aeiou.params` is the same program.
 
 **`params_version` 2 and the lock** (contract 0.11, `DESIGN_REVIEW.md` §3.78, 2026-10-22).
 Every entry of a file carries its state, `{"default": v}`, `{"locked": v}`, or `{"required":

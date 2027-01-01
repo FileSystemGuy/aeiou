@@ -99,6 +99,10 @@ the use case names (`DESIGN_REVIEW.md` §3.78).
   The tensor-parallel degree. Default 8. A degree that does not divide the split dimension of
   a tensor (a column split's rows, a row split's columns) is refused with the tensor named:
   an engine gives every rank an equal part, so it does not serve the model at such a degree.
+  The vocabulary's tensors (the token embedding and the LM head, such as `embed_tokens` and
+  `lm_head`) are the exception: vLLM pads their rows to a multiple of 64, which the degree must
+  divide, and its last ranks read fewer. The table gives every rank an equal part of them, the
+  same bytes in all, and standard error says each one's rows a rank in vLLM.
 - **--column** *REGEX*
 
   A regex of the tensors split column-parallel. Default: Llama-shaped names.

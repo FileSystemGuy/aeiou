@@ -21,7 +21,10 @@ so every rank of a replica reads the replicated bytes and every replica reads th
 (fan-in: `replicas` readers of every byte). Nothing repeats within a process. What scales it:
 the shards, their tensor table, `tp`, and the replicas.
 
-A table is made for one `tp`: `aeiou-params safetensors` refuses a tensor its `tp` does not divide.
+A table is made for one `tp`: `aeiou-params safetensors` refuses a tensor its `tp` does not divide,
+except the vocabulary's (the token embedding and the LM head): vLLM pads their rows to a multiple of
+64 and its last ranks read fewer, where the ranks here read equal parts, the same bytes in all
+(2027-01-01; read in vLLM 0.30's `vocab_parallel_embedding.py`, not traced).
 Run at another `tp`, the ranks still read every byte between them, their shares a byte apart at most
 (2026-12-29; until then `bytes mod tp` were lost in silence). What an engine does with such a
 tensor is not traced: a share may start inside an element or a row.

@@ -296,6 +296,11 @@ DTYPE_BYTES = {"F64": 8, "I64": 8, "U64": 8, "F32": 4, "I32": 4, "U32": 4, "F16"
 # it whole. These are the Megatron conventions for Llama-shaped checkpoints; pass your own.
 COLUMN_RE = r"(q_proj|k_proj|v_proj|gate_proj|up_proj|embed_tokens|lm_head)\.weight$"
 ROW_RE = r"(o_proj|down_proj)\.weight$"
+# The token embedding and the LM head, by the names checkpoints give them: the only tensors an engine splits at a degree
+# that does not divide their rows. vLLM pads the rows to a multiple of 64 and shares those, so its last ranks read fewer
+# (vllm/model_executor/layers/vocab_parallel_embedding.py, 0.30); its other layers assert that the degree divides.
+VOCAB_RE = re.compile(r"(^|\.)(embed_tokens|lm_head|wte|word_embeddings|tok_embeddings|embed_in|embed_out)\.weight$")
+VOCAB_PAD = 64
 
 
 def read_safetensors_header(path) -> tuple[int, dict]:
@@ -328,13 +333,14 @@ def read_safetensors_header(path) -> tuple[int, dict]:
     return n, header
 
 
-def safetensors_table(shards: list, *, tp: int = 8, column: str = COLUMN_RE, row: str = ROW_RE) -> dict:
+def safetensors_table(shards: list, *, tp: int = 8, column: str = COLUMN_RE, row: str = ROW_RE, notes: list | None = None) -> dict:
     """The `safetensors_load` parameters for these shard files: one row per tensor, shards in the
-    order given (the dataset's file id), tensors in file order."""
+    order given (the dataset's file id), tensors in file order. What the table says otherwise than an engine reads is added
+    to `notes`, a sentence each."""
     col_re, row_re = re.compile(column), re.compile(row)
     shards = [pathlib.Path(s) for s in shards]
     table = {k: [] for k in ("shard", "off", "bytes", "split", "rows", "row_bytes")}
-    hdr_len, sizes, uneven = [], [], []
+    hdr_len, sizes, uneven, padded = [], [], [], []
     for s, path in enumerate(shards):
         n, header = read_safetensors_header(path)
         hdr_len.append(n)
@@ -353,7 +359,11 @@ def safetensors_table(shards: list, *, tp: int = 8, column: str = COLUMN_RE, row
             split = "column" if col_re.search(name) else "row" if row_re.search(name) else "full"
             # the dimension the ranks share: a column split's rows, a row split's columns
             dim, what = (rows, "rows") if split == "column" and len(shape) >= 2 else (shape[min(1, len(shape) - 1)] if shape else 1, "columns")
-            if split != "full" and dim % tp:
+            pad = -(-rows // VOCAB_PAD) * VOCAB_PAD
+            if split == "column" and len(shape) == 2 and tp > 1 and VOCAB_RE.search(name) and pad % tp == 0:
+                if pad != rows:
+                    padded.append(f"{name}: {rows} rows, {pad // tp} a rank and {max(0, rows - pad // tp * (tp - 1))} at the last")
+            elif split != "full" and dim % tp:
                 uneven.append(f"{path.name}: {name}: {dim} {what}")
             table["shard"].append(s)
             table["off"].append(8 + n + start)
@@ -367,6 +377,9 @@ def safetensors_table(shards: list, *, tp: int = 8, column: str = COLUMN_RE, row
         more = f", and {len(uneven) - 5} more" if len(uneven) > 5 else ""
         raise BuildError(f"--tp {tp} does not divide the split dimension of {len(uneven)} tensor(s), and an engine gives every rank an equal part: "
                          f"{'; '.join(uneven[:5])}{more} (another --tp, or --column and --row that leave them replicated)")
+    if padded and notes is not None:
+        notes.append(f"the table gives every rank of --tp {tp} an equal part of each tensor, to a byte; of the vocabulary's vLLM pads the rows to a multiple of "
+                     f"{VOCAB_PAD} and its last ranks read fewer ({'; '.join(padded)}): the ranks read the same bytes in all, divided a little otherwise")
     return {"shards": len(shards), "shard_bytes": max(sizes), "hdr_len": hdr_len, "tp": tp, **table}
 
 
@@ -615,7 +628,8 @@ def _main(a) -> int:
                 print(f"ok   {f.name}  sha256={file_sha256(f)[:16]}…  {len(pset['params'])} parameters")
         return status
     if a.cmd == "safetensors":
-        values = safetensors_table(a.shards, tp=a.tp, column=a.column, row=a.row)
+        notes = []
+        values = safetensors_table(a.shards, tp=a.tp, column=a.column, row=a.row, notes=notes)
         pset = {"params_version": PARAMS_VERSION, "abstract": ast["name"]}
         if a.pin:
             pset["ast_sha256"] = sha
@@ -628,6 +642,8 @@ def _main(a) -> int:
                 "shards": [{"file": p.name, "sha256": file_sha256(p)} for p in a.shards],
                 "column": a.column, "row": a.row}
         _write(a.out, render(pset, prov))
+        for note in notes:
+            print(f"aeiou-params safetensors: {note}", file=sys.stderr)
         print(f"wrote {a.out}  ({len(values['shard'])} tensors in {values['shards']} shard(s))")
         return 0
     if a.cmd == "npz":
