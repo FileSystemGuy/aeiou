@@ -1324,7 +1324,10 @@ of each node's trace and offset. A set's requests are not read as one: read a no
   made, that nothing was at its own path before, or that it was empty when opened), it is in `"in_doubt"` instead, which
   must not exist before a run either and is never removed: a log the trace did make, and says nothing of (`echo x >> run.log`
   of `dash`, or of `bash` in an eBPF capture, which does not record the size `fstat` gave; `touch run.log`, then `>>`), is so refused
-  on a second replay, with `--clean-namespaces` too, until you remove it. A file opened neither to append nor to truncate, with no size
+  on a second replay, with `--clean-namespaces` too, until you remove it. Where the trace shows the size the file had before its
+  first write to it, `"in_doubt_sizes"` has that (`{path: bytes}`), and a run accepts a file there of exactly that size, the one the trace found.
+  Under `strace` an `io_uring` that was submitted to puts every such log in doubt, Node's and torchrun's own too, for what it was given is not
+  shown: `--source ebpf` shows it. A file opened neither to append nor to truncate, with no size
   shown (`truncate -s`, `dd conv=notrunc`, `fallocate -l`), is taken as made and listed, a person's too, which the option then
   removes: replay such a trace on a copy; and, where it renamed what was there before it, `"moved_to"`, those new names,
   which must not exist before a run and are never removed; a trace that writes to, cuts, removes, renames,

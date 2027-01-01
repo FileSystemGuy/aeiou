@@ -822,7 +822,7 @@ turns it off, and the last one on the line wins.
   so a directory it made that holds anything else, and data it renamed (`mv out out.old`), are
   still refused, for you to put back as they were (or, where a file was there before the trace and
   the trace replaced it by a rename, to move aside), as is a file the trace appended to that it may
-  have found there (its header's `in_doubt`): remove that one yourself if a replay left it. A replay does to the tree what the program
+  have found there (its header's `in_doubt`), unless it has the size the trace found (`in_doubt_sizes`): remove that one yourself if a replay left it. A replay does to the tree what the program
   did: a trace that writes to, cuts, removes, renames, or renames over what it did not make says so before the run
   (and before a dry run), so replay it on a copy, or put the tree back before the next. A directory inside one that is, or
   leads to, the root of this workload's own dataset or input namespace is left alone. A root

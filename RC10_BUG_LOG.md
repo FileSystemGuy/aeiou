@@ -192,3 +192,20 @@ each mending. A fix that moves a published number is not here until the user has
   BATCH. and S3. operations.
 - **Evidence:** an_s3_log_s_key_is_the_one_its_request_line_names, red on v0.10.6; the finder's
   three logs (requests.jsonl, encoded twice, encoded once) export the same paths
+
+## 12. A program that only opened an io_uring had its appended logs in doubt under strace, and no tree replayed
+
+- **Level:** S2, common
+- **Where:** runner/aeiou/src/strace.rs, ring_works, held_bytes; export.rs, sized; trace.rs,
+  check_kept; exclude.rs
+- **Found by:** Round 9's review of replay, finding 2
+- **Defect:** Any io_uring_setup, a refused one too, put every log a program appends to in
+  doubt, and a run refuses a file in doubt wherever it is. Node and torchrun open a ring for
+  epoll.
+- **Fix:** A ring casts doubt only once something is submitted to it, or where the kernel polls
+  it or its flags are not told. Where doubt stays, the header's in_doubt_sizes has the size the
+  log had before the trace's first append, and a run takes a file of exactly that size and never
+  removes it. The refusal names both sizes, the ring, and --source ebpf.
+- **Evidence:** a_ring_casts_doubt_only_where_it_may_have_written_and_the_size_before_is_told
+  and a_file_in_doubt_of_the_size_the_trace_found_is_taken_for_it, red on v0.10.6; real Node and
+  torchrun captures replay on the tree from before, and the same tree results

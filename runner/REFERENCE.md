@@ -3531,7 +3531,13 @@ call found nothing at the file's own path before, and where that open's first `l
 empty file is then removed by the option; none of the three counts in a capture set of several nodes, after lost events, a mount, an
 `io_uring` under `strace`, or a rename left out, nor against bytes then found), is in the header's `in_doubt`, under each name a rename gave it: absent
 before a run as those of `creates`, never removed for it, and refused as perhaps the person's own (not with the option where that
-empties an output namespace's root it is in, or another trace of the abstract made it). An export of v0.10.4 or
+empties an output namespace's root it is in, or another trace of the abstract made it). Since 2027-01-01 (RC10) an `io_uring` under
+`strace` is a reason for doubt only where it may have done I/O: a ring the kernel polls (`SQPOLL`) or whose flags the trace does not print,
+or any ring from the first `io_uring_enter` that submits something, whatever it submits, for that is not shown (libuv, in Node and in
+torch's TCPStore, submits `epoll_ctl`s alone unless told otherwise, which its source says and no `strace` does). And where a call showed the
+size of a file in doubt (an `lseek` to its end, an `fstat`, a read shorter than it asked for), its writes all appends and none in flight, the header's `in_doubt_sizes`
+has the size it had before the first of them, and a run takes a file there of exactly that size for the one the trace found: it appends
+to it as the program did, and never removes it. One a replay left is longer, and refused as before; the refusal gives both sizes, and says where a ring can be why. An export of v0.10.4 or
 before has both in `creates` (a log appended to was deleted by the option). A trace that removes, renames, or renames
 over what it did not make, or writes to it, cuts it, or punches a hole in it (since 2026-12-31, RC8; a
 file the header does not list that a `CREAT` open found is one), is run, and `aeiou run` and `aeiou dry-run` say so on standard error, with

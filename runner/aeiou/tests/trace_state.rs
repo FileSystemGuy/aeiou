@@ -1010,3 +1010,47 @@ fn a_name_found_before_the_call_that_makes_it_returned_is_the_traces() {
         }
     }
 }
+
+/// Under strace a log appended to is in doubt where an `io_uring` of the program's may have done I/O, and not
+/// where its ring did none (RC10); and where the trace shows the log's size, the header has the one it had
+/// before the trace's first write (Node and torchrun open a ring for epoll's sake, and no tree served).
+#[test]
+fn a_ring_casts_doubt_only_where_it_may_have_written_and_the_size_before_is_told() {
+    let set = |flags: &str| format!("2 io_uring_setup(256, {{flags={flags}, sq_thread_cpu=0, sq_thread_idle=0, sq_entries=256}}) = 5<anon_inode:[io_uring]>");
+    let plain = set("IORING_SETUP_NO_SQARRAY");
+    let enter = |n: i64| format!("2 io_uring_enter(5<anon_inode:[io_uring]>, {n}, {n}, IORING_ENTER_GETEVENTS, NULL, 0) = {n}");
+    let log = [
+        r#"1 openat(AT_FDCWD</d>, "log", O_WRONLY|O_CREAT|O_APPEND, 0666) = 3</d/log>"#, r#"1 write(3</d/log>, ""..., 6) = 6"#, "1 close(3</d/log>) = 0",
+        r#"1 openat(AT_FDCWD</d>, "log", O_RDONLY) = 3</d/log>"#, "1 fstat(3</d/log>, {st_mode=S_IFREG|0644, st_size=10, ...}) = 0", r#"1 read(3</d/log>, ""..., 8192) = 10"#, "1 close(3</d/log>) = 0",
+    ];
+    for (name, ring, doubt) in [
+        ("none", vec![], false),
+        ("a ring nothing was submitted to", vec![plain.clone()], false),
+        ("one only waited on", vec![plain.clone(), enter(0)], false),
+        ("one refused", vec!["2 io_uring_setup(256, 0x7ffe) = -1 EPERM (Operation not permitted)".to_string()], false),
+        ("one submitted to", vec![plain.clone(), enter(2)], true),
+        ("one being submitted to", vec![plain.clone(), enter(1).replace(") = 1", " <unfinished ...>")], true),
+        ("one the kernel polls", vec![set("IORING_SETUP_SQPOLL|IORING_SETUP_NO_SQARRAY")], true),
+        ("one whose flags are not told", vec!["2 io_uring_setup(256, 0x7ffe) = 5<anon_inode:[io_uring]>".to_string()], true),
+    ] {
+        let (h, _) = exported("rings", "/d", &strace(&ring.iter().map(String::as_str).chain(log).collect::<Vec<_>>()));
+        let (lists, sizes) = if doubt { (json!(["log"]), json!({"log": 4})) } else { (Value::Null, Value::Null) };
+        assert_eq!((&h["creates"], &h["in_doubt"], &h["in_doubt_sizes"]), (&json!([]), &lists, &sizes), "{name}: {h}");
+    }
+    let (on, end) = (enter(2), |n: i64| format!("1 lseek(3</d/log>, 0, SEEK_END) = {n}"));
+    for (name, calls, sizes) in [
+        ("by an lseek before the write", vec![log[0], &end(23), log[1], log[2]], json!({"log": 23})),
+        ("again and again", vec![log[0], &end(23), log[1], log[2], log[0], &end(29), log[1], log[2]], json!({"log": 23})),
+        ("two that do not agree", vec![log[0], &end(23), log[1], log[2], log[0], &end(30), log[1], log[2]], Value::Null),
+        ("by a read shorter than asked for", vec![log[0], log[1], log[2], log[3], log[5], log[6]], json!({"log": 4})),
+        ("a read of all it asked for, that tells no end", vec![log[0], log[1], log[2], log[3], r#"1 read(3</d/log>, ""..., 10) = 10"#, log[6]], Value::Null),
+        ("nothing there", vec![log[0], log[1], log[2], log[3], "1 fstat(3</d/log>, {st_mode=S_IFREG|0644, st_size=6, ...}) = 0"], Value::Null),
+        ("another writer in flight", vec![log[0], r#"2 openat(AT_FDCWD</d>, "log", O_WRONLY|O_APPEND) = 4</d/log>"#, r#"2 write(4</d/log>, ""..., 5 <unfinished ...>"#, &end(23), log[1], log[2]], Value::Null),
+        ("cut", vec![log[0], "1 ftruncate(3</d/log>, 0) = 0", log[1], log[2], log[3], log[4]], Value::Null),
+        ("put aside", vec![log[0], &end(23), log[1], log[2], r#"1 rename("/d/log", "/d/log.1") = 0"#], json!({"log": 23})),
+    ] {
+        let h = exported_only("sizes", &strace(&[&plain, &on].into_iter().map(String::as_str).chain(calls).collect::<Vec<_>>()));
+        assert!(h["in_doubt"].to_string().contains("log"), "{name}: {h}");
+        assert_eq!(h["in_doubt_sizes"], sizes, "{name}: {h}");
+    }
+}

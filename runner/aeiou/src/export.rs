@@ -389,6 +389,9 @@ pub struct Exporter {
     /// Whether the trace is of one node so far: another's clock does not order its writes.
     pub(crate) one_node: bool,
     in_doubt: BTreeMap<String, ()>,
+    /// The size a file of doubt had before the trace wrote to it, by what the trace showed it to be; none
+    /// where two such do not agree (`sized`).
+    sizes: BTreeMap<String, Option<i64>>,
     rets: HashMap<(usize, usize), Value>,
     ats: HashMap<(usize, usize), i64>,
     dropped: HashSet<(usize, usize)>,
@@ -466,6 +469,7 @@ impl Exporter {
             shows_rest: false,
             one_node: true,
             in_doubt: BTreeMap::new(),
+            sizes: BTreeMap::new(),
             rets: HashMap::new(),
             ats: HashMap::new(),
             dropped: HashSet::new(),
@@ -933,6 +937,15 @@ impl Exporter {
             }
             self.unsure.insert(p);
         }
+    }
+
+    /// A call showed the file of `bytes_in` to be `end` bytes long, none in flight that changes it: with
+    /// every write shown one to append, what it held before them is known.
+    pub fn sized(&mut self, oid: usize, path: &str, end: i64) {
+        let Some((p, _)) = self.still_fresh(oid, path) else { return };
+        let Some(m) = self.opens[self.opens[oid].of.unwrap_or(oid)].most.filter(|m| m.placed == 0) else { return };
+        let was = Some(end - m.appended);
+        self.sizes.entry(p).and_modify(|s| *s = s.filter(|_| *s == was)).or_insert(was);
     }
 
     /// The path of open `oid`'s file, where that is one an open of the trace may have made or found,
@@ -1439,6 +1452,10 @@ impl Exporter {
         }
         if !doubt.is_empty() {
             header["in_doubt"] = json!(doubt.iter().map(|c| c.0).collect::<Vec<_>>());
+            let sizes: serde_json::Map<String, Value> = doubt.iter().filter_map(|c| Some((c.0.clone(), json!(self.sizes.get(c.0).copied().flatten().filter(|n| *n > 0)?)))).collect();
+            if !sizes.is_empty() {
+                header["in_doubt_sizes"] = json!(sizes);
+            }
         }
         if !self.unfilled.is_empty() {
             header["unfilled"] = self.unfilled.iter().map(|(p, c)| json!({"path": p, "call": c})).collect();

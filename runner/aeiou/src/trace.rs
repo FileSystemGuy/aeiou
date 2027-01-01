@@ -188,6 +188,10 @@ pub struct Header {
     /// the run as those of `creates`, and never removed. A file of v0.10.4 or before has them there.
     #[serde(default)]
     pub in_doubt: Vec<String>,
+    /// The size each of those had before the trace's first write, where it shows that (RC10): one there of
+    /// that size is taken for the file the trace found, and one of another is not.
+    #[serde(default)]
+    pub in_doubt_sizes: HashMap<String, u64>,
     /// The paths the trace renamed what it had not made to: absent before the run, never removed.
     #[serde(default)]
     pub moved_to: Vec<String>,
@@ -490,8 +494,10 @@ impl TraceFile {
         // is known to be one only if an op named it (`false`)
         let mut lost: Vec<(String, bool)> = Vec::new();
         // per open id, the path there before that it holds, one its `CREAT` found there included
-        // (`creates` and `in_doubt` have those it may have made), until the first op that changes what is in it
-        let listed: HashSet<&str> = self.header.creates.iter().chain(&self.header.in_doubt).map(String::as_str).collect();
+        // (`creates` and `in_doubt` have those it may have made, but for one whose size then is told), until
+        // the first op that changes what is in it
+        let doubt = self.header.in_doubt.iter().filter(|p| !self.header.in_doubt_sizes.contains_key(*p));
+        let listed: HashSet<&str> = self.header.creates.iter().chain(doubt).map(String::as_str).collect();
         let mut holds: Vec<Option<String>> = Vec::new();
         // per path a `CREAT` open found in no list, its name before: `names` has it as made, so that it
         // is no input, and what a later call does to it is still done to what was there; one removed
@@ -1283,8 +1289,14 @@ fn check_kept(tf: &TraceFile, place: &(impl Place + ?Sized), creates: bool, goin
         }
     }
     for p in tf.header.in_doubt.iter().filter(|p| creates && !going(p)) {
-        if let (at, Ok(Some(_))) = found(place, p) {
-            bail!("trace `{}`: {} ({at}) exists, and the trace writes to a file it found there or made, and does not show which: it may be your own, so --clean-namespaces does not remove it, unless another trace of this abstract makes it or it is in an output namespace's root. Remove it if a replay left it; else move it aside, or replay on a copy without it", tf.name, p);
+        if let (at, Ok(Some((is_file, len)))) = found(place, p) {
+            let was = tf.header.in_doubt_sizes.get(p);
+            if is_file && was == Some(&len) {
+                continue;
+            }
+            let was = was.map_or(String::new(), |n| format!(" (it is {len} bytes, and the one the trace may have found was {n}: put that back, if it is yours)"));
+            let ring = if tf.header.notes.contains_key("not_counted:io_uring_setup") { ". An io_uring of the program's, whose requests strace does not show, can be why: a capture with --source ebpf shows them" } else { "" };
+            bail!("trace `{}`: {} ({at}) exists, and the trace writes to a file it found there or made, and does not show which: it may be your own, so --clean-namespaces does not remove it, unless another trace of this abstract makes it or it is in an output namespace's root. Remove it if a replay left it; else move it aside, or replay on a copy without it{was}{ring}", tf.name, p);
         }
     }
     Ok(())

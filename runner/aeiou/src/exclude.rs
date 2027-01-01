@@ -64,6 +64,9 @@ impl<R: BufRead> Excluding<R> {
                     l.retain(|x| x.as_str().or(x["path"].as_str()).is_none_or(|p| !matches(p.strip_prefix(root.as_str()).unwrap_or(p), &self.globs)));
                 }
             }
+            if let Some(s) = h.get_mut("in_doubt_sizes").and_then(Value::as_object_mut) {
+                s.retain(|p, _| !matches(p, &self.globs));
+            }
             return Some(h.to_string());
         }
         let c: Call = serde_json::from_slice(line).ok()?;
@@ -122,7 +125,7 @@ mod tests {
     #[test]
     fn the_calls_on_an_excluded_path_are_left_out_and_the_lines_keep_their_numbers() {
         let file = concat!(
-            r#"{"aeiou_trace":1,"root":"/d","creates":["p/a","s/b"],"in_doubt":["p/l","s/l"],"unfilled":[{"path":"s/u","call":"splice"},{"path":"p/u","call":"splice"}],"missing_opens":[{"path":"/d/s/c","lane":0},{"path":"/d/p/c","lane":0}]}"#, "\n",
+            r#"{"aeiou_trace":1,"root":"/d","creates":["p/a","s/b"],"in_doubt":["p/l","s/l"],"in_doubt_sizes":{"p/l":3,"s/l":4},"unfilled":[{"path":"s/u","call":"splice"},{"path":"p/u","call":"splice"}],"missing_opens":[{"path":"/d/s/c","lane":0},{"path":"/d/p/c","lane":0}]}"#, "\n",
             r#"{"lane":0,"op":"open","fd":0,"path":"s/b"}"#, "\n",
             r#"{"lane":0,"op":"open","fd":1,"path":"p/a"}"#, "\n",
             r#"{"lane":0,"op":"read","fd":0,"ret":4}"#, "\n",
@@ -148,6 +151,7 @@ mod tests {
         let l: Vec<&str> = got.lines().collect();
         let h: Value = serde_json::from_str(l[0]).unwrap();
         assert_eq!((h["creates"].to_string(), h["missing_opens"].as_array().unwrap().len()), (r#"["p/a"]"#.to_string(), 1));
+        assert_eq!(h["in_doubt_sizes"].to_string(), r#"{"p/l":3}"#);
         assert_eq!((h["in_doubt"].to_string(), h["unfilled"].to_string()), (r#"["p/l"]"#.to_string(), r#"[{"call":"splice","path":"p/u"}]"#.to_string()));
         assert_eq!((l[1], l[3], l[6], l[7]), ("", "", "", ""));
         let submit: Value = serde_json::from_str(l[5]).unwrap();

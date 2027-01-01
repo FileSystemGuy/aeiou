@@ -524,6 +524,49 @@ fn a_file_in_doubt_is_never_removed() {
     assert!(aeiou::trace::check_counts(&loaded.ast, &loaded.traces, &[("app", 2)]).is_err());
 }
 
+/// A file of `in_doubt` whose size before the trace is told is the one the trace found where it has that size:
+/// the run appends to it and never removes it, and is refused on one of any other size (RC10).
+#[test]
+fn a_file_in_doubt_of_the_size_the_trace_found_is_taken_for_it() {
+    let d = tmpdir("doubt-size");
+    let p = abstract_with(&d, r#"{"aeiou_trace":1,"lanes":1,"creates":["n"],"in_doubt":["log"],"in_doubt_sizes":{"log":4},"notes":{"not_counted:io_uring_setup":1}}
+{"lane":0,"op":"open","fd":0,"path":"log","flags":["WRONLY","CREAT","APPEND"],"mode":420}
+{"lane":0,"op":"write","fd":0,"len":6,"ret":6}
+{"lane":0,"op":"close","fd":0}
+{"lane":0,"op":"open","fd":1,"path":"log","flags":["RDONLY"]}
+{"lane":0,"op":"read","fd":1,"len":8192,"ret":10}
+{"lane":0,"op":"close","fd":1}
+{"lane":0,"op":"mkdir","path":"n","mode":493}
+"#, Some(1));
+    for (api, clean) in [("sync", false), ("io_uring", true)] {
+        let root = d.join(format!("root-{api}"));
+        std::fs::create_dir_all(&root).unwrap();
+        let run = || {
+            let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou"));
+            c.args(["run", p.to_str().unwrap(), "--replicas", "1", "--posix", api, "--root", root.to_str().unwrap(), "--no-drop-caches", "--time-scale", "0"]);
+            let o = c.args(clean.then_some("--clean-namespaces")).env_remove("AEIOU_CONFIG").output().unwrap();
+            (o.status.success(), String::from_utf8_lossy(&o.stderr).to_string())
+        };
+        std::fs::write(root.join("log"), b"mine").unwrap();
+        let (ok, e) = run();
+        assert!(ok && e.contains("writes to"), "{api}: {e}");
+        let log = std::fs::read(root.join("log")).unwrap();
+        assert!(log.len() == 10 && log.starts_with(b"mine"), "{api}: {log:?}");
+        // what the replay left, and one of another size, are refused, by the size and the ring
+        for there in [log, b"min".to_vec(), vec![]] {
+            std::fs::write(root.join("log"), &there).unwrap();
+            let _ = std::fs::remove_dir(root.join("n"));
+            let (ok, e) = run();
+            assert!(!ok && e.contains("may be your own") && e.contains(&format!("it is {} bytes, and the one the trace may have found was 4", there.len())) && e.contains("--source ebpf"), "{api}: {e}");
+            assert_eq!(std::fs::read(root.join("log")).unwrap(), there);
+        }
+        // nor is a directory
+        std::fs::remove_file(root.join("log")).unwrap();
+        std::fs::create_dir(root.join("log")).unwrap();
+        assert!(!run().0);
+    }
+}
+
 /// One missing at a name a left-out call made says so though the trace renames it too (RC8).
 #[test]
 fn a_missing_input_the_trace_renames_may_still_be_a_links() {
