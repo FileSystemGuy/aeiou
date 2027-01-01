@@ -35,7 +35,7 @@ the row, the engine holding nothing) the chunk reads and writes LMCache makes in
         the rerun's grid: each half's fit judged on the other half's table (held out) and its own
         (in sample), at ramp 0 (pools 6M, 12M) and ramp 3 (6M), and the whole fit on the whole table
     heldout.py summary OUT.jsonl...                     the generator against the table, per case
-    heldout.py point (--fit FIT | --trace CORPUS [--half even|odd]) --params CASE.params.json... --seed S [--match] [--detail]
+    heldout.py point (--fit FIT | --trace CORPUS [--half even|odd] [--main-prefix BLOCKS]) --params CASE.params.json... --seed S [--match] [--detail]
         brief item 74's reference (2026-12-07): the generator's sessions (or the corpus's own, their
         waits inferred by `trees.tree_lanes`) at the case's load point on one engine, as the KV abstract
         states it, written apart from it (`point`, `G1`, `Lmc`): the counts `aeiou dry-run`
@@ -52,6 +52,7 @@ the row, the engine holding nothing) the chunk reads and writes LMCache makes in
         the tail index of session lengths, the corpus's and the generator's (Clauset, Shalizi,
         and Newman), reported
 
+--main-prefix (replay, check, and point's --trace) is the one `trees.py fit` was given, when it was.
 CORPUS is the common prompt trace `read_agentx.py` writes. A FIT is `trees.py fit CORPUS [--half even|odd] -o FIT`'s, or,
 until the KV abstracts draw from the trees (brief item 74), `agentx.py sessions`'s, which reads the corpus's own file.
 """
@@ -301,15 +302,16 @@ def load_fit(path):
 
 class Corpus:
     """The corpus read in place from its common prompt trace (`prompt_trace.py`; ~~`agentx`'s own file~~ until
-    2026-12-19): each session's offset, and the main agent's cut (`agentx.most_kept`)."""
+    2026-12-19): each session's offset, and the main agent's cut (`agentx.most_kept`), or `main_prefix`, as `trees.py fit` takes it."""
 
-    def __init__(self, path):
+    def __init__(self, path, main_prefix=None):
         of_blocks(prompt_trace.read(path)[0], path)
-        self.path, self.off, kept = path, [], collections.Counter()
+        self.path, self.off, kept = path, [], {}
         for _, at, requests in prompt_trace.scan(path):
             self.off.append(at)
             agentx.cuts(trees.rows_of(requests), kept)
-        self.mb = agentx.most_kept(kept)
+        self.mb = agentx.most_kept(kept) if main_prefix is None else main_prefix
+        self.said = agentx.prefix_said(kept, main_prefix)
 
     def session(self, ti):
         fl = trees.rows_of(prompt_trace.session(self.path, self.off[ti]))
@@ -1127,9 +1129,9 @@ def session_lengths(fl):
 
 
 def _job(a):
-    corpus, kw = a
+    corpus, main_prefix, kw = a
     fit = kw.pop('fit', None)
-    return replay(Corpus(corpus), fit=load_fit(fit) if fit else None, **kw)
+    return replay(Corpus(corpus, main_prefix), fit=load_fit(fit) if fit else None, **kw)
 
 
 def check(a):
@@ -1148,7 +1150,7 @@ def check(a):
                 jobs.append(dict(fit=a.whole, form='gen.all', seed=s, **base, **g))
                 jobs.append(dict(form='table.all', seed=s, **base, **g))
     with open(a.out, 'w') as out, multiprocessing.Pool(a.jobs) as p:
-        for row in p.imap_unordered(_job, [(a.corpus, j) for j in jobs]):
+        for row in p.imap_unordered(_job, [(a.corpus, a.main_prefix, j) for j in jobs]):
             out.write(json.dumps(row) + '\n')
             out.flush()
     summary([a.out])
@@ -1224,6 +1226,8 @@ def main(argv=None):
     pt.add_argument('--match', action='store_true', help="the KV abstract's sessions at --seed, each its arrival and tree (the corpus's session of that place)")
     pt.add_argument('--seed', type=int, required=True)
     pt.add_argument('--detail', action='store_true', help="each judged request's numbers, for `judge`")
+    for p in (r, c, pt):
+        p.add_argument('--main-prefix', type=agentx.count_of_blocks, metavar='BLOCKS', help="the corpus's main prefix, when `trees.py fit` was given one")
     ar = sub.add_parser('abstract-row')
     ar.add_argument('--dry', required=True, help="`aeiou dry-run`'s output")
     ar.add_argument('--instances', required=True, help="its --instances file, with --instance-let of each lane's len, kept, l3 (m_len, ys_len, ...)")
@@ -1276,15 +1280,21 @@ def main(argv=None):
             ap.error("point: --half is of a --trace's sessions")
         if a.match and a.half:
             ap.error("point: --match takes every session, the abstract's places, not a --half")
+        if a.main_prefix is not None and not a.trace:
+            ap.error("point: --main-prefix is of a --trace's sessions; a fit holds its own")
         if a.trace:
-            return print(json.dumps(point(None, a.seed, corpus=Corpus(a.trace), detail=a.detail, half=a.half, match=a.match, **case)))
+            corpus = Corpus(a.trace, a.main_prefix)
+            print('heldout.py: ' + corpus.said, file=sys.stderr)
+            return print(json.dumps(point(None, a.seed, corpus=corpus, detail=a.detail, half=a.half, match=a.match, **case)))
         fit = load_fit(a.fit)
         if a.match and 'aeiou_session_trees' not in fit:
             ap.error("point: --match needs a fit of trees (`trees.py fit`), its tree k the corpus's session k")
         return print(json.dumps(point(fit, a.seed, detail=a.detail, match=a.match, **case)))
     fit = load_fit(a.fit) if a.fit else None
     form = 'gen.' + os.path.basename(a.fit) if a.fit else 'table.' + (a.half or 'all')
-    row = replay(Corpus(a.corpus), a.seed, a.streams, a.slots, [-1 if x == 'none' else int(x) for x in a.pools.split(',')], a.ramp, fit, a.half, form)
+    corpus = Corpus(a.corpus, a.main_prefix)
+    print('heldout.py: ' + corpus.said, file=sys.stderr)
+    row = replay(corpus, a.seed, a.streams, a.slots, [-1 if x == 'none' else int(x) for x in a.pools.split(',')], a.ramp, fit, a.half, form)
     print(json.dumps(row))
 
 

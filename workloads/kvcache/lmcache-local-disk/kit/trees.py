@@ -2,7 +2,7 @@
 "Item 74: a session drawn as a tree of the corpus"):
 
   python3 read_agentx.py traces.jsonl -o trace.jsonl
-  python3 trees.py fit trace.jsonl -o trees.fit.json [--half even|odd] [--jobs N]
+  python3 trees.py fit trace.jsonl -o trees.fit.json [--half even|odd] [--main-prefix BLOCKS] [--jobs N]
 
 It reads the common prompt trace (`prompt_trace.py`) and knows no source's format. A session is a tree of nodes of
 three classes over one structure: the **main** session, its **sub**-agents, and the **helpers** of either, requests
@@ -22,7 +22,8 @@ its own, and never an event:
                    the blocks past what it keeps its first prompt shares with the sub-agent's before it (2026-12-28)
   shared           the sub-agents' shared prefix, in blocks
 
-and of all of them `main_prefix`; `longest`, the longest prompt, in blocks; ~~`growth_tenths`, the main agent's plain steps
+and of all of them `main_prefix`, the blocks every session's first prompt shares, 0 when no length the main agents' cuts keep stands out
+(`agentx.most_kept`) and none is given (`--main-prefix`); `longest`, the longest prompt, in blocks; ~~`growth_tenths`, the main agent's plain steps
 by the tenth of its requests they fall in, over all of theirs;~~ `growth_edges` and `growth_bands`, a main agent's plain
 steps' growth by their request's index (each band's first, from 0) against their node's (2026-12-28); `helpers`, the groups one request sets off, drawn whole, at most 300 a class;
 `shapes`, a class's standardized waits and replies and its growth over its mean, 101 equal shares each or every value of
@@ -452,18 +453,19 @@ def count(x):
     return sum(map(count, x.values() if isinstance(x, dict) else x)) if isinstance(x, (dict, list)) else int(isinstance(x, (int, float)))
 
 
-def fit(path, half=None, jobs=1):
-    """The trees of the trace at `path` (`half` of them, by place, the main prefix still the whole trace's)."""
+def fit(path, half=None, jobs=1, main_prefix=None):
+    """The trees of the trace at `path` (`half` of them, by place, the main prefix still the whole trace's, or
+    `main_prefix` when given); and the line that says what the prefix rests on."""
     head, _ = prompt_trace.read(path)
     if head.get("block_tokens") != agentx.BLOCK:    # a chunk is PER blocks here and in the abstracts: one of other blocks planned the wrong I/O
         raise ValueError("its blocks are of %s tokens, and the kit replays blocks of %d" % (head.get("block_tokens"), agentx.BLOCK))
     if head["blocks"] == "trace":                   # a session's ids are its own here and in the abstracts
         raise ValueError(agentx.WHOLE)
-    kept, at = collections.Counter(), []
+    kept, at = {}, []
     for _, a, requests in prompt_trace.scan(path):
         agentx.cuts(rows_of(requests), kept)
         at.append(a)
-    prefix = agentx.most_kept(kept)
+    prefix = agentx.most_kept(kept) if main_prefix is None else main_prefix
     work = [(path, a, prefix) for i, a in enumerate(at) if half is None or i % 2 == ("even", "odd").index(half)]
     if jobs > 1 and len(work) > 1:
         with multiprocessing.Pool(jobs) as p:
@@ -478,7 +480,7 @@ def fit(path, half=None, jobs=1):
         if m["growth"] is not None:
             m["growth"] = round(m["growth"] / band_mean(bands, m["requests"]), 3)
     return {"aeiou_session_trees": 1, "source": head["source"], "half": half, "block_tokens": head["block_tokens"], "main_prefix": prefix,
-            "longest": longest, "growth_edges": list(GROWTH), "growth_bands": bands, "pos_edges": list(POS), "opening": opening, "shapes": shapes, "helpers": pools(trees), "trees": trees}
+            "longest": longest, "growth_edges": list(GROWTH), "growth_bands": bands, "pos_edges": list(POS), "opening": opening, "shapes": shapes, "helpers": pools(trees), "trees": trees}, agentx.prefix_said(kept, main_prefix)
 
 
 AGAIN = 0.2                                      # the deviation of the log of what a tree gives once: a delay, a first wait
@@ -617,10 +619,13 @@ def main():
     s.add_argument("trace")
     s.add_argument("-o", "--out", required=True)
     s.add_argument("--half", choices=("even", "odd"), help="the sessions of even or odd place only, for a held-out check")
+    s.add_argument("--main-prefix", type=agentx.count_of_blocks, metavar="BLOCKS",
+                   help="the blocks every session's first prompt shares (its system prompt and tools), 0 for none (default: the length the main agents' cuts "
+                        "keep, when one stands out); give `heldout.py --trace` the same")
     s.add_argument("--jobs", type=int, default=len(os.sched_getaffinity(0)), help="processes (default: this host's CPUs)")
     a = p.parse_args()
     try:
-        f = fit(a.trace, a.half, a.jobs)
+        f, said = fit(a.trace, a.half, a.jobs, a.main_prefix)
     except ValueError as e:
         raise SystemExit("trees.py: %s: %s" % (a.trace, e))
     with open(a.out, "w") as o:                    # a tree a line, so that a diff names the tree it moved
@@ -629,6 +634,7 @@ def main():
     print("%d trees, %d sub-agents, %d helper groups; %d numbers, %d bytes" % (
         len(f["trees"]), sum(len(t["subs"]) for t in f["trees"]), sum(x["helpers"] for c, x, _ in every_agent(f["trees"])),
         count(f), os.path.getsize(a.out)))
+    print(said)
 
 
 def every_agent(trees):

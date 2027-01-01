@@ -404,11 +404,11 @@ def corpus(tmp_path):
 
 def test_agentx_walk_builds_chains_by_continuity_and_counts_a_never_evicting_store(monkeypatch, corpus):
     """`agentx.walk` at 128-token chunks (two hash ids each): the main agent's prefix is the 4 blocks
-    its cut keeps (`main_blocks`); a request extends the chain whose last prompt it keeps all but
+    its cut keeps, given; a request extends the chain whose last prompt it keeps all but
     the last block of, rewrites it when it keeps less, and starts one when it keeps no more than
     the sub-agents' shared prefix; a chain's kind is the prefix its first prompt opens with."""
     ax = _kit(monkeypatch, "agentx")
-    assert ax.main_blocks(corpus) == 4
+    assert ax.main_blocks(corpus) == 0 and ax.main_blocks(corpus, 4) == 4      # one cut shows nothing of the others (RC11)
     flat = []
     ax.flatten(CORPUS[0], flat)
     assert [(g, r["t"]) for g, r in flat] == [(-1, 0), (-1, 1), (0, 2), (0, 3), (-1, 4)]
@@ -486,7 +486,7 @@ def _agentx(*args):
 def test_agentx_fit_of_the_corpus(tmp_path, corpus):
     """`agentx.py fit` without a replay: the shares are of the walk's rows (the module doc)."""
     out = tmp_path / "fit.json"
-    r = _agentx("fit", corpus, "--chunk-tokens", 128, "--context", 4000, "--bins", 2, "--turn-bins", 3,
+    r = _agentx("fit", corpus, "--main-prefix", 4, "--chunk-tokens", 128, "--context", 4000, "--bins", 2, "--turn-bins", 3,
                 "--set", "chunk_bytes=1024", "-o", out)
     assert r.returncode == 0, r.stderr
     assert "requests 8, chains 5 (one request: 3, longest 3)" in r.stdout
@@ -650,13 +650,13 @@ def test_agentx_sessions_fits_the_second_prompt_by_the_first_s_length(tmp_path):
         p1 = [900 + si] if side else [1, 2, 3, 4, 800 + si]
         p2 = [1, 2, 3, 4] + own[:4] if side else p1 + own[:3]
         p3 = p2 + own[4:8]
-        p4 = [1, 2, 3, 4] + own[8:12]                        # a cut to the prefix: `main_blocks` finds 4
+        p4 = [1, 2, 3, 4] + own[8:12]                        # a cut to the prefix
         sub = {"type": "subagent", "requests": [_req(3.0, [7000 + si, 7100 + si], 128, 5), _req(3.5, [7000 + si, 7100 + si, 7200 + si], 192, 5)]}
         sessions.append([_req(0.0, p1, 64 * len(p1), 5), _req(2.0, p2, 64 * len(p2), 5), sub, _req(4.0, p3, 64 * len(p3), 5),
                          _req(6.0, p4, 64 * 8, 5)])
     corpus, out = tmp_path / "side.jsonl", tmp_path / "fit.json"
     corpus.write_text("".join(json.dumps({"requests": x}) + "\n" for x in sessions))
-    r = _agentx("sessions", corpus, "--classes", 1, "--points", 4, "--bands", 1000, "-o", out)
+    r = _agentx("sessions", corpus, "--main-prefix", 4, "--classes", 1, "--points", 4, "--bands", 1000, "-o", out)
     assert r.returncode == 0, r.stderr
     g = json.loads(out.read_text())["glob"]
     c = json.loads(out.read_text())["classes"][0]
@@ -1530,7 +1530,7 @@ def test_agentx_fit_of_a_replay_takes_keep_from_the_engine_and_records_its_condi
     outs = []
     for server in (serve, trimmed):
         out = tmp_path / f"fit.{server.name}.json"
-        r = _agentx("fit", corpus, "--replay", log, server, "--chunk-tokens", 128, "--context", 4096, "--bins", 2,
+        r = _agentx("fit", corpus, "--main-prefix", 4, "--replay", log, server, "--chunk-tokens", 128, "--context", 4096, "--bins", 2,
                     "--condition", "gpu=\"test\"", "-o", out)
         assert r.returncode == 0, r.stderr
         outs.append(json.loads(out.read_text()))
@@ -1707,7 +1707,7 @@ def test_replay_agentx_sends_each_session_s_share_with_the_corpus_s_prefix_struc
     `out`. What it sends is what `agentx.py fit --replay` reads."""
     ax = _kit(monkeypatch, "agentx")
     rx = _kit(monkeypatch, "replay_agentx")
-    r = _run(KV / "replay_agentx.py", corpus, "--url", engine.url, "--sessions", 2, "--requests", 9, "--vocab", 5000,
+    r = _run(KV / "replay_agentx.py", corpus, "--url", engine.url, "--sessions", 2, "--requests", 9, "--main-prefix", 4, "--vocab", 5000,
              "--chunk-tokens", 128, "--time-scale", 0.001)
     assert r.returncode == 0, r.stderr
     lines = r.stdout.splitlines()
@@ -1747,7 +1747,7 @@ def test_replay_agentx_fails_when_the_server_fails_a_request(engine, corpus):
     with an error naming it, since its log is short of that session's share."""
     engine.refuse = lambda body: len(body["prompt"]) == 448             # session 0's second request
     r = _run(KV / "replay_agentx.py", corpus, "--url", engine.url, "--sessions", 2, "--requests", 9)
-    assert r.returncode == 1 and r.stderr.strip() == "replay_agentx.py: session 0: request 1: HTTP Error 400: Bad Request", r.stderr
+    assert r.returncode == 1 and r.stderr.splitlines()[1:] == ["replay_agentx.py: session 0: request 1: HTTP Error 400: Bad Request"], r.stderr
     assert sorted(m.group(2, 3) for m in map(SENT_LINE.match, r.stdout.splitlines()[1:])) == [("0", "0"), ("1", "0"), ("1", "1"), ("1", "3")]
     r = _run(KV / "replay_agentx.py", corpus, "--url", engine.url, "--skip", 1)
     assert r.returncode == 2 and "unrecognized arguments: --skip 1" in r.stderr

@@ -3957,7 +3957,9 @@ prefix measured per session and model (another model's tokens are other tokens).
 agent's prefix is 511 blocks, 32,704 tokens: the length a main-agent prompt keeps when it
 cuts the previous one, 134 times in the corpus against at most 19 for any other length
 (`agentx.main_blocks`); 80 % of main-agent prompts begin with their session's first 511
-blocks, the rest after a tool set changed. Three more parameters, each found by a fit that
+blocks, the rest after a tool set changed. (2027-01-01: that length is taken only when it stands
+out so, at least 10 cuts in 2 sessions and twice the next length's, else the prefix is 0 or
+`--main-prefix`'s; one edited message in a trace of another source had been taken for it.) Three more parameters, each found by a fit that
 failed without it, each drawn after every existing draw and defaulting to the old
 behaviour (so every committed parameter file keeps its fingerprints; the three ASTs'
 hashes re-recorded):

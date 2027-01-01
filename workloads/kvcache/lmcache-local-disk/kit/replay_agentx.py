@@ -48,7 +48,7 @@ cached tokens when the server reports them, completion tokens, seconds. Run 2026
 """
 import argparse, json, random, sys, threading, time, urllib.request
 
-from agentx import BLOCK, flatten, main_blocks, main_prefix, shared_prefix
+from agentx import BLOCK, count_of_blocks, flatten, main_blocks, main_prefix, shared_prefix
 
 
 def tokens_of(key, vocab, lo=1000):
@@ -66,6 +66,7 @@ def main():
     ap.add_argument("--max-context", type=int, default=131072)
     ap.add_argument("--max-reply", type=int, default=4096)
     ap.add_argument("--time-scale", type=float, default=0.0)
+    ap.add_argument("--main-prefix", type=count_of_blocks, metavar="BLOCKS", help="as `agentx.py`'s; give both the same")
     ap.add_argument("--chunk-tokens", type=int, default=256, help="LMCache's chunk, for the sub-agents' prefix (agentx.shared_prefix)")
     ap.add_argument("--vocab", type=int, default=151643, help="token ids are drawn below it (Qwen2.5's; the server refuses ids past its vocabulary)")
     a = ap.parse_args()
@@ -76,7 +77,7 @@ def main():
 
     limit = post("/tokenize", {"prompt": "x"})["max_model_len"]
     vocab = a.vocab
-    mb = main_blocks(a.corpus)                     # the main agent's prefix, a property of the corpus
+    mb = main_blocks(a.corpus, a.main_prefix)                     # the main agent's prefix, a property of the corpus
     sessions = []
     with open(a.corpus) as f:
         for i, line in enumerate(f):

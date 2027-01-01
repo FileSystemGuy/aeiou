@@ -64,7 +64,8 @@ What the corpus gives, and how the abstracts take it:
   turn_out   the generated tokens
   think      the client's delay before a request, in nanoseconds
   sys_tokens the main agent's prefix, its tools and system prompt: the length a main-agent
-             prompt most often keeps when it cuts the previous one (`main_blocks`); ~~the
+             prompt most often keeps when it cuts the previous one, when one stands out, else 0
+             (`main_blocks`; `--main-prefix` states it); ~~the
              prefix a sub-agent's first prompt shares with what its session already stored
              (the system prompt and the tool definitions), its median; every chain starts
              past it~~ (2026-10-08: that measure is the sub-agents' prefix, `sub_tokens`)
@@ -105,7 +106,7 @@ parameters is compared with: per request, the whole 256-token chunks its prompt 
 many of them the session had stored before of its model (the prefix the store would hit), and how many
 are new (stored now), with totals, means, and equal shares.
 """
-import argparse, bisect, collections, datetime, json, math, pathlib, re, statistics
+import argparse, bisect, collections, datetime, json, math, pathlib, re, statistics, sys
 
 from fit import conditions, kept, write
 import gaps
@@ -189,34 +190,66 @@ def shared_prefix(flat, per, model=None, pooled=False):
 
 
 def cuts(flat, kept):
-    """Counts in `kept` the length each main-agent prompt of a session keeps of the previous one of its
-    model when it cuts it, in blocks."""
-    last = {}
+    """Adds to `kept`, a dict, the length each main-agent prompt of a session keeps of the previous one of its
+    model when it cuts it, in blocks: the length's list gets one number, this session's cuts that keep it."""
+    last, here = {}, collections.Counter()
     for g, r in flat:
         if g >= 0:
             continue
         h, p = r["hash_ids"], last.get(r["model"])
         if p is not None and 0 < common(p, h) < len(p) - 1:
-            kept[common(p, h)] += 1
+            here[common(p, h)] += 1
         last[r["model"]] = h
+    for k, n in here.items():
+        kept.setdefault(k, []).append(n)
+
+
+CUTS, AHEAD, SESSIONS = 10, 2, 2                 # a length is the sessions' prefix when so many cuts keep it, so many times the next length's, in so many sessions
+
+
+def most_cut(kept):
+    """The lengths of `kept`, most cuts first, as (cuts, sessions, blocks), and two of none after them."""
+    return sorted(((sum(v), len(v), k) for k, v in kept.items()), reverse=True) + [(0, 0, 0)] * 2
 
 
 def most_kept(kept):
     """The main agent's prefix, in blocks: the length a main-agent prompt most often keeps of
     the previous one of its model when it cuts it (a restart keeps its tools and system prompt;
-    511 blocks, 32,704 tokens, in 134 of the 062126 build's cuts, no other length above 19)."""
-    return kept.most_common(1)[0][0] if kept else 0
+    511 blocks, 32,704 tokens, in 134 of the 062126 build's cuts, no other length above 19), when it
+    stands out as that one does (`CUTS`, `AHEAD`, `SESSIONS`), else 0: an edited message keeps a length of its own
+    (RC11; until then the commonest was taken whatever its count, one cut's included)."""
+    n = most_cut(kept)
+    return n[0][2] if n[0][0] >= max(CUTS, AHEAD * n[1][0]) and n[0][1] >= SESSIONS else 0
 
 
-def main_blocks(path):
-    """`most_kept` over the corpus at `path`."""
-    kept = collections.Counter()
+def prefix_said(kept, given=None):
+    """A line on the main prefix taken: from how many cuts, or that none stood out; `given`, one stated by hand."""
+    n = most_cut(kept)
+    most = "most often %d blocks, by %d of %d cuts, in %d of the sessions, and the next length by %d" % (
+        n[0][2], n[0][0], sum(x[0] for x in n), n[0][1], n[1][0]) if kept else "no main agent cut its prompt"
+    blocks = most_kept(kept) if given is None else given
+    how = "given" if given is not None else "kept" if blocks else "no length stands out"
+    return "main prefix %d blocks, %s (%s): %s" % (blocks, how, most, "shared by every session" if blocks else "each session's first prompt is its own")
+
+
+def main_blocks(path, given=None):
+    """`most_kept` over the corpus at `path`, or the one `given`, said on stderr."""
+    kept = {}
     with open(path) as f:
         for line in f:
             flat = []
             flatten(own_ids(line, path)["requests"], flat)
             cuts(flat, kept)
-    return most_kept(kept)
+    print("agentx.py: " + prefix_said(kept, given), file=sys.stderr)
+    return most_kept(kept) if given is None else given
+
+
+def count_of_blocks(s):
+    """An option's value, a count of blocks."""
+    n = int(s)
+    if n < 0:
+        raise ValueError(s)
+    return n
 
 
 def main_prefix(flat, blocks, model=None):
@@ -492,7 +525,7 @@ def holds(a):
     log, server_log = a.replay
     pool = a.pool or conditions(server_log, 0)["engine_pool_tokens"]
     nsess, sent = replayed(log, server_log)
-    mb, per = main_blocks(a.corpus), max(1, a.chunk_tokens // BLOCK)
+    mb, per = main_blocks(a.corpus, a.main_prefix), max(1, a.chunk_tokens // BLOCK)
     keys = {}
     with open(a.corpus) as f:
         for ti, line in enumerate(f):
@@ -676,7 +709,7 @@ def fit(a):
     sent = None
     if a.replay:
         a.traces, sent = replayed(*a.replay)
-    mb = main_blocks(a.corpus)                     # over the whole corpus: a property of the application
+    mb = main_blocks(a.corpus, a.main_prefix)                     # over the whole corpus: a property of the application
     rows, shared = walk(a.corpus, a.traces, a.chunk_tokens, a.context, None if sent is None else set(sent), mb)
     sys_tokens = mb * BLOCK                        # the main agent's prefix
     sub_tokens = int(statistics.median(shared)) if shared else 0
@@ -845,7 +878,7 @@ def sessions(a):
     SUB = {"even": 0, "odd": 1}.get(a.half)
     K, POINTS = a.classes, a.points
     BL, CT = 64, 256
-    MB = main_blocks(a.corpus)
+    MB = main_blocks(a.corpus, a.main_prefix)
     GT = json.loads(pathlib.Path(a.gaps).read_text())   # the gaps' classifier (gaps.py train)
     EDGES = [int(x) for x in a.bands.split(',')]
     BEDGES = [int(x) for x in a.break_bands.split(',')]
@@ -1107,6 +1140,8 @@ def main():
     ap.add_argument("corpus")
     ap.add_argument("--abstract", default="lmcache_local_disk")
     ap.add_argument("--traces", type=int, default=10 ** 9, help="use the first N sessions")
+    ap.add_argument("--main-prefix", type=count_of_blocks, metavar="BLOCKS",
+                    help="the blocks every session's first prompt shares, 0 for none (default: the length the main agents' cuts keep, when one stands out)")
     ap.add_argument("--bins", type=int, default=20)
     ap.add_argument("--turn-bins", type=int, default=100, help="shares of `turns`: the long sessions hold the prefix hits, so its tail needs resolving")
     ap.add_argument("--chunk-tokens", type=int, default=256)
