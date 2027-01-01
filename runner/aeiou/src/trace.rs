@@ -1251,7 +1251,7 @@ fn check_kept(tf: &TraceFile, place: &(impl Place + ?Sized), creates: bool, goin
     }
     for p in tf.header.in_doubt.iter().filter(|p| creates && !going(p)) {
         if let (at, Ok(Some(_))) = found(place, p) {
-            bail!("trace `{}`: {} ({at}) exists, and the trace appends to a file it found there or made, which it does not show: it may be your own, so --clean-namespaces does not remove it. Remove it if a replay left it; else move it aside, or replay on a copy without it", tf.name, p);
+            bail!("trace `{}`: {} ({at}) exists, and the trace writes to a file it found there or made, and does not show which: it may be your own, so --clean-namespaces does not remove it, unless another trace of this abstract makes it. Remove it if a replay left it; else move it aside, or replay on a copy without it", tf.name, p);
         }
     }
     Ok(())
