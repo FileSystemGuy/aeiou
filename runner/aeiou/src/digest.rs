@@ -2248,13 +2248,13 @@ const P_ORDERED: f64 = 1e-4;
 /// The verdict of pairs: `sequential` when nine in ten step by one step (`step`, 1 a scan of
 /// the set, more a lane's share of a scan split among lanes), or by one and one other, its `skip`
 /// (a scan split among lanes by the batch), and none goes back, as the steps between shuffled
-/// blocks of neighbours do; undecided where nine in ten step by one step and some go back, or where
+/// blocks of neighbours do (but those `again`, `begun_again`); undecided where nine in ten step by one step and some go back, or where
 /// so few skips would all go forward by chance, each as a coin falls (RC9); `other` where a shuffle
 /// all but never makes the ascents, the turns, or the commonest step they have (`p_shuffled`, less than
 /// `P_ORDERED`); `permuted` where it does so `P_REFUTE` of the time or more, or the pairs are
 /// more than `MANY_PAIRS`; else undecided (RC5: until then a share of ascents near a half was a
 /// shuffle, as two scans in turn have, and any share was near it below ten pairs).
-fn order_verdict(out: &mut Value, (pairs, asc, one, steps): (i64, i64, i64, BTreeMap<i64, i64>), p: impl FnOnce() -> f64) {
+fn order_verdict(out: &mut Value, (pairs, asc, one, steps): (i64, i64, i64, BTreeMap<i64, i64>), again: i64, p: impl FnOnce() -> f64) {
     let ratio = |x: i64| if pairs > 0 { json!(x as f64 / pairs as f64) } else { Value::Null };
     out["pairs"] = json!(pairs);
     out["ascending"] = ratio(asc);
@@ -2267,12 +2267,12 @@ fn order_verdict(out: &mut Value, (pairs, asc, one, steps): (i64, i64, i64, BTre
     // the commonest step, the smallest among equals
     let (step, n) = steps.iter().fold((0i64, 0i64), |best, (&k, &c)| if c > best.1 { (k, c) } else { best });
     if n as f64 / pairs as f64 >= 0.9 {
-        if asc == pairs {
+        if asc + again == pairs {
             out["verdict"] = json!("sequential");
             out["step"] = json!(step);
         } else {
             out["verdict"] = json!("undecided");
-            out["settles"] = json!(format!("the application's source: {} of {pairs} steps go back, which a scan that begins again elsewhere does, and blocks of neighbours read in a shuffled order", pairs - asc));
+            out["settles"] = json!(format!("the application's source: {} of {pairs} steps go back, which a scan that begins again elsewhere does, and blocks of neighbours read in a shuffled order", pairs - asc - again));
         }
         return;
     }
@@ -2301,18 +2301,29 @@ fn order_verdict(out: &mut Value, (pairs, asc, one, steps): (i64, i64, i64, BTre
     }
 }
 
+/// How often a lane's passes go from its last path back to its first, one it has had before: a
+/// scan begun again inside a pass, as where each file is opened twice in a row (RC9).
+fn begun_again(passes: &[Vec<u32>], ranks: &HashMap<u32, i64>) -> i64 {
+    let of = |p: &u32| ranks[p];
+    let (Some(lo), Some(hi)) = (passes.iter().flatten().map(of).min(), passes.iter().flatten().map(of).max()) else { return 0 };
+    let first = passes.iter().position(|e| e.iter().any(|p| of(p) == lo)).unwrap_or(0);
+    passes[first + 1..].iter().flat_map(|e| e.windows(2)).filter(|w| of(&w[0]) == hi && of(&w[1]) == lo).count() as i64
+}
+
 /// A set's order (G24, 2026-12-17): each lane's, over the lane's own passes (a pass ends where
 /// the lane touches a path again), so lanes that each scan their share read as the scans they
 /// are; the lanes' interleaving, the merged passes' order, is the run's, shown as `merged` and
 /// never the verdict.
 fn order_of(lanes: &[Vec<u32>], merged: &[Vec<u32>], ranks: &HashMap<u32, i64>) -> Value {
-    let own: Vec<Vec<u32>> = lanes.iter().flat_map(|l| epochs_of(l)).collect();
+    let by_lane: Vec<Vec<Vec<u32>>> = lanes.iter().map(|l| epochs_of(l)).collect();
+    let again = by_lane.iter().map(|e| begun_again(e, ranks)).sum();
+    let own = by_lane.concat();
     let mut out = json!({});
     let ranked = |v: &[Vec<u32>]| p_shuffled(&v.iter().map(|e| e.iter().map(|p| ranks[p]).collect()).collect::<Vec<_>>());
-    order_verdict(&mut out, pair_stats(&own, ranks), || ranked(&own));
+    order_verdict(&mut out, pair_stats(&own, ranks), again, || ranked(&own));
     out["lanes"] = json!(lanes.len());
     let mut m = json!({});
-    order_verdict(&mut m, pair_stats(merged, ranks), || ranked(merged));
+    order_verdict(&mut m, pair_stats(merged, ranks), begun_again(merged, ranks), || ranked(merged));
     for k in ["settles", "note"] {
         m.as_object_mut().unwrap().remove(k);
     }
@@ -5032,6 +5043,9 @@ mod tests {
                 assert!(o["verdict"] != "sequential" || o["step_of_one"] == 1.0, "seed {seed}, {n} in blocks of {block} on {workers}: {o}");
             }
         }
+        // each file opened twice in a row, for its header and then its data, over four epochs
+        let o = order(&(0..4).flat_map(|_| (0..32).map(|i| (100, i / 2))).collect::<Vec<_>>());
+        assert_eq!(o["verdict"], "sequential", "{o}");
         let o = order(&(0..5).flat_map(|r| (0..4).flat_map(move |s| (0..8).map(move |i| (100, s * 40 + r * 8 + i)))).collect::<Vec<_>>());
         assert_ne!(o["verdict"], "sequential", "{o}");
         for seed in 0..200 {
