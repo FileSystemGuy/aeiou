@@ -39,6 +39,9 @@ nothing `moving`.
 **Limits.** The values are placeholders, never measured; a walk of 38,462 directories in every
 GPU at start is what the traced ImageFolder does, but not traced at that size. It waits for a
 use case, a real job on an accelerator with its batch, step time, and corpus, to replace it.
+**The Python version.** `hdr_read` is what Python 3.13 and before buffer, `st_blksize`; a loader on 3.14
+or later takes `--param hdr_read=131072` where that is smaller (4096 on ext4, XFS, tmpfs): the
+mechanism's README, Limits.
 
 ## Running it
 

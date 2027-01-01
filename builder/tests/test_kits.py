@@ -4202,3 +4202,41 @@ def test_the_committed_keys_offset_items_are_in_the_digests_words():
     assert s.score_item(key["O3"], doc) == ("met", [])
     doc["templates"][0]["offsets"] = {"sequential": 8, "positioned": 4}   # a pass not from 0 is not IO500's
     assert s.score_item(key["O2"], doc)[0] == "missed"
+
+
+# the bytes each read of a JPEG got, `Image.open(f).convert("RGB")` over `open(path, "rb")` (Pillow 12.3, traced 2026-12-31): {(buffer, file size): reads}
+PILLOW_READS = {
+    (4096, 1888): [1888, 0], (4096, 25976): [4096, 21880, 0], (4096, 354256): [4096, 61440] + [65536] * 4 + [26576, 0],
+    (8192, 354256): [8192, 57344] + [65536] * 4 + [26576, 0], (32768, 354256): [32768, 32768] + [65536] * 4 + [26576, 0],
+    (49152, 354256): [49152] * 7 + [10192, 0], (65536, 354256): [65536] * 5 + [26576, 0], (131072, 354256): [131072] * 2 + [92112, 0], (1 << 20, 354256): [354256, 0]}
+
+
+def _pillow_reads(buf, size):
+    """The rule those reads follow: a fill, the rest of the decoder's 64 KiB and then 64 KiB at a time past a buffer that divides it, else fills."""
+    asks = [buf, 65536 - buf] if buf < 65536 and 65536 % buf == 0 else []
+    got, pos = [], 0
+    while True:
+        ask = asks.pop(0) if asks else 65536 if buf < 65536 and 65536 % buf == 0 else buf
+        got.append(min(ask, size - pos))
+        pos += got[-1]
+        if got[-1] == 0:
+            return got
+
+
+@pytest.mark.skipif(not RUNNER_BIN.exists(), reason="runner binary not built")
+@pytest.mark.parametrize("buf", [4096, 8192, 32768, 49152, 65536, 131072, 1 << 20])
+def test_file_per_sample_reads_a_jpeg_as_pillow_does_under_a_small_buffer(tmp_path, buf):
+    """Pillow's decoder asks for 64 KiB at a time, which a smaller BufferedReader (`st_blksize` 4096: ext4, XFS, tmpfs)
+    passes to the file whole; the abstract planned a read a buffer, 88 for the 8 of a 354,256-byte file (RC8). 131072 is what `open` buffers on them from Python 3.14."""
+    for (b, size), got in PILLOW_READS.items():
+        assert _pillow_reads(b, size) == got, (b, size)
+    for median in (4096, 112640):
+        r = _dry("input-pipeline/map/file-per-sample/file_per_sample.ast.json", tmp_path,
+                 {"samples": 64, "batch": 8, "steps": 8, "workers": 1, "prefetch": 1, "step_time": 0, "sample_median": median, "walk": False, "hdr_read": buf}, "--gpu", "0")
+        assert r.returncode == 0, r.stderr
+        files = {}
+        for name, got in re.findall(r"\bread (\S+\.jpg) .*-> (\d+)$", r.stdout, re.M):
+            files.setdefault(name, []).append(int(got))
+        assert len(files) == 64
+        for name, got in files.items():
+            assert got == _pillow_reads(buf, sum(got)), (name, median)

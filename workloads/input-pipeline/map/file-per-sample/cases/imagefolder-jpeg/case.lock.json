@@ -5,9 +5,10 @@
     {
       "name": "file_per_sample",
       "abstract": "input-pipeline/map/file-per-sample/file_per_sample.ast.json",
-      "ast_sha256": "f0f1893253dbbdbdca7f36e94102bd25c544599338038e0b38dcc015aa72ca28",
+      "ast_sha256": "7bb0a8227b0516e7bda96da893e6f3fbea7181404d0264e1fdbc31685310e079",
       "params": {
         "batch": {"default": 16},
+        "decode": {"default": 65536},
         "files_per_directory": {"default": 1300},
         "hdr_read": {"default": {"from": "st_blksize", "of": "train", "fallback": 1048576}},
         "inv_entry": {"default": 24},
@@ -26,6 +27,7 @@
       },
       "sources": {
         "batch": "input-pipeline/map/file-per-sample/cases/imagefolder-jpeg/params.json",
+        "decode": "abstract",
         "files_per_directory": "abstract",
         "hdr_read": "abstract",
         "inv_entry": "abstract",

@@ -14,7 +14,10 @@ Versions: Python 3.12.3, torch 2.14.1+cpu, torchvision 0.29.1+cpu, Pillow 12.3.0
 - **Calls per sample.** open, fstat, `ioctl(TCGETS)` (ENOTTY), `lseek(CUR)`, `lseek(SET)` (PIL's
   `seek(0)`), reads of `st_blksize` to the short read at EOF (on NFS with rsize 1 MiB, one read
   of the whole file and one that returns 0), close. A small-file workload: per sample, six
-  metadata and local calls for one or two reads.
+  metadata and local calls for one or two reads. Under an `st_blksize` below 64 KiB that divides it
+  (4096 on ext4, XFS, and tmpfs; up to Python 3.13, see Limits) a buffer fill, then Pillow's own reads of 64 KiB past the buffer
+  (`decode`, its `MAXBLOCK`; the first less the fill), to the read that returns 0: 4 reads for a
+  110 KiB file, where the abstract had 29 of 4 KiB until 2026-12-31.
 - **Walk.** At start, per GPU, ImageFolder's walk: per class directory a `stat`, open, fstat,
   readdir, close; with `inventory`, a read of `train/inventory.txt` in its place. At 50 million
   files (`jpeg-50m`) the walk is 38,462 directories a GPU, and metadata is 7.5 ops a data op;
@@ -58,7 +61,14 @@ the fingerprint and the lock's workload id.
 synthetic JPEGs, not ImageNet, and the lognormal's sigma 0.45 is a literal in the contract
 (`PROJECT_BRIEF.md` §6 item 37). The `inventory` phase's shape is `[measure]`. The listing of the
 dataset root is not modelled. Decode and augmentation are not modelled apart from `step_time`,
-which in the example is not fitted to the trace (105 ms). `jpeg-50m` is unsettled: no job
+which in the example is not fitted to the trace (105 ms). Under an `st_blksize` below 64 KiB
+the reads are those of JPEGs whose header fits the buffer (Pillow 12.3 traced at 4 KiB, 8 KiB, and
+32 KiB, 2026-12-31): a longer one adds fills (at 4 KiB, 6 KB of EXIF one, 12 KB two or three, an ICC profile of 550 KB
+18), and a PNG is read there as 4 KiB and 60 KiB in turn. **The Python version**: `hdr_read`'s default, `st_blksize`, is what
+`open()` buffers up to Python 3.13 (3.12 traced). From 3.14 it is `max(min(st_blksize, 8 MiB), 128 KiB)`
+(CPython 3.14.0's `Modules/_io/_iomodule.c`, read 2026-12-31, not traced): a loader on 3.14 takes
+`--param hdr_read=131072` where `st_blksize` is smaller, and `8388608` where it is above 8 MiB; on NFS at 1 MiB the reads
+are the same. It also leaves out the `ioctl`, which the abstract keeps (local, never at the storage). `jpeg-50m` is unsettled: no job
 stands behind its values, and it waits for a use case, a real job on an accelerator.
 
 ## The capture

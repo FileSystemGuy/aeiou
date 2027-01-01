@@ -363,3 +363,18 @@ not here until the user has accepted it.
   exported and planned again, the ones that write to a file there before warn (one false, a lock
   file several processes raced to make). Its last commit: new rows of the same test, red before;
   `touch s t; echo x >> s` traced and replayed on the tree before it warns.
+
+## 25. file_per_sample read a file a buffer at a time under a small st_blksize
+
+- **Level:** S1, common
+- **Where:** file_per_sample.py
+- **Found by:** Review, round 7 (kits)
+- **Defect:** Pillow's decoder reads 64 KiB at a time, which a smaller buffer (st_blksize 4096:
+  ext4, XFS, tmpfs) passes to the file whole; the abstract planned 3,720 reads of 4 KiB for the
+  536 reads of a real loader.
+- **Fix:** The parameter `decode` (64 KiB) gives a fill, the rest of the first 64 KiB, and 64
+  KiB reads to end of file. Buffers of 64 KiB and more plan what they did. The docs say that
+  `open()` has such a buffer up to Python 3.13 only, and what a 3.14 loader takes.
+- **Evidence:** test_file_per_sample_reads_a_jpeg_as_pillow_does_under_a_small_buffer, 3 of its
+  7 cases failing before. Reads and seeks of 12 JPEGs equal to Pillow 12.3's at five buffers,
+  and of 30 more at 4096.

@@ -38,6 +38,9 @@ nothing `moving`.
 
 **Limits.** As the mechanism's; `step_time` (105 ms) is not fitted to the trace, whose compute is
 the stand-in's. A configuration to show the calls, not a benchmark.
+**The Python version.** `hdr_read` is what Python 3.13 and before buffer, `st_blksize`; a loader on 3.14
+or later takes `--param hdr_read=131072` where that is smaller (4096 on ext4, XFS, tmpfs): the
+mechanism's README, Limits.
 
 ## Captures
 

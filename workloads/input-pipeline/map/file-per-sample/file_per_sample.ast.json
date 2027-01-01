@@ -52,7 +52,12 @@
         "fallback": 1048576
       },
       "unit": "bytes",
-      "doc": "Python BufferedReader request = st_blksize; 1 MiB on NFS with rsize 1 MiB (traced 2026-10-01)"
+      "doc": "Python BufferedReader request = st_blksize, as open() has it up to Python 3.13; 1 MiB on NFS with rsize 1 MiB (traced 2026-10-01). From Python 3.14 it is at least 128 KiB (and at most 8 MiB): a loader on 3.14 takes --param hdr_read=131072 where st_blksize is smaller"
+    },
+    "decode": {
+      "default": 65536,
+      "unit": "bytes",
+      "doc": "Pillow's read for its decoder (ImageFile.MAXBLOCK): a smaller buffer, which open() gives only up to Python 3.13, passes it to the file whole (traced 2026-12-31, Python 3.12)"
     },
     "walk": {
       "default": true,
@@ -74,7 +79,7 @@
         "fallback": 1048576
       },
       "unit": "bytes",
-      "doc": "[measure] the inventory reader's request; Python's BufferedReader asks st_blksize"
+      "doc": "[measure] the inventory reader's request; Python's BufferedReader asks st_blksize, up to Python 3.13 (hdr_read says what 3.14 asks)"
     },
     "samples": {
       "unit": "count",
@@ -359,14 +364,112 @@
                       }
                     },
                     {
-                      "read": {
-                        "file": {
-                          "ref": "f"
+                      "cond": {
+                        "if": {
+                          "and": [
+                            {
+                              "lt": [
+                                {
+                                  "param": "hdr_read"
+                                },
+                                {
+                                  "param": "decode"
+                                }
+                              ]
+                            },
+                            {
+                              "eq": [
+                                {
+                                  "mod": [
+                                    {
+                                      "param": "decode"
+                                    },
+                                    {
+                                      "param": "hdr_read"
+                                    }
+                                  ]
+                                },
+                                0
+                              ]
+                            }
+                          ]
                         },
-                        "len": {
-                          "param": "hdr_read"
-                        },
-                        "repeat": "until_eof"
+                        "then": [
+                          {
+                            "read": {
+                              "file": {
+                                "ref": "f"
+                              },
+                              "len": {
+                                "param": "hdr_read"
+                              }
+                            }
+                          },
+                          {
+                            "cond": {
+                              "if": {
+                                "gt": [
+                                  {
+                                    "size": {
+                                      "ref": "f"
+                                    }
+                                  },
+                                  {
+                                    "param": "hdr_read"
+                                  }
+                                ]
+                              },
+                              "then": [
+                                {
+                                  "read": {
+                                    "file": {
+                                      "ref": "f"
+                                    },
+                                    "len": {
+                                      "max": [
+                                        {
+                                          "sub": [
+                                            {
+                                              "param": "decode"
+                                            },
+                                            {
+                                              "param": "hdr_read"
+                                            }
+                                          ]
+                                        },
+                                        0
+                                      ]
+                                    }
+                                  }
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "read": {
+                              "file": {
+                                "ref": "f"
+                              },
+                              "len": {
+                                "param": "decode"
+                              },
+                              "repeat": "until_eof"
+                            }
+                          }
+                        ],
+                        "else": [
+                          {
+                            "read": {
+                              "file": {
+                                "ref": "f"
+                              },
+                              "len": {
+                                "param": "hdr_read"
+                              },
+                              "repeat": "until_eof"
+                            }
+                          }
+                        ]
                       }
                     },
                     {
@@ -443,11 +546,11 @@
   "provenance": {
     "generator": {
       "script": "file_per_sample.py",
-      "sha256": "8039094bacffd1613412b6ef256bfa5f6178e101dacbd2a63fdf3cc1dcf69333",
-      "builder_version": "0.6.0",
-      "git": "1c893cd61b9d"
+      "sha256": "66bda3465e4dd2079d048798ed1a4858c5068aa402202f9122968faa5b7b994e",
+      "builder_version": "0.10.4",
+      "git": "f5c3be861a28-dirty"
     },
     "python": "3.12.13",
-    "ast_sha256": "f0f1893253dbbdbdca7f36e94102bd25c544599338038e0b38dcc015aa72ca28"
+    "ast_sha256": "7bb0a8227b0516e7bda96da893e6f3fbea7181404d0264e1fdbc31685310e079"
   }
 }

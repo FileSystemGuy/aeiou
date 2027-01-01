@@ -7,7 +7,7 @@ application's I/O is the README's [Fidelity](README.md#fidelity) section, writte
 
 ## In brief
 
-PyTorch DataLoader over an ImageFolder-style corpus; W workers, B files per batch, in-order delivery. In the catalog it is `input-pipeline/map/file-per-sample`: application `pytorch-dataloader`, format `file-per-sample`, phase training, domain ai. Not yet decided between the two; the case's README says why (`jpeg-50m`: image data, a vision model), its parameters holding at 1 replica. Not traced yet. `train` holds 50,000,000 samples, one a file (5.7 TiB in 50,000,000 files and 38,462 directories), consumed in a keyed shuffle without replacement; sizes lognormal, median 110 KiB, σ 0.45 (5th–95th percentile 52.5 KiB to 230.6 KiB). The one `gpu` actor (one per replica): in phase `walk`, for each of the 38,462 directories of `train`: on a directory of `train`, stat, open, fstat, readdir to the end, close; 8 loader workers build 500 batches, up to 2 ahead each; per batch, 32 times: on the next sample of `train`, open, fstat, ioctl TCGETS, lseek twice, read in 1 MiB requests to end of file, close; in phase `train`, 500 times: take a batch from `batches`; compute for 105 ms; a barrier with every GPU. Measured by dry run at 1 replica (320,310 ops: 54,462 close, 54,462 fstat, 54,462 open, 38,462 readdir, 38,462 stat, 32,000 lseek, 32,000 read, 16,000 ioctl; 1.9 GiB read, nothing written): read runs: small (128 KiB); read requests: medium (1 MiB); share of bytes read: read-only (100%); metadata ops per data op: high (7.51); reads its own writes: no; share of bytes read that are re-reads: none (0%); share of accessed bytes on the most accessed 1% of bytes: uniform (1%).
+PyTorch DataLoader over an ImageFolder-style corpus; W workers, B files per batch, in-order delivery. In the catalog it is `input-pipeline/map/file-per-sample`: application `pytorch-dataloader`, format `file-per-sample`, phase training, domain ai. Not yet decided between the two; the case's README says why (`jpeg-50m`: image data, a vision model), its parameters holding at 1 replica. Not traced yet. `train` holds 50,000,000 samples, one a file (5.7 TiB in 50,000,000 files and 38,462 directories), consumed in a keyed shuffle without replacement; sizes lognormal, median 110 KiB, σ 0.45 (5th–95th percentile 52.5 KiB to 230.6 KiB). The one `gpu` actor (one per replica): in phase `walk`, for each of the 38,462 directories of `train`: on a directory of `train`, stat, open, fstat, readdir to the end, close; 8 loader workers build 500 batches, up to 2 ahead each; per batch, 32 times: on the next sample of `train`, open, fstat, ioctl TCGETS, lseek twice; read in 1 MiB requests to end of file; on the next sample of `train`, close; in phase `train`, 500 times: take a batch from `batches`; compute for 105 ms; a barrier with every GPU. Measured by dry run at 1 replica (320,310 ops: 54,462 close, 54,462 fstat, 54,462 open, 38,462 readdir, 38,462 stat, 32,000 lseek, 32,000 read, 16,000 ioctl; 1.9 GiB read, nothing written): read runs: small (128 KiB); read requests: medium (1 MiB); share of bytes read: read-only (100%); metadata ops per data op: high (7.51); reads its own writes: no; share of bytes read that are re-reads: none (0%); share of accessed bytes on the most accessed 1% of bytes: uniform (1%).
 
 ## The account
 
@@ -23,11 +23,12 @@ PyTorch DataLoader over an ImageFolder-style corpus; W workers, B files per batc
 | `steps` | 500 | none | count | steps of the run: the job's |
 | `sync_every` | 1 | same | count | synchronous data parallel (DDP, FSDP): every step waits for the slowest GPU (DESIGN_REVIEW.md §3.71 point 4; 500, the brief's reference workload, until 2026-10-14) |
 | `step_time` | 105 ms | none | ns | compute per step: the model's on its accelerator |
-| `hdr_read` | 1 MiB | same | bytes | Python BufferedReader request = st_blksize; 1 MiB on NFS with rsize 1 MiB (traced 2026-10-01) |
+| `hdr_read` | 1 MiB | same | bytes | Python BufferedReader request = st_blksize, as open() has it up to Python 3.13; 1 MiB on NFS with rsize 1 MiB (traced 2026-10-01). From Python 3.14 it is at least 128 KiB (and at most 8 MiB): a loader on 3.14 takes --param hdr_read=131072 where st_blksize is smaller |
+| `decode` | 64 KiB | same | bytes | Pillow's read for its decoder (ImageFile.MAXBLOCK): a smaller buffer, which open() gives only up to Python 3.13, passes it to the file whole (traced 2026-12-31, Python 3.12) |
 | `walk` | true | same | — | the startup directory walk, as ImageFolder does it in every process (ABSTRACTS.md §9.8); on by default since 2026-10-02 (`enumerate` until 2026-10-13) |
 | `inventory` | false | same | — | the startup read of the corpus's inventory, every process, in place of the walk at scale (DESIGN_REVIEW.md §3.73) |
 | `inv_entry` | 24 bytes | same | bytes | [measure] inventory bytes per file: the name below the root (`00000/img_000000000.jpg`) and a newline |
-| `inv_read` | 1 MiB | same | bytes | [measure] the inventory reader's request; Python's BufferedReader asks st_blksize |
+| `inv_read` | 1 MiB | same | bytes | [measure] the inventory reader's request; Python's BufferedReader asks st_blksize, up to Python 3.13 (hdr_read says what 3.14 asks) |
 | `samples` | 50,000,000 | none | count | corpus size: the submission's, sized to the dataset rule (PROJECT_BRIEF.md §5) |
 | `files_per_directory` | 1,300 | same | count | [config] files a directory holds, {id div files_per_directory} (contract 0.10); 1,300 is ImageNet-1k's most images in a class, as kit/mkcorpus.py writes them |
 | `sample_median` | 110 KiB | none | bytes | median sample file size: the job's corpus |
@@ -66,7 +67,13 @@ The API the traced application used: `posix` sync (none declared); a run under a
     - `ioctl` `f` `TCGETS` (may fail with ENOTTY).
     - `lseek` `f` to 0 from the current position.
     - `lseek` `f` to 0 from the start.
-    - `read` `f`: requests of 1 MiB (`hdr_read`) at the file position until end of file, the short or empty last one included.
+    - If `hdr_read < decode and (decode mod hdr_read) = 0` (false here: skipped):
+      - `read` `f`: 1 MiB (`hdr_read`) at the file position.
+      - If `size(f) > hdr_read`:
+        - `read` `f`: 0 bytes (`max(decode − hdr_read, 0)`) at the file position.
+      - `read` `f`: requests of 64 KiB (`decode`) at the file position until end of file, the short or empty last one included.
+    - Otherwise (taken here):
+      - `read` `f`: requests of 1 MiB (`hdr_read`) at the file position until end of file, the short or empty last one included.
     - `close` `f`.
 - Phase `train`:
   - 500 times (`steps`), `step` = 0 to 499:

@@ -81,6 +81,7 @@ lseek(5, 0, SEEK_CUR) = 0                     # BufferedReader.tell(); local
 lseek(5, 0, SEEK_SET) = 0                     # PIL Image.open: fp.seek(0); local   (added 2026-10-01)
 read(5, …, st_blksize) = 131072               # first buffer fill; short at EOF
 read(5, …, st_blksize) = 0                    # decoder asks for more; EOF   (present on every file)
+                                              # st_blksize 4096 (up to Python 3.13): 4096, then 61440 and 65536s past the buffer (Pillow's MAXBLOCK; traced 2026-12-31)
 close(5) = 0
 ```
 
@@ -100,7 +101,8 @@ workload train_small_files {
   param steps      = 500
   param sync_every = 1            # DDP waits for every GPU each step (500 until 2026-10-14, DESIGN_REVIEW §3.71 point 4)
   param step_time  = 105ms        # [measure] GPU step time on the target accelerator
-  param hdr_read   = 1MiB         # Python BufferedReader request = st_blksize (traced 2026-10-01)
+  param hdr_read   = 1MiB         # Python BufferedReader request = st_blksize (traced 2026-10-01) up to Python 3.13; from 3.14 at least 128 KiB
+  param decode     = 64KiB        # Pillow's read for its decoder (ImageFile.MAXBLOCK), past a smaller buffer (2026-12-31)
   param enumerate  = false        # include the startup directory walk (§9.8)
 
   dataset train = files("train/{id div 1300:05}/img_{id:09}.jpg",
@@ -125,7 +127,13 @@ workload train_small_files {
         let f = consume(train)                            # position = gpu + G·(b·batch + j)
         open(f, RDONLY|CLOEXEC), fstat(f), ioctl(f, TCGETS, expect = [ENOTTY]),
         lseek(f, 0, CUR), lseek(f, 0, SET),
-        read(f, $hdr_read)[until_eof],                    # 1 short read + 1 EOF read for S < hdr_read
+        when ($hdr_read < $decode and $decode mod $hdr_read == 0) {   # a small buffer, st_blksize 4096 (2026-12-31)
+          read(f, $hdr_read),                             # a fill, then the decoder's reads past the buffer
+          when (size(f) > $hdr_read) { read(f, $decode - $hdr_read) },
+          read(f, $decode)[until_eof]
+        } otherwise {
+          read(f, $hdr_read)[until_eof]                   # 1 short read + 1 EOF read for S < hdr_read
+        },
         close(f)
       }
     }
@@ -154,7 +162,8 @@ in the abstract (a lognormal's sigma is a number in the contract, not an express
 |---|---|
 | `batch`, `workers`, `prefetch` | configuration of the real job |
 | `step_time` | measured on the accelerator; a distribution if it varies |
-| `hdr_read` | `strace`: the length argument of the first `read` (1 MiB on the traced mount) |
+| `hdr_read` | `strace`: the length argument of the first `read` (1 MiB on the traced mount); `st_blksize` up to Python 3.13, `max(min(st_blksize, 8 MiB), 128 KiB)` from 3.14 (CPython's source, 2026-12-31) |
+| `decode` | Pillow's `ImageFile.MAXBLOCK`, 64 KiB (source, and traced under buffers of 4 to 32 KiB, 2026-12-31) |
 | size distribution | the corpus (fit from `find -printf %s` or the manifest of the reference dataset) |
 | `sync_every` | 1: synchronous data parallel (DDP, FSDP) waits for the slowest GPU every step; ~~500 keeps the brief's reference workload~~ (2026-10-14, `DESIGN_REVIEW.md` §3.71 point 4) |
 

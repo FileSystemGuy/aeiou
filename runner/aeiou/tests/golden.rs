@@ -89,7 +89,7 @@ fn hashes_match_check_py() {
         ("npy_per_sample", "4f98001541ec38ea7ddad0fd8ab55efaab320d3315b08b14e1a6ab0a4af0d039"),
         // 2026-10-02: `enumerate` on by default; 2026-10-22: the job's and the GPU's values and the corpus's median
         // required (its unsettled case jpeg-50m), the read sizes st_blksize, DESIGN_REVIEW §3.78
-        ("file_per_sample", "f0f1893253dbbdbdca7f36e94102bd25c544599338038e0b38dcc015aa72ca28"),
+        ("file_per_sample", "7bb0a8227b0516e7bda96da893e6f3fbea7181404d0264e1fdbc31685310e079"),
         // 2026-10-23: the base's shape, the build's configuration, its graphs, and its compute required, the
         // disk index's sectors derived from the graph's degree (the traced example sift1m-13-shards), DESIGN_REVIEW §3.78
         // 2026-12-31: a base no longer than the reader's block read whole each pass, no fingerprint here moved

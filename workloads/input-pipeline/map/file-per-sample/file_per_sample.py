@@ -4,7 +4,7 @@ PyTorch DataLoader over an ImageFolder-style corpus; W workers, B files per batc
 delivery; an optional startup directory walk (§9.8), or in its place a read of the corpus's
 inventory (DESIGN_REVIEW.md §3.73: no traced job reads one yet, so its shape is `[measure]`).
 """
-from aeiou import lognormal, MiB, st_blksize, Workload
+from aeiou import KiB, lognormal, max_, MiB, st_blksize, Workload
 
 w = Workload("file_per_sample",
              doc="PyTorch DataLoader over an ImageFolder-style corpus; W workers, B files per batch, in-order delivery.")
@@ -18,11 +18,12 @@ w.param("prefetch", kind=int, unit="count", doc="batches each worker keeps ahead
 w.param("steps", kind=int, unit="count", doc="steps of the run: the job's")
 w.param("sync_every", 1, unit="count", doc="synchronous data parallel (DDP, FSDP): every step waits for the slowest GPU (DESIGN_REVIEW.md §3.71 point 4; 500, the brief's reference workload, until 2026-10-14)")
 w.param("step_time", kind=int, unit="ns", doc="compute per step: the model's on its accelerator")
-w.param("hdr_read", st_blksize(of="train", fallback=1 * MiB), unit="bytes", doc="Python BufferedReader request = st_blksize; 1 MiB on NFS with rsize 1 MiB (traced 2026-10-01)")
+w.param("hdr_read", st_blksize(of="train", fallback=1 * MiB), unit="bytes", doc="Python BufferedReader request = st_blksize, as open() has it up to Python 3.13; 1 MiB on NFS with rsize 1 MiB (traced 2026-10-01). From Python 3.14 it is at least 128 KiB (and at most 8 MiB): a loader on 3.14 takes --param hdr_read=131072 where st_blksize is smaller")
+w.param("decode", 64 * KiB, unit="bytes", doc="Pillow's read for its decoder (ImageFile.MAXBLOCK): a smaller buffer, which open() gives only up to Python 3.13, passes it to the file whole (traced 2026-12-31, Python 3.12)")
 w.param("walk", True, doc="the startup directory walk, as ImageFolder does it in every process (ABSTRACTS.md §9.8); on by default since 2026-10-02 (`enumerate` until 2026-10-13)")
 w.param("inventory", False, doc="the startup read of the corpus's inventory, every process, in place of the walk at scale (DESIGN_REVIEW.md §3.73)")
 w.param("inv_entry", 24, unit="bytes", doc="[measure] inventory bytes per file: the name below the root (`00000/img_000000000.jpg`) and a newline")
-w.param("inv_read", st_blksize(of="train", fallback=1 * MiB), unit="bytes", doc="[measure] the inventory reader's request; Python's BufferedReader asks st_blksize")
+w.param("inv_read", st_blksize(of="train", fallback=1 * MiB), unit="bytes", doc="[measure] the inventory reader's request; Python's BufferedReader asks st_blksize, up to Python 3.13 (hdr_read says what 3.14 asks)")
 w.param("samples", kind=int, scale=True, unit="count", doc="corpus size: the submission's, sized to the dataset rule (PROJECT_BRIEF.md §5)")
 w.param("files_per_directory", 1_300, unit="count", doc="[config] files a directory holds, {id div files_per_directory} (contract 0.10); 1,300 is ImageNet-1k's most images in a class, as kit/mkcorpus.py writes them")
 w.param("sample_median", kind=int, unit="bytes", doc="median sample file size: the job's corpus")
@@ -60,7 +61,13 @@ with w.actor("gpu") as gpu:
             worker.ioctl(f, "TCGETS", expect=["ENOTTY"])
             worker.lseek(f, 0, "CUR")
             worker.lseek(f, 0, "SET")                     # PIL Image.open: fp.seek(0)
-            worker.read(f, P.hdr_read, repeat="until_eof")
+            with worker.when((P.hdr_read < P.decode) & (P.decode % P.hdr_read == 0)):   # st_blksize 4096 (ext4, XFS, tmpfs) to 32 KiB, up to Python 3.13
+                worker.read(f, P.hdr_read)                # a buffer fill, the image's header
+                with worker.when(f.size > P.hdr_read):
+                    worker.read(f, max_(P.decode - P.hdr_read, 0))   # the rest of the decoder's first read, past the buffer
+                worker.read(f, P.decode, repeat="until_eof")
+            with worker.otherwise():                      # buffer fills, which the decoder drains
+                worker.read(f, P.hdr_read, repeat="until_eof")
             worker.close(f)
 
     with gpu.phase("train"), gpu.loop("step", P.steps) as step:
