@@ -96,3 +96,18 @@ each mending. A fix that moves a published number is not here until the user has
   test_diskann_build_params_take_the_library_s_write_of_rows_from_the_trace, failing before.
   Against 17 real builds at 11 dimensions, four of them under GCC 12.3's stream, the planned
   writes are within 0.1 %; at 128 the plan is op for op what it was.
+
+## 7. A call on the empty name was replayed on the working directory
+
+- **Level:** S2, common
+- **Where:** runner/aeiou/src/strace.rs, on_no_name
+- **Found by:** Finder replay, cmake -B build below --root
+- **Defect:** A refused mkdir(""), unlink(""), rmdir(""), or open("") was exported on the
+  working directory. The replay of a cmake build stopped in the middle (EEXIST), and that of an
+  rmdir "" removed the person's empty directory.
+- **Fix:** Such a call, by either name of a rename too, is on nothing: the export, the metrics,
+  and the digest leave it out alike and note it. With AT_EMPTY_PATH it is the descriptor's, as
+  before.
+- **Evidence:** trace_state::a_call_on_the_empty_name_is_on_nothing (18 cases), red on v0.10.5;
+  cmake, rm -f, rmdir, a redirection, and os.makedirs replay to the program's own tree under
+  sync and io_uring.

@@ -96,7 +96,10 @@ none for a command that changes nothing on the file), as is every `io_uring_setu
 ring's I/O no `strace` shows (unless the trace holds the ring's requests, an eBPF capture's,
 below). The bytes `copy_file_range`, `sendfile`, and `splice` copy are not counted, but the
 positions they move are followed, and `export` writes the later calls on those descriptors with
-their offsets. A failed call counts as its op. Nothing that frees or moves a file's space is left out: `export`
+their offsets. A failed call counts as its op, but for one refused (`ENOENT`) for an empty name, which
+is on nothing, not on the working directory (`rm -f "$UNSET"`, `mkdir("")` of cmake's, Python's `stat("")`):
+`metrics`, `digest`, and `export` leave it out, noted `not_counted:mkdir:the empty name`, in an export
+`not_exported:mkdir:the empty name`. Nothing that frees or moves a file's space is left out: `export`
 writes a `truncate` with its length and a `fallocate` with its mode by flag name, and a mode
 with a bit no flag names is left out and noted, never written as another. A descriptor used
 without the open that made it, held from before `strace` began (attached with `strace -p` to

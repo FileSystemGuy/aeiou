@@ -1961,6 +1961,31 @@ impl Tracer {
         Some(self.through(if self.at == 0 { p } else { self.real(&p) }, false))
     }
 
+    /// A call refused (`ENOENT`) for the empty name, one of its `names` (each after its directory):
+    /// it named nothing, never the working directory, so it is not counted and not exported, and
+    /// noted where that directory, or its other name, is under a root. With `AT_EMPTY_PATH` the
+    /// empty name is the descriptor.
+    fn on_no_name(&mut self, tid: i64, op: &str, a: &[String], names: &[(Option<usize>, usize)], err: Option<&str>) -> bool {
+        let name = |i: usize| a.get(i).filter(|x| !truncated(x)).and_then(|x| c_string(x));
+        if err != Some("ENOENT") || !names.iter().any(|n| name(n.1).as_deref() == Some("")) || a.iter().any(|x| x.contains("AT_EMPTY_PATH")) {
+            return false;
+        }
+        let under = names.iter().any(|&(d, i)| {
+            let p = self.resolved(tid, d.and_then(|d| a.get(d)).map(String::as_str), name(i));
+            self.under(p.as_deref()).is_some()
+        });
+        if under && self.instance(tid).is_some() {
+            match self.export.as_mut() {
+                Some(ex) => {
+                    ex.note("calls_not_exported", 1);
+                    ex.note(&format!("not_exported:{op}:the empty name"), 1);
+                }
+                None => self.note(&format!("not_counted:{op}:the empty name"), 1),
+            }
+        }
+        true
+    }
+
     // ---- processes
 
     fn set_table(&mut self, tid: i64, t: Table) {
@@ -3076,6 +3101,9 @@ impl Tracer {
             if a.len() <= pi {
                 return Ok(());
             }
+            if self.on_no_name(tid, "open", a, &[((pi == 1).then_some(0), pi)], err) {
+                return Ok(());
+            }
             let dir = if pi == 1 { Some(a[0].as_str()) } else { None };
             let mut link = false;
             let told = ret_path.as_ref().is_some_and(|p| !p.is_empty());
@@ -3589,6 +3617,14 @@ impl Tracer {
             if a.len() <= pi {
                 return Ok(());
             }
+            if name == "unlinkat" && a.last().is_some_and(|x| x.contains("AT_REMOVEDIR")) {
+                kind = "rmdir";
+            }
+            // a rename's other name, with its directory
+            let to = (kind == "rename").then(|| di.map_or((None, pi + 1), |_| (Some(pi + 1), pi + 2)));
+            if self.on_no_name(tid, kind, a, &[Some((di, pi)), to].into_iter().flatten().collect::<Vec<_>>(), err) {
+                return Ok(());
+            }
             let arg = c_string(&a[pi]);
             // Linux 6.11 takes no path at all there too
             let none = a[pi] == "NULL" && a.iter().any(|x| x.contains("AT_EMPTY_PATH"));
@@ -3612,9 +3648,6 @@ impl Tracer {
             }
             let dir = di.map(|d| a[d].clone());
             let path = self.resolve(tid, dir.as_deref(), arg).map(|p| self.through(p, kind == "truncate"));
-            if name == "unlinkat" && a.last().is_some_and(|x| x.contains("AT_REMOVEDIR")) {
-                kind = "rmdir";
-            }
             let p = self.under(path.as_deref());
             let link = path.as_deref().is_some_and(|p| self.made_links.contains_key(name_key(p).as_str()));
             if let (0, "rename" | "unlink", false) = (ret, kind, self.made_links.is_empty()) {

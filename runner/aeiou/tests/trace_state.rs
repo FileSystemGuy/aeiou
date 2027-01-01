@@ -409,6 +409,58 @@ fn a_file_appended_to_is_the_traces_only_where_it_shows_so() {
     }
 }
 
+/// A call refused for the empty name (`rm -f "$UNSET"`, cmake's `mkdir("")` of each part of an absolute
+/// path) named nothing, never the working directory: the export, the metrics, and the digest leave
+/// it out alike and note it (RC9: the replay made, opened, or removed the person's directory). With
+/// `AT_EMPTY_PATH` the empty name is the descriptor.
+#[test]
+fn a_call_on_the_empty_name_is_on_nothing() {
+    let no = "-1 ENOENT (No such file or directory)";
+    let (cd, other) = (r#"chdir("/d/p") = 0"#, [r#"openat(AT_FDCWD</d/p>, "/d/p/x", O_RDONLY) = 3</d/p/x>"#, r#"read(3</d/p/x>, ""..., 10) = 10"#, "close(3</d/p/x>) = 0"]);
+    for (call, op) in [
+        (r#"mkdir("", 0777)"#, "mkdir"),
+        (r#"mkdirat(AT_FDCWD</d/p>, "", 0777)"#, "mkdir"),
+        (r#"unlink("")"#, "unlink"),
+        (r#"unlinkat(AT_FDCWD</d/p>, "", 0)"#, "unlink"),
+        (r#"unlinkat(AT_FDCWD</d/p>, "", AT_REMOVEDIR)"#, "rmdir"),
+        (r#"rmdir("")"#, "rmdir"),
+        (r#"open("", O_RDONLY)"#, "open"),
+        (r#"openat(AT_FDCWD</d/p>, "", O_WRONLY|O_CREAT|O_TRUNC, 0666)"#, "open"),
+        (r#"truncate("", 0)"#, "truncate"),
+        (r#"access("", F_OK)"#, "access"),
+        (r#"stat("", 0x7ffc00000000)"#, "stat"),
+        (r#"newfstatat(AT_FDCWD</d/p>, "", 0x7ffc00000000, 0)"#, "stat"),
+        (r#"rename("", "/d/q")"#, "rename"),
+        (r#"rename("/d/p/x", "")"#, "rename"),
+        (r#"renameat2(AT_FDCWD</d/p>, "x", AT_FDCWD</d/p>, "", RENAME_NOREPLACE)"#, "rename"),
+        (r#"renameat(AT_FDCWD</x>, "", AT_FDCWD</d/p>, "y")"#, "rename"),
+    ] {
+        let t = strace(&[&[cd, &format!("{call} = {no}")][..], &other].concat());
+        let (h, lines) = exported("empty-name", "/d", &t);
+        assert_eq!(lines.iter().map(|l| l["op"].as_str().unwrap()).collect::<Vec<_>>(), ["open", "read", "close"], "{call}");
+        assert_eq!(h["notes"], json!({"calls_not_exported": 1, format!("not_exported:{op}:the empty name"): 1}), "{call}");
+        let d = crate::common::tmpdir("trace-state", "empty-name-metrics");
+        let (f, out) = (d.join("t.txt"), d.join("t.jsonl"));
+        std::fs::write(&f, &t).unwrap();
+        let doc = |o: Output| serde_json::from_slice::<Value>(&o.stdout).unwrap_or_else(|e| panic!("{call}: {e}: {}", String::from_utf8_lossy(&o.stderr)));
+        let m = doc(tool(&["metrics", s(&f), "--root", "/d"]));
+        assert_eq!(m["total"]["counts"], json!({"open": 1, "read": 1, "close": 1}), "{call}: {m}");
+        assert_eq!(m["notes"][format!("not_counted:{op}:the empty name")], 1, "{call}: {m}");
+        assert!(tool(&["export", s(&f), "--root", "/d", "-o", s(&out)]).status.success());
+        assert_eq!(doc(tool(&["metrics", s(&out)]))["total"]["counts"], m["total"]["counts"], "{call}");
+        let g = doc(tool(&["digest", s(&f), "--root", "/d", "--no-questions"]));
+        assert_eq!(g["metrics"]["total"]["counts"], m["total"]["counts"], "{call}");
+    }
+    // the descriptor's, and one whose directory and names are outside the root
+    for (call, ops, notes) in [
+        (r#"newfstatat(3</d/p/x>, "", {st_mode=S_IFREG|0644, st_size=10, ...}, AT_EMPTY_PATH) = 0"#, vec!["open", "fstat", "close"], json!({})),
+        (r#"unlinkat(AT_FDCWD</x>, "", 0) = -1 ENOENT (No such file or directory)"#, vec!["open", "close"], json!({})),
+    ] {
+        let (h, lines) = exported("empty-name-else", "/d", &strace(&[other[0], call, other[2]]));
+        assert_eq!((lines.iter().map(|l| l["op"].as_str().unwrap()).collect::<Vec<_>>(), &h["notes"]), (ops, &notes), "{call}");
+    }
+}
+
 /// The header of `input`'s export under `/d`.
 fn exported_only(tag: &str, input: &str) -> Value {
     exported_and_said(tag, input).0
