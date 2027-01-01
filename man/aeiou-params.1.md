@@ -105,7 +105,9 @@ the use case names (`DESIGN_REVIEW.md` §3.78).
   The vocabulary's tensors (the token embedding and the LM head, such as `embed_tokens` and
   `lm_head`) are the exception: vLLM pads their rows to a multiple of 64, which the degree must
   divide, and its last ranks read fewer. The table gives every rank an equal part of them, the
-  same bytes in all, and standard error says each one's rows a rank in vLLM.
+  same bytes in all, and standard error says each one's rows a rank in vLLM. A speech model's
+  `decoder.embed_tokens` (Whisper's) is none of them: vLLM reads it whole on every rank, so give
+  a `--column` without it, such as `(q_proj|k_proj|v_proj)\.weight$`.
 - **--column** *REGEX*
 
   A regex of the tensors split column-parallel. Default: Llama-shaped names.

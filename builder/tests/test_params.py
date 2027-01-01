@@ -310,18 +310,18 @@ def test_safetensors_takes_a_vocabulary_the_tp_degree_does_not_divide(tmp_path):
     for name in ("model.embed_tokens.weight", "lm_head.weight", "language_model.model.embed_tokens.weight", "language_model.lm_head.weight"):
         r = run([(name, [32001, 8]), q], "2")
         assert r.returncode == 0, r.stderr
-        assert f"{name}: 32001 rows, 16032 a rank and 15969 at the last" in r.stderr and "q_proj" not in r.stderr, r.stderr
+        assert f"{name}: 32001 rows, 1 rank(s) of 16032, 1 of 15969" in r.stderr and "q_proj" not in r.stderr, r.stderr
         t = params.values_of(params.load(out))
         assert t["split"] == ["column", "column"] and t["bytes"][0] == 32001 * 32 and t["tp"] == 2
     r = run([("lm_head.weight", [260, 8])], "8")                                # 320 padded, 40 a rank: the last is all padding
-    assert r.returncode == 0 and "260 rows, 40 a rank and 0 at the last" in r.stderr, r.stderr
+    assert r.returncode == 0 and "260 rows, 6 rank(s) of 40, 1 of 20, 1 of 0" in r.stderr, r.stderr
     r = run([("lm_head.weight", [100, 8])], "2")                                # an even 50 each here, 64 and 36 there
-    assert r.returncode == 0 and "100 rows, 64 a rank and 36 at the last" in r.stderr, r.stderr
+    assert r.returncode == 0 and "100 rows, 1 rank(s) of 64, 1 of 36" in r.stderr, r.stderr
     for tensors, tp in [([("lm_head.weight", [32000, 8]), q], "2"), ([("lm_head.weight", [32001, 8])], "1")]:
         r = run(tensors, tp)
         assert r.returncode == 0 and not r.stderr, r.stderr
     r = run([("transformer.wte.weight", [50257, 8])], "2", "--column", r"wte\.weight$")
-    assert r.returncode == 0 and "50257 rows, 25152 a rank and 25105 at the last" in r.stderr, r.stderr
+    assert r.returncode == 0 and "50257 rows, 1 rank(s) of 25152, 1 of 25105" in r.stderr, r.stderr
     for name, shape, tp, more in [("lm_head.weight", [32001, 8], "5", ()),           # 32,064 padded: vLLM asserts
                                   ("model.layers.0.self_attn.q_proj.weight", [65, 8], "2", ()),
                                   ("model.text_lm_head.weight", [65, 8], "2", ()),
@@ -329,6 +329,32 @@ def test_safetensors_takes_a_vocabulary_the_tp_degree_does_not_divide(tmp_path):
                                   ("model.layers.0.mlp.experts.weight", [65, 8], "2", ("--column", "experts"))]:
         r = run([("lm_head.weight", [32001, 8]), (name, shape)] if name != "lm_head.weight" else [(name, shape)], tp, *more)
         assert r.returncode == 1 and not out.exists() and name in r.stderr, (name, r.stdout + r.stderr)
+
+
+def test_safetensors_does_not_take_a_speech_decoder_s_embedding_for_a_split_vocabulary(tmp_path):
+    """Whisper's decoder.embed_tokens is an nn.Embedding in vLLM, whole on every rank; OPT's, of the same name, is split. Told
+    by the encoder beside the decoder: refused where --tp does not divide its rows, and said where it does (RC10)."""
+    out = tmp_path / "s.params.json"
+
+    def run(tensors, *more):
+        out.unlink(missing_ok=True)
+        return _run(["safetensors", ast_path("safetensors_load"), *[f32_shard(tmp_path / f"{i}.safetensors", [t]) for i, t in enumerate(tensors)], "-o", out, "--tp", "2", *more])
+
+    def embed(rows, pre="model."):
+        return (f"{pre}decoder.embed_tokens.weight", [rows, 8])
+
+    encoder, q = ("model.encoder.layers.0.self_attn.q_proj.weight", [64, 8]), ("model.decoder.layers.0.self_attn.q_proj.weight", [64, 8])
+    r = run([embed(51865), q, encoder])
+    assert r.returncode == 1 and not out.exists() and "model.decoder.embed_tokens.weight: 51865 rows" in r.stderr and "--column and --row that leave them replicated" in r.stderr, r.stderr
+    r = run([embed(51866), q, encoder])
+    assert r.returncode == 0 and "vLLM reads model.decoder.embed_tokens.weight whole on every rank" in r.stderr and "same bytes" not in r.stderr, r.stderr
+    for rows in (51865, 51866):
+        r = run([embed(rows), q, encoder], "--column", r"(q_proj|k_proj|v_proj)\.weight$")
+        assert r.returncode == 0 and not r.stderr and params.values_of(params.load(out))["split"] == ["full", "column", "column"], r.stderr
+    # OPT, alone and under BLIP-2, whose vision model has an encoder of its own
+    for pre, other in (("model.", q), ("language_model.model.", ("vision_model.encoder.layers.0.self_attn.q_proj.weight", [64, 8]))):
+        r = run([embed(50265, pre), other])
+        assert r.returncode == 0 and "50265 rows, 1 rank(s) of 25152, 1 of 25113" in r.stderr, r.stderr
 
 
 def test_safetensors_refuses_a_model_given_twice(tmp_path):

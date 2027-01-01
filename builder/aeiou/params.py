@@ -304,6 +304,20 @@ VOCAB_RE = re.compile(r"(^|\.)(embed_tokens|lm_head|wte|word_embeddings|tok_embe
 VOCAB_PAD = 64
 
 
+def whole_embedding(name: str, names: set) -> bool:
+    """Whether vLLM holds this embedding whole on every rank (an nn.Embedding): a speech model's decoder's (whisper.py), which
+    has its encoder beside it where OPT's split one of the same name has none, and an audio tower's (funaudiochat.py)."""
+    m = re.search(r"^(.*\.)?(decoder|audio_tower)\.embed_tokens\.weight$", name)
+    return bool(m) and (m[2] == "audio_tower" or any(k.startswith(f"{m[1] or ''}encoder.") for k in names))
+
+
+def vocab_shares(rows: int, tp: int) -> str:
+    """The rows of a vocabulary vLLM's ranks read, in words: equal parts of the padded rows, cut at the real ones."""
+    part = -(-rows // VOCAB_PAD) * VOCAB_PAD // tp
+    full, rest = divmod(rows, part)
+    return ", ".join([f"{full} rank(s) of {part}"] * bool(full) + [f"1 of {rest}"] * bool(rest) + [f"{tp - full - bool(rest)} of 0"] * (tp > full + bool(rest)))
+
+
 def read_safetensors_header(path) -> tuple[int, dict]:
     """(header length N, header JSON) of a safetensors file: 8 bytes little-endian N, then N bytes;
     BuildError, in one line, for a file that is not there or not one."""
@@ -380,11 +394,12 @@ def safetensors_table(shards: list, *, tp: int = 8, column: str = COLUMN_RE, row
     col_re, row_re = re.compile(column), re.compile(row)
     shards = [pathlib.Path(s) for s in shards]
     table = {k: [] for k in ("shard", "off", "bytes", "split", "rows", "row_bytes")}
-    hdr_len, sizes, uneven, padded, headers = [], [], [], [], []
-    for s, path in enumerate(shards):
-        n, header = read_safetensors_header(path)
+    hdr_len, sizes, uneven, padded, whole = [], [], [], [], []
+    read = [read_safetensors_header(path) for path in shards]
+    headers = [header for _, header in read]
+    names = {k for header in headers for k in header}
+    for s, (path, (n, header)) in enumerate(zip(shards, read)):
         hdr_len.append(n)
-        headers.append(header)
         sizes.append(path.stat().st_size)
         tensors = sorted(((v["data_offsets"][0], k, v) for k, v in header.items() if k != "__metadata__"), key=lambda t: t[0])
         for start, name, t in tensors:
@@ -401,9 +416,12 @@ def safetensors_table(shards: list, *, tp: int = 8, column: str = COLUMN_RE, row
             # the dimension the ranks share: a column split's rows, a row split's columns
             dim, what = (rows, "rows") if split == "column" and len(shape) >= 2 else (shape[min(1, len(shape) - 1)] if shape else 1, "columns")
             pad = -(-rows // VOCAB_PAD) * VOCAB_PAD
-            if split == "column" and len(shape) == 2 and tp > 1 and VOCAB_RE.search(name) and pad % tp == 0:
+            embedding = split == "column" and len(shape) == 2 and tp > 1 and VOCAB_RE.search(name)
+            if embedding and whole_embedding(name, names):
+                (uneven if dim % tp else whole).append(f"{path.name}: {name}: {dim} {what}" if dim % tp else name)
+            elif embedding and pad % tp == 0:
                 if pad != rows:
-                    padded.append(f"{name}: {rows} rows, {pad // tp} a rank and {max(0, rows - pad // tp * (tp - 1))} at the last")
+                    padded.append(f"{name}: {rows} rows, {vocab_shares(rows, tp)}")
             elif split != "full" and dim % tp:
                 uneven.append(f"{path.name}: {name}: {dim} {what}")
             table["shard"].append(s)
@@ -421,9 +439,11 @@ def safetensors_table(shards: list, *, tp: int = 8, column: str = COLUMN_RE, row
         more = f", and {len(uneven) - 5} more" if len(uneven) > 5 else ""
         raise BuildError(f"--tp {tp} does not divide the split dimension of {len(uneven)} tensor(s), and an engine gives every rank an equal part: "
                          f"{'; '.join(uneven[:5])}{more} (another --tp, or --column and --row that leave them replicated)")
+    if whole and notes is not None:
+        notes.append(f"vLLM reads {', '.join(whole)} whole on every rank, and the table splits it: give a --column that does not match it")
     if padded and notes is not None:
-        notes.append(f"the table gives every rank of --tp {tp} an equal part of each tensor, to a byte; of the vocabulary's vLLM pads the rows to a multiple of "
-                     f"{VOCAB_PAD} and its last ranks read fewer ({'; '.join(padded)}): the ranks read the same bytes in all, divided a little otherwise")
+        notes.append(f"the table gives every rank of --tp {tp} an equal part of a split tensor, to a byte; of the vocabulary's vLLM pads the rows to a multiple of "
+                     f"{VOCAB_PAD} and its last ranks read fewer ({'; '.join(padded)}): the same bytes of these in all, divided otherwise")
     return {"shards": len(shards), "shard_bytes": max(sizes), "hdr_len": hdr_len, "tp": tp, **table}
 
 

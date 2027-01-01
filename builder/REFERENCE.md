@@ -554,7 +554,9 @@ Llama-shaped defaults) and marking the rest replicated; a `--tp` that does not d
 tensor's dimension is refused with the tensor named (2026-12-29), except a vocabulary's
 (`VOCAB_RE`: `embed_tokens`, `lm_head`, and their other names), whose rows vLLM pads to a multiple
 of 64 and shares, its last ranks reading fewer: its table is written where `--tp` divides the
-padded rows, each rank's part equal to a byte, and stderr says vLLM's (2027-01-01). Files that hold
+padded rows, each rank's part equal to a byte, and stderr says vLLM's (2027-01-01);
+Whisper's `decoder.embed_tokens`, told from OPT's by the encoder beside it, is whole on every rank
+in vLLM, so it is refused, or named on stderr where `--tp` divides its rows. Files that hold
 one model twice (those `model.safetensors.index.json` names beside others of the same dtypes and
 shapes, or `consolidated*.safetensors` beside the rest) are refused, since loaders differ in which
 they read; such a file that holds other tensors is counted, and stderr says so (2027-01-01). The
