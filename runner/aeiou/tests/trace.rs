@@ -567,6 +567,55 @@ fn a_file_in_doubt_of_the_size_the_trace_found_is_taken_for_it() {
     }
 }
 
+/// What an open with `CREAT` of a file there before adds to it is the trace's own, to a reader that had the file
+/// open (RC11): a log followed by `tail -f` while the job appends to it was held to its size at the end, which
+/// no tree before the run has. What the reader finds besides is the file's still, and so is one the trace took
+/// the name from.
+#[test]
+fn what_a_creat_open_adds_to_an_input_is_not_asked_of_it() {
+    let read = |n: i64| format!(r#"{{"lane":0,"op":"read","fd":0,"len":8192,"ret":{n}}}"#);
+    let add = |fd: usize, flags: &str, at: &str, n: i64| format!(r#"{{"lane":1,"op":"open","fd":{fd},"path":"r","flags":["WRONLY","CREAT"{flags}],"mode":420}}
+{{"lane":1,"op":"write","fd":{fd},{at}"len":{n},"ret":{n}}}
+{{"lane":1,"op":"close","fd":{fd}}}"#);
+    let (app, line) = (r#","APPEND""#, |s: &str| s.to_string());
+    let load = |tag: &str, lines: &[String]| {
+        let d = tmpdir(tag);
+        let text = [line(r#"{"aeiou_trace":1,"lanes":2,"creates":[]}"#), line(r#"{"lane":0,"op":"open","fd":0,"path":"r","flags":["RDONLY"]}"#)].into_iter().chain(lines.iter().cloned()).collect::<Vec<_>>().join("\n");
+        let p = abstract_with(&d, &text, Some(1));
+        (d, p)
+    };
+    for (tag, lines, need) in [
+        ("python's log", vec![read(9), add(1, app, r#""offset":9,"#, 9), read(9), add(2, app, r#""offset":18,"#, 9), read(9)], 9),
+        ("a shell's >>", vec![read(9), add(1, app, "", 9), read(9), add(2, app, "", 9), read(9)], 9),
+        ("one of each", vec![read(9), add(1, app, "", 9), read(9), add(2, app, r#""offset":18,"#, 9), read(9)], 9),
+        ("read after it alone", vec![add(1, app, "", 9), read(109)], 100),
+        ("read short of its end", vec![add(1, app, "", 9), read(50)], 41),
+        ("cut, and written anew", vec![read(9), add(1, r#","TRUNC""#, "", 30), line(r#"{"lane":0,"op":"lseek","fd":0,"offset":0,"whence":"SET","ret":0}"#), read(30)], 9),
+        ("removed, and made again", vec![line(r#"{"lane":1,"op":"unlink","path":"r"}"#), add(1, app, r#""offset":0,"#, 500), add(2, app, "", 500), read(100)], 100),
+        ("rotated, and made again", vec![line(r#"{"lane":1,"op":"rename","path":"r","to":"r.1"}"#), add(1, app, "", 500), add(2, app, r#""offset":500,"#, 500), read(100)], 100),
+        ("rotated, and added to there", vec![read(9), line(r#"{"lane":1,"op":"rename","path":"r","to":"r.1"}"#), add(1, app, r#""offset":9,"#, 9).replace(r#""path":"r""#, r#""path":"r.1""#), read(9)], 9),
+    ] {
+        let (_d, p) = load("adds", &lines);
+        let (loaded, _) = leaked(&p, 1);
+        assert_eq!(loaded.traces["t.jsonl"].read_extent["r"], need, "{tag}");
+    }
+    for (tag, at) in [("run-known", r#""offset":9,"#), ("run-unknown", "")] {
+        let (d, p) = load(tag, &[read(9), add(1, app, at, 9), read(9), line(r#"{"lane":0,"op":"close","fd":0}"#)]);
+        let (loaded, model) = leaked(&p, 1);
+        for be in [BackendKind::Sync, BackendKind::Uring] {
+            let root = d.join(be.describe());
+            std::fs::create_dir(&root).unwrap();
+            std::fs::write(root.join("r"), b"a person'").unwrap();
+            run::run(model, opts(&root, be, true)).unwrap();
+            let after = std::fs::read(root.join("r")).unwrap();
+            assert!(after.len() == 18 && after.starts_with(b"a person'"), "{tag}: {after:?}");
+            std::fs::write(root.join("r"), b"8 bytes.").unwrap();
+            let e = aeiou::trace::check_root(&loaded.traces["t.jsonl"], &root, true).unwrap_err().to_string();
+            assert!(e.contains("r is 8 bytes, the trace reads to 9"), "{e}");
+        }
+    }
+}
+
 /// One missing at a name a left-out call made says so though the trace renames it too (RC8).
 #[test]
 fn a_missing_input_the_trace_renames_may_still_be_a_links() {

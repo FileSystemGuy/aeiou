@@ -474,6 +474,15 @@ impl TraceFile {
         // per open id, the input its file is, and per input the end of what the trace wrote
         let mut of: Vec<Option<String>> = Vec::new();
         let mut wrote: HashMap<String, i64> = HashMap::new();
+        // per open id, the input an open with `CREAT` found there, which `names` has as made (RC11): what it
+        // writes is the trace's to a reader that had the file open. `files` has what each name holds: one
+        // removed or renamed away is the trace's when made again
+        let mut adds: Vec<Option<String>> = Vec::new();
+        let mut files = Names::default();
+        // per open id, whether its writes go to the file's end; and per input, the bytes so added where the
+        // file does not say at what offset: it held, before, no less than a read's end but for these
+        let mut appends: Vec<bool> = Vec::new();
+        let mut grown: HashMap<String, i64> = HashMap::new();
         let mut inputs: Vec<String> = Vec::new();
         let mut seen_input: HashSet<String> = HashSet::new();
         let mut extent: HashMap<String, i64> = HashMap::new();
@@ -538,6 +547,8 @@ impl TraceFile {
                     pos.push(0);
                     of.push(None);
                     holds.push(None);
+                    adds.push(None);
+                    appends.push(flags.contains(&OpenFlag::APPEND));
                     by.push(line.lane);
                     if !failed {
                         let made = flags.contains(&OpenFlag::CREAT) && (flags.contains(&OpenFlag::EXCL) || listed.contains(path.as_str()) || names.in_made(path));
@@ -555,6 +566,10 @@ impl TraceFile {
                         *now += 1;
                         *most = (*now).max(*most);
                         if flags.contains(&OpenFlag::CREAT) {
+                            if made || files.in_made(path) {
+                                files.make(path);
+                            }
+                            adds[*fd] = files.input(path);
                             names.make(path);
                         } else {
                             input(path, &names);
@@ -598,16 +613,21 @@ impl TraceFile {
                             }
                             let end = off.saturating_add(ret.count().max(0));
                             info.written = info.written.max(end);
-                            if let Some(o) = &of[fd] {
-                                let e = wrote.entry(o.clone()).or_insert(0);
-                                *e = (*e).max(end);
+                            if let Some(o) = of[fd].as_ref().or(adds[fd].as_ref()) {
+                                if appends[fd] && offset.is_none() {
+                                    let g = grown.entry(o.clone()).or_insert(0);
+                                    *g = g.saturating_add(ret.count());
+                                } else {
+                                    let e = wrote.entry(o.clone()).or_insert(0);
+                                    *e = (*e).max(end);
+                                }
                             }
                         }
                         // a range reserved past the end is none of the file's
                         LineOp::Fallocate { mode, .. } if mode.contains(&FallocFlag::KEEP_SIZE) => {}
                         // a file made longer holds zeros there, not the application's data
                         LineOp::Ftruncate { len: end, ret: Ret::Int(_), .. } | LineOp::Fallocate { len: end, ret: Ret::Int(_), .. } => {
-                            if let Some(o) = &of[fd] {
+                            if let Some(o) = of[fd].as_ref().or(adds[fd].as_ref()) {
                                 let from = if let LineOp::Fallocate { offset, .. } = op { *offset } else { 0 };
                                 let e = wrote.entry(o.clone()).or_insert(0);
                                 *e = (*e).max(end.saturating_add(from));
@@ -616,13 +636,15 @@ impl TraceFile {
                         LineOp::Read { offset, ret, mapped, .. } => {
                             let off = offset.unwrap_or(pos[fd]);
                             let end = off.checked_add(ret.count().max(0)).ok_or_else(|| past("read's end"))?;
+                            let end = end - of[fd].as_ref().and_then(|o| grown.get(o)).unwrap_or(&0);
+                            let past = |o: &str| ret.count() > 0 && end > wrote.get(o).copied().unwrap_or(0);
                             // a read that returned nothing (at or past the end) says the file
                             // was no longer than its offset, not that it was at least that long
-                            if let Some(o) = of[fd].as_ref().filter(|o| ret.count() > 0 && !mapped && wrote.get(*o).is_none_or(|w| end > *w)) {
+                            if let Some(o) = of[fd].as_ref().filter(|o| !mapped && past(o)) {
                                 let e = extent.entry(o.clone()).or_insert(0);
                                 *e = (*e).max(end);
                             }
-                            if let Some(o) = of[fd].as_ref().filter(|o| ret.count() > 0 && wrote.get(*o).is_none_or(|w| end > *w)) {
+                            if let Some(o) = of[fd].as_ref().filter(|o| past(o)) {
                                 if !reads.contains(o) {
                                     reads.insert(o.clone());
                                 }
@@ -646,11 +668,15 @@ impl TraceFile {
                             if let LineOp::Unlink { .. } | LineOp::Rmdir { .. } | LineOp::Truncate { .. } = op {
                                 lost.extend(names.input(path).or_else(|| kept.get(path).cloned()).map(|o| (o, true)));
                             }
+                            if let LineOp::Unlink { .. } | LineOp::Rmdir { .. } = op {
+                                files.make(path);
+                            }
                         }
                     }
                     LineOp::Mkdir { path, ret, .. } => {
                         if !matches!(ret, Ret::Err(_)) {
                             names.make(path);
+                            files.make(path);
                         }
                     }
                     LineOp::Rename { path, to, ret } => {
@@ -668,6 +694,8 @@ impl TraceFile {
                                     let o = kept.remove(&k).unwrap();
                                     kept.insert(format!("{to}{}", &k[path.len()..]), o);
                                 }
+                                files.rename(path, to);
+                                files.make(path);
                             }
                             names.rename(path, to);
                         }

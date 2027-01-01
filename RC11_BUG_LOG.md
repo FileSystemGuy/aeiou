@@ -83,3 +83,19 @@ each mending. A fix that moves a published number is not here until the user has
   without the fix and passes with it; the finder's rw, rw1, rw2, cnt, and perlrw captures replay
   to the program's tree. Over 1,000 random programs of 4 processes, v0.10.7 listed 150 persons'
   files, this branch 22, none of them new.
+
+## 5. A log followed by `tail -f` while the job appended to it could be replayed on no tree
+
+- **Level:** S2, common
+- **Where:** runner/aeiou/src/trace.rs: `index`
+- **Found by:** Round 10's replay finder, with `tail -f train.log &` beside Python's logging, a
+  shell's `>>`, and `tee -a`
+- **Defect:** An open with O_CREAT made the name the trace's, so what was written through it was
+  not counted to the file the follower had open, and that file was held to its size at the end
+  of the run.
+- **Fix:** Such a write counts as the trace's to that reader, unless the name was removed or
+  renamed away before. Where no offset is told, the person's file is held to the read's end less
+  the bytes so appended.
+- **Evidence:** `trace::what_a_creat_open_adds_to_an_input_is_not_asked_of_it` fails without the
+  fix and passes with it; the finder's tail1, tail2, tail3, and tailf captures replay to the
+  program's tree, and a file one byte short is still refused before the gate.
