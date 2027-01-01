@@ -306,9 +306,9 @@ VOCAB_PAD = 64
 # wq and wk: vLLM permutes their rows before it slices them (`maybe_remap_mistral`), so every rank reads those whole.
 MISTRAL_OPTIONS = r"--column '(wv|w1|w3|tok_embeddings|output)\.weight$' --row '(wo|w2)\.weight$'"
 MISTRAL_RE = re.compile(r"(^|\.)attention\.wq\.weight$")
-# Under this part of the weight matrices' bytes, the vocabulary's aside, split between the ranks: the names are not those the
-# regexes are for. Llama's kin split nearly all, OPT and Mixtral a quarter; GPT-2, GPT-NeoX, BLOOM, and GPTQ models none.
-LITTLE = 0.1
+# What every rank is planned to read whole is said from this part of the weight matrices' bytes, the vocabulary's aside: a
+# Llama leaves none, a Mixtral 86 %. It is a fact of the plan, and right where an engine keeps the tensors whole.
+WHOLE = 0.1
 
 
 def whole_embedding(name: str, names: set) -> bool:
@@ -454,12 +454,12 @@ def safetensors_table(shards: list, *, tp: int = 8, column: str = COLUMN_RE, row
         more = f", and {len(uneven) - 5} more" if len(uneven) > 5 else ""
         raise BuildError(f"--tp {tp} does not divide the split dimension of {len(uneven)} tensor(s), and an engine gives every rank an equal part: "
                          f"{'; '.join(uneven[:5])}{more} (another --tp, or --column and --row that leave them replicated)")
-    part = sum(n for n, _, cut in matrices if cut) / max(1, sum(n for n, _, _ in matrices))
-    if tp > 1 and matrices and part < LITTLE and notes is not None:
-        most = max((n, name) for n, name, cut in matrices if not cut)[1]
-        ours = f"{MISTRAL_OPTIONS}, for Mistral's names" if any(MISTRAL_RE.search(k) for k in names) else "--column and --row in the model's own names"
-        notes.append(f"--column and --row match {f'{100 * part:.1f} %' if part else 'none'} of the weight matrices' bytes (the vocabulary's aside; not {most}), so every one of the {tp} ranks "
-                     f"is planned to read the rest whole, where an engine splits them: give {ours}")
+    left = [(n, name) for n, name, cut in matrices if not cut]
+    part = sum(n for n, _ in left) / max(1, sum(n for n, _, _ in matrices))
+    if tp > 1 and part >= WHOLE and notes is not None:
+        ours = f"; for Mistral's names, {MISTRAL_OPTIONS}" if any(MISTRAL_RE.search(k) for k in names) and any(re.search(r"\.w2\.weight$", name) for _, name in left) else ""
+        notes.append(f"every rank is planned to read {100 * part:.1f} % of the weight matrices' bytes whole (the vocabulary's aside), {max(left)[1]} the largest: "
+                     f"--column and --row are to match what your engine splits{ours}")
     if whole and notes is not None:
         notes.append(f"vLLM reads {', '.join(whole)} whole on every rank, and the table splits it: give a --column that does not match it")
     if padded and notes is not None:

@@ -560,10 +560,10 @@ in vLLM, so it is refused, or named on stderr where `--tp` divides its rows. Fil
 one model twice (those `model.safetensors.index.json` names beside others of the same names, dtypes
 and shapes, or beside `consolidated*.safetensors` of the same dtypes and shapes, with an index or
 without) are refused, since loaders differ in which they read; such a file that holds other tensors
-is counted, and stderr says so (2027-01-01). Where the two regexes match under a tenth (`LITTLE`)
-of the weight matrices' bytes, the vocabulary's aside, stderr says that every rank is planned to
-read the rest whole, and for Mistral's own names which options fit (2027-01-01). The runner takes
-the file with `aeiou run --params-file FILE` (repeatable; `--param` still wins).
+is counted, and stderr says so (2027-01-01). Where a tenth (`WHOLE`) or more of the weight
+matrices' bytes, the vocabulary's aside, match neither regex, stderr gives the share every rank is
+planned to read whole and the largest such tensor (2027-01-01); aeiou-params(1) has the options for
+Mixtral, OPT, and Mistral's own names. The runner takes the file with `aeiou run --params-file FILE` (repeatable; `--param` still wins).
 `python -m aeiou.params` is the same program.
 
 **`params_version` 2 and the lock** (contract 0.11, `DESIGN_REVIEW.md` §3.78, 2026-10-22).

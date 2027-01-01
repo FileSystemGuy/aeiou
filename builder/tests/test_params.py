@@ -5,6 +5,7 @@ import json
 import os
 import pathlib
 import re
+import shlex
 import subprocess
 import sys
 
@@ -322,6 +323,10 @@ def test_safetensors_takes_a_vocabulary_the_tp_degree_does_not_divide(tmp_path):
         assert r.returncode == 0 and not r.stderr, r.stderr
     r = run([("transformer.wte.weight", [50257, 8])], "2", "--column", r"wte\.weight$")
     assert r.returncode == 0 and "50257 rows, 1 rank(s) of 25152, 1 of 25105" in r.stderr, r.stderr
+    r = run([("output.weight", [32001, 8])], "2", "--column", r"output\.weight$")  # Mistral's LM head, by its whole name
+    assert r.returncode == 0 and "output.weight: 32001 rows, 1 rank(s) of 16032, 1 of 15969" in r.stderr, r.stderr
+    r = run([("layers.0.output.weight", [32001, 8])], "2", "--column", r"output\.weight$")
+    assert r.returncode == 1 and "layers.0.output.weight: 32001 rows" in r.stderr, r.stderr
     for name, shape, tp, more in [("lm_head.weight", [32001, 8], "5", ()),           # 32,064 padded: vLLM asserts
                                   ("model.layers.0.self_attn.q_proj.weight", [65, 8], "2", ()),
                                   ("model.text_lm_head.weight", [65, 8], "2", ()),
@@ -351,6 +356,8 @@ def test_safetensors_does_not_take_a_speech_decoder_s_embedding_for_a_split_voca
     for rows in (51865, 51866):
         r = run([embed(rows), q, encoder], "--column", r"(q_proj|k_proj|v_proj)\.weight$")
         assert r.returncode == 0 and not r.stderr and params.values_of(params.load(out))["split"] == ["full", "column", "column"], r.stderr
+    r = run([("audio_tower.embed_tokens.weight", [65, 8]), q])                   # FunAudioChat's, with no encoder beside it
+    assert r.returncode == 1 and "audio_tower.embed_tokens.weight: 65 rows" in r.stderr, r.stderr
     # OPT, alone and under BLIP-2, whose vision model has an encoder of its own
     for pre, other in (("model.", q), ("language_model.model.", ("vision_model.encoder.layers.0.self_attn.q_proj.weight", [64, 8]))):
         r = run([embed(50265, pre), other])
@@ -380,8 +387,6 @@ def test_safetensors_refuses_a_model_given_twice(tmp_path):
         out.unlink(missing_ok=True)
         return _run(["safetensors", ast_path("safetensors_load"), *files, "-o", out, "--tp", "2"])
 
-    import shlex
-
     def twice(r, name="consolidated.safetensors"):
         assert r.returncode == 1 and not out.exists(), r.stdout + r.stderr
         assert f"{name} and model-00001-of-00002.safetensors" in r.stderr and "twice" in r.stderr, r.stderr
@@ -399,12 +404,13 @@ def test_safetensors_refuses_a_model_given_twice(tmp_path):
     once(run(*shards), 6)
     # consolidated alone has Mistral's names, which the defaults do not match: said, with the options that do, as typed
     bare = run(whole)
-    assert bare.returncode == 0 and "match none of" in bare.stderr and "for Mistral's names" in bare.stderr, bare.stderr
+    assert bare.returncode == 0 and "read 100.0 % of" in bare.stderr and "for Mistral's names" in bare.stderr, bare.stderr
     split = params.values_of(params.load(out))["split"]
     assert set(split) == {"full"}
     for said in (r.stderr, bare.stderr):
         typed = re.search(r"--column '[^']*' --row '[^']*'", said)[0]
-        once(run(whole, *shlex.split(typed)), 6)
+        r = run(whole, *shlex.split(typed))                                     # wq is still whole, rightly: said, without the options
+        assert r.returncode == 0 and "attention.wq.weight the largest" in r.stderr and "--column '" not in r.stderr, r.stderr
         assert params.values_of(params.load(out))["split"] == ["column", "full", "row", "full", "row", "column"]     # wq whole: vLLM permutes it before the slice
     once(run(shards[0]), 3)
     single = f32_shard(d / "model.safetensors", [t for p in parts for t in p])
@@ -422,29 +428,40 @@ def test_safetensors_refuses_a_model_given_twice(tmp_path):
         twice(run(*shards, whole))
 
 
-def test_safetensors_says_so_where_the_ranks_split_little_of_the_model(tmp_path):
-    """GPT-2's, GPT-NeoX's, BLOOM's, and a GPTQ model's names match neither default regex, so every rank was planned to read the
-    model whole without a word. Said where under a tenth of the weight matrices' bytes, the vocabulary's aside, is split;
-    Mixtral (27 %) and OPT (a quarter) do not hear it."""
+def test_safetensors_says_what_every_rank_is_planned_to_read_whole(tmp_path):
+    """Mixtral's experts match neither default regex, so every rank was planned to read 86 % of its weight matrices whole where
+    vLLM's read 0.1 %, and nothing said so (RC10). Said at a tenth of the bytes or more, the vocabulary's aside, with the
+    largest such tensor, and with the man page's options no more."""
     out = tmp_path / "s.params.json"
 
     def run(tensors, *more):
-        return _run(["safetensors", ast_path("safetensors_load"), f32_shard(tmp_path / "s.safetensors", tensors), "-o", out, *(more or ("--tp", "2"))])
+        return _run(["safetensors", ast_path("safetensors_load"), f32_shard(tmp_path / "s.safetensors", tensors), "-o", out, "--tp", "2", *more])
 
-    llama = [(f"model.layers.0.self_attn.{x}_proj.weight", [64, 64]) for x in "qkvo"]
+    attn = [(f"model.layers.0.self_attn.{x}_proj.weight", [64, 64]) for x in "qkvo"]
     vocab = [("model.embed_tokens.weight", [256, 64]), ("model.norm.weight", [64]), ("lm_head.weight", [256, 64])]
+    mixtral = attn + vocab + [("model.layers.0.block_sparse_moe.gate.weight", [8, 64])] + [
+        (f"model.layers.0.block_sparse_moe.experts.{e}.{w}.weight", s) for e in range(8) for w, s in (("w1", [128, 64]), ("w2", [64, 128]), ("w3", [128, 64]))]
+    opt = [(f"model.decoder.layers.0.{n}", s) for n, s in [(f"self_attn.{x}_proj.weight", [64, 64]) for x in ("q", "k", "v", "out")] + [
+        ("self_attn.q_proj.bias", [64]), ("fc1.weight", [256, 64]), ("fc1.bias", [256]), ("fc2.weight", [64, 256]), ("fc2.bias", [64])]] + [("model.decoder.embed_tokens.weight", [256, 64])]
     gpt2 = [("transformer.wte.weight", [256, 64]), ("transformer.h.0.attn.c_attn.weight", [64, 192]), ("transformer.h.0.ln_1.weight", [64])]
     gptq = vocab + [("model.layers.0.self_attn.q_proj.qweight", [64, 8])]
-    experts = [(f"model.layers.0.block_sparse_moe.experts.{e}.w1.weight", [64, 64]) for e in range(11)]
-    for tensors, words in [(gpt2, "match none of"), (gptq, "match none of"), (llama + [("model.layers.0.mlp.fused", [64, 64 * 50])], "match 7.4 % of")]:
+    for tensors, share, largest in [(mixtral, "92.3", "experts.7.w3.weight"), (opt, "75.0", "fc2.weight"), (gpt2, "100.0", "c_attn.weight"), (gptq, "100.0", "q_proj.qweight"),
+                                    (attn + [("x.weight", [64, 32])], "11.1", "x.weight")]:
         r = run(tensors)
-        assert r.returncode == 0 and words in r.stderr and "every one of the 2 ranks is planned to read the rest whole" in r.stderr, r.stderr
-        assert "wq" not in r.stderr                                             # Mistral's options are for Mistral's names
+        assert r.returncode == 0 and len(r.stderr.splitlines()) == 1, r.stderr
+        assert f"every rank is planned to read {share} % of the weight matrices' bytes whole" in r.stderr and f"{largest} the largest" in r.stderr, r.stderr
+        assert "Mistral" not in r.stderr                                        # its options are for its names
         r = run(tensors, "--tp", "1")
         assert r.returncode == 0 and not r.stderr, r.stderr
-    for tensors in (llama + vocab, vocab, llama + vocab + experts, [("model.norm.weight", [64])]):
+    for tensors in (attn + vocab, vocab, attn + [("x.weight", [64, 28])], [("model.norm.weight", [64])]):
         r = run(tensors)
         assert r.returncode == 0 and not r.stderr, r.stderr
+    page = (ROOT / "man" / "aeiou-params.1.md").read_text(encoding="utf-8")
+    for tensors, model in ((mixtral, "Mixtral"), (opt, "OPT")):
+        r = run(tensors, *shlex.split(re.search(rf"{model}: `(--column '[^']*' --row '[^']*')`", page)[1]))
+        assert r.returncode == 0 and not r.stderr, r.stderr
+        whole = [n for (n, _), cut in zip(tensors, params.values_of(params.load(out))["split"]) if cut == "full"]
+        assert whole == (["model.norm.weight", "model.layers.0.block_sparse_moe.gate.weight"] if model == "Mixtral" else ["model.decoder.layers.0.fc2.bias"])
 
 
 def test_shards_that_hold_no_tensor_are_refused(tmp_path):

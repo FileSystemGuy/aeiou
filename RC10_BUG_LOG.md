@@ -46,3 +46,22 @@ each mending. A fix that moves a published number is not here until the user has
 - **Evidence:** test_safetensors_refuses_a_model_given_twice fails before and passes after; with
   the options as the message gives them the plan of a consolidated file at tp 2 is vLLM's
   loader's to the byte, 36,312,064.
+
+## 3. aeiou-params safetensors planned every rank to read Mixtral's experts whole and did not say so
+
+- **Level:** S1, common
+- **Where:** `builder/aeiou/params.py` (`safetensors_table`); aeiou-params(1),
+  `builder/REFERENCE.md`
+- **Found by:** Small models of some twenty shapes, those vLLM 0.30 loads on a CPU against its
+  own loader, after the attack on this round's fix.
+- **Defect:** A tensor whose name matches neither default regex is replicated: 86 % of a small
+  Mixtral's weight matrices were planned whole on every rank, where vLLM reads 0.1 % so, with
+  nothing on stderr. Known until now as a minor finding: RC7_MINOR.md's line on names that are
+  not Llama's, RC8_MINOR.md's on Mixtral, and RC9_MINOR.md's on gpt-oss.
+- **Fix:** At `--tp` over 1, where a tenth or more of the weight matrices' bytes (the
+  vocabulary's aside) is planned whole on every rank, stderr gives the share and the largest
+  such tensor. The man page gives the `--column` and `--row` for Mixtral and OPT. No default
+  changes, so no table does.
+- **Evidence:** test_safetensors_says_what_every_rank_is_planned_to_read_whole fails before and
+  passes after; with the man page's options, as typed, the ranks' total is vLLM's loader's to
+  the byte at tp 2, 4, and 8 for both models (Mixtral at 8: 40,162,304).

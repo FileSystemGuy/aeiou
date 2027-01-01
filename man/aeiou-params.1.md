@@ -115,12 +115,17 @@ the use case names (`DESIGN_REVIEW.md` §3.78).
 - **--row** *REGEX*
 
   A regex of the tensors split row-parallel. Default: Llama-shaped names. Tensors matching
-  neither are replicated: every rank is planned to read them whole. Where the two match under a
-  tenth of the weight matrices' bytes, the vocabulary's aside, standard error says so (GPT-2,
-  GPT-NeoX, BLOOM, GPTQ models); more of a model left unmatched is not said (OPT's `fc1` and
-  `fc2`, Mixtral's experts). For Mistral's `consolidated*.safetensors`:
-  `--column '(wv|w1|w3|tok_embeddings|output)\.weight$' --row '(wo|w2)\.weight$'`
-  (not `wq` and `wk`, which vLLM reads whole on every rank to reorder their rows).
+  neither are replicated: every rank is planned to read them whole. Where those are a tenth or
+  more of the weight matrices' bytes, the vocabulary's aside, standard error gives the share and
+  the largest of them: right for what the engine keeps whole, and for the rest give both options.
+  As vLLM 0.30 reads them:
+
+  Mixtral: `--column '(q_proj|k_proj|v_proj|w1|w3|embed_tokens|lm_head)\.weight$' --row '(o_proj|w2)\.weight$'`
+
+  OPT: `--column '(q_proj|k_proj|v_proj|fc1)\.(weight|bias)$|embed_tokens\.weight$' --row '(out_proj|fc2)\.weight$'`
+
+  Mistral's `consolidated*.safetensors`: `--column '(wv|w1|w3|tok_embeddings|output)\.weight$' --row '(wo|w2)\.weight$'`
+  (not `wq` and `wk`, which every rank reads whole to reorder their rows)
 - **--doc** *TEXT*
 
   The set's `doc` line.
