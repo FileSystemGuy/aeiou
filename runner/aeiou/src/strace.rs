@@ -1013,11 +1013,6 @@ const WRITES: [&str; 5] = ["write", "pwrite64", "writev", "pwritev", "pwritev2"]
 pub(crate) const CLONES: [&str; 4] = ["clone", "clone3", "fork", "vfork"];
 const DUPS: [&str; 4] = ["dup", "dup2", "dup3", "fcntl"];
 
-/// A `stat` as strace prints it, of a file of no bytes.
-fn no_bytes(stat: &str) -> bool {
-    stat.contains("st_size=0,") || stat.contains("st_size=0}") || stat.contains("stx_size=0,")
-}
-
 /// Descriptor calls that are one op of the abstract language each.
 fn fd_op_of(name: &str) -> Option<&'static str> {
     Some(match name {
@@ -1468,6 +1463,9 @@ impl Tracer {
     /// cannot show, and one through a hard link's other name. Or the call found none (not `any`).
     fn held_bytes(&mut self, f: Option<&FileRef>, path: Option<&str>, any: bool) {
         let (Some(oid), Some(p)) = (f.and_then(|f| f.borrow().oid), self.under(path)) else { return };
+        if !any && !self.shows_all() {
+            return;
+        }
         let plain = p.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._-+=".contains(&b));
         let begun = |(name, head, _): &(String, String, Option<f64>)| {
             let looks = READS.contains(&name.as_str()) || OPENS.contains(&name.as_str()) || CLONES.contains(&name.as_str()) || matches!(name.as_str(), "lseek" | "close" | "fsync" | "fdatasync");
@@ -1478,6 +1476,44 @@ impl Tracer {
             if let Some(ex) = &mut self.export {
                 ex.held(oid, &p, any);
             }
+        }
+        if let (true, Some(ex)) = (any, &mut self.export) {
+            ex.bytes_in(oid, &p);
+        }
+    }
+
+    /// A `stat` of the open descriptor of `f`, as strace prints it: no bytes tell what `held_bytes`
+    /// does, and any that the doubt is right, though not that they were there before the trace.
+    fn stat_bytes(&mut self, f: Option<&FileRef>, path: Option<&str>, stat: &str) {
+        let size = stat.split_once("st_size=").or_else(|| stat.split_once("stx_size=")).map(|(_, n)| n.starts_with('0'));
+        let asked = !stat.contains("stx_size=") || ["STATX_ALL", "STATX_BASIC_STATS", "STATX_SIZE"].iter().any(|m| stat.contains(m));
+        match size {
+            Some(true) if asked => self.held_bytes(f, path, false),
+            Some(false) => {
+                if let (Some(oid), Some(p)) = (f.and_then(|f| f.borrow().oid), self.under(path)) {
+                    self.export.iter_mut().for_each(|ex| ex.bytes_in(oid, &p));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether every call that may have put a file at a path by now is one the trace shows, by the
+    /// names it shows: not in a set of several nodes, whose directories may be their own, nor after lost
+    /// events, a ring's requests it does not show, a mount, a path it could not resolve, or with a
+    /// rename begun and not shown to return.
+    fn shows_all(&self) -> bool {
+        let unseen = [EVENTS_LOST, "not_counted:io_uring_setup", "relative_paths_skipped", "not_counted:mount", "not_counted:move_mount", "not_counted:umount2", "not_counted:pivot_root", "not_counted:chroot"];
+        self.links.len() < 2 && self.nodes.len() < 2 && self.uring.of.is_empty() && !unseen.iter().any(|k| self.notes.contains_key(*k)) && !self.pending.values().any(|c| c.0.starts_with("rename"))
+    }
+
+    /// A call that named a path by `dir` and `arg` was told `ENOENT`: nothing was at `path`, where
+    /// that is the whole of what it named. `""` is no name of the working directory, and `a/../b`
+    /// may be refused for `a`.
+    fn nothing_at(&mut self, dir: Option<&str>, arg: &str, path: &str) {
+        let whole = !truncated(arg) && c_string(arg).is_some_and(|n| !n.is_empty() && !n.contains(".."));
+        if whole && dir.is_none_or(|d| d.starts_with("AT_FDCWD")) && self.made_links.is_empty() {
+            self.export.iter_mut().for_each(|ex| ex.nothing_at(path));
         }
     }
 
@@ -3021,6 +3057,7 @@ impl Tracer {
             }
             let dir = if pi == 1 { Some(a[0].as_str()) } else { None };
             let mut link = false;
+            let told = ret_path.as_ref().is_some_and(|p| !p.is_empty());
             let path = match ret_path.filter(|p| ret >= 0 && !p.is_empty()) {
                 Some(p) => {
                     // an unnamed file's descriptor has a name of its own (`O_TMPFILE`)
@@ -3084,7 +3121,13 @@ impl Tracer {
                     // refused for the link itself, which no line makes
                     ex.note("calls_not_exported", 1);
                     ex.note("not_exported:open:a symbolic link the trace made", 1);
-                } else if let Some(ex) = self.export.as_mut() {
+                } else if self.export.is_some() {
+                    if err == Some("ENOENT") {
+                        self.nothing_at(dir, &a[pi], p);
+                    }
+                    let all = told && self.shows_all();
+                    let ex = self.export.as_mut().unwrap();
+                    ex.shows_all = all;
                     if let Some(r) = &resolve {
                         // how the path was resolved, never what the open does to the file
                         ex.note(&format!("not_exported:openat2:resolve {r}"), 1);
@@ -3458,8 +3501,8 @@ impl Tracer {
             if path.is_none() {
                 path = f.as_ref().and_then(|f| f.borrow().path());
             }
-            if ret == 0 && op == "fstat" && a.get(1).is_some_and(|x| no_bytes(x)) {
-                self.held_bytes(f.as_ref(), path.as_deref(), false);
+            if let (0, "fstat", Some(stat)) = (ret, op, a.get(1)) {
+                self.stat_bytes(f.as_ref(), path.as_deref(), stat);
             }
             let p = self.under(path.as_deref());
             if let (0, Some(p), Some(m), "ftruncate" | "fallocate") = (ret, &p, self.metrics.as_mut(), name) {
@@ -3535,8 +3578,8 @@ impl Tracer {
                     path = self.file(tid, fd, None).and_then(|f| f.borrow().path());
                 }
                 let f = self.file(tid, fd, path.as_deref());
-                if ret == 0 && a.iter().any(|x| no_bytes(x)) {
-                    self.held_bytes(f.as_ref(), path.as_deref(), false);
+                if let (0, Some(stat)) = (ret, a.iter().find(|x| x.starts_with('{'))) {
+                    self.stat_bytes(f.as_ref(), path.as_deref(), stat);
                 }
                 if inst.is_some() && self.under(path.as_deref()).is_some() {
                     self.count(tid, "fstat");
@@ -3625,6 +3668,9 @@ impl Tracer {
                     }
                 } else if self.export.is_some() {
                     let to = if kind == "rename" { self.rename_target(tid, a, di, pi) } else { None };
+                    if err == Some("ENOENT") && matches!(kind, "stat" | "access" | "unlink") {
+                        self.nothing_at(di.map(|d| a[d].as_str()), &a[pi], p);
+                    }
                     self.export.as_mut().unwrap().path_op(when, kind, name, p, a, pi, to.as_deref(), err)?;
                 }
             }

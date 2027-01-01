@@ -215,6 +215,7 @@ struct Open {
     /// It may have made its file or found it, and no call through it has changed the file since
     /// (`Exporter::fresh`).
     fresh: bool,
+    append: bool,
 }
 
 /// The calls refused (`EEXIST`) for a path no line has yet shown made: their lines, when the first
@@ -344,8 +345,10 @@ pub struct Exporter {
     /// Of `creates`, those such an open made, and of them those opened to append, whatever name a
     /// rename gave them since: a person's log looks the same, so the header lists them apart.
     unsure: HashSet<String>,
-    /// The paths a call found nothing at (`was_absent`).
+    /// The paths a call found nothing at (`nothing_at`), and whether the trace shows all that may
+    /// have put a file there by now (`Tracer::shows_all`).
     absent: HashSet<String>,
+    pub(crate) shows_all: bool,
     in_doubt: BTreeMap<String, ()>,
     rets: HashMap<(usize, usize), Value>,
     ats: HashMap<(usize, usize), i64>,
@@ -410,6 +413,7 @@ impl Exporter {
             unfilled: BTreeMap::new(),
             unsure: HashSet::new(),
             absent: HashSet::new(),
+            shows_all: false,
             in_doubt: BTreeMap::new(),
             rets: HashMap::new(),
             ats: HashMap::new(),
@@ -712,9 +716,6 @@ impl Exporter {
         if let (Some(fd), "write") = (e.fd, e.op) {
             self.opens[fd].fresh = false;
         }
-        if e.ret == "ENOENT" && matches!(e.op, "open" | "stat" | "access" | "unlink") {
-            self.absent.insert(p.to_string());
-        }
         match e.op {
             "open" if ok => {
                 let (fd, n) = (e.fd.unwrap(), self.listed);
@@ -781,15 +782,35 @@ impl Exporter {
         }
     }
 
+    /// The file `held` was asked of, still listed, has bytes no call through its open `oid` put
+    /// there: whatever else tells it from a person's, the doubt stays.
+    pub fn bytes_in(&mut self, oid: usize, path: &str) {
+        let Ok(p) = self.rel(path) else { return };
+        if self.first_pass() && self.opens[oid].fresh && self.fresh.get(&p) == Some(&oid) {
+            if self.opens[oid].append {
+                self.in_doubt.insert(p.clone(), ());
+            }
+            self.unsure.insert(p);
+        }
+    }
+
+    /// A call was told that `path`, as it named it, is not there, and no call had shown it there.
+    pub fn nothing_at(&mut self, path: &str) {
+        if let (true, Ok(p)) = (self.first_pass(), self.rel(path)) {
+            if !self.seen.contains(&p) && !self.own.contains_key(&p) {
+                self.absent.insert(p);
+            }
+        }
+    }
+
     fn renames_left_out(&self) -> bool {
         self.notes.keys().any(|k| k.starts_with("not_exported:rename"))
     }
 
-    /// Nothing was at `p` before the trace, or is below a directory it made: a call showed it, or a
-    /// directory above it, absent, or one above it is of its own making.
+    /// Nothing was at `p` before the trace: a call found nothing there, or a directory above it is
+    /// of the trace's making. Never where the trace may not show what came there since.
     fn was_absent(&self, p: &str) -> bool {
-        let above = |d: &str| self.own.contains_key(d) || self.absent.contains(d);
-        !self.renames_left_out() && (self.absent.contains(p) || p.match_indices('/').any(|(i, _)| above(&p[..i])))
+        self.shows_all && !self.renames_left_out() && (self.absent.contains(p) || p.match_indices('/').any(|(i, _)| self.own.contains_key(&p[..i])))
     }
 
     /// The file at `path`, absolute, is read where only `call`, which no line covers, wrote it.
@@ -930,7 +951,7 @@ impl Exporter {
             return Ok(None);
         }
         let oid = self.opens.len();
-        self.opens.push(Open { creat: names.contains(&"CREAT") && err.is_none(), ..Default::default() });
+        self.opens.push(Open { creat: names.contains(&"CREAT") && err.is_none(), append: names.contains(&"APPEND"), ..Default::default() });
         let mode = mode.filter(|m| !m.is_empty() && m.bytes().all(|c| c.is_ascii_digit())).and_then(|m| u32::from_str_radix(m, 8).ok());
         self.event(when, Event { op: "open", fd: Some(oid), path: Some(rel), flags: Some(names), mode, ret: ret_of(Value::Null, err), ..Default::default() });
         Ok(Some(oid))

@@ -330,6 +330,17 @@ fn a_file_appended_to_is_the_traces_only_where_it_shows_so() {
         ("empty, then appended to again", vec![rdwr, &e0, "1 close(3</d/a>) = 0", app, write], &a, &none),
         ("looked for and not there", vec![r#"1 access("/d/a", F_OK) = -1 ENOENT (No such file or directory)"#, app, write], &a, &none),
         ("read and not there", vec![r#"1 openat(AT_FDCWD</d>, "/d/a", O_RDONLY) = -1 ENOENT (No such file or directory)"#, app, write], &a, &none),
+        // absent is the file's own path by its own name, in a trace of one node that shows all: else doubt
+        ("no name, where it was the directory", vec![r#"1 newfstatat(AT_FDCWD</d/a>, "", 0x7ffc00000000, 0) = -1 ENOENT (No such file or directory)"#, app, write], &none, &a),
+        ("through a directory not there", vec![r#"1 openat(AT_FDCWD</d>, "nodir/../a", O_RDONLY) = -1 ENOENT (No such file or directory)"#, app, write], &none, &a),
+        ("below a descriptor", vec![r#"1 faccessat(7</d>, "a", F_OK) = -1 ENOENT (No such file or directory)"#, app, write], &none, &a),
+        ("not there, and bytes in it when opened", vec![r#"1 access("/d/a", F_OK) = -1 ENOENT (No such file or directory)"#, app, r#"1 fstat(3</d/a>, {st_mode=S_IFREG|0644, st_size=3492, ...}) = 0"#, write], &none, &a),
+        ("not there on another node", vec![r#"1 access("/d/a", F_OK) = -1 ENOENT (No such file or directory)"#, "1 close(5</d/b>) = 0", r#"20000001 openat(AT_FDCWD</d>, "/d/a", O_WRONLY|O_CREAT|O_APPEND, 0644) = 3</d/a>"#], &none, &a),
+        ("not there, and events lost", vec![r#"1 access("/d/a", F_OK) = -1 ENOENT (No such file or directory)"#, "--- aeiou: 3 event(s) lost", app, write], &none, &a),
+        ("not there, and a mount since", vec![r#"1 access("/d/a", F_OK) = -1 ENOENT (No such file or directory)"#, r#"1 mount("/x", "/d", NULL, MS_BIND, NULL) = 0"#, app, write], &none, &a),
+        ("not there, and a rename not shown done", vec![clone, r#"1 access("/d/a", F_OK) = -1 ENOENT (No such file or directory)"#, r#"2 rename("/x/a", "/d/a" <unfinished ...>"#, app, "2 <... rename resumed>) = 0"], &none, &a),
+        ("opened with no path told", vec![r#"1 access("/d/a", F_OK) = -1 ENOENT (No such file or directory)"#, r#"1 openat(AT_FDCWD, "/d/a", O_WRONLY|O_CREAT|O_APPEND, 0644) = 3"#], &none, &a),
+        ("a size not asked for", vec![app, r#"1 statx(3</d/a>, "", AT_EMPTY_PATH, STATX_TYPE, {stx_mask=STATX_TYPE|STATX_MODE, stx_mode=S_IFREG|0644, stx_size=0, ...}) = 0"#, write], &none, &a),
         ("not there, and a rename left out since", vec![r#"1 access("/d/a", F_OK) = -1 ENOENT (No such file or directory)"#, r#"1 renameat2(AT_FDCWD</d>, "/d/b", AT_FDCWD</d>, "/d/a", RENAME_EXCHANGE) = 0"#, app, write], &none, &a),
         ("a shell's >>", vec![app, write], &none, &a),
         ("exclusive", vec![r#"openat(AT_FDCWD</d>, "/d/a", O_WRONLY|O_CREAT|O_EXCL|O_APPEND, 0644) = 3</d/a>"#, write], &a, &none),
@@ -368,9 +379,13 @@ fn a_file_appended_to_is_the_traces_only_where_it_shows_so() {
         ("made again", [&[made, sub][..], &log, &rm, &[sub], &log].concat(), json!(["r", "r/s", "r/s/log"]), json!([])),
         ("there, emptied, and made again", [&[there][..], &rm[1..], &[sub], &log].concat(), json!(["r/s/log"]), json!([])),
         ("there, its log appended to, and made again", [&[there][..], &log, &rm, &[sub], &log].concat(), json!([]), json!(["r/s/log"])),
-        ("its directory not there", [&[r#"openat(AT_FDCWD</d>, "/d/r", O_RDONLY|O_DIRECTORY) = -1 ENOENT (No such file or directory)"#][..], &log].concat(), json!(["r/s/log"]), json!([])),
+        ("its directory not there", [&[r#"openat(AT_FDCWD</d>, "/d/r", O_RDONLY|O_DIRECTORY) = -1 ENOENT (No such file or directory)"#][..], &log].concat(), json!([]), json!(["r/s/log"])),
+        // Python's `stat("")`, by what numpy and torch import
+        ("no name, in its directory", [&[r#"chdir("/d/r/s") = 0"#, r#"stat("", 0x7ffc00000000) = -1 ENOENT (No such file or directory)"#][..], &log].concat(), json!([]), json!(["r/s/log"])),
+        ("made, and events lost", [&[made, sub, "--- aeiou: 3 event(s) lost"][..], &log].concat(), json!(["r", "r/s"]), json!(["r/s/log"])),
+        ("made, and bytes in its log", [&[made, sub, log[0], r#"fstat(3</d/r/s/log>, {st_mode=S_IFREG|0644, st_size=3492, ...}) = 0"#][..], &log[1..]].concat(), json!(["r", "r/s"]), json!(["r/s/log"])),
     ] {
-        let h = exported_only(&format!("dir-{tag}"), &strace(&calls));
+        let h = exported_only(&format!("dir-{tag}"), &strace(&calls).replace("lost <0.000010>", "lost"));
         assert_eq!((&h["creates"], h.get("in_doubt").unwrap_or(&none)), (&creates, &doubt), "{tag}: {h}");
     }
 }
