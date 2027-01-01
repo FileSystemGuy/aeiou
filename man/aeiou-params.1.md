@@ -90,7 +90,10 @@ the use case names (`DESIGN_REVIEW.md` §3.78).
   The `safetensors_load` abstract; its parameter names are checked.
 - *SHARDS...*
 
-  The shard files, in dataset id order.
+  The shard files of one model, in dataset id order. A directory that holds the model twice, as
+  Mistral's do (`consolidated.safetensors` beside the files `model.safetensors.index.json`
+  names), is refused when both are given: give those your loader reads. Such a file that
+  holds other tensors is counted, and standard error says so.
 - **-o**, **--out** *FILE*
 
   Required. The parameter file to write.

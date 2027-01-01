@@ -331,6 +331,56 @@ def test_safetensors_takes_a_vocabulary_the_tp_degree_does_not_divide(tmp_path):
         assert r.returncode == 1 and not out.exists() and name in r.stderr, (name, r.stdout + r.stderr)
 
 
+def test_safetensors_refuses_a_model_given_twice(tmp_path):
+    """Mistral's repositories hold consolidated.safetensors beside the sharded files, the same tensors under other names:
+    `DIR/*.safetensors` planned every byte twice, without a word (RC10). Refused, since loaders differ in which they read;
+    a file the index does not name that holds other tensors is counted as before, and said."""
+    d, out = tmp_path / "a model", tmp_path / "s.params.json"
+    d.mkdir()
+    layer = lambda n: [(f"model.layers.{n}.self_attn.q_proj.weight", [64, 64]), (f"model.layers.{n}.mlp.down_proj.weight", [64, 128])]  # noqa: E731
+    parts = [[("model.embed_tokens.weight", [256, 64])] + layer(0), layer(1) + [("lm_head.weight", [256, 64])]]
+    shards = [f32_shard(d / f"model-{i + 1:05}-of-00002.safetensors", p) for i, p in enumerate(parts)]
+    other = {"model.embed_tokens": "tok_embeddings", "lm_head": "output", "model.layers": "layers", "self_attn.q_proj": "attention.wq", "mlp.down_proj": "feed_forward.w2"}
+
+    def renamed(name):
+        for a, b in other.items():
+            name = name.replace(a, b)
+        return name
+    whole = f32_shard(d / "consolidated.safetensors", [(renamed(n), s) for p in parts for n, s in p])
+    extra = f32_shard(d / "mtp.safetensors", layer(2))
+    index = d / "model.safetensors.index.json"
+
+    def run(*files):
+        out.unlink(missing_ok=True)
+        return _run(["safetensors", ast_path("safetensors_load"), *files, "-o", out, "--tp", "2"])
+
+    def twice(r, name="consolidated.safetensors"):
+        assert r.returncode == 1 and not out.exists(), r.stdout + r.stderr
+        assert f"{name} and model-00001-of-00002.safetensors" in r.stderr and "twice" in r.stderr, r.stderr
+
+    def once(r, n):
+        assert r.returncode == 0 and not r.stderr and len(params.values_of(params.load(out))["shard"]) == n, r.stdout + r.stderr
+
+    twice(run(whole, *shards))                                                  # no index: by the name
+    small = f32_shard(d / "consolidated-extra.safetensors", [("x.weight", [8, 8])])
+    r = run(*shards, small)
+    assert r.returncode == 0 and "consolidated-extra.safetensors beside model-00001-of-00002.safetensors and 1 more" in r.stderr, r.stderr
+    index.write_text(json.dumps({"weight_map": {n: s.name for s, p in zip(shards, parts) for n, _ in p}}))
+    twice(run(whole, *shards))
+    once(run(*shards), 6)
+    once(run(whole), 6)
+    once(run(shards[0]), 3)
+    single = f32_shard(d / "model.safetensors", [t for p in parts for t in p])
+    twice(run(*shards, single), "model.safetensors")
+    r = run(*shards, extra)
+    assert r.returncode == 0 and "does not name mtp.safetensors" in r.stderr, r.stderr
+    assert len(params.values_of(params.load(out))["shard"]) == 8
+    for text in ("{", "[]", '{"weight_map": []}'):                                # an index that says nothing
+        index.write_text(text)
+        once(run(*shards), 6)
+        twice(run(*shards, whole))
+
+
 def test_shards_that_hold_no_tensor_are_refused(tmp_path):
     """A header of metadata alone is a valid file and no table: the arrays would be empty, which nothing can index."""
     f, header = tmp_path / "empty.safetensors", b'{"__metadata__":{"format":"pt"}}'

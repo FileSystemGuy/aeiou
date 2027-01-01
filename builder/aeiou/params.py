@@ -24,6 +24,7 @@ judged again on the distributions given and a pattern's divisor must bind to a p
 from __future__ import annotations
 
 import argparse
+import collections
 import functools
 import hashlib
 import json
@@ -333,6 +334,45 @@ def read_safetensors_header(path) -> tuple[int, dict]:
     return n, header
 
 
+def model_twice(shards: list, headers: list) -> list:
+    """Refuses shard files that hold one model twice: of one directory's, those its `model.safetensors.index.json` does not
+    name beside those it names (or, where it names none, `consolidated*.safetensors`, Mistral's own format, beside the rest),
+    holding the same tensors by dtype and shape, since the two formats name them differently. Returns a sentence for each
+    directory where they hold others: a loader does not read both."""
+    def tensors(files):
+        return collections.Counter((t["dtype"], tuple(t["shape"]), t["data_offsets"][1] - t["data_offsets"][0])
+                                   for f in files for k, t in headers[f].items() if k != "__metadata__")
+
+    def size(c):
+        return sum(k[2] * n for k, n in c.items())
+
+    def words(files):
+        return shards[files[0]].name + (f" and {len(files) - 1} more" if len(files) > 1 else "")
+
+    notes = []
+    for d in dict.fromkeys(p.parent for p in shards):
+        here = [i for i, p in enumerate(shards) if p.parent == d]
+        try:
+            named = set(json.loads((d / "model.safetensors.index.json").read_text(encoding="utf-8"))["weight_map"].values())
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):       # none, or not one: the names alone
+            named = set()
+        known = [i for i in here if shards[i].name in named]
+        by_index = bool(known)
+        if not by_index:
+            known = [i for i in here if not shards[i].name.startswith("consolidated")]
+        rest = [i for i in here if i not in known]
+        if not known or not rest:
+            continue
+        a, b = tensors(known), tensors(rest)
+        if 2 * size(a & b) > max(size(a), size(b)):
+            raise BuildError(f"{words(rest)} and {words(known)} hold the same tensors, so the table would have the model twice: give the files of one of the two, "
+                             "those your loader reads (where there are both, transformers reads the files model.safetensors.index.json names, and vLLM 0.30 by default consolidated*.safetensors)")
+        others = ", ".join(shards[i].name for i in rest[:5]) + (f", and {len(rest) - 5} more" if len(rest) > 5 else "")
+        notes.append(f"{d / 'model.safetensors.index.json'} does not name {others}: the table has the tensors, which a loader that goes by the index does not read" if by_index else
+                     f"{others} beside {words(known)}: the table has the tensors of both, and a loader reads the one or the other")
+    return notes
+
+
 def safetensors_table(shards: list, *, tp: int = 8, column: str = COLUMN_RE, row: str = ROW_RE, notes: list | None = None) -> dict:
     """The `safetensors_load` parameters for these shard files: one row per tensor, shards in the
     order given (the dataset's file id), tensors in file order. What the table says otherwise than an engine reads is added
@@ -340,10 +380,11 @@ def safetensors_table(shards: list, *, tp: int = 8, column: str = COLUMN_RE, row
     col_re, row_re = re.compile(column), re.compile(row)
     shards = [pathlib.Path(s) for s in shards]
     table = {k: [] for k in ("shard", "off", "bytes", "split", "rows", "row_bytes")}
-    hdr_len, sizes, uneven, padded = [], [], [], []
+    hdr_len, sizes, uneven, padded, headers = [], [], [], [], []
     for s, path in enumerate(shards):
         n, header = read_safetensors_header(path)
         hdr_len.append(n)
+        headers.append(header)
         sizes.append(path.stat().st_size)
         tensors = sorted(((v["data_offsets"][0], k, v) for k, v in header.items() if k != "__metadata__"), key=lambda t: t[0])
         for start, name, t in tensors:
@@ -373,6 +414,9 @@ def safetensors_table(shards: list, *, tp: int = 8, column: str = COLUMN_RE, row
             table["row_bytes"].append(nbytes // rows if split == "row" else nbytes)
     if not table["shard"]:
         raise BuildError("no tensors found")
+    unnamed = model_twice(shards, headers)
+    if notes is not None:
+        notes += unnamed
     if uneven:                                  # an engine shards such a tensor into equal parts, so it does not serve the model at this tp
         more = f", and {len(uneven) - 5} more" if len(uneven) > 5 else ""
         raise BuildError(f"--tp {tp} does not divide the split dimension of {len(uneven)} tensor(s), and an engine gives every rank an equal part: "

@@ -554,8 +554,11 @@ Llama-shaped defaults) and marking the rest replicated; a `--tp` that does not d
 tensor's dimension is refused with the tensor named (2026-12-29), except a vocabulary's
 (`VOCAB_RE`: `embed_tokens`, `lm_head`, and their other names), whose rows vLLM pads to a multiple
 of 64 and shares, its last ranks reading fewer: its table is written where `--tp` divides the
-padded rows, each rank's part equal to a byte, and stderr says vLLM's (2027-01-01). The runner
-takes the file with `aeiou run --params-file FILE` (repeatable; `--param` still wins).
+padded rows, each rank's part equal to a byte, and stderr says vLLM's (2027-01-01). Files that hold
+one model twice (those `model.safetensors.index.json` names beside others of the same dtypes and
+shapes, or `consolidated*.safetensors` beside the rest) are refused, since loaders differ in which
+they read; such a file that holds other tensors is counted, and stderr says so (2027-01-01). The
+runner takes the file with `aeiou run --params-file FILE` (repeatable; `--param` still wins).
 `python -m aeiou.params` is the same program.
 
 **`params_version` 2 and the lock** (contract 0.11, `DESIGN_REVIEW.md` §3.78, 2026-10-22).
