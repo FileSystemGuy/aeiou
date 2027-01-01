@@ -398,9 +398,10 @@ pub struct TraceFile {
     /// Paths the trace names without creating them (opens, stats, unlinks), each by its name
     /// before the run, whatever the trace renamed since: must exist.
     pub inputs: Vec<String>,
-    /// Those of `inputs` the trace only lists, each once it had made a path below, and reads nothing else below:
-    /// in an object store, where a prefix exists by its keys, its own keys make it (RC11).
-    filled: BTreeSet<String>,
+    /// Those of `inputs` the trace only lists, and below which it makes a file and reads, stats, and removes
+    /// nothing it did not make: in an object store, where a prefix exists by its keys, its own keys make it
+    /// (RC11). With each, whether it was listed before the first of them.
+    filled: BTreeMap<String, bool>,
     /// The names the trace renames an input to, one the header does not say among them: an export
     /// before 2026-12-31 has it in `creates`.
     brought: BTreeSet<String>,
@@ -461,7 +462,7 @@ impl TraceFile {
         if let Some(l) = lines.iter().find(|l| l.lane >= most) {
             bail!("trace `{name}`: line {}: lane {} out of range ({} lane(s){})", l.no, l.lane, most, if header.lanes != 0 { " in the header" } else { ", one per line at most" });
         }
-        let mut tf = TraceFile { name: name.to_string(), path: path.to_path_buf(), sha256: got, header, lines, lanes: Vec::new(), opens: Vec::new(), read_extent: HashMap::new(), reads: Vec::new(), inputs: Vec::new(), filled: BTreeSet::new(), brought: BTreeSet::new(), taken: BTreeSet::new(), loses: None, peak_open: 0, ops: 0, deps: Vec::new(), dep_at: Vec::new(), changed: Vec::new() };
+        let mut tf = TraceFile { name: name.to_string(), path: path.to_path_buf(), sha256: got, header, lines, lanes: Vec::new(), opens: Vec::new(), read_extent: HashMap::new(), reads: Vec::new(), inputs: Vec::new(), filled: BTreeMap::new(), brought: BTreeSet::new(), taken: BTreeSet::new(), loses: None, peak_open: 0, ops: 0, deps: Vec::new(), dep_at: Vec::new(), changed: Vec::new() };
         tf.index()?;
         tf.path_order();
         Ok(tf)
@@ -495,15 +496,17 @@ impl TraceFile {
         // once is every lane at its own most: per lane, those its opens hold now, and the most
         let mut live: Vec<(u64, u64)> = Vec::new();
         let mut by: Vec<usize> = Vec::new(); // per open id, the lane that opened it
-        let mut filled: BTreeSet<String> = BTreeSet::new();
-        let mut input = |p: &str, names: &Names, lists: bool| {
+        // per input only listed as yet, whether the trace has made a file below it, and had before it was listed
+        let mut filled: BTreeMap<String, (bool, bool)> = BTreeMap::new();
+        let mut input = |p: &str, names: &Names, lists: bool, filled: &mut BTreeMap<String, (bool, bool)>| {
             if let Some(o) = names.input(p) {
                 if !lists {
                     filled.remove(&o);
                 }
                 if seen_input.insert(o.clone()) {
-                    if lists && o == p && !Names::tree(|r| names.made.range(r).take(1).collect(), p).is_empty() {
-                        filled.insert(o.clone());
+                    if lists && o == p {
+                        let made = !Names::tree(|r| names.made.range(r).take(1).collect(), p).is_empty();
+                        filled.insert(o.clone(), (made, made));
                     }
                     inputs.push(o);
                 }
@@ -581,8 +584,13 @@ impl TraceFile {
                             }
                             adds[*fd] = files.input(path);
                             names.make(path);
+                            if !filled.is_empty() {
+                                for (i, _) in path.match_indices('/') {
+                                    filled.entry(path[..i].to_string()).and_modify(|f| f.0 = true);
+                                }
+                            }
                         } else {
-                            input(path, &names, flags.contains(&OpenFlag::DIRECTORY));
+                            input(path, &names, flags.contains(&OpenFlag::DIRECTORY), &mut filled);
                             of[*fd] = names.input(path);
                         }
                     }
@@ -670,7 +678,7 @@ impl TraceFile {
                 match op {
                     LineOp::Stat { path, ret } | LineOp::Access { path, ret, .. } | LineOp::Unlink { path, ret } | LineOp::Truncate { path, ret, .. } | LineOp::Rmdir { path, ret } => {
                         if !matches!(ret, Ret::Err(_)) {
-                            input(path, &names, false);
+                            input(path, &names, false, &mut filled);
                             if let (LineOp::Truncate { len, .. }, Some(o)) = (op, names.input(path)) {
                                 let e = wrote.entry(o).or_insert(0);
                                 *e = (*e).max(*len);
@@ -691,7 +699,7 @@ impl TraceFile {
                     }
                     LineOp::Rename { path, to, ret } => {
                         if !matches!(ret, Ret::Err(_)) {
-                            input(path, &names, false);
+                            input(path, &names, false, &mut filled);
                             if names.input(path).is_some() && path != to {
                                 self.brought.insert(to.clone());
                                 self.taken.insert(path.clone());
@@ -725,8 +733,9 @@ impl TraceFile {
         let mut each = HashSet::new();
         lost.retain(|(p, _)| each.insert(p.clone()));
         self.loses = lost.first().map(|(p, _)| (lost.len(), p.clone()));
-        let judged: BTreeSet<&String> = inputs.iter().filter(|p| !filled.contains(*p)).collect();
-        self.filled = filled.iter().filter(|p| !judged.range(format!("{p}/")..).next().is_some_and(|i| i.starts_with(&format!("{p}/")))).cloned().collect();
+        filled.retain(|_, f| f.0);
+        let judged: BTreeSet<&String> = inputs.iter().filter(|p| !filled.contains_key(*p)).collect();
+        self.filled = filled.iter().filter(|(p, _)| !judged.range(format!("{p}/")..).next().is_some_and(|i| i.starts_with(&format!("{p}/")))).map(|(p, f)| (p.clone(), !f.1)).collect();
         self.inputs = inputs;
         self.peak_open = live.iter().map(|l| l.1).sum();
         self.ops = ops;
@@ -742,12 +751,6 @@ impl TraceFile {
 
     pub fn lanes(&self) -> usize {
         self.lanes.len()
-    }
-
-    /// The paths that must be there before the run, where its ops go (`place`): `inputs`, but for a prefix of
-    /// an object store that only the trace's own keys make (`filled`).
-    fn needs<'a>(&'a self, place: &'a (impl Place + ?Sized)) -> impl Iterator<Item = &'a String> {
-        self.inputs.iter().filter(|p| !self.filled.contains(*p) || place.object(p).is_none())
     }
 
     /// The paths of `creates` the run needs absent and `--clean-namespaces` removes: none that is
@@ -1199,6 +1202,21 @@ pub struct RootCheck {
     pub file: String,
     pub inputs: usize,
     pub creates: usize,
+    /// The prefixes of an object store that are not there, of those only the trace's own keys make
+    /// (`TraceFile::filled`): how many were listed before the first of those keys, how many after, and the first's place.
+    pub unfilled: (usize, usize, String),
+}
+
+impl RootCheck {
+    /// The warning that a prefix the trace lists may have held keys it does not show (RC11); `None` where
+    /// every prefix it lists is there.
+    pub fn unshown(&self) -> Option<String> {
+        let (before, after, first) = &self.unfilled;
+        if before + after == 0 {
+            return None;
+        }
+        Some(format!("WARNING: trace `{}` lists {} prefix(es) of an object store that hold nothing now, `{first}` the first, and writes keys of its own below each: {before} listed before its first key there, {after} after. What else each held then the trace does not show, so a replay's listing may be shorter than the program's: put such keys back if there were any\n", self.file, before + after))
+    }
 }
 
 /// What is at a trace's path where the run issues its ops (`place`: under `--root`, or at the
@@ -1230,13 +1248,16 @@ fn found(place: &(impl Place + ?Sized), p: &str) -> (String, std::io::Result<Opt
 /// rank 0 prepares it, so only rank 0 checks the creates, after its clean; another host
 /// checking them would race that clean.
 pub fn check_root(tf: &TraceFile, place: &(impl Place + ?Sized), creates: bool) -> Result<RootCheck> {
-    check_kept(tf, place, creates, &|_| false)?;
+    let absent = check_kept(tf, place, creates, &|_| false)?;
     for p in tf.made().filter(|_| creates) {
         if let (at, Ok(Some(_))) = found(place, p) {
             return Err(made_exists(tf, p, &at));
         }
     }
-    Ok(RootCheck { file: tf.name.clone(), inputs: tf.needs(place).count(), creates: tf.made().count() + tf.header.in_doubt.len() })
+    Ok(RootCheck { file: tf.name.clone(), inputs: tf.inputs.len() - absent.len(), creates: tf.made().count() + tf.header.in_doubt.len(), unfilled: {
+        let before = absent.iter().filter(|p| tf.filled[**p]).count();
+        (before, absent.len() - before, absent.first().map_or(String::new(), |p| found(place, p).0))
+    } })
 }
 
 /// What `check_root` would still refuse once `clean` has removed what each of `traces` made, in
@@ -1289,8 +1310,8 @@ fn made_exists(tf: &TraceFile, p: &str, at: &str) -> anyhow::Error {
 const MV_LEFT_OUT: &str = "not_exported:renameat2:RENAME_NOREPLACE";
 
 /// `check_root` but for the paths the trace makes, which a clean may remove, and those that are
-/// `going` by another right.
-fn check_kept(tf: &TraceFile, place: &(impl Place + ?Sized), creates: bool, going: &dyn Fn(&str) -> bool) -> Result<()> {
+/// `going` by another right. The prefixes that are not there, and need not be (`TraceFile::filled`).
+fn check_kept<'t>(tf: &'t TraceFile, place: &(impl Place + ?Sized), creates: bool, going: &dyn Fn(&str) -> bool) -> Result<Vec<&'t String>> {
     // first, since after a replay what was renamed is missing where it was
     let old = tf.header.creates.iter().filter(|p| tf.brought.contains(*p) && !tf.inputs.contains(p));
     for p in tf.header.moved_to.iter().chain(old).filter(|p| creates && !going(p)) {
@@ -1303,8 +1324,13 @@ fn check_kept(tf: &TraceFile, place: &(impl Place + ?Sized), creates: bool, goin
     // neither the inputs nor `creates` are right then
     let mv = tf.header.notes.contains_key(MV_LEFT_OUT);
     let left = if mv { "; or a rename of `mv`'s made it, which this file, of v0.10.3 or before, leaves out: export the trace again".to_string() } else if left.is_empty() { String::new() } else { format!("; or a call the trace file leaves out made it, of {}, and it cannot be replayed", left.join(", ")) };
-    for p in tf.needs(place) {
+    let mut absent = Vec::new();
+    for p in &tf.inputs {
         let (at, r) = found(place, p);
+        if matches!(r, Ok(None)) && tf.filled.contains_key(p) && place.object(p).is_some() {
+            absent.push(p);
+            continue;
+        }
         let missing = |e: String| {
             // one the trace takes away is missing after a replay, whatever the file leaves out
             let taken = tf.lines.iter().flat_map(|l| l.op.members()).any(|op| matches!(op, LineOp::Rename { path, ret, .. } | LineOp::Unlink { path, ret } | LineOp::Rmdir { path, ret } if !matches!(ret, Ret::Err(_)) && p.strip_prefix(path.as_str()).is_some_and(|r| r.is_empty() || r.starts_with('/'))));
@@ -1346,7 +1372,7 @@ fn check_kept(tf: &TraceFile, place: &(impl Place + ?Sized), creates: bool, goin
             bail!("trace `{}`: {} ({at}) exists, and the trace writes to a file it found there or made, and does not show which: it may be your own, so --clean-namespaces does not remove it, unless another trace of this abstract makes it or it is in an output namespace's root. Remove it if a replay left it; else move it aside, or replay on a copy without it{was}{ring}{swap}", tf.name, p);
         }
     }
-    Ok(())
+    Ok(absent)
 }
 
 /// `--clean-namespaces` for a trace: remove what the trace creates, what is in a directory before

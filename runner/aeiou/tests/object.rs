@@ -1299,9 +1299,10 @@ fn a_trace_writing_an_object_out_of_order_is_refused_before_the_gate() {
     assert!(!listed.contains("<Key>tu/o/p</Key>") && open_uploads(&m, "tu/o/p") == 0, "nothing was sent: {listed}");
 }
 
-/// A prefix exists by its keys, so one the trace lists after it has written keys below it is none of the
+/// A prefix exists by its keys, so one the trace lists and writes keys below is none of the
 /// application's data (RC11: an object log of PUTs, a LIST of their prefix, and GETs was refused for the prefix
-/// missing). One listed before, or that holds a key the trace did not write, is, as it is in a directory.
+/// missing, and pyarrow's writers list theirs before the first PUT). The run warns that what else was there is not
+/// shown. One below which the trace reads, looks at, or removes another's key, or writes none, is one, as it is in a directory.
 #[test]
 fn a_prefix_only_the_traces_keys_make_is_no_input() {
     let m = minio("a_prefix_only_the_traces_keys_make_is_no_input");
@@ -1316,8 +1317,13 @@ fn a_prefix_only_the_traces_keys_make_is_no_input() {
 {{"lane":0,"op":"close","fd":{fd}}}"#);
     let head = r#"{"aeiou_trace":1,"lanes":2,"creates":["o/in/a"]}"#.to_string();
     for (i, (what, lines, missing)) in [
-        ("filled", vec![put(1, 0, "o/in/a"), list(1, "o/in"), list(2, "o"), get(3, "o/in/a"), list(4, "o/in")], None),
-        ("listed before", vec![list(0, "o/in"), put(1, 1, "o/in/a"), list(2, "o/in")], Some("o/in")),
+        ("filled", vec![put(1, 0, "o/in/a"), list(1, "o/in"), list(2, "o"), get(3, "o/in/a"), list(4, "o/in"), list(5, "d"), get(6, "d/f0")], None),
+        ("listed before", vec![list(0, "o/in"), put(1, 1, "o/in/a"), list(2, "o/in")], None),
+        ("listed before, and another's key read", vec![list(0, "o/in"), get(1, "o/in/b"), put(1, 2, "o/in/a")], Some("o/in")),
+        ("listed before, and another's key looked at", vec![list(0, "o/in"), put(1, 1, "o/in/a"), r#"{"lane":0,"op":"stat","path":"o/in/b"}"#.to_string()], Some("o/in")),
+        ("its own key before it was the trace's", vec![list(0, "o/in"), get(1, "o/in/a"), put(1, 2, "o/in/a")], Some("o/in")),
+        ("a prefix in it never written below", vec![list(0, "o/in"), list(1, "o/in/sub"), put(1, 2, "o/in/a")], Some("o/in")),
+        ("only listed", vec![list(0, "o/in"), put(1, 1, "o/a")], Some("o/in")),
         ("another's key in it", vec![put(1, 0, "o/in/a"), list(1, "o/in"), get(2, "o/in/b")], Some("o/in")),
         ("another's key removed from it", vec![put(1, 0, "o/in/a"), list(1, "o/in"), r#"{"lane":0,"op":"unlink","path":"o/in/b"}"#.to_string()], Some("o/in")),
         ("beside it", vec![put(1, 0, "o/in/a"), list(1, "o/inn")], Some("o/inn")),
@@ -1333,8 +1339,13 @@ fn a_prefix_only_the_traces_keys_make_is_no_input() {
             let o = format!("o=s3://bench/pf{i}/{s3}");
             let run = |clean: &str| aeiou(Some(&m), &["run", a, "--replicas", "1", "--root", r, "--endpoint", "d=s3://bench/pf/d", "--endpoint", &o, "--s3", s3, "--posix", posix, "--time-scale", "0", clean]);
             let Some(p) = missing else {
-                let out = ok(&run("--no-clean-namespaces"));
-                assert!(out.contains("trace t.jsonl: 0 input path(s) present under --root, 1 to be created absent"), "{what}: {out}");
+                let o = run("--no-clean-namespaces");
+                let (out, e) = (ok(&o), String::from_utf8_lossy(&o.stderr).to_string());
+                let told = if what == "filled" { "0 listed before its first key there, 1 after" } else { "1 listed before its first key there, 0 after" };
+                assert!(e.contains("WARNING: trace `t.jsonl` lists") && e.contains(told), "{what}: {e}");
+                // a data set the trace did not write is there, with its prefix, and the namespace's root
+                let there = if what == "filled" { 3 } else { 0 };
+                assert!(out.contains(&format!("trace t.jsonl: {there} input path(s) present under --root, 1 to be created absent")), "{what}: {out}");
                 ok(&run("--clean-namespaces"));
                 continue;
             };

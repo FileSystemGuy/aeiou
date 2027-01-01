@@ -115,3 +115,25 @@ each mending. A fix that moves a published number is not here until the user has
 - **Evidence:** `trace_state::a_call_in_flight_that_only_looks_casts_no_doubt` (17 calls that
   look, 10 that do not) fails without the fix and passes with it; the finder's ranks and logst
   captures, refused before, replay to the program's tree.
+
+## 7. An object log in which the program lists a prefix it fills was refused for the prefix missing
+
+- **Level:** S2, common
+- **Where:** runner/aeiou/src/trace.rs: `index`, `check_kept`, `RootCheck::unshown`
+- **Found by:** Round 10's replay finder, with obstore against MinIO; the half where the listing
+  comes first, by the attacker of 5957c8e1, with pyarrow's `write_dataset` and
+  `write_to_dataset`
+- **Defect:** A LIST is an open of a directory nothing in the trace made, so it was an input,
+  and the run wanted the prefix there before.
+- **Fix:** In an object store a listed prefix below which the trace writes a key, and reads,
+  stats, and removes nothing it did not write that the trace file shows (a server-side copy's
+  source and a bulk delete's keys are not in it), is no input, whichever came first. Where it is
+  not there the run prints a WARNING that what else it held is not shown. Another's key that is
+  read or looked at, a prefix only listed, and any directory outside an object store are judged
+  as before.
+- **Evidence:** `object::a_prefix_only_the_traces_keys_make_is_no_input` fails without the fix
+  and passes with it, under both S3 modes. Captures of pyarrow's two writers run twice each in
+  both modes with exit 0; a pyarrow reader of a dataset the trace did not write is refused where
+  the data is missing and runs where it is there; the finder's two obstore exports and its
+  pyarrow capture run; its pyarrow MinIO log is past the prefix and stops at a multipart upload
+  whose parts came out of order (V18, a stated limit).

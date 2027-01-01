@@ -2835,6 +2835,9 @@ fn run_connected(
         let c = aeiou::trace::check_root(t, &opts, a.rank == 0)?;
         if a.rank == 0 {
             writeln!(out, "trace {}: {} input path(s) present under --root, {} to be created absent", c.file, c.inputs, c.creates)?;
+            if let Some(w) = c.unshown() {
+                aeiou::eprint_or_drop!("aeiou: {w}");
+            }
         } else {
             writeln!(out, "trace {}: {} input path(s) present under --root, {} to be created checked by rank 0", c.file, c.inputs, c.creates)?;
         }
