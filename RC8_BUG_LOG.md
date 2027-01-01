@@ -174,3 +174,24 @@ not here until the user has accepted it.
   write counts as after it.
 - **Evidence:** digest::tests::stages_begun_at_one_time_keep_the_traces_order failed before and
   passes; the eBPF captures cp-e and git-e now give those calls in the order they were made.
+
+## 14. A bulk write several processes made in turn was said to have one writer
+
+- **Level:** S2, common
+- **Where:** runner/aeiou/src/digest.rs bulk_of, saves_of; export.rs Exporter::cloned,
+  lanes_processes; strace.rs Tracer::child, line; objectlog.rs pass
+- **Found by:** The finder of area trace, round 7
+- **Defect:** Each burst was judged by its own lanes, and bursts of one lane each were
+  one_writer whoever the lane was: four processes, a shard each, were "one writing lane, as
+  plain DDP's rank 0", and staggered once two of their writes overlapped.
+- **Fix:** One writer is one process, learned from CLONE_THREAD in the export's first pass. A
+  thread a save stays one_writer; several processes alive, and lanes of no known process, are
+  staggered. Mended after the review: processes each ended before the next one's first write are
+  one writer (a fork a save, a job restarted); requests.jsonl names the process of its threads;
+  an export's header carries the processes and their ends.
+- **Evidence:** digest::tests::one_writer_is_one_process failed before with one_writer and
+  passes; of 129 captures and small traces, those that moved were written by several processes,
+  and ckasync (a thread a save) kept its verdict. The mends:
+  digest::tests::writers_that_end_before_the_next_are_one,
+  objectlog::tests::a_request_s_thread_is_its_process_s; the reviewer's afork, restart, and
+  s3pool are one_writer again.

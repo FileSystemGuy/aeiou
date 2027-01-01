@@ -596,6 +596,7 @@ fn pass(open: &Opener, root: &str, exclude: &[String], format: &str, ex: &mut Ex
     let mut notes: BTreeMap<String, u64> = BTreeMap::new();
     let mut note = |k: &str| *notes.entry(k.to_string()).or_insert(0) += 1;
     let mut hosts: HashMap<String, i64> = HashMap::new();
+    let mut processes: HashMap<(String, Option<String>), i64> = HashMap::new();
     // uploads begun and not yet named by a request carrying their id, by the object's full key,
     // oldest first (the id is in the start's response, which no log has), and those named
     let mut pending: HashMap<String, VecDeque<Upload>> = HashMap::new();
@@ -657,6 +658,11 @@ fn pass(open: &Opener, root: &str, exclude: &[String], format: &str, ex: &mut Ex
         }
         let k = hosts.len() as i64;
         let tid = *hosts.entry(r.host.clone()).or_insert(k);
+        if let (true, Some((pid, rest))) = (tid == k && format == "aeiou-requests", r.host.split_once('/')) {
+            // `pid/tid`, and a third where the process is told from another of its number: a thread of it
+            let first = *processes.entry((pid.to_string(), rest.split_once('/').map(|x| x.1.to_string()))).or_insert(tid);
+            ex.cloned(tid, first, true);
+        }
         let when: When = (tid, r.start, r.end);
         last = match (last, r.end.or(r.start)) {
             (Some(a), Some(b)) => Some(a.max(b)),
@@ -1011,6 +1017,28 @@ mod tests {
         assert!(library_request(&json!({"target": "/"}), 3).unwrap_err().to_string().contains("line 3: no method"));
         assert!(library_request(&json!({"method": "GET"}), 3).unwrap_err().to_string().contains("line 3: no target"));
         assert_eq!(range_total("bytes 0-1/*"), None);
+    }
+
+    /// RC8's review: the capture's request library tells the process, so uploads by a thread a save are
+    /// one writer's, and those of four processes alive are not.
+    #[test]
+    fn a_request_s_thread_is_its_process_s() {
+        let saves = |pid: &dyn Fn(u64) -> u64, process: &dyn Fn(u64) -> Value| {
+            let log: String = std::iter::once(format!("{}\n", json!({"aeiou_requests": 1, "requests": 8})))
+                .chain((0..8u64).map(|i| {
+                    let t = 1_700_000_000.0 + i as f64;
+                    format!("{}\n", json!({"start": t, "end": t + 0.01, "pid": pid(i), "tid": 100 + i, "process": process(i), "method": "PUT", "target": format!("/bkt/ck/ep{i}.ckpt"), "request": {"content-length": "4096"}, "status": 200, "response": {}}))
+                }))
+                .collect();
+            let first = log.split_inclusive('\n').next().unwrap().to_string();
+            let opener = || -> std::io::Result<Box<dyn BufRead + '_>> { Ok(Box::new(log.as_bytes())) };
+            let an = crate::digest::analyze(&opener, &first, Some("bkt/ck"), &[], None, &Default::default()).unwrap();
+            let s = an.document(&crate::digest::Opts { epochs: 1, candidates: None, paths: false }, &[], None, None, &Value::Null)["sites"][0]["saves"].take();
+            (s["count"].as_u64().unwrap(), s["verdict"].as_str().unwrap().to_string())
+        };
+        assert_eq!(saves(&|_| 7, &|_| Value::Null), (8, "one_writer".into()));
+        assert_eq!(saves(&|i| 7 + i % 4, &|_| Value::Null), (8, "staggered".into()));
+        assert_eq!(saves(&|_| 7, &|i| json!(1 + i % 2)), (8, "staggered".into()), "two processes of one number");
     }
 
     #[test]
