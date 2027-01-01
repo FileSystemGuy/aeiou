@@ -3497,7 +3497,8 @@ opened with `O_APPEND`, with nothing to tell by (a file is the trace's own in a 
 call found nothing at the file's own path before, and where that open's first `lseek` to the end or `fstat` shows no byte in it: a person's
 empty file is then removed by the option; none of the three counts in a capture set of several nodes, after lost events, a mount, an
 `io_uring` under `strace`, or a rename left out, nor against bytes that open then finds), is in the header's `in_doubt`, under each name a rename gave it: absent
-before a run as those of `creates`, never removed, and refused as perhaps the person's own. An export of v0.10.4 or
+before a run as those of `creates`, never removed for it, and refused as perhaps the person's own (not with the option where that
+empties an output namespace's root it is in, or another trace of the abstract made it). An export of v0.10.4 or
 before has both in `creates` (a log appended to was deleted by the option). A trace that removes, renames, or renames
 over what it did not make, or writes to it, cuts it, or punches a hole in it (since 2026-12-31, RC8; a
 file the header does not list that a `CREAT` open found is one), is run, and `aeiou run` and `aeiou dry-run` say so on standard error, with

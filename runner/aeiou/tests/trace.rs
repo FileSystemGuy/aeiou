@@ -363,6 +363,45 @@ fn a_refused_clean_removes_nothing() {
     }
 }
 
+/// A file in doubt that the clean removes by another right, another trace of the abstract having made
+/// it or an output namespace's root being emptied, refuses nothing (RC8); one in a dataset below it does.
+#[test]
+fn a_clean_s_other_rights_are_not_refused() {
+    let d = tmpdir("rights");
+    let made = r#"{"aeiou_trace":1,"lanes":1,"creates":["log"]}
+{"lane":0,"op":"open","fd":0,"path":"log","flags":["WRONLY","CREAT","EXCL"],"mode":420}
+{"lane":0,"op":"close","fd":0}
+"#;
+    let doubted = |p: &str| made.replace(r#""creates":["log"]"#, &format!(r#""creates":[],"in_doubt":["{p}"]"#)).replace(r#""EXCL""#, r#""APPEND""#).replace(r#""path":"log""#, &format!(r#""path":"{p}""#));
+    let (makes, appends, inside, kept) = (made.to_string(), doubted("log"), doubted("out/log"), doubted("out/data/log"));
+    let out = r#""out": {"pattern": "out/f_{i}", "fields": {"i": "int"}, "size": 1, "seed": 1}"#;
+    for (tag, namespaces, traces, ok) in [
+        ("made by another", "", vec![&makes, &appends], true),
+        ("made by another, after", "", vec![&appends, &makes], true),
+        ("in an output namespace", out, vec![&inside], true),
+        ("in an input below it", &format!(r#"{out}, "data": {{"pattern": "out/data/f_{{i}}", "fields": {{"i": "int"}}, "size": 1, "seed": 1, "input": true}}"#), vec![&kept], false),
+        ("alone", "", vec![&appends], false),
+    ] {
+        let mut actors = vec![];
+        for (k, t) in traces.iter().enumerate() {
+            std::fs::write(d.join(format!("t{k}.jsonl")), t).unwrap();
+            actors.push(format!(r#""a{k}": {{"count": 1, "body": [{{"trace": {{"file": "t{k}.jsonl", "sha256": "{}"}}}}]}}"#, sha(t.as_bytes())));
+        }
+        let ast = format!(r#"{{"ast": "0.36", "name": "rights", "doc": "t", "params": {{}}, "datasets": {{}}, "namespaces": {{{namespaces}}}, "actors": {{{}}}}}"#, actors.join(", "));
+        std::fs::write(d.join("r.ast.json"), ast).unwrap();
+        let loaded = aeiou::load(&d.join("r.ast.json")).unwrap();
+        let root = d.join(tag);
+        for f in ["log", "out/log", "out/data/log"] {
+            std::fs::create_dir_all(root.join(f).parent().unwrap()).unwrap();
+            std::fs::write(root.join(f), b"x").unwrap();
+        }
+        let mut t: Vec<_> = loaded.traces.values().collect();
+        t.sort_by(|x, y| x.name.cmp(&y.name));
+        let r = aeiou::trace::check_clean(&loaded.ast, &t, &root);
+        assert!(r.is_ok() == ok && r.as_ref().err().is_none_or(|e| e.to_string().contains("it may be your own")), "{tag}: {r:?}");
+    }
+}
+
 /// A file missing under the root may be one a call the trace file leaves out made (a `link`, git's):
 /// the refusal says so (RC7), and says nothing of it where there is none.
 #[test]

@@ -1145,7 +1145,7 @@ fn found(place: &(impl Place + ?Sized), p: &str) -> (String, std::io::Result<Opt
 /// rank 0 prepares it, so only rank 0 checks the creates, after its clean; another host
 /// checking them would race that clean.
 pub fn check_root(tf: &TraceFile, place: &(impl Place + ?Sized), creates: bool) -> Result<RootCheck> {
-    check_kept(tf, place, creates)?;
+    check_kept(tf, place, creates, &|_| false)?;
     for p in tf.made().filter(|_| creates) {
         if let (at, Ok(Some(_))) = found(place, p) {
             return Err(made_exists(tf, p, &at));
@@ -1155,13 +1155,27 @@ pub fn check_root(tf: &TraceFile, place: &(impl Place + ?Sized), creates: bool) 
 }
 
 /// What `check_root` would still refuse once `clean` has removed what each of `traces` made, in
-/// turn: looked for before anything is removed, so that a run that is refused removes nothing (RC8).
-pub fn check_clean(traces: &[&Arc<TraceFile>], place: &(impl Place + ?Sized)) -> Result<()> {
+/// turn, and the output namespaces' roots are emptied (`run::prepare_marked`): looked for before
+/// anything is removed, so that a run that is refused removes nothing (RC8).
+pub fn check_clean(ast: &Ast, traces: &[&Arc<TraceFile>], place: &(impl Place + ?Sized)) -> Result<()> {
+    // each declared root, and whether the clean empties it: a path is its nearest one's
+    let mut roots: Vec<(String, bool)> = Vec::new();
+    for name in ast.datasets.keys() {
+        roots.push((crate::payload::dataset_root(ast, name)?, false));
+    }
+    for (name, n) in &ast.namespaces {
+        roots.push((crate::payload::namespace_root(ast, name)?, !n.input.unwrap_or(false) && n.state != Some(true)));
+    }
+    let emptied = |p: &str| {
+        let over = roots.iter().filter(|(r, _)| r.is_empty() || p.strip_prefix(r.as_str()).is_some_and(|b| b.starts_with('/')));
+        over.min_by_key(|(r, out)| (std::cmp::Reverse(r.len()), *out)).is_some_and(|r| r.1)
+    };
+    let every: HashSet<&str> = traces.iter().flat_map(|t| t.made()).map(String::as_str).collect();
     let mut made: HashSet<&str> = HashSet::new();
     for tf in traces {
-        check_kept(tf, place, true)?;
+        check_kept(tf, place, true, &|p| every.contains(p) || emptied(p))?;
         made.extend(tf.made().map(String::as_str));
-        for p in tf.made().filter(|p| place.object(p).is_none()) {
+        for p in tf.made().filter(|p| place.object(p).is_none() && !emptied(p)) {
             // a directory stays with anything in it that is not to go
             let dir = place.at(p);
             if !std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
@@ -1189,11 +1203,12 @@ fn made_exists(tf: &TraceFile, p: &str, at: &str) -> anyhow::Error {
 /// The note of `mv`'s renames, which an export before 2026-12-31 left out.
 const MV_LEFT_OUT: &str = "not_exported:renameat2:RENAME_NOREPLACE";
 
-/// `check_root` but for the paths the trace makes, which a clean may remove.
-fn check_kept(tf: &TraceFile, place: &(impl Place + ?Sized), creates: bool) -> Result<()> {
+/// `check_root` but for the paths the trace makes, which a clean may remove, and those that are
+/// `going` by another right.
+fn check_kept(tf: &TraceFile, place: &(impl Place + ?Sized), creates: bool, going: &dyn Fn(&str) -> bool) -> Result<()> {
     // first, since after a replay what was renamed is missing where it was
     let old = tf.header.creates.iter().filter(|p| tf.brought.contains(*p) && !tf.inputs.contains(p));
-    for p in tf.header.moved_to.iter().chain(old).filter(|_| creates) {
+    for p in tf.header.moved_to.iter().chain(old).filter(|p| creates && !going(p)) {
         if let (at, Ok(Some(_))) = found(place, p) {
             bail!("trace `{}`: {} ({at}) exists, and the trace renames over it what it did not make: if it was there before the trace, move it aside; if an earlier replay left it, it is the application's own data under its new name: put the tree back as it was (--clean-namespaces removes neither)", tf.name, p);
         }
@@ -1234,7 +1249,7 @@ fn check_kept(tf: &TraceFile, place: &(impl Place + ?Sized), creates: bool) -> R
             bail!("trace `{}`: {} ({at}) is written and left open to the application's exit, with no close after its last op, and an object is sent by its close: replay it under a directory", tf.name, o.path);
         }
     }
-    for p in tf.header.in_doubt.iter().filter(|_| creates) {
+    for p in tf.header.in_doubt.iter().filter(|p| creates && !going(p)) {
         if let (at, Ok(Some(_))) = found(place, p) {
             bail!("trace `{}`: {} ({at}) exists, and the trace appends to a file it found there or made, which it does not show: it may be your own, so --clean-namespaces does not remove it. Remove it if a replay left it; else move it aside, or replay on a copy without it", tf.name, p);
         }
