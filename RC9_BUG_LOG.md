@@ -147,3 +147,16 @@ each mending. A fix that moves a published number is not here until the user has
   file of the trace's own changed its list.
   trace_state::a_file_of_the_traces_own_is_listed_in_whatever_order_its_writes_are_reported, red
   on 900b9957.
+
+## 10. An export of a trace with two tasks in the same rename at once panicked, or was not the same twice
+
+- **Level:** S2, rare
+- **Where:** runner/aeiou/src/strace.rs, rename_seen and the rename's return
+- **Found by:** The fixer's fuzzer on 344ed4fc; v0.10.5 does the same
+- **Defect:** Which unfinished rename explains a descriptor's new name was taken by a hash map's
+  order, another in each pass: one capture panicked in 7 exports of 40 (index out of bounds) and
+  gave three different files in the others.
+- **Fix:** The renames are taken in the order of their tasks, and the name is changed once,
+  whichever of two tasks in the same rename did it.
+- **Evidence:** trace_state::a_rename_two_tasks_are_in_is_done_once (4 orders, 8 exports each),
+  red on 344ed4fc with the same panic; the capture: 40 exports, one file.

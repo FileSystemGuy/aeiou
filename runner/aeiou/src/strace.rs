@@ -1877,17 +1877,19 @@ impl Tracer {
         (from, to, name == "renameat2" && a.get(4).is_some_and(|f| f.contains("RENAME_EXCHANGE")))
     }
 
+    /// The renames begun and not yet shown to return, `done` here already (`renamed`) or not, by task:
+    /// every pass and every export of a trace takes the same one.
+    fn renames_begun(&mut self, done: bool) -> Vec<(i64, (Option<String>, Option<String>, bool))> {
+        let begun = |(t, p): &(&i64, &(String, String, Option<f64>))| matches!(p.0.as_str(), "rename" | "renameat" | "renameat2") && self.renamed.contains(t) == done;
+        let mut begun: Vec<(i64, String, String)> = self.pending.iter().filter(begun).map(|(t, p)| (*t, p.0.clone(), p.1.clone())).collect();
+        begun.sort_unstable();
+        begun.into_iter().map(|(t, name, head)| (t, self.rename_paths(t, &name, &split_args(&head[name.len() + 1..])))).collect()
+    }
+
     /// A descriptor of the file at `old` printed as `new`: whether a rename some thread has begun
     /// and the trace not yet shown return explains it, which is then done here.
     fn rename_seen(&mut self, old: &str, new: &str) -> bool {
-        let begun: Vec<(i64, String, String)> = self
-            .pending
-            .iter()
-            .filter(|(t, p)| matches!(p.0.as_str(), "rename" | "renameat" | "renameat2") && !self.renamed.contains(t))
-            .map(|(t, p)| (*t, p.0.clone(), p.1.clone()))
-            .collect();
-        for (t, name, head) in begun {
-            let (from, to, exchange) = self.rename_paths(t, &name, &split_args(&head[name.len() + 1..]));
+        for (t, (from, to, exchange)) in self.renames_begun(false) {
             let (Some(f), Some(o)) = (from.as_deref().map(name_key), to.as_deref().map(name_key)) else { continue };
             if moved(old, &f, &o).as_deref() == Some(new) || (exchange && moved(old, &o, &f).as_deref() == Some(new)) {
                 self.rename_names(from, to, exchange);
@@ -3725,9 +3727,18 @@ impl Tracer {
                 }
             }
             if kind == "rename" {
-                if !self.renamed.remove(&tid) && ret == 0 {
-                    let (from, to, exchange) = self.rename_paths(tid, name, a);
-                    self.rename_names(from, to, exchange);
+                let done = self.renamed.remove(&tid);
+                if done != (ret == 0) {
+                    // another task's of the same paths, in flight with it, was the one that did it, or that
+                    // `rename_seen` took for it
+                    let paths = self.rename_paths(tid, name, a);
+                    let other = self.renames_begun(!done).into_iter().find(|o| o.1 == paths).map(|o| o.0);
+                    match other {
+                        Some(t) if done => _ = self.renamed.insert(t),
+                        Some(t) => _ = self.renamed.remove(&t),
+                        None if done => {}
+                        None => self.rename_names(paths.0, paths.1, paths.2),
+                    }
                 }
             } else if let (0, "unlink" | "rmdir", Some(p)) = (ret, kind, &path) {
                 self.unname(p);

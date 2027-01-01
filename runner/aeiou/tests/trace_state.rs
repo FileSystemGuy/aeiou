@@ -602,6 +602,33 @@ fn a_file_of_the_traces_own_is_listed_in_whatever_order_its_writes_are_reported(
     assert_eq!((&h["creates"], h.get("in_doubt"), &h["moved_to"]), (&none, None, &a), "{h}");
 }
 
+/// Two tasks in the same rename at once, one of which finds nothing there: whichever returns first, a
+/// descriptor printed by the new name meanwhile is the file's, the file made since at the old name another,
+/// and every export of the trace the same (RC9: one of several was taken by chance, a different one in each
+/// pass, and `aeiou-trace export` of one capture panicked or gave one of three files).
+#[test]
+fn a_rename_two_tasks_are_in_is_done_once() {
+    let begun = [
+        r#"1 openat(AT_FDCWD</d>, "/d/a", O_RDWR|O_CREAT|O_EXCL, 0644) = 3</d/a>"#,
+        r#"1 write(3</d/a>, ""..., 10) = 10"#,
+        r#"3 rename("/d/a", "/d/z" <unfinished ...>"#,
+        r#"2 rename("/d/a", "/d/z" <unfinished ...>"#,
+        r#"1 write(3</d/z>, ""..., 10) = 10"#,
+        r#"1 openat(AT_FDCWD</d>, "/d/a", O_RDWR|O_CREAT|O_EXCL, 0644) = 4</d/a>"#,
+    ];
+    let after = [r#"1 rename("/d/a", "/d/b") = 0"#, r#"1 write(4</d/b>, ""..., 7) = 7"#, r#"1 write(3</d/z>, ""..., 10) = 10"#, "1 close(4</d/b>) = 0", "1 close(3</d/z>) = 0"];
+    let (did, not) = ("<... rename resumed>) = 0", "<... rename resumed>) = -1 ENOENT (No such file or directory)");
+    for (k, ends) in [[(2, did), (3, not)], [(3, did), (2, not)], [(3, not), (2, did)], [(2, not), (3, did)]].iter().enumerate() {
+        let ends = ends.map(|(t, e)| format!("{t} {e}"));
+        for _ in 0..8 {
+            let (h, l) = exported(&format!("twice-{k}"), "/d", &strace(&[&begun[..], &[&ends[0], &ends[1]], &after].concat()));
+            let on: Vec<_> = l.iter().filter(|e| e["op"] == "write").map(|e| (e["fd"].as_i64().unwrap(), e["len"].as_i64().unwrap())).collect();
+            assert_eq!(on, [(0, 10), (0, 10), (1, 7), (0, 10)], "{k}: {l:?}");
+            assert_eq!((&h["opens"], h["notes"].get("descriptors_without_open")), (&json!(2), None), "{k}: {h}");
+        }
+    }
+}
+
 /// A read at the end of descriptor `fd`'s file `/d/a`.
 fn r0_of(fd: i64) -> String {
     format!(r#"1 read({fd}</d/a>, "", 98304) = 0"#)
