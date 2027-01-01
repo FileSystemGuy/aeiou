@@ -78,3 +78,21 @@ each mending. A fix that moves a published number is not here until the user has
   abstracts are untouched.
 - **Evidence:** test_a_fit_of_blocks_other_than_64_tokens_is_refused (16, 256, null), failing
   before. The whole AgentX corpus fits to the committed trees.fit.json byte for byte.
+
+## 6. diskann_build wrote the vectors' rows in 8 KiB calls at every dimension
+
+- **Level:** S1, common
+- **Where:** workloads/vector-search/diskann-build/diskann_build.py and kit/params.py
+- **Found by:** A reviewer of the vector and KV kits, against real applications. The older
+  library's rule by the reviewer of the fix.
+- **Defect:** DiskANN writes a row at a time and libstdc++ hands on whole rows, so the calls
+  depend on the dimension: 37,200 writes planned for 24,909 real at 1,536 dimensions. Rows
+  longer than the buffer are read singly too: 43,195 reads planned for 28,861 at 3,072.
+- **Fix:** The writes of rows are the least whole number of rows that fills 8,191 bytes, or a
+  row each from `write_alone` bytes on (8191; 1024 under a libstdc++ of before GCC 13, which
+  params.py takes from the trace); the reads of rows the larger of 8,191 bytes and a row. Moved:
+  the AST, sift1m-13-shards' lock and workload id, not its plan.
+- **Evidence:** test_diskann_build_writes_the_rows_in_whole_rows and
+  test_diskann_build_params_take_the_library_s_write_of_rows_from_the_trace, failing before.
+  Against 17 real builds at 11 dimensions, four of them under GCC 12.3's stream, the planned
+  writes are within 0.1 %; at 128 the plan is op for op what it was.

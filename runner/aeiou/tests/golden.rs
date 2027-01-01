@@ -93,7 +93,8 @@ fn hashes_match_check_py() {
         // 2026-10-23: the base's shape, the build's configuration, its graphs, and its compute required, the
         // disk index's sectors derived from the graph's degree (the traced example sift1m-13-shards), DESIGN_REVIEW §3.78
         // 2026-12-31: a base no longer than the reader's block read whole each pass, no fingerprint here moved
-        ("diskann_build", "eabd069fcbe60ff59fb36d46f89f01be229c6964f652615ea72f6434058b8ec7"),
+        // 2026-12-31: the vectors' rows written, and read where longer than the stream's buffer, in whole rows; the same
+        ("diskann_build", "f022f43c87d0ff327087f0488fe6086a0ed578548cf2e52fba8b68cd93858093"),
         // 2026-10-23: the index (as diskann_build names it, its sectors derived), the search's configuration, its
         // load, and its CPU required (the traced examples sift1m-nocache and sift1m-cache), DESIGN_REVIEW §3.78
         ("diskann_search", "8f98b6536cd50f40d59217ea17062abdd43db997fab1a447e463ad5475ed67cc"),

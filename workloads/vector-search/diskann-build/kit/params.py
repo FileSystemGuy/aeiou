@@ -6,7 +6,7 @@ measures: `--set` gives it (a JSON value each).
 
     python params.py TRACE BASE.fbin INDEX_DIR DOC [--prefix ann] [--set name=value]...
 """
-import argparse, json, os, re, struct, sys
+import argparse, collections, json, os, re, struct, sys
 
 def whole(lines):
     """The lines of an `strace -f`, a call that another thread's cut in two (`<unfinished ...>`, `<... read resumed>`) one
@@ -37,7 +37,8 @@ graph = re.compile(r" read\(\d+<[^>]*/" + re.escape(a.prefix) + r"_(?:mem\.index
 merged = re.compile(r" writev\(\d+<[^>]*/" + re.escape(a.prefix) + r"_mem\.index>.*\) = (\d+)")
 # written by a build with pq_disk_bytes alone; the trace tells, for a later build in the same directory leaves the file there
 pivots = re.compile(r"[/\"]" + re.escape(a.prefix) + r"_disk\.index_pq_pivots\.bin")
-shard, index_bytes, disk_pq = {}, 0, False
+rows = re.compile(r" writev?\(\d+<[^>]*/" + re.escape(a.prefix) + r"_(?:mem\.index_tempFiles_)?subshard-\d+\.bin>.*\) += (\d+)")
+shard, index_bytes, disk_pq, row_writes = {}, 0, False, collections.Counter()
 for line in whole(open(a.trace, errors="replace")):
     disk_pq = disk_pq or bool(pivots.search(line))
     m = graph.search(line)
@@ -46,6 +47,9 @@ for line in whole(open(a.trace, errors="replace")):
     m = merged.search(line)
     if m:
         index_bytes += int(m.group(1))
+    m = rows.search(line)
+    if m:
+        row_writes[int(m.group(1))] += 1
 if not shard:
     sys.exit(f"params.py: the trace reads no shard graph of {a.prefix} (subshard-N_mem.index): "
              "diskann_build models a build that partitions its base (lower --build-gb)")
@@ -71,6 +75,22 @@ params = {"dim": dim, "n": n, "shards": len(shard), "pq_code": (size("_pq_compre
     "degree": (node - dim * 4 - 4) // 4,
     "shard_index_bytes": sum(shard.values()) // len(shard), "index_bytes": index_bytes + 8,
     "sample_rows": (size("_sample_ids.bin") - 8) // 4}
+# how the traced host's C++ library writes the shards' rows: whole rows that fill the stream's 8,191 bytes (libstdc++ from GCC 13 on,
+# the abstract's default), or, before it, each row of 1,024 bytes or more by itself; any other row is written alike by both
+row = dim * 4
+filled, most = row * -(-8191 // row), max(row_writes, key=row_writes.get, default=None)
+if 1024 <= row < 8191 and most == row:
+    params["write_alone"] = 1024
+    print(f"params.py: the trace writes each row of {row:,} bytes in a call of its own, as libstdc++ before GCC 13 does: write_alone is 1024", file=sys.stderr)
+elif 1024 <= row < 8191 and most == filled:
+    print(f"params.py: the trace writes rows of {row:,} bytes {filled // row} to a call, as libstdc++ from GCC 13 on does: write_alone keeps its default",
+          file=sys.stderr)
+elif most is None and 1024 <= row < 8191:
+    print(f"params.py: warning: the trace writes no shard's rows (subshard-N.bin), so the plan writes those of {row:,} bytes {filled // row} to a call, "
+          "as libstdc++ from GCC 13 on does (one before it: --set write_alone=1024)", file=sys.stderr)
+elif most not in (None, filled):
+    print(f"params.py: warning: the trace writes the shards' rows of {row:,} bytes mostly in calls of {most:,}, as neither libstdc++ that "
+          f"diskann_build models does: the plan's are of {filled:,}", file=sys.stderr)
 for kv in a.set:
     k, v = kv.split("=", 1)
     params[k] = json.loads(v)

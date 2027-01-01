@@ -322,6 +322,37 @@ def test_diskann_build_params_from_a_trace_and_the_files_the_build_left(tmp_path
                                                       "diskann_build models a build that partitions its base (lower --build-gb)"), r.stderr
 
 
+@pytest.mark.parametrize("dim, calls, alone, said", [
+    (384, [1544, 1536, 1536, 1536, 4], 1024, "writes each row of 1,536 bytes in a call of its own, as libstdc++ before GCC 13 does: write_alone is 1024"),
+    (384, [9224, 9216, 9216, 3072, 4], None, "writes rows of 1,536 bytes 6 to a call, as libstdc++ from GCC 13 on does: write_alone keeps its default"),
+    (1024, [4104, 4096, 4096, 4096, 4], 1024, "write_alone is 1024"), (1024, [8200, 8192, 8192, 4096, 4], None, "4,096 bytes 2 to a call"),
+    (128, [8200, 8192, 8192, 512, 4], None, None), (3072, [12296, 12288, 12288, 4], None, None), (128, [], None, None),
+    (384, [], None, "warning: the trace writes no shard's rows"),
+    (384, [65536, 65536, 1024, 4], None, "warning: the trace writes the shards' rows of 1,536 bytes mostly in calls of 65,536"),
+    (128, [4096, 4096, 512, 4], None, "warning: the trace writes the shards' rows of 512 bytes mostly in calls of 4,096")])
+def test_diskann_build_params_take_the_library_s_write_of_rows_from_the_trace(tmp_path, dim, calls, alone, said):
+    """libstdc++ before GCC 13 writes each row of 1,024 bytes or more by itself, a later one whole rows that fill its buffer: the
+    trace tells from 256 dimensions on, and a fit of the older one planned half the writes at 1,536 (RC9). The calls are those of
+    diskannpy 0.7.0's builds under both; the ids, the graph, and its copy of the rows, written beside them, are not the rows' file."""
+    base, index, trace = tmp_path / "base.fbin", tmp_path / "index", tmp_path / "trace.txt"
+    base.write_bytes(struct.pack("<II", 100, dim) + bytes(100 * dim * 4))
+    index.mkdir()
+    (index / "ann_pq_compressed.bin").write_bytes(bytes(8 + 100 * 16))
+    (index / "ann_sample_ids.bin").write_bytes(bytes(8 + 4 * 7))
+    node = dim * 4 + 4 + 8 * 4
+    sectors = 1 + -(-100 // max(1, 4096 // node)) * -(-node // 4096)
+    disk = struct.pack("<ii9Q", 9, 1, 100, dim, 0, node, 1, 0, 0, 0, 4096 * sectors)
+    (index / "ann_disk.index").write_bytes(disk + bytes(4096 * sectors - len(disk)))
+    others = "".join(f"7 1.0 writev(6</i/ann_mem.index_tempFiles_subshard-0{x}>, [], 2) = 777 <0.000010>\n" * 9 for x in ("_ids_uint32.bin", "_mem.index", "_mem.index.data"))
+    trace.write_text(others + "".join(f"7 1.0 writev(5</i/ann_mem.index_tempFiles_subshard-{k}.bin>, [], 2) = {n} <0.000010>\n" for k in range(2) for n in calls)
+                     + '7 1.1 read(5</i/ann_mem.index_tempFiles_subshard-0_mem.index>, "", 1000) = 1000 <0.000010>\n'
+                     + "7 1.2 writev(6</i/ann_mem.index>, [], 1) = 4096 <0.000010>\n")
+    r = _run(DISKANN_BUILD / "params.py", trace, base, index, "a doc")
+    assert r.returncode == 0, r.stderr
+    assert values_of(json.loads(r.stdout)).get("write_alone") == alone
+    assert (said in r.stderr and r.stderr.count("\n") == 1) if said else r.stderr == "", r.stderr
+
+
 def test_npy_corpus_writes_one_archive_per_sample_as_dlio_does(tmp_path):
     """`npy-per-sample/kit/mkcorpus.py`: `np.savez(x=<uint8 volume>, y)` per sample at
     train/{id div 10000:05}/sample_{id:09}.npz, the volume near the size asked for."""
@@ -3282,6 +3313,44 @@ def test_diskann_build_reads_a_base_no_longer_than_a_block_in_one_read(tmp_path)
                 now[d["fd"]].append(d["op"])
         assert len(passes) == 7 + 7 and (passes == [["lseek"] * 3 + ["read"]] * 14) is whole, n
         assert whole or sorted(map(len, passes))[0] == 7, n        # a load: a block, the rest, and five seeks
+
+
+@pytest.mark.skipif(not RUNNER_BIN.exists(), reason="runner binary not built")
+@pytest.mark.parametrize("dim, alone, write, read", [
+    (128, None, 8192, 8191), (200, None, 8800, 8191), (384, None, 9216, 8191), (768, None, 9216, 8191), (1024, None, 8192, 8191), (1536, None, 12288, 8191),
+    (3072, None, 12288, 12288), (128, 1024, 8192, 8191), (200, 1024, 8800, 8191), (256, 1024, 1024, 8191), (1536, 1024, 6144, 8191), (3072, 1024, 12288, 12288)])
+def test_diskann_build_writes_the_rows_in_whole_rows(tmp_path, dim, alone, write, read):
+    """DiskANN gives its streams a row at a time, and a stream of an 8,191-byte buffer hands on whole rows: the calls of six real
+    builds (diskannpy 0.7.0, 2026-12-31; 128 the committed capture's too), where the abstract wrote 8 KiB whatever the row
+    (RC9: 1.5 times the writes at 1,536 dimensions, and 1.5 times the reads of rows at 3,072, each longer than the buffer).
+    Under a libstdc++ of before GCC 13, `write_alone` 1024, a row of 1,024 bytes or more goes by itself."""
+    values = {"dim": dim, "n": 12_000, "shards": 3, "pq_code": 16, "degree": 32, "shard_index_bytes": 800_000, "index_bytes": 2_000_000,
+              "sample_rows": 600, "pq_train": 0, "partition_time": 0, "build_time": 0, "cache": 1 << 20}
+    values |= {"write_alone": alone} if alone else {}
+    r = _dry("vector-search/diskann-build/diskann_build.ast.json", tmp_path, values, "--emit-trace", str(tmp_path / "plan.jsonl"))
+    assert r.returncode == 0, r.stderr
+    calls, now = {}, {}
+    for line in (tmp_path / "plan.jsonl").read_text().splitlines():
+        d = json.loads(line)
+        if d.get("op") == "open":
+            now[d["fd"]] = d["path"].rsplit("/", 1)[1]
+        elif d.get("op") in ("read", "write", "lseek"):
+            calls.setdefault((now[d["fd"]], d["op"]), []).append(d.get("len"))
+
+    def cut(total, by):
+        return [by] * (total // by) + [total % by] * (total % by > 0)
+    rows = 8_000 * dim * 4 + 8
+    for k in range(3):
+        assert calls[f"tmp_subshard-{k}_rows", "write"] == calls[f"tmp_subshard-{k}_graph.data", "write"] == cut(rows, write)
+        assert len(calls[f"tmp_subshard-{k}_rows", "read"]) == -(-rows // read)
+        assert calls[f"tmp_subshard-{k}_ids", "write"] == cut(8_000 * 4 + 8, 8192)       # four bytes at a time
+        assert calls[f"tmp_subshard-{k}_graph", "write"] == cut(800_000, 8192)
+    assert calls["sample_data.bin", "write"] == cut(600 * dim * 4 + 8, write)
+    # the base's last partial block, the five block passes': by the stream, or a row a call
+    base = 12_000 * dim * 4 + 8
+    tail = -(-(base % (1 << 20)) // read)
+    assert len(calls["base.fbin", "read"]) == 5 * (2 * (base >> 20) + tail) + 5 * 2
+    assert calls["base.fbin", "read"][:2 * (base >> 20) + tail] == [8191, (1 << 20) - 8191] * (base >> 20) + [read] * tail
 
 
 @pytest.mark.skipif(not RUNNER_BIN.exists(), reason="runner binary not built")

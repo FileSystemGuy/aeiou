@@ -5,7 +5,7 @@
     {
       "name": "diskann_build",
       "abstract": "vector-search/diskann-build/diskann_build.ast.json",
-      "ast_sha256": "eabd069fcbe60ff59fb36d46f89f01be229c6964f652615ea72f6434058b8ec7",
+      "ast_sha256": "f022f43c87d0ff327087f0488fe6086a0ed578548cf2e52fba8b68cd93858093",
       "params": {
         "big": {"default": 2147479552},
         "build_time": {"default": 20000000000},
@@ -25,7 +25,8 @@
         "shard_index_bytes": {"default": 22106102},
         "shards": {"default": 13},
         "stream": {"default": 8191},
-        "tp": {"default": 1}
+        "tp": {"default": 1},
+        "write_alone": {"default": 8191}
       },
       "sources": {
         "big": "abstract",
@@ -46,7 +47,8 @@
         "shard_index_bytes": "vector-search/diskann-build/cases/sift1m-13-shards/params.json",
         "shards": "vector-search/diskann-build/cases/sift1m-13-shards/params.json",
         "stream": "abstract",
-        "tp": "abstract"
+        "tp": "abstract",
+        "write_alone": "abstract"
       }
     }
   ],

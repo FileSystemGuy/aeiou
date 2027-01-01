@@ -1053,7 +1053,7 @@ multi-threaded compute; the I/O is one stream per phase.
 ```
 workload vdb_build_diskann {
   param dim = 128, n = 1_000_000_000, shards = 40, overlap = 2
-  param cache = 64MiB, stream = 8191, chunk = 8192, big = 2GiB - 4KiB
+  param cache = 64MiB, stream = 8191, chunk = 8192, write_alone = 8191, big = 2GiB - 4KiB
   param pq_code = 32, shard_index_bytes = 5GiB, index_bytes = 205GiB, sectors = 200_000_001   # [config]
   param sample_rows = 100_000_000
   param pq_train = normal(60s, 5s), partition_time = normal(90s, 5s), build_time = normal(1800s, 60s)
@@ -1066,8 +1066,8 @@ workload vdb_build_diskann {
   def block_pass(b) {                             # the 64 MiB block reader
     open(b, RDONLY), lseek(b, 0, END), lseek(b, 0, SET),
     for blk in size(b) / $cache { read(b, $stream), read(b, $cache - $stream) },
-    for fill in ceil(size(b) % $cache / $stream) {            # the last partial block, row by row
-      read(b, $stream), for row in ceil($stream / ($dim * 4)) { lseek(b, 0, CUR), lseek(b, 0, CUR) }
+    for fill in ceil(size(b) % $cache / row_read) {           # the last partial block, row by row
+      read(b, row_read), for row in ceil($stream / ($dim * 4)) { lseek(b, 0, CUR), lseek(b, 0, CUR) }
     },
     close(b)
   }
@@ -1090,11 +1090,11 @@ workload vdb_build_diskann {
       for k in $shards {
         read(tmp(k, "ids"), $stream), read(tmp(k, "ids"), $big)[rest],
         load_pass(b),                                                                # for this shard's rows
-        write(tmp(k, "rows"), shard_bytes in calls of $chunk),
-        read(tmp(k, "rows"), $stream)[all],
+        write(tmp(k, "rows"), shard_bytes in calls of row_write),
+        read(tmp(k, "rows"), row_read)[all],
         compute($build_time),
         write(tmp(k, "graph"), $shard_index_bytes in calls of $chunk),
-        write(tmp(k, "graph.data"), shard_bytes in calls of $chunk),                 # the rows again
+        write(tmp(k, "graph.data"), shard_bytes in calls of row_write),              # the rows again
         unlink(tmp(k, "rows"))
       }
     }
@@ -1109,7 +1109,7 @@ workload vdb_build_diskann {
     }
     phase("sample") {
       block_pass(b),
-      write("diskann/sample_data.bin", $sample_rows * $dim * 4 + 8 in calls of $chunk),
+      write("diskann/sample_data.bin", $sample_rows * $dim * 4 + 8 in calls of row_write),
       write("diskann/sample_ids.bin", $sample_rows * 4 + 8 in calls of $chunk)
     }
   }
@@ -1117,7 +1117,8 @@ workload vdb_build_diskann {
 ```
 
 (`write(x, N in calls of C)` stands for open, `N / C` writes of `C`, one of the remainder,
-close; `shard_bytes` is `overlap · n / shards` rows.)
+close; `shard_bytes` is `overlap · n / shards` rows; `row_write` is `ceil($stream / row)` rows of `$dim * 4`
+bytes, or one row of `$write_alone` bytes or more (8191; 1024 under a libstdc++ of before GCC 13), and `row_read` the larger of `$stream` and a row, both since 2026-12-31.)
 
 **Trace (2026-10-02).** `build_disk_index` through diskannpy 0.7.0 on SIFT1M (512 MB of
 vectors), degree 64, 20 threads, a memory budget that gives 13 shards; 407 s; kit in
@@ -1140,7 +1141,9 @@ vectors), degree 64, 20 threads, a memory budget that gives 13 shards; 407 s; ki
 - **Per shard:** the ids file read whole, a load of the base, the shard's rows written to a
   file in 8,192-byte calls and read back in 8,191-byte calls, the build, then the graph
   (132 bytes per point) and a second copy of the rows written in 8,192-byte calls, and
-  the first copy unlinked.
+  the first copy unlinked. *2026-12-31:* 8,192 bytes are sixteen of these 512-byte rows: the stream is given a row at a time and
+  writes whole rows, 9,216 bytes at 384 and 768 dimensions and 12,288 at 1,536 (traced; under a libstdc++ of before GCC 13 a row a call from 1,024 bytes on), and a row longer than its
+  8,191-byte buffer (3,072 dimensions) is written and read by itself; the committed script has it.
 - **The merge** reads each shard's graph with one `read` and writes the merged graph (205
   bytes per point) with one `writev`; then the temporary files are unlinked.
 - **The layout** reads the merged graph back in 8,191-byte calls and writes the disk index

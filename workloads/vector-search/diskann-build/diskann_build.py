@@ -6,14 +6,14 @@ times at 13 shards (five block passes, and a load per shard and two more), in tw
 block reader whose last partial block goes row by row through an 8,191-byte stream (the
 sampling passes and the layout), and as one load into memory (PQ compression, and once per
 shard to pick its rows). Each shard's rows are copied to a file, read back, built, and saved
-as a graph and a second copy of the rows; the merge reads the graphs back with one `read`
+as a graph and a second copy of the rows, every stream given a row at a time and so writing whole rows; the merge reads the graphs back with one `read`
 each and writes the merged graph with one `write`; the layout writes the index in 64 MiB
 pieces. Nothing is synced. `--time-scale` shrinks the compute. The base's shape, the build's
 configuration, the graphs it makes, and its compute are required (DESIGN_REVIEW.md §3.78,
 2026-10-23): the traced example sift1m-13-shards gives them, and the billion-point stand-in
 the defaults held until then is no case (its metrics exceed the dry run's limit).
 """
-from aeiou import ceil_div, const, KiB, max_, MiB, min_, Workload
+from aeiou import ceil_div, const, KiB, max_, MiB, min_, when, Workload
 
 w = Workload("diskann_build",
              doc="Single builder: PQ training and compression, partition into shards, per-shard build, merge, disk layout, sample.")
@@ -24,7 +24,8 @@ w.param("shards", kind=int, unit="count", doc="[config] from the build's memory 
 w.param("overlap", 2, unit="count", doc="shards a point is put in (traced)")
 w.param("cache", 64 * MiB, unit="bytes", doc="the block reader's and the layout writer's block (traced)")
 w.param("stream", 8191, unit="bytes", doc="the read length of a C++ stream on a file (traced)")
-w.param("chunk", 8192, unit="bytes", doc="the write length of a C++ stream (traced)")
+w.param("chunk", 8192, unit="bytes", doc="the write length of a C++ stream given small items (traced); the vectors' rows go in whole rows")
+w.param("write_alone", 8191, unit="bytes", doc="the row length from which a C++ stream writes each row in a call of its own: 8191, its buffer's, under libstdc++ from GCC 13 on; 1024 under an older one (kit/params.py takes it from the trace)")
 w.param("big", 0x7ffff000, unit="bytes", doc="one read or write call for a whole array; Linux transfers at most this much per call")
 w.param("pq_code", kind=int, unit="bytes", doc="[config] bytes of one PQ-compressed vector")
 w.param("degree", kind=int, unit="count", doc="[config] the graph's degree, as the disk layout reads it from the merged graph")
@@ -37,6 +38,10 @@ w.param("partition_time", kind=int, unit="ns", doc="[measure] the partition into
 w.param("build_time", kind=int, unit="ns", doc="[measure] per shard; scaled by --time-scale")
 
 row = P.dim * 4
+# a C++ stream is given the vectors a row at a time and has a buffer of P.stream bytes (traced 2026-12-31): the row that does not fit
+# goes with what the buffer holds in one call, one of P.write_alone bytes or more goes at once, and one longer than the buffer is read in one
+row_write = when(row >= P.write_alone, row, row * ceil_div(P.stream, row))
+row_read = max_(P.stream, row)
 base_bytes = P.n * row + 8
 whole = base_bytes <= P.cache                          # the reader's block is no longer than its file
 shard_rows = P.overlap * P.n // P.shards               # modeled equal; traced 52 to 111 MB of rows per shard, mean 79
@@ -78,8 +83,8 @@ def block_pass(cur, f):
         with cur.loop(f"blk{u}", base_bytes // P.cache):
             cur.read(f, P.stream)
             cur.read(f, P.cache - P.stream)
-        with cur.loop(f"fill{u}", ceil_div(base_bytes % P.cache, P.stream)):
-            cur.read(f, P.stream)
+        with cur.loop(f"fill{u}", ceil_div(base_bytes % P.cache, row_read)):
+            cur.read(f, row_read)
             with cur.loop(f"row{u}", ceil_div(P.stream, row)):
                 cur.lseek(f, 0, "CUR")
                 cur.lseek(f, 0, "CUR")
@@ -129,10 +134,10 @@ with w.actor("gpu", count=1) as b:                    # one builder; --replicas 
         b.read(i, P.big, repeat=ceil_div(ids_bytes - P.stream, P.big))
         b.close(i)
         load_pass(b, base_f)                           # the whole base, for this shard's rows
-        put(b, d, shard_bytes, P.chunk)
+        put(b, d, shard_bytes, row_write)
         b.close(d)
         b.open(d, "RDONLY")
-        b.read(d, P.stream, repeat=ceil_div(shard_bytes, P.stream))
+        b.read(d, row_read, repeat=ceil_div(shard_bytes, row_read))
         b.close(d)
         b.compute(P.build_time)
         g = b.let("g", tmp.object(k=k, part="graph"))
@@ -141,7 +146,7 @@ with w.actor("gpu", count=1) as b:                    # one builder; --replicas 
         b.close(g)
         r = b.let("r", tmp.object(k=k, part="graph.data"))
         b.open(r, "WRONLY|CREAT|TRUNC")                # the rows again, beside the graph
-        put(b, r, shard_bytes, P.chunk)
+        put(b, r, shard_bytes, row_write)
         b.close(r)
         b.unlink(d)
     with b.phase("merge"):
@@ -177,7 +182,7 @@ with w.actor("gpu", count=1) as b:                    # one builder; --replicas 
         block_pass(b, base_f)
         sd = b.let("sd", out.object(name="sample_data.bin"))
         b.open(sd, "WRONLY|CREAT|TRUNC")
-        put(b, sd, P.sample_rows * row + 8, P.chunk)
+        put(b, sd, P.sample_rows * row + 8, row_write)
         b.close(sd)
         si = b.let("si", out.object(name="sample_ids.bin"))
         b.open(si, "WRONLY|CREAT|TRUNC")

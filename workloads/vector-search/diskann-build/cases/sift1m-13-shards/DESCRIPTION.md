@@ -23,7 +23,8 @@ Single builder: PQ training and compression, partition into shards, per-shard bu
 | `overlap` | 2 | same | count | shards a point is put in (traced) |
 | `cache` | 64 MiB | same | bytes | the block reader's and the layout writer's block (traced) |
 | `stream` | 8.0 KiB | same | bytes | the read length of a C++ stream on a file (traced) |
-| `chunk` | 8 KiB | same | bytes | the write length of a C++ stream (traced) |
+| `chunk` | 8 KiB | same | bytes | the write length of a C++ stream given small items (traced); the vectors' rows go in whole rows |
+| `write_alone` | 8.0 KiB | same | bytes | the row length from which a C++ stream writes each row in a call of its own: 8191, its buffer's, under libstdc++ from GCC 13 on; 1024 under an older one (kit/params.py takes it from the trace) |
 | `big` | 2.0 GiB | same | bytes | one read or write call for a whole array; Linux transfers at most this much per call |
 | `pq_code` | 32 bytes | none | bytes | [config] bytes of one PQ-compressed vector |
 | `degree` | 64 | none | count | [config] the graph's degree, as the disk layout reads it from the merged graph |
@@ -60,8 +61,8 @@ The API the traced application used: `posix` sync (none declared); a run under a
     - 7 times (`(n × (dim × 4) + 8) div cache`), `blk0` = 0 to 6:
       - `read` `base_f`: 8.0 KiB (`stream`) at the file position.
       - `read` `base_f`: 64.0 MiB (`cache − stream`) at the file position.
-    - 5,157 times (`⌈((n × (dim × 4) + 8) mod cache) / stream⌉`), `fill0` = 0 to 5,156:
-      - `read` `base_f`: 8.0 KiB (`stream`) at the file position.
+    - 5,157 times (`⌈((n × (dim × 4) + 8) mod cache) / max(stream, dim × 4)⌉`), `fill0` = 0 to 5,156:
+      - `read` `base_f`: 8.0 KiB (`max(stream, dim × 4)`) at the file position.
       - 16 times (`⌈stream / (dim × 4)⌉`), `row0` = 0 to 15:
         - `lseek` `base_f` to 0 from the current position.
         - `lseek` `base_f` to 0 from the current position.
@@ -97,8 +98,8 @@ The API the traced application used: `posix` sync (none declared); a run under a
     - 7 times (`(n × (dim × 4) + 8) div cache`), `blk1` = 0 to 6:
       - `read` `base_f`: 8.0 KiB (`stream`) at the file position.
       - `read` `base_f`: 64.0 MiB (`cache − stream`) at the file position.
-    - 5,157 times (`⌈((n × (dim × 4) + 8) mod cache) / stream⌉`), `fill1` = 0 to 5,156:
-      - `read` `base_f`: 8.0 KiB (`stream`) at the file position.
+    - 5,157 times (`⌈((n × (dim × 4) + 8) mod cache) / max(stream, dim × 4)⌉`), `fill1` = 0 to 5,156:
+      - `read` `base_f`: 8.0 KiB (`max(stream, dim × 4)`) at the file position.
       - 16 times (`⌈stream / (dim × 4)⌉`), `row1` = 0 to 15:
         - `lseek` `base_f` to 0 from the current position.
         - `lseek` `base_f` to 0 from the current position.
@@ -114,8 +115,8 @@ The API the traced application used: `posix` sync (none declared); a run under a
     - 7 times (`(n × (dim × 4) + 8) div cache`), `blk2` = 0 to 6:
       - `read` `base_f`: 8.0 KiB (`stream`) at the file position.
       - `read` `base_f`: 64.0 MiB (`cache − stream`) at the file position.
-    - 5,157 times (`⌈((n × (dim × 4) + 8) mod cache) / stream⌉`), `fill2` = 0 to 5,156:
-      - `read` `base_f`: 8.0 KiB (`stream`) at the file position.
+    - 5,157 times (`⌈((n × (dim × 4) + 8) mod cache) / max(stream, dim × 4)⌉`), `fill2` = 0 to 5,156:
+      - `read` `base_f`: 8.0 KiB (`max(stream, dim × 4)`) at the file position.
       - 16 times (`⌈stream / (dim × 4)⌉`), `row2` = 0 to 15:
         - `lseek` `base_f` to 0 from the current position.
         - `lseek` `base_f` to 0 from the current position.
@@ -161,14 +162,14 @@ The API the traced application used: `posix` sync (none declared); a run under a
         - `read` `base_f`: 2.0 GiB (`big`) at the file position.
       - `lseek` `base_f` to 0 from the current position.
     - `close` `base_f`.
-    - 9,615 times (`((overlap × n div shards) × (dim × 4) + 8) div chunk`), `rep_6` = 0 to 9,614:
-      - `write` `d`: 8 KiB (`chunk`) at the file position.
-    - If `(((overlap × n div shards) × (dim × 4) + 8) mod chunk) > 0` (true here):
-      - `write` `d`: 3.0 KiB (`((overlap × n div shards) × (dim × 4) + 8) mod chunk`) at the file position.
+    - 9,615 times (`((overlap × n div shards) × (dim × 4) + 8) div (if dim × 4 ≥ write_alone then dim × 4 else dim × 4 × ⌈stream / (dim × 4)⌉)`), `rep_6` = 0 to 9,614:
+      - `write` `d`: 8 KiB (`(if dim × 4 ≥ write_alone then dim × 4 else dim × 4 × ⌈stream / (dim × 4)⌉)`) at the file position.
+    - If `(((overlap × n div shards) × (dim × 4) + 8) mod (if dim × 4 ≥ write_alone then dim × 4 else dim × 4 × ⌈stream / (dim × 4)⌉)) > 0` (true here):
+      - `write` `d`: 3.0 KiB (`((overlap × n div shards) × (dim × 4) + 8) mod (if dim × 4 ≥ write_alone then dim × 4 else dim × 4 × ⌈stream / (dim × 4)⌉)`) at the file position.
     - `close` `d`.
     - `open` `d` (RDONLY).
-    - 9,617 times (`⌈((overlap × n div shards) × (dim × 4) + 8) / stream⌉`), `rep_7` = 0 to 9,616:
-      - `read` `d`: 8.0 KiB (`stream`) at the file position.
+    - 9,617 times (`⌈((overlap × n div shards) × (dim × 4) + 8) / max(stream, dim × 4)⌉`), `rep_7` = 0 to 9,616:
+      - `read` `d`: 8.0 KiB (`max(stream, dim × 4)`) at the file position.
     - `close` `d`.
     - Computes for 20 s (`build_time`), no I/O.
     - `g` is the object of `tmp` named by k = `kb`, part = `graph`.
@@ -180,10 +181,10 @@ The API the traced application used: `posix` sync (none declared); a run under a
     - `close` `g`.
     - `r` is the object of `tmp` named by k = `kb`, part = `graph.data`.
     - `open` `r` (WRONLY|CREAT|TRUNC).
-    - 9,615 times (`((overlap × n div shards) × (dim × 4) + 8) div chunk`), `rep_9` = 0 to 9,614:
-      - `write` `r`: 8 KiB (`chunk`) at the file position.
-    - If `(((overlap × n div shards) × (dim × 4) + 8) mod chunk) > 0` (true here):
-      - `write` `r`: 3.0 KiB (`((overlap × n div shards) × (dim × 4) + 8) mod chunk`) at the file position.
+    - 9,615 times (`((overlap × n div shards) × (dim × 4) + 8) div (if dim × 4 ≥ write_alone then dim × 4 else dim × 4 × ⌈stream / (dim × 4)⌉)`), `rep_9` = 0 to 9,614:
+      - `write` `r`: 8 KiB (`(if dim × 4 ≥ write_alone then dim × 4 else dim × 4 × ⌈stream / (dim × 4)⌉)`) at the file position.
+    - If `(((overlap × n div shards) × (dim × 4) + 8) mod (if dim × 4 ≥ write_alone then dim × 4 else dim × 4 × ⌈stream / (dim × 4)⌉)) > 0` (true here):
+      - `write` `r`: 3.0 KiB (`((overlap × n div shards) × (dim × 4) + 8) mod (if dim × 4 ≥ write_alone then dim × 4 else dim × 4 × ⌈stream / (dim × 4)⌉)`) at the file position.
     - `close` `r`.
     - `unlink` `d`.
 - Phase `merge`:
@@ -222,8 +223,8 @@ The API the traced application used: `posix` sync (none declared); a run under a
     - 7 times (`(n × (dim × 4) + 8) div cache`), `blk3` = 0 to 6:
       - `read` `base_f`: 8.0 KiB (`stream`) at the file position.
       - `read` `base_f`: 64.0 MiB (`cache − stream`) at the file position.
-    - 5,157 times (`⌈((n × (dim × 4) + 8) mod cache) / stream⌉`), `fill3` = 0 to 5,156:
-      - `read` `base_f`: 8.0 KiB (`stream`) at the file position.
+    - 5,157 times (`⌈((n × (dim × 4) + 8) mod cache) / max(stream, dim × 4)⌉`), `fill3` = 0 to 5,156:
+      - `read` `base_f`: 8.0 KiB (`max(stream, dim × 4)`) at the file position.
       - 16 times (`⌈stream / (dim × 4)⌉`), `row3` = 0 to 15:
         - `lseek` `base_f` to 0 from the current position.
         - `lseek` `base_f` to 0 from the current position.
@@ -252,18 +253,18 @@ The API the traced application used: `posix` sync (none declared); a run under a
     - 7 times (`(n × (dim × 4) + 8) div cache`), `blk4` = 0 to 6:
       - `read` `base_f`: 8.0 KiB (`stream`) at the file position.
       - `read` `base_f`: 64.0 MiB (`cache − stream`) at the file position.
-    - 5,157 times (`⌈((n × (dim × 4) + 8) mod cache) / stream⌉`), `fill4` = 0 to 5,156:
-      - `read` `base_f`: 8.0 KiB (`stream`) at the file position.
+    - 5,157 times (`⌈((n × (dim × 4) + 8) mod cache) / max(stream, dim × 4)⌉`), `fill4` = 0 to 5,156:
+      - `read` `base_f`: 8.0 KiB (`max(stream, dim × 4)`) at the file position.
       - 16 times (`⌈stream / (dim × 4)⌉`), `row4` = 0 to 15:
         - `lseek` `base_f` to 0 from the current position.
         - `lseek` `base_f` to 0 from the current position.
   - `close` `base_f`.
   - `sd` is the object of `out` named by name = `sample_data.bin`.
   - `open` `sd` (WRONLY|CREAT|TRUNC).
-  - 6,258 times (`(sample_rows × (dim × 4) + 8) div chunk`), `rep_15` = 0 to 6,257:
-    - `write` `sd`: 8 KiB (`chunk`) at the file position.
-  - If `((sample_rows × (dim × 4) + 8) mod chunk) > 0` (true here):
-    - `write` `sd`: 1.5 KiB (`(sample_rows × (dim × 4) + 8) mod chunk`) at the file position.
+  - 6,258 times (`(sample_rows × (dim × 4) + 8) div (if dim × 4 ≥ write_alone then dim × 4 else dim × 4 × ⌈stream / (dim × 4)⌉)`), `rep_15` = 0 to 6,257:
+    - `write` `sd`: 8 KiB (`(if dim × 4 ≥ write_alone then dim × 4 else dim × 4 × ⌈stream / (dim × 4)⌉)`) at the file position.
+  - If `((sample_rows × (dim × 4) + 8) mod (if dim × 4 ≥ write_alone then dim × 4 else dim × 4 × ⌈stream / (dim × 4)⌉)) > 0` (true here):
+    - `write` `sd`: 1.5 KiB (`(sample_rows × (dim × 4) + 8) mod (if dim × 4 ≥ write_alone then dim × 4 else dim × 4 × ⌈stream / (dim × 4)⌉)`) at the file position.
   - `close` `sd`.
   - `si` is the object of `out` named by name = `sample_ids.bin`.
   - `open` `si` (WRONLY|CREAT|TRUNC).
