@@ -66,3 +66,15 @@ each mending. A fix that moves a published number is not here until the user has
 - **Evidence:** test_an_interrupt_as_a_phase_ends_by_itself_still_stops_and_packs, under dash
   and bash: status 2 and 1 before, 143 and a packed result after. The same signal sent to a
   whole terminal's processes can itself be what ends the phase, as in the CI run.
+
+## 5. A fit of a prompt trace whose blocks are not 64 tokens planned the wrong I/O
+
+- **Level:** S1, rare
+- **Where:** workloads/kvcache/lmcache-local-disk/kit/trees.py, fit
+- **Found by:** A reviewer of the vector and KV kits, against real applications.
+- **Defect:** The abstract makes a chunk of four blocks whatever a block holds. The same prompts
+  in 256-token blocks planned a quarter of the writes and none of the reads, with no word.
+- **Fix:** trees.py fit refuses a trace whose block_tokens is not 64, in heldout.py's words. The
+  abstracts are untouched.
+- **Evidence:** test_a_fit_of_blocks_other_than_64_tokens_is_refused (16, 256, null), failing
+  before. The whole AgentX corpus fits to the committed trees.fit.json byte for byte.

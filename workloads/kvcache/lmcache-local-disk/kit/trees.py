@@ -455,6 +455,8 @@ def count(x):
 def fit(path, half=None, jobs=1):
     """The trees of the trace at `path` (`half` of them, by place, the main prefix still the whole trace's)."""
     head, _ = prompt_trace.read(path)
+    if head.get("block_tokens") != agentx.BLOCK:    # a chunk is PER blocks here and in the abstracts: one of other blocks planned the wrong I/O
+        raise ValueError("its blocks are of %s tokens, and the kit replays blocks of %d" % (head.get("block_tokens"), agentx.BLOCK))
     kept, at = collections.Counter(), []
     for _, a, requests in prompt_trace.scan(path):
         agentx.cuts(rows_of(requests), kept)

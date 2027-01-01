@@ -129,6 +129,18 @@ def _fit(tmp_path, sessions, *more):
     return r, json.loads(out.read_text()) if out.exists() else None
 
 
+@pytest.mark.parametrize("tokens", [16, 256, None])
+def test_a_fit_of_blocks_other_than_64_tokens_is_refused(tmp_path, tokens):
+    """The abstracts make a chunk of four blocks whatever a block holds, so a fit of 256-token blocks planned a quarter of the
+    writes and none of the reads, with no word (RC9): refused where the fit is made, and the fit of before kept."""
+    t, out = tmp_path / "trace.jsonl", tmp_path / "trees.json"
+    t.write_text("".join(json.dumps(x) + "\n" for x in [dict(HEAD, block_tokens=tokens), ROW]))
+    out.write_text("before")
+    r = _run("trees.py", "fit", t, "-o", out)
+    assert r.returncode == 1 and r.stderr == f"trees.py: {t}: its blocks are of {tokens} tokens, and the kit replays blocks of 64\n", r.stderr
+    assert out.read_text() == "before"
+
+
 def test_the_fit_keeps_each_tree_s_branches_and_makes_its_detours_helpers(tmp_path):
     """A detour is a child of the node it interrupts; a branch keeps where it starts and which request waits for it."""
     r, f = _fit(tmp_path, [_session(), _session()])
