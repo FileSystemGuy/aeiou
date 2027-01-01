@@ -17,7 +17,8 @@ decades of seconds; tool times by tool name, every MCP server's tools as `mcp` (
 what services a user has). No text, no path, no date, no session id. Review the file before
 sharing it.
 
-The quantities, on the main agent's lines (a sub-agent's are skipped):
+The quantities, on the main agent's lines (a sub-agent's are skipped, and a file without a message of a
+main agent's is no session):
   think_s          a typed input's time after the agent's answer (`end_turn`); an input queued
                    while the agent worked has none, nor a second typed before any reply
   tool_s           a tool call's time, from the call to its result; AskUserQuestion apart, as
@@ -77,7 +78,7 @@ def measure(paths):
          "human_in_turn_s": [], "steps_per_turn": [], "turn_s": [], "request_s": []}
     for path in paths:
         lines = _lines(path)
-        if not lines:
+        if not any(d.get("type") in ("user", "assistant") for _, d in lines):      # a sub-agent's file has lines of other types unmarked
             continue
         m["sessions"] += 1
         calls, starts, ends = {}, {}, {}

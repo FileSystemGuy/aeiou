@@ -65,3 +65,18 @@ each mending. A fix that moves a published number is not here until the user has
 - **Evidence:** test_safetensors_says_what_every_rank_is_planned_to_read_whole fails before and
   passes after; with the man page's options, as typed, the ranks' total is vLLM's loader's to
   the byte at tp 2, 4, and 8 for both models (Mixtral at 8: 40,162,304).
+
+## 4. cc_timing.py counted a sub-agent's transcript as a session
+
+- **Level:** S1, common
+- **Where:** `workloads/kvcache/lmcache-local-disk/kit/cc_timing.py` (`measure`)
+- **Found by:** The README's own command on a directory of recent transcripts, the files counted
+  apart.
+- **Defect:** A sub-agent's file also holds lines with a timestamp and no `isSidechain`
+  (`api-request`), so it was not empty once its marked lines were dropped, and `sessions` was
+  several times too large.
+- **Fix:** A file is a session when it holds a user's or an assistant's line of the main
+  agent's.
+- **Evidence:** test_cc_timing_counts_the_sessions_and_not_the_sub_agents_files fails before and
+  passes after; on real transcripts the count is the main sessions' and no other number of the
+  output changes.

@@ -2858,6 +2858,22 @@ def test_cc_timing_writes_aggregates_and_nothing_of_what_was_said(tmp_path):
     assert d["steps_per_turn"]["quantiles"]["1.0"] == 4
 
 
+def test_cc_timing_counts_the_sessions_and_not_the_sub_agents_files(monkeypatch, tmp_path):
+    """A sub-agent's transcript of its own also holds lines with a time and no `isSidechain` (`api-request`), and was counted a
+    session (RC10). One is a file with a message of a main agent's, wherever a tool's version puts a sub-agent's."""
+    side = [json.dumps(dict(json.loads(x), isSidechain=True)) for x in CC_SESSION[:-1]]
+    bare = lambda typ: json.dumps({"type": typ, "timestamp": "2026-12-03T10:00:03.000Z"})
+    for name, lines in (("s.jsonl", [bare("api-request"), *CC_SESSION]),           # its sub-agents' lines within it, and a resumed session's all in it
+                        ("s/subagents/agent-1.jsonl", [*side, bare("api-request"), bare("api-request-shape")]),
+                        ("agent-2.jsonl", side), ("empty.jsonl", []), ("none.jsonl", [bare("queue-operation")]),
+                        ("compacted.jsonl", [_cc(1, "user", message={"content": "SECRET"}, isCompactSummary=True), _asst(3, "c1", "end_turn")])):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("".join(x + "\n" for x in lines))
+    cc = _kit(monkeypatch, "cc_timing")
+    m = cc.measure(cc.transcripts([tmp_path]))
+    assert m["sessions"] == 2 and m["human_inputs"] == 3, m
+
+
 def test_cc_timing_refuses_a_path_that_is_not_there(tmp_path):
     r = subprocess.run([sys.executable, str(KV / "cc_timing.py"), str(tmp_path / "none"), "-o", str(tmp_path / "o.json")],
                        capture_output=True, text=True)
