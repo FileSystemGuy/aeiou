@@ -55,8 +55,8 @@ Reach: common, an ordinary user meets it, or rare. One that is fixed is struck t
 - S3 rare: rotated logs in doubt are to be removed by hand before each replay.
 - S3 rare: an export of this round under v0.10.4's runner: `in_doubt` is ignored, and a second replay
   appends again, exit 0.
-- S3 rare: an object log in which the program lists a prefix it filled itself, or deletes a key never
-  there, is refused under an object endpoint ("No such file or directory").
+- S3 rare: an object log in which the program ~~lists a prefix it filled itself, or~~ (S2 common, mended:
+  `RC11_BUG_LOG.md` 7) deletes a key never there, is refused under an object endpoint ("No such file or directory").
 - S3 rare: aeiou-trace(1) says an object log's export runs "against the declared endpoint"; nothing
   says that needs an `s3` namespace over the keys, whose root must be empty.
 - S3 rare: an object log's export replayed under a directory stops at its first PUT unless its
