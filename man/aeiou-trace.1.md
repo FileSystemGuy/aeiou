@@ -384,9 +384,11 @@ the same way, each decided only where chance would show the like less than 5 % o
 lane's own passes and the paths' natural order (a number in a name as the number, a hex key
 as text), so lanes that each scan their share are `sequential`, with the `step` a lane takes
 through the set (1 a scan; more where lanes split one scan; 1 with a `skip` where they split it by
-the batch, each taking some in a row and passing over the others', never going back: blocks of
-neighbours read in a shuffled order do go back, and are `other`, or undecided where the blocks are
-long or few); the lanes' interleaving, the
+the batch, each taking some in a row and passing over the others', never going back but to begin
+again, as a scan resumed midway does, one whose first file an epoch misses, or a rank's share padded
+with the set's first file, or for one file out of its turn: blocks of neighbours read in a shuffled
+order go back otherwise, and are `other`, or undecided where the blocks are long or few, as a scan
+of three pieces or more out of their order is); the lanes' interleaving, the
 run's, is shown as `merged` and never the verdict. `shares` says how the lanes share the set:
 `one_lane`, `disjoint`, `same`, or `overlapping`, with each lane's touches. **Facts**: every site lists the facts a
 person can give about it at scale (below, under asking), each with its question and, where the
