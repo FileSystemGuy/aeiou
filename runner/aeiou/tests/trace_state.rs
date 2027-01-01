@@ -894,3 +894,82 @@ fn clock_times_run_on_past_midnight() {
     // times since the epoch, as the capture has, are never moved
     assert_eq!(times("epoch", &["1700092799.900000", "1700006400.000000"]), [86_399_900, 0]);
 }
+
+/// A name another process found before the call that makes it returned is that call's where a call was told
+/// before that nothing is there, and its line is written before the one that found it (RC10): a file handed
+/// over by a rename to a process that polls for it was in no list, and no tree served its replay. Each
+/// case's calls, `creates`, whether the name is one the run needs absent, and the line the maker's is before.
+#[test]
+fn a_name_found_before_the_call_that_makes_it_returned_is_the_traces() {
+    let made = |s: &str| [s, "1 close(3</d/t>) = 0"].map(str::to_string).to_vec();
+    let tmp = made(r#"1 openat(AT_FDCWD</d>, "t", O_WRONLY|O_CREAT|O_TRUNC, 0644) = 3</d/t>"#);
+    let none = r#"2 stat("/d/q", 0x7ffe) = -1 ENOENT (No such file or directory)"#;
+    let there = r#"2 stat("/d/q", {st_mode=S_IFREG|0644, st_size=5, ...}) = 0"#;
+    let empty = r#"2 stat("/d/q", {st_mode=S_IFREG|0644, st_size=0, ...}) = 0"#;
+    let (ren, done) = (r#"1 rename("/d/t", "/d/q" <unfinished ...>"#, "1 <... rename resumed>) = 0");
+    let (mk, mkd) = (r#"1 mkdir("/d/q", 0755 <unfinished ...>"#, "1 <... mkdir resumed>) = 0");
+    let (cr, crd) = (r#"1 openat(AT_FDCWD</d>, "q", O_WRONLY|O_CREAT|O_TRUNC, 0644 <unfinished ...>"#, "1 <... openat resumed>) = 3</d/q>");
+    let (ap, excl) = (cr.replace("O_TRUNC", "O_APPEND"), cr.replace("O_TRUNC", "O_EXCL"));
+    let open = [r#"2 openat(AT_FDCWD</d>, "q", O_RDONLY) = 4</d/q>"#, r#"2 read(4</d/q>, ""..., 8192) = 5"#, "2 close(4</d/q>) = 0"];
+    let with = |pre: &[String], rest: &[&str]| pre.iter().map(String::as_str).chain(rest.iter().copied()).map(str::to_string).collect::<Vec<_>>();
+    let dir = [r#"1 mkdir("/d/t", 0755) = 0"#, r#"1 openat(AT_FDCWD</d>, "t/x", O_WRONLY|O_CREAT, 0644) = 3</d/t/x>"#, "1 close(3</d/t/x>) = 0"].map(str::to_string);
+    let (nx, x) = (none.replace("/q", "/q/x"), there.replace("/q", "/q/x"));
+    #[allow(clippy::type_complexity)]
+    let cases: Vec<(&str, Vec<String>, &[&str], Option<&str>)> = vec![
+        ("a rename", with(&tmp, &[&[none, ren, there, done], &open[..]].concat()), &["t", "q"], Some("stat")),
+        ("a rename, the file opened too", with(&tmp, &[none, ren, there, open[0], done, open[1], open[2]]), &["t", "q"], Some("stat")),
+        ("a rename found by an open", with(&tmp, &[none, ren, open[0], done, open[1], open[2]]), &["t", "q"], Some("open")),
+        ("two that found it", with(&tmp, &[none, ren, there, &there.replace("2 ", "3 "), done]), &["t", "q"], Some("stat")),
+        ("a mkdir", with(&[], &[none, mk, empty, mkd]), &["q"], Some("stat")),
+        ("a mkdir another was refused for too", with(&[], &[none, mk, empty, r#"3 mkdir("/d/q", 0755) = -1 EEXIST (File exists)"#, mkd]), &["q"], Some("stat")),
+        ("an open that truncates", with(&[], &[none, cr, empty, crd, "1 close(3</d/q>) = 0"]), &["q"], Some("stat")),
+        ("an open that appends", with(&[], &[none, &ap, empty, crd]), &["q"], Some("stat")),
+        ("an open with O_EXCL", with(&[], &[none, &excl, empty, crd]), &["q"], Some("stat")),
+        ("a directory of the trace's", with(&dir, &[none, ren, there, &x, done]), &["t", "t/x", "q", "q/x"], Some("stat")),
+        ("a file in one, polled for itself", with(&dir, &[&nx, ren, &x, done]), &["t", "t/x", "q", "q/x"], Some("stat")),
+        ("another rename in flight", with(&tmp, &[none, r#"4 rename("/d/a", "/d/b" <unfinished ...>"#, ren, there, done, "4 <... rename resumed>) = 0"]), &["t", "q"], Some("stat")),
+        ("made again", with(&tmp, &[none, ren, there, done, r#"2 unlink("/d/q") = 0"#, &tmp[0], &tmp[1], ren, there, done]), &["t", "q"], Some("stat")),
+        ("nothing said so, in a directory the trace made", with(&[r#"1 mkdir("/d/q", 0755) = 0"#.to_string()], &[r#"1 mkdir("/d/q/x", 0755 <unfinished ...>"#, &x, mkd]), &["q", "q/x"], Some("stat")),
+        ("one that looks at it begun before it was made, and told after", with(&[], &[none, cr, r#"2 stat("/d/q",  <unfinished ...>"#, crd, "2 <... stat resumed>{st_mode=S_IFREG|0644, st_size=0, ...}) = 0"]), &["q"], Some("stat")),
+        ("one that renames it", with(&tmp, &[none, ren, r#"2 rename("/d/q", "/d/w" <unfinished ...>"#, done, "2 <... rename resumed>) = 0"]), &["t", "q", "w"], Some("rename")),
+        ("found before another removed it, and told after", with(&tmp, &[&ren.replace(" <unfinished ...>", ") = 0"), r#"2 stat("/d/q",  <unfinished ...>"#, r#"3 rename("/d/q", "/d/w") = 0"#, "2 <... stat resumed>{st_mode=S_IFREG|0644, st_size=5, ...}) = 0", none]), &["t", "q", "w"], Some("stat")),
+        ("so opened", with(&tmp, &[&ren.replace(" <unfinished ...>", ") = 0"), r#"2 openat(AT_FDCWD</d>, "q", O_RDONLY <unfinished ...>"#, r#"3 unlink("/d/q") = 0"#, "2 <... openat resumed>) = 4</d/q>", open[1], open[2]]), &["t", "q"], Some("open")),
+        // as before, for what was there may be a person's
+        ("looked at before it was not there", with(&[], &[cr, r#"2 stat("/d/q",  <unfinished ...>"#, &none.replace("2 ", "3 "), crd, "2 <... stat resumed>{st_mode=S_IFREG|0644, st_size=0, ...}) = 0"]), &[], None),
+        ("nothing said it was not there", with(&tmp, &[ren, there, done]), &["t"], None),
+        ("shown there before", with(&tmp, &[there, none, ren, there, done]), &["t"], None),
+        ("found before the rename began", with(&tmp, &[none, there, ren, done]), &["t"], None),
+        ("the rename refused", with(&tmp, &[none, ren, there, "1 <... rename resumed>) = -1 EACCES (Permission denied)"]), &["t"], None),
+        ("bytes an open cannot have written", with(&[], &[none, cr, there, crd]), &[], None),
+        ("another rename to it in flight", with(&tmp, &[none, r#"4 rename("/d/a", "/d/q" <unfinished ...>"#, ren, there, done]), &["t"], None),
+        ("another of the directory it is in", with(&tmp, &[none, r#"4 rename("/d/a", "/d" <unfinished ...>"#, ren, there, done]), &["t"], None),
+        ("lost events", with(&tmp, &["--- aeiou: 3 event(s) lost", none, ren, there, done]), &["t"], None),
+        ("a ring", with(&tmp, &["1 io_uring_setup(64, 0x7ffe) = 5", none, ren, there, done]), &["t"], None),
+        ("removed meanwhile", with(&tmp, &[none, ren, there, r#"2 unlink("/d/q") = 0"#, done]), &["t"], None),
+        ("what it renames seen meanwhile", with(&tmp, &[none, ren, there, &there.replace("/q", "/t"), done]), &["t"], None),
+        ("its own source a person's", with(&[], &[none, ren, there, done]), &[], Some("stat")),
+    ];
+    for (name, calls, creates, before) in cases {
+        let (h, l) = exported("found", "/d", &strace(&calls.iter().map(String::as_str).collect::<Vec<_>>()));
+        assert_eq!(h["creates"], json!(creates), "{name}: {h}");
+        assert!(h.get("in_doubt").is_none(), "{name}: {h}");
+        let moved = match name { "its own source a person's" => json!(["q"]), "another rename in flight" => json!(["b"]), _ => Value::Null };
+        assert_eq!(h.get("moved_to").unwrap_or(&Value::Null), &moved, "{name}: {h}");
+        let maker = |e: &Value| e["ret"].is_null() && (e["to"] == "q" || e["path"] == "q" && (e["op"] == "mkdir" || e["op"] == "open" && e["flags"].to_string().contains("CREAT")));
+        let under = |e: &Value| e["path"].as_str().is_some_and(|p| p == "q" || p == "q/x") && e["ret"].is_null();
+        let (m, f) = (l.iter().rposition(maker), l.iter().rposition(|e| under(e) && !maker(e) && Some(e["op"].as_str().unwrap()) == before));
+        match before {
+            Some(_) => assert!(m.unwrap() < f.unwrap() && (under(&l[m.unwrap() + 1]) || name.starts_with("one that")), "{name}: {l:#?}"),
+            None => assert!(m.is_none_or(|m| l[m + 1..].iter().all(|e| !under(e))) || name.starts_with("looked"), "{name}: {l:#?}"),
+        }
+        let gone = l.iter().position(|e| e["ret"].is_null() && (e["op"] == "unlink" || e["op"] == "rename") && e["path"] == "q");
+        assert!(name == "made again" || name.starts_with("removed") || gone.is_none_or(|g| f.is_none_or(|f| f <= g)), "{name}: {l:#?}");
+        // every lane's lines in the order of their calls, and the opens' ids in that of the lines
+        let ids: Vec<i64> = l.iter().filter(|e| e["op"] == "open").map(|e| e["fd"].as_i64().unwrap()).collect();
+        assert!(ids.iter().enumerate().all(|(i, id)| i as i64 == *id), "{name}: {ids:?}");
+        for lane in 0..5 {
+            let t: Vec<i64> = l.iter().filter(|e| e["lane"] == lane).map(|e| e["t"].as_i64().unwrap()).collect();
+            assert!(t.is_sorted(), "{name}: {t:?}");
+        }
+    }
+}

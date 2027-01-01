@@ -3287,8 +3287,19 @@ Lines: a header, then one op per line in the order the calls returned; but since
 with `EEXIST` for it that returned first, which a replay would have let make it and then failed on
 the one that did. Where its lane had a line since, or its directory was made since, those of them
 that are still their lane's last are written after it instead, so every lane's lines keep their order.
-Not mended: an `unlink`, an `rmdir`, or a `stat` that returned on the other side of the call it raced
-with (a lock file taken and removed by several processes in a loop), whose replay can fail with `EEXIST`.
+Since 2027-01-01 (RC10) so is a `rename`, a `mkdir`, or an open with `O_CREAT` that made a name which others
+found (a `stat`, an `access`, an open) before it returned, as a process does that polls for a file handed over by a rename: its line
+is before the first of theirs, and the name is the trace's (until then it was taken for the application's data, in no
+list, and no tree served the replay). That is so only where the name was shown not to be there before
+(a call was told `ENOENT` at it, or the trace had made it and removed it, or made a directory above it), where the call that
+found it overlapped in time the one that made it, and where nothing else shown, lost, or in flight may have made it: not in
+a set of several nodes, nor by stamps of whole seconds. Otherwise all is as it was. And a `stat`, an `access`, or an open that found a
+path of the trace's and returned after the call that removed or renamed it, but had begun before that returned (one of several workers that
+take files from one queue), is written before that call.
+The metrics of the strace keep the order of the returns, so those of such an export can differ from them in the reuse and popularity of a file opened before its rename returned.
+Not mended: an `unlink`, an `rmdir`, or a `rename` that returned on the other side of the call it raced
+with (a lock file taken and removed by several processes in a loop; two workers that rename one file, where the one refused returned first),
+whose replay can fail with `EEXIST` or `ENOENT`; nor a name found and then removed or renamed before the call that made it returned.
 Nor the second replay with `--clean-namespaces` of a trace that puts a directory aside, makes it again
 with a new name in it, and removes the one put aside (`rmdir bak`: `ENOTEMPTY`), or moves it back after making a
 file in it (`EEXIST`): what was below the name before is not known, so that file is not in `creates`. Put the tree
@@ -3385,7 +3396,8 @@ back before the second.
   file lists). A call refused because the path was there (`EEXIST`, `EISDIR`, `ETXTBSY`, `ENOTEMPTY`; a
   `mkdir`'s too since 2026-12-31, RC7) shows it, whatever the trace makes there later, and where the
   trace leaves it in doubt the path is not listed: one removed by a call that began before the
-  call that made it returned. Of several that raced to make a path, those refused, where the call that made it had begun
+  call that made it returned (since 2027-01-01, RC10, not where that call began after one was told that nothing is there, or after
+  the trace had made a directory above it: one of several processes that poll for a file, whose `stat` was in flight as it was made, took it off the list). Of several that raced to make a path, those refused, where the call that made it had begun
   before the first of them returned and nothing removed it or a directory above it since, were refused for what it made: it is listed. A `link`, a `chmod`, a
   `chown`, or a `utime` that succeeded shows its path too, though the export leaves the call out.
   ~~A `rename`'s destination is listed.~~ Since 2026-12-31 (`DESIGN_REVIEW.md` §3.58) it is listed only

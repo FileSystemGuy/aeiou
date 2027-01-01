@@ -192,7 +192,7 @@ the context and the file as one instance; the header is sniffed.
 
 Writes the runner's trace file for a `trace` node: JSON Lines, a header, then one op per
 line in the order the calls returned (a call that made a path before those refused with
-`EEXIST` for it, whichever returned first), a lane per traced task, opens by id, paths relative
+`EEXIST` for it, and before those that found it though nothing was there before, as a poller does, whichever returned first), a lane per traced task, opens by id, paths relative
 to the one `--root`. A sequential read or write on an open that more than one lane used is
 written positioned at the offset the trace shows it used, as is every read and write on an
 open whose `O_APPEND` write went to a known end of the file; an `mmap` of a file range is one

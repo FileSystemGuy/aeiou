@@ -1064,6 +1064,11 @@ fn name_key(path: &str) -> String {
     }
 }
 
+/// Whether `stat`, a call's argument as strace prints it, is of a file that holds bytes.
+fn has_bytes(stat: &str) -> bool {
+    stat.split_once("st_size=").or_else(|| stat.split_once("stx_size=")).is_some_and(|(_, n)| n.starts_with(|c: char| c.is_ascii_digit() && c != '0'))
+}
+
 /// The calls that name a mapping by its address alone.
 const MAPPING_CALLS: [&str; 6] = ["msync", "madvise", "munmap", "mremap", "mlock", "mlock2"];
 
@@ -1515,8 +1520,25 @@ impl Tracer {
     /// events, a ring's requests it does not show, a mount, a path it could not resolve, or with a
     /// rename begun and not shown to return.
     fn shows_all(&self) -> bool {
+        self.shows_but_renames() && !self.pending.values().any(|c| c.0.starts_with("rename"))
+    }
+
+    fn shows_but_renames(&self) -> bool {
         let unseen = [EVENTS_LOST, "not_counted:io_uring_setup", "relative_paths_skipped", "not_counted:mount", "not_counted:move_mount", "not_counted:umount2", "not_counted:pivot_root", "not_counted:chroot"];
-        self.one_node() && self.uring.of.is_empty() && !unseen.iter().any(|k| self.notes.contains_key(*k)) && !self.pending.values().any(|c| c.0.starts_with("rename"))
+        self.one_node() && self.uring.of.is_empty() && !unseen.iter().any(|k| self.notes.contains_key(*k))
+    }
+
+    /// Whether the trace shows whatever else may have made `to`, which a call that now returned made and
+    /// others found before (`Exporter::met`): as `shows_all`, but for a rename in flight to another name,
+    /// and by times told to less than a second.
+    fn shows_else(&mut self, to: &str) -> bool {
+        let to = name_key(&self.real(to));
+        let other = |o: &(i64, (Option<String>, Option<String>, bool))| {
+            let o = &o.1;
+            o.2 || o.0.is_none() || o.1.as_deref().map(name_key).is_none_or(|o| is_under(&o, &to) || is_under(&to, &o))
+        };
+        let seconds = self.export.as_ref().is_some_and(|ex| ex.notes.contains_key(crate::export::WHOLE_SECONDS));
+        !seconds && self.shows_but_renames() && !self.renames_begun(false).iter().chain(&self.renames_begun(true)).any(other)
     }
 
     fn one_node(&self) -> bool {
@@ -1526,10 +1548,10 @@ impl Tracer {
     /// A call that named a path by `dir` and `arg` was told `ENOENT`: nothing was at `path`, where
     /// that is the whole of what it named. `""` is no name of the working directory, and `a/../b`
     /// may be refused for `a`.
-    fn nothing_at(&mut self, dir: Option<&str>, arg: &str, path: &str) {
+    fn nothing_at(&mut self, dir: Option<&str>, arg: &str, path: &str, done: Option<f64>) {
         let whole = !truncated(arg) && c_string(arg).is_some_and(|n| !n.is_empty() && !n.contains(".."));
         if whole && dir.is_none_or(|d| d.starts_with("AT_FDCWD")) && self.made_links.is_empty() {
-            self.export.iter_mut().for_each(|ex| ex.nothing_at(path));
+            self.export.iter_mut().for_each(|ex| ex.nothing_at(path, done));
         }
     }
 
@@ -3203,11 +3225,14 @@ impl Tracer {
                     ex.note("not_exported:open:a symbolic link the trace made", 1);
                 } else if self.export.is_some() {
                     if err == Some("ENOENT") {
-                        self.nothing_at(dir, &a[pi], p);
+                        self.nothing_at(dir, &a[pi], p, done);
                     }
                     let (all, one) = (told && self.shows_all(), self.one_node());
+                    let rest = self.shows_but_renames();
+                    let finds = ret >= 0 && flags.contains("O_CREAT") && self.export.as_ref().unwrap().finds();
+                    let no_other = finds && told && self.shows_else(p);
                     let ex = self.export.as_mut().unwrap();
-                    (ex.shows_all, ex.one_node) = (all, one);
+                    (ex.shows_all, ex.shows_rest, ex.one_node, ex.no_other, ex.bytes) = (all, rest, one, no_other, false);
                     if let Some(r) = &resolve {
                         // how the path was resolved, never what the open does to the file
                         ex.note(&format!("not_exported:openat2:resolve {r}"), 1);
@@ -3788,9 +3813,14 @@ impl Tracer {
                 } else if self.export.is_some() {
                     let to = if kind == "rename" { self.rename_target(tid, a, di, pi) } else { None };
                     if err == Some("ENOENT") && matches!(kind, "stat" | "access" | "unlink") {
-                        self.nothing_at(di.map(|d| a[d].as_str()), &a[pi], p);
+                        self.nothing_at(di.map(|d| a[d].as_str()), &a[pi], p, done);
                     }
-                    self.export.as_mut().unwrap().path_op(when, kind, name, p, a, pi, to.as_deref(), err)?;
+                    let rest = self.shows_but_renames();
+                    let made = if kind == "mkdir" { Some(p.as_str()) } else { to.as_deref() };
+                    let no_other = ret == 0 && self.export.as_ref().unwrap().finds() && made.is_some_and(|m| self.shows_else(m));
+                    let ex = self.export.as_mut().unwrap();
+                    (ex.shows_rest, ex.no_other, ex.bytes) = (rest, no_other, kind == "stat" && a.iter().any(|x| has_bytes(x)));
+                    ex.path_op(when, kind, name, p, a, pi, to.as_deref(), err)?;
                 }
             }
             return Ok(());
