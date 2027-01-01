@@ -160,3 +160,15 @@ each mending. A fix that moves a published number is not here until the user has
   whichever of two tasks in the same rename did it.
 - **Evidence:** trace_state::a_rename_two_tasks_are_in_is_done_once (4 orders, 8 exports each),
   red on 344ed4fc with the same panic; the capture: 40 exports, one file.
+
+## 11. A file saved over itself kept every one of its saves
+
+- **Level:** S1, common
+- **Where:** runner/aeiou/src/digest.rs retention_of, fact_bound
+- **Found by:** A reviewer of the trace tools, on real applications counted another way first.
+- **Defect:** last.pt saved six times and then removed was `keeps 5`, and without the removal
+  all 6 were kept; the owner's answer, 1, was refused.
+- **Fix:** A save whose every path a later save wrote again is held no more from then on. Under
+  `kept` the saves left are said (`held`), and the fact keep is bound by them.
+- **Evidence:** digest::tests::a_save_written_over_is_held_no_more failed before (5 for 1).
+  Keras's BackupAndRestore and torch.save over last.pt: keeps 1.

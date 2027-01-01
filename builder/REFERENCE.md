@@ -1224,7 +1224,7 @@ name and was renamed over the one before it, its `replaced_paths` and how often,
 which is no such evidence, and its retention `keeps` 1); `sync`; `retention_of` from
 the template's successful unlinks and the renames over a file of it the trace wrote or sized
 (2026-11-02, `FS_API_SWEEP.md` S-26), and, since 2026-12-30 (RC6), the removals of its files under
-the names renames of them or of their directory gave them (`Digester::wrote`), `kept`, `keeps` N, `unsafe`, or, since 2026-12-30 (RC5), undecided
+the names renames of them or of their directory gave them (`Digester::wrote`), `kept`, `keeps` N, `unsafe` (since 2026-12-31, RC9, a save whose every file a later one wrote over counted no more from then, `held` the rest under `kept`), or, since 2026-12-30 (RC5), undecided
 where other files of the deleted file's burst were written between it and its deletion; `label`, `output` with
 the refuting evidence (a rewrite, a read after the first write) or undecided with what
 `supports` a checkpoint; `size`), or `metadata` (*since 2026-12-17, register G21:* a

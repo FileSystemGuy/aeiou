@@ -338,7 +338,8 @@ unless they come to half its file or more, when they are such evidence if it had
 first and *rewrite* is undecided if it had not; several opens writing apart, `writers`, are not; and a save written under
 another name and renamed over the one before it, `replaced`, is not either), the share of opens with an `fsync`, their own or one of another open of the file after they wrote;
 *retention*, from its unlinks, a file followed through its renames and its directory's:
-`kept` (nothing deleted), `keeps` N (saves deleted only once
+`kept` (nothing deleted; `held` how many are left where a later save wrote over every file of an
+earlier one, which is then held no more), `keeps` N (saves deleted only once
 a later one was stable; N the most held after a deletion, and 1 where each save replaced the
 one before it by a rename), or `unsafe` (a save deleted
 before the next was stable), undecided where saves so near one another that a burst holds

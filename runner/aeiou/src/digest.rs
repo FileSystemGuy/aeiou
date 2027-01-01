@@ -2609,7 +2609,10 @@ fn fact_bound(tp: &Template, part: &Part, fact: &str) -> Option<(i64, String)> {
             let b = part.bulk.as_ref()?;
             let (rt, n) = (&b["retention"], b["saves"]["count"].as_i64().unwrap_or(0));
             match rt["verdict"].as_str() {
-                Some("kept") => Some((n, format!("the trace kept all {n} saves"))),
+                Some("kept") => Some(match rt["held"].as_i64() {
+                    Some(k) => (k, format!("the trace kept {k} of its {n} saves, the others written over")),
+                    None => (n, format!("the trace kept all {n} saves")),
+                }),
                 Some("keeps") => {
                     let k = rt["n"].as_i64().unwrap_or(0);
                     Some((k, format!("the trace kept {k} saves at once")))
@@ -2904,7 +2907,8 @@ fn a_directory_a_save(tp: &Template, bursts: Vec<Save>) -> Vec<Save> {
 /// What the trace deleted of this template's saves, under the names it wrote or the ones renames
 /// gave them: nothing (`kept`), only saves an already
 /// stable later one replaced (`keeps` N, the most it held at once after a deletion), or a save
-/// before the next was stable (`unsafe`). A path the trace never wrote is a save from before it.
+/// before the next was stable (`unsafe`). A save written over is held no more, and `kept` then says
+/// how many are (`held`). A path the trace never wrote is a save from before it.
 /// Undecided where saves so near one another that a burst holds several may have been that next
 /// one: other files of the deleted file's burst were opened after it closed, and closed before
 /// its deletion (RC5: saves a pause shorter than a save apart, each deleted after the next, were
@@ -2929,6 +2933,16 @@ fn retention_of(tp: &Template, saves: &[Save], touches: &[&Touch]) -> Value {
         o.sort_unstable();
         (1..o.len()).rev().for_each(|i| o[i - 1].1 = o[i - 1].1.min(o[i].1));
     }
+    // a save whose every path a later one wrote again is gone from that one's first write on (RC9)
+    let mut again: Vec<HashSet<u32>> = vec![HashSet::default(); saves.len()];
+    for u in touches.iter().filter(|u| u.rewrote || tp.untracked.contains(&u.path)) {
+        again[its(u) as usize].insert(u.path);
+    }
+    let (mut next, mut over): (HashMap<u32, i64>, Vec<i64>) = (HashMap::default(), vec![i64::MAX; saves.len()]);
+    for (i, s) in saves.iter().enumerate().rev() {
+        over[i] = s.paths.iter().map(|p| next.get(p).copied().unwrap_or(i64::MAX)).max().unwrap_or(i64::MAX);
+        next.extend(again[i].iter().map(|p| (*p, s.first)));
+    }
     let (mut deleted, mut unsafe_, mut untold, mut held) = (0u64, 0u64, 0u64, 0usize);
     let mut dead: HashSet<usize> = HashSet::default();
     // when, of which path, of which save, and that file's end
@@ -2944,10 +2958,15 @@ fn retention_of(tp: &Template, saves: &[Save], touches: &[&Touch]) -> Value {
         if k >= 0 {
             dead.insert(k as usize);
         }
-        held = held.max(ends.iter().enumerate().filter(|(j, e)| **e <= t && !dead.contains(j)).count());
+        held = held.max(ends.iter().enumerate().filter(|(j, e)| **e <= t && over[*j] > t && !dead.contains(j)).count());
     }
     if deleted == 0 {
-        return json!({"verdict": "kept", "deleted": 0, "unsafe": 0});
+        let live = over.iter().filter(|&&t| t == i64::MAX).count();
+        let mut kept = json!({"verdict": "kept", "deleted": 0, "unsafe": 0});
+        if live < saves.len() {
+            kept["held"] = json!(live);
+        }
+        return kept;
     }
     if unsafe_ > 0 {
         return json!({"verdict": "unsafe", "deleted": deleted, "unsafe": unsafe_,
@@ -3100,7 +3119,7 @@ fn bulk_of(tp: &Template, part: &Part) -> Value {
     if part.restored > 0 {
         supports.push(format!("{} file(s) of it read before its first write and never written: a restore", part.restored));
     }
-    if retention["verdict"] == "keeps" {
+    if retention["verdict"] == "keeps" && rewritten == 0 {
         supports.push(format!("earlier saves deleted only once the next was stable (keeps {})", retention["n"]));
     }
     let label = if !against.is_empty() {
@@ -4055,6 +4074,9 @@ fn kind_lines(s: &Value) -> Vec<String> {
             let mut line = format!("    retention: {}", py(&rt["verdict"]));
             if rt["verdict"] == "keeps" {
                 line += &format!(" {}", rt["n"]);
+            }
+            if let Some(n) = rt["held"].as_u64() {
+                line += &format!(" (nothing deleted; {n} held, the others written over)");
             }
             if rt["verdict"] == "undecided" {
                 if let Some(n) = rt["untold"].as_u64() {
@@ -5474,6 +5496,44 @@ mod tests {
         calls.extend([(100, 3), (101, 4)].map(|(pid, fd)| (pid, format!("pwrite64({fd}</d/h/file>, \"x\"..., 1000, 0) = 1000"))));
         calls.extend([(100, 3), (101, 4)].map(|(pid, fd)| (pid, format!("close({fd}</d/h/file>) = 0"))));
         assert_eq!(bulk_sites(&calls)[0]["rewrite"]["verdict"], "overwrite");
+    }
+
+    /// A file saved over itself holds one save (RC9, 2026-12-31): six saves of `last.pt`, then its
+    /// removal, "kept 5", and the true answer, 1, was refused; without the removal, all 6.
+    #[test]
+    fn a_save_written_over_is_held_no_more() {
+        // saves of these names in turn, those of `gone` removed at the end; the least `keep` taken
+        let of = |names: &[&str], gone: &[&str], template: &str| {
+            let mut calls = vec![];
+            for p in names {
+                calls.push((100, open_w(p, 3, "|O_TRUNC")));
+                calls.push((100, format!("write(3</d/{p}>, \"x\"..., 4096) = 4096")));
+                calls.push((100, format!("close(3</d/{p}>) = 0")));
+                calls.extend((0..20).map(|_| (100, "stat(\"/d/other\", {}) = 0".to_string())));
+            }
+            calls.extend(gone.iter().map(|p| (100, format!("unlink(\"/d/{p}\") = 0"))));
+            let least = (1..10).find(|k| doc_answered(&calls, &[json!({"template": template, "fact": "keep", "value": k})])["rejected"] == json!([])).unwrap();
+            let s = bulk_sites(&calls)[0].clone();
+            (s["saves"]["count"].as_i64().unwrap(), s["retention"]["verdict"].as_str().unwrap().to_string(), s["retention"]["n"].as_i64(), least)
+        };
+        assert_eq!(of(&["last.pt"; 6], &["last.pt"], "last.pt"), (6, "keeps".into(), Some(1), 1));
+        assert_eq!(of(&["last.pt"; 6], &[], "last.pt"), (6, "kept".into(), None, 1));
+        // three names in turn hold three; new names hold them all
+        let turn = ["c0.pt", "c1.pt", "c2.pt", "c0.pt", "c1.pt", "c2.pt", "c0.pt"];
+        assert_eq!(of(&turn, &[], "c{a}.pt"), (7, "kept".into(), None, 3));
+        assert_eq!(of(&["c0.pt", "c1.pt", "c2.pt", "c3.pt"], &[], "c{a}.pt"), (4, "kept".into(), None, 4));
+        assert_eq!(of(&["c0.pt", "c1.pt", "c2.pt", "c3.pt"], &["c0.pt"], "c{a}.pt"), (4, "keeps".into(), Some(3), 3));
+
+        // one file grown by a save at a time, each at its end: nothing is written over
+        let mut calls = vec![];
+        for i in 0..4 {
+            calls.push((100, open_w("all.bin", 3, "")));
+            calls.push((100, format!("pwrite64(3</d/all.bin>, \"x\"..., 4096, {}) = 4096", i * 4096)));
+            calls.push((100, "close(3</d/all.bin>) = 0".to_string()));
+            calls.extend((0..20).map(|_| (100, "stat(\"/d/other\", {}) = 0".to_string())));
+        }
+        let s = &bulk_sites(&calls)[0];
+        assert_eq!((&s["saves"]["count"], &s["retention"]), (&json!(4), &json!({"verdict": "kept", "deleted": 0, "unsafe": 0})));
     }
 
     /// G20 (stage B, 2026-12-17): the opens of a template that read at many positions are a
