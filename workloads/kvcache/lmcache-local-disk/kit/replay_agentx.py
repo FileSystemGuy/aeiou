@@ -2,7 +2,7 @@
 server under an agentic load and for `keep` (what the engine still holds, from LMCache's
 log), which the corpus cannot give.
 
-    python replay_agentx.py traces.jsonl [--url http://127.0.0.1:8000] [--model NAME]
+    python replay_agentx.py traces.jsonl --main-prefix 511 [--url http://127.0.0.1:8000] [--model NAME]
                             [--sessions 8] [--requests 300] [--max-context 131072]
                             [--max-reply 4096] [--time-scale 0.0] [--chunk-tokens 256] [--vocab 151643]
 
@@ -48,7 +48,7 @@ cached tokens when the server reports them, completion tokens, seconds. Run 2026
 """
 import argparse, json, random, sys, threading, time, urllib.request
 
-from agentx import BLOCK, count_of_blocks, flatten, main_blocks, main_prefix, shared_prefix
+from agentx import BLOCK, count_of_blocks, flatten, main_blocks, main_prefix, sessions_of, shared_prefix, unstated
 
 
 def tokens_of(key, vocab, lo=1000):
@@ -66,10 +66,13 @@ def main():
     ap.add_argument("--max-context", type=int, default=131072)
     ap.add_argument("--max-reply", type=int, default=4096)
     ap.add_argument("--time-scale", type=float, default=0.0)
-    ap.add_argument("--main-prefix", type=count_of_blocks, metavar="BLOCKS", help="as `agentx.py`'s; give both the same")
+    ap.add_argument("--main-prefix", type=count_of_blocks, metavar="BLOCKS", help="required: the blocks of 64 tokens every session's first prompt shares, its system prompt and tool definitions, 0 for none (511 for the "
+                         "AgentX corpus); without it the replay stops and lists the likeliest; give `agentx.py` the same")
     ap.add_argument("--chunk-tokens", type=int, default=256, help="LMCache's chunk, for the sub-agents' prefix (agentx.shared_prefix)")
     ap.add_argument("--vocab", type=int, default=151643, help="token ids are drawn below it (Qwen2.5's; the server refuses ids past its vocabulary)")
     a = ap.parse_args()
+    if a.main_prefix is None:
+        a.main_prefix = unstated(ap, sessions_of(a.corpus))
 
     def post(path, body):
         req = urllib.request.Request(a.url + path, json.dumps(dict(body, model=a.model)).encode(), {"Content-Type": "application/json"})

@@ -370,12 +370,17 @@ the abstracts because of it (`turns`, `prefill_step`, `trim`, `think`).
 
 ```
 curl -L -o traces.jsonl https://huggingface.co/datasets/semianalysisai/cc-traces-weka-062126/resolve/main/traces.jsonl
-python kit/agentx.py fit traces.jsonl --set chunk_bytes=33554432 --set prefill_per_token=40000 \
+python kit/agentx.py fit traces.jsonl --main-prefix 511 --set chunk_bytes=33554432 --set prefill_per_token=40000 \
     --set decode_per_token=12000000 --set prefill_step=8192 --set 'sys_pop={"zipf": {"s": 1.1}}' \
     --set 'keep={"empirical": {"values": [0, 1000000], "weights": [91, 9]}}' -o kit/captures/agentx/fitted.json   # the --set values not fitted
 python kit/agentx.py reference traces.jsonl -o kit/agentx.reference.json      # the corpus's chunk accounting
 # retired 2026-11-14: aeiou dry-run lmcache_local_disk.ast.json --replicas 1 --seed 1 --params-file kit/captures/agentx/fitted.json
 ```
+
+`--main-prefix` is the system prompt and tool definitions that every session starts with, in blocks of 64 tokens: 511
+(32,704 tokens) for this corpus, an inference from what its main agents keep when they cut a prompt (`DESIGN_REVIEW.md` §3.63). The
+commands that need it ask for it where it is not given, with the likeliest lengths (since 2027-01-01; ~~they chose one~~):
+for a trace of your own, give your own.
 
 The dry run's `write` count against the reference's `chunks_stored` and its `read` count
 against 0.91 × `chunks_hit` (the default `keep`) is the check `builder/tests/test_trace.py` makes.
@@ -419,16 +424,16 @@ export VLLM_ARGS='--hf-overrides {"max_position_embeddings":131072,"rope_paramet
 S=ebpf; C=kit/captures/agentx/replay-2gib-pool          # or S=strace; C=kit/captures/agentx/replay-2gib-pool-strace
 mkdir /mnt/aeiou-nfs/kv                                   # empty: kit/lmcache.agentx.yaml's local_disk
 aeiou-trace capture --source $S --accept fault-around --root /mnt/aeiou-nfs/kv -o /local/cap -- sh kit/serve.sh > serve.log 2>&1 &
-python kit/replay_agentx.py traces.jsonl --sessions 8 --requests 300 --max-context 131072 > $C/replay.log   # once /health answers
+python kit/replay_agentx.py traces.jsonl --main-prefix 511 --sessions 8 --requests 300 --max-context 131072 > $C/replay.log   # once /health answers
 kill -TERM %1; wait
 aeiou-trace metrics /local/cap/trace.txt --root /mnt/aeiou-nfs --metrics-block 3145728 -o $C/trace.metrics.json   # a block per chunk
 cp /local/cap/capture.json $C/trace.capture.json
 python kit/agentx.py log serve.log -o $C/lmcache.log      # the lines of the server's log the fit reads
-python kit/agentx.py fit traces.jsonl --replay $C/replay.log $C/lmcache.log --context 131072 \
+python kit/agentx.py fit traces.jsonl --main-prefix 511 --replay $C/replay.log $C/lmcache.log --context 131072 \
     --set chunk_bytes=3145728 --set prefill_step=2048 --set sys_local=false \
     --set prefill_per_token=40000 --set decode_per_token=12000000 --set 'sys_pop={"zipf": {"s": 1.1}}' \
     -o $C/fitted.json
-python kit/agentx.py holds traces.jsonl --replay $C/replay.log $C/lmcache.log [--pool TOKENS] [--timeline engine|paced|serial|rounds]   # and the storage LMCache would see
+python kit/agentx.py holds traces.jsonl --main-prefix 511 --replay $C/replay.log $C/lmcache.log [--pool TOKENS] [--timeline engine|paced|serial|rounds]   # and the storage LMCache would see
 ```
 
 - vLLM 0.30 reads `rope_parameters` (Transformers 5) and wants `max_position_embeddings`
@@ -499,8 +504,8 @@ at the top).
 ```
 # from this directory; the corpus as in the AgentX section
 python kit/read_agentx.py traces.jsonl -o trace.jsonl                   # the common prompt trace, which heldout.py reads
-python kit/trees.py fit trace.jsonl -o kit/trees.fit.json               # 393 session trees, which the script reads, and a line on the prefix they
-                                                                        # share; another trace's that its cuts do not show: --main-prefix BLOCKS
+python kit/trees.py fit trace.jsonl -o kit/trees.fit.json --main-prefix 511   # 393 session trees, which the script reads; 511 is this corpus's
+                                                                        # shared system prompt in blocks, another trace's is its own
 aeiou-build lmcache_local_disk_tiered.py
 aeiou dry-run --case agentx-tiered --workloads ../.. --replicas 1
 ```
@@ -538,7 +543,7 @@ export VLLM_ARGS='--hf-overrides {"max_position_embeddings":131072,"rope_paramet
 C=kit/captures/agentx-mp/replay-two-adapters-strace
 aeiou-trace capture --source strace --root $D3 --root $D4 -o /local/cap -- sh kit/serve_mp.sh server $D3 $D4 > server.log 2>&1 &
 sh kit/serve_mp.sh engine > vllm.log 2>&1 &                        # once port 5555 listens
-python kit/replay_agentx.py traces.jsonl --sessions 8 --requests 300 --max-context 131072 > $C/replay.log   # once /health answers
+python kit/replay_agentx.py traces.jsonl --main-prefix 511 --sessions 8 --requests 300 --max-context 131072 > $C/replay.log   # once /health answers
 kill -TERM %2; wait %2; kill -TERM %1; wait
 aeiou-trace metrics /local/cap/trace.txt --root $D3 --root $D4 --metrics-block 3145728 -o $C/trace.metrics.json
 aeiou-trace metrics /local/cap/trace.txt --root $D3 --metrics-block 3145728 -o $C/trace.g3.metrics.json   # and $D4, trace.g4.metrics.json

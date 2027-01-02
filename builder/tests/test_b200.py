@@ -1001,7 +1001,7 @@ def test_a_line_of_b200_env_that_the_shell_takes_for_a_command_stops_the_check(n
 
 def test_a_failed_phase_is_marked_and_the_next_still_runs(node):
     tmp, env = node
-    env.update(CORPUS_URL="file://%s/nowhere.jsonl" % tmp)
+    env.update(CORPUS_URL="file://%s/nowhere.jsonl" % tmp, CORPUS_PREFIX="0")
     r = _sh(env, "corpus")
     assert r.returncode == 1 and "corpus: FAILED" in r.stderr
     assert (tmp / "out" / "corpus" / "FAILED").read_text().strip() != "0"
@@ -1865,7 +1865,7 @@ def test_a_download_that_stalls_fails_its_phase(node):
                 c.recv(4096)
                 c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\nabc")
         threading.Thread(target=serve, daemon=True).start()
-        env.update(CORPUS_URL="http://127.0.0.1:%d/t.jsonl" % s.getsockname()[1], NET_S="1", no_proxy="127.0.0.1")
+        env.update(CORPUS_URL="http://127.0.0.1:%d/t.jsonl" % s.getsockname()[1], CORPUS_PREFIX="0", NET_S="1", no_proxy="127.0.0.1")
         t0 = time.monotonic()
         r = subprocess.run(["timeout", "60", "sh", str(SH), "corpus"], env=env, capture_output=True, text=True)
         assert "corpus: FAILED" in r.stderr and time.monotonic() - t0 < 50, r.stderr
@@ -1966,7 +1966,7 @@ def test_the_exit_status_and_status_say_what_was_skipped_failed_or_left_out(node
     env.update(SEEDS="1", CORPUS="0", ROOM_S="0")
     r = _sh(dict(env, FAKE_FREE_G4="1"), "floor-g4-1")
     assert r.returncode == 3 and "floor-g4-1: skipped" in r.stderr, r.stderr
-    r = _sh(dict(env, SUITE="0", CORPUS="1", CORPUS_URL="file:///nowhere", TRACE_GB="0", FAKE_FREE_G3="1"), "corpus")
+    r = _sh(dict(env, SUITE="0", CORPUS="1", CORPUS_URL="file:///nowhere", CORPUS_PREFIX="0", TRACE_GB="0", FAKE_FREE_G3="1"), "corpus")
     assert r.returncode == 1
     r = _sh(dict(env, HOSTS="n1 n2"), "suite")          # no RESULTS_SHARED: its own node's run alone
     assert r.returncode == 3 and "suite: done" in r.stderr, r.stderr
@@ -2150,29 +2150,56 @@ def test_a_trace_or_a_fit_of_other_blocks_is_refused_and_not_sent_as_shorter_pro
                 "--set", "measured_s=1", "--drain-s", "1", "-o", str(tmp_path / "run.jsonl")]
     args = corpus(128)
     with pytest.raises(SystemExit, match="blocks are of 128 tokens.* 64"):
-        load.main(args + ["--trace", str(tmp_path / "trace.jsonl")])
+        load.main(args + ["--trace", str(tmp_path / "trace.jsonl"), "--main-prefix", "0"])
     fit = tmp_path / "fit.json"
     fit.write_text(json.dumps(dict(json.loads((KV / "trees.fit.json").read_text()), block_tokens=128)))
     with pytest.raises(SystemExit, match="blocks are of 128 tokens.* 64"):
         load.main(args + ["--fit", str(fit)])
     _, env = node
-    env["CORPUS_URL"] = "file://%s" % (tmp_path / "traces.jsonl")
+    env.update(CORPUS_URL="file://%s" % (tmp_path / "traces.jsonl"), CORPUS_PREFIX="0")
     r = _sh(env, "corpus")
     assert r.returncode == 1 and "blocks are of 128 tokens" in (tmp_path / "out" / "corpus" / "phase.log").read_text(), r.stderr
     corpus(64)
-    assert _sh(env, "corpus").returncode == 0 and load.heldout.Corpus(str(tmp_path / "trace.jsonl")).off
+    assert _sh(env, "corpus").returncode == 0 and load.heldout.Corpus(str(tmp_path / "trace.jsonl"), 0).off
 
 
-def test_a_run_of_a_trace_says_the_main_prefix_it_took(load, tmp_path, monkeypatch, capsys):
-    """A trace's sessions were sent sharing a prompt, or not, with no word of which (RC11)."""
+def test_a_run_of_a_trace_asks_for_its_main_prefix_and_says_it(load, tmp_path, monkeypatch, capsys):
+    """A trace's sessions were sent sharing a prompt, or not, with no word of which (RC11), and then one guessed from it: it is asked for, by
+    `--check` too, with the trace there or not."""
     q = lambda t, ids: dict(type="n", t=t, api_time=1.0, out=2, hash_ids=ids, model="m", **{"in": 64 * len(ids)})
     (tmp_path / "raw.jsonl").write_text("".join(json.dumps(dict(id="s%d" % i, hash_id_scope="local", block_size=64, requests=[
         q(0.0, [1, 2, 3, 4, 5]), q(5.0, [1, 2, 3, 6])])) + "\n" for i in range(4)))
     importlib.import_module("read_agentx").convert(tmp_path / "raw.jsonl", tmp_path / "trace.jsonl")
     monkeypatch.setattr(load, "Load", lambda *a: sys.exit("as far as the load"))
+    args = ["run", "--params", *map(str, PARAMS), "--seed", "1", "-o", str(tmp_path / "run.jsonl"), "--trace"]
+    for more, listed in (((str(tmp_path / "trace.jsonl"),), True), ((str(tmp_path / "trace.jsonl"), "--check"), True), ((str(tmp_path / "none"), "--check"), False)):
+        with pytest.raises(SystemExit) as e:
+            load.main(args + list(more))
+        err = capsys.readouterr().err
+        assert e.value.code == 2 and "--main-prefix BLOCKS is needed" in err and ("         3       192       4         4" in err) == listed, err
+        assert err.endswith(" ".join(args[-1:] + list(more)) + " --main-prefix N\n") and not (tmp_path / "run.jsonl").exists(), err
     with pytest.raises(SystemExit, match="as far as the load"):
-        load.main(["run", "--params", *map(str, PARAMS), "--seed", "1", "--trace", str(tmp_path / "trace.jsonl"), "-o", str(tmp_path / "run.jsonl")])
-    assert "b200_load.py: main prefix 3 blocks, taken as shared by every session (4 of the 4 cuts, in 4 sessions, kept 3 blocks); if" in capsys.readouterr().err
+        load.main(args + [str(tmp_path / "trace.jsonl"), "--main-prefix", "3"])
+    assert "b200_load.py: main prefix 3 blocks, given: shared by every session" in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        load.main(args[:-1] + ["--main-prefix", "3"])
+    assert "a fit holds its own" in capsys.readouterr().err
+
+
+def test_a_corpus_of_one_s_own_needs_its_main_prefix(node):
+    """b200.sh knows the AgentX corpus's, 511 blocks; another's is asked for by the check, before any phase."""
+    tmp, env = node
+    env.update(CORPUS="1", DRY="1")
+    assert "corpus/trace.jsonl --main-prefix 511 " in _sh(env, "floor-corpus-1").stderr
+    env["CORPUS_URL"] = "file:///mine.jsonl"
+    for cmd in ("check", "corpus", "floor-1"):
+        r = _sh(env, cmd)
+        assert r.returncode == 1 and "set CORPUS_PREFIX to the length of the system prompt" in r.stderr and "start (" not in r.stderr, r.stderr
+    assert "CORPUS_PREFIX" in _sh(dict(env, CORPUS_PREFIX="x"), "check").stderr
+    assert "CORPUS_PREFIX" not in _sh(dict(env, CORPUS="0"), "check").stderr
+    r = _sh(dict(env, CORPUS="0"), "floor-corpus-1")                          # by its name, whatever CORPUS says
+    assert r.returncode == 1 and "set CORPUS_PREFIX" in r.stderr, r.stderr
+    assert "trace.jsonl --main-prefix 7 " in _sh(dict(env, CORPUS_PREFIX="7"), "floor-corpus-1").stderr
 
 
 def test_a_phase_or_a_capture_moved_to_another_disk_and_linked_is_packed(node):

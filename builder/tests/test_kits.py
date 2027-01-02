@@ -408,7 +408,7 @@ def test_agentx_walk_builds_chains_by_continuity_and_counts_a_never_evicting_sto
     the last block of, rewrites it when it keeps less, and starts one when it keeps no more than
     the sub-agents' shared prefix; a chain's kind is the prefix its first prompt opens with."""
     ax = _kit(monkeypatch, "agentx")
-    assert ax.main_blocks(corpus) == 0 and ax.main_blocks(corpus, 4) == 4      # one cut shows nothing of the others (RC11)
+    assert ax.main_blocks(corpus, 4) == 4
     flat = []
     ax.flatten(CORPUS[0], flat)
     assert [(g, r["t"]) for g, r in flat] == [(-1, 0), (-1, 1), (0, 2), (0, 3), (-1, 4)]
@@ -551,7 +551,7 @@ def test_agentx_sessions_fits_the_session_generator(tmp_path):
     requests) quantile tables on one grid, and the corpus-wide tables, shares, and constants."""
     corpus = _session_corpus(tmp_path)
     out = tmp_path / "fit.json"
-    r = _agentx("sessions", corpus, "--classes", 2, "--points", 4, "--bands", 1000, "-o", out)
+    r = _agentx("sessions", corpus, "--main-prefix", 0, "--classes", 2, "--points", 4, "--bands", 1000, "-o", out)
     assert r.returncode == 0, r.stderr
     f = json.loads(out.read_text())
     g, cl = f["glob"], f["classes"]
@@ -613,7 +613,7 @@ def test_agentx_sessions_fits_each_session_s_pace_and_the_main_agent_s_opening(t
         sessions.append(main)
     corpus, out = tmp_path / "pace.jsonl", tmp_path / "fit.json"
     corpus.write_text("".join(json.dumps({"requests": x}) + "\n" for x in sessions))
-    r = _agentx("sessions", corpus, "--classes", 1, "--points", 4, "--bands", 1000000, "-o", out)
+    r = _agentx("sessions", corpus, "--main-prefix", 0, "--classes", 1, "--points", 4, "--bands", 1000000, "-o", out)
     assert r.returncode == 0, r.stderr
     f = json.loads(out.read_text())
     g, c = f["glob"], f["classes"][0]
@@ -656,7 +656,7 @@ def test_agentx_sessions_fits_the_second_prompt_by_the_first_s_length(tmp_path):
                          _req(6.0, p4, 64 * 8, 5)])
     corpus, out = tmp_path / "side.jsonl", tmp_path / "fit.json"
     corpus.write_text("".join(json.dumps({"requests": x}) + "\n" for x in sessions))
-    r = _agentx("sessions", corpus, "--classes", 1, "--points", 4, "--bands", 1000, "-o", out)
+    r = _agentx("sessions", corpus, "--main-prefix", 4, "--classes", 1, "--points", 4, "--bands", 1000, "-o", out)
     assert r.returncode == 0, r.stderr
     g = json.loads(out.read_text())["glob"]
     c = json.loads(out.read_text())["classes"][0]
@@ -699,7 +699,7 @@ def test_agentx_sessions_fits_the_main_agent_s_prefix_breaks(tmp_path):
         sessions.append(main[:2] + [sub] + main[2:])
     corpus, out = tmp_path / "breaks.jsonl", tmp_path / "fit.json"
     corpus.write_text("".join(json.dumps({"requests": x}) + "\n" for x in sessions))
-    r = _agentx("sessions", corpus, "--classes", 1, "--points", 4, "--bands", 1000, "--break-bands", 1000, "-o", out)
+    r = _agentx("sessions", corpus, "--main-prefix", 4, "--classes", 1, "--points", 4, "--bands", 1000, "--break-bands", 1000, "-o", out)
     assert r.returncode == 0, r.stderr
     f = json.loads(out.read_text())
     g, c = f["glob"], f["classes"][0]
@@ -740,7 +740,7 @@ def session_fit(tmp_path):
     corpus's four rows as given (the main agent's second prompt counts as a bigger fresh one), and
     the test gives them: an extension after each."""
     corpus, out = _session_corpus(tmp_path), tmp_path / "fit.json"
-    r = _agentx("sessions", corpus, "--classes", 2, "--points", 4, "--bands", 1000, "-o", out)
+    r = _agentx("sessions", corpus, "--main-prefix", 0, "--classes", 2, "--points", 4, "--bands", 1000, "-o", out)
     assert r.returncode == 0, r.stderr
     f = json.loads(out.read_text())
     for after in ("mainFb", "mainFs", "subFb", "subFs"):
@@ -923,7 +923,7 @@ def test_heldout_replay_counts_the_chunk_reads_and_writes_in_the_window(monkeypa
     chunk reads and writes in the counted window. A store writes a chunk once, whatever the engine
     holds, so the writes are every pool's; an engine holding nothing reads the most."""
     ho = _kit(monkeypatch, "heldout")
-    corpus = ho.Corpus(str(_common_trace(session_fit[0])))
+    corpus = ho.Corpus(str(_common_trace(session_fit[0])), 0)
     assert len(corpus.off) == 4 and corpus.session(0)[0][0][0] == -1
     fit = json.loads(session_fit[1].read_text())
     for kw in (dict(), dict(half="odd"), dict(fit=fit), dict(fit=fit, ramp=3)):
@@ -947,14 +947,14 @@ def test_heldout_check_judges_each_half_s_fit_on_the_other_half(tmp_path, sessio
     table, steady and on the ramp, and the whole fit on the whole table) summarized; `summary` of
     the rows, the generator against the table as a ratio with its standard error."""
     corpus, fit = _common_trace(session_fit[0]), session_fit[1]
-    r = _heldout("replay", corpus, "--half", "even", "--seed", 1, "--streams", 4, "--slots", 2, "--pools", "none,512")
+    r = _heldout("replay", corpus, "--half", "even", "--main-prefix", 0, "--seed", 1, "--streams", 4, "--slots", 2, "--pools", "none,512")
     assert r.returncode == 0, r.stderr
     row = json.loads(r.stdout)
     assert row["form"] == "table.even" and [p["pool"] for p in row["pools"]] == [-1, 512]
     r = _heldout("replay", corpus, "--fit", fit, "--seed", 1, "--streams", 4, "--slots", 2, "--ramp", 3)
     assert r.returncode == 0, r.stderr
     assert json.loads(r.stdout)["form"] == "gen.fit.json" and json.loads(r.stdout)["K"] == 3
-    assert json.loads(_heldout("replay", corpus, "--whole", "--seed", 1, "--streams", 2, "--slots", 1).stdout)["form"] == "table.all"
+    assert json.loads(_heldout("replay", corpus, "--whole", "--main-prefix", 0, "--seed", 1, "--streams", 2, "--slots", 1).stdout)["form"] == "table.all"
     out = tmp_path / "rows.jsonl"
     r = _heldout("check", corpus, "--even", fit, "--odd", fit, "--whole", fit, "--seeds", 2, "--whole-seeds", 2,
                  "--streams", 4, "--slots", 2, "--jobs", 2, "-o", out)
@@ -1183,7 +1183,7 @@ def test_heldout_point_replays_the_corpus_s_sessions_at_a_load_point(monkeypatch
     base = dict(sessions_copy=4, life_s=300, warmup_s=300, measured_s=600, slots=4, prefill_a_ns=1_000_000,
                 prefill_b_ns=1000, prefill_c_fs=0, decode_ns=1_000_000, g1_bytes=40 * 64 * 4, g1_token_bytes=4,
                 g1_window_bytes=0, chunk_bytes=1, g2_bytes=8, g3_bytes=1 << 20)
-    c = ho.Corpus(str(_common_trace(session_fit[0])))
+    c = ho.Corpus(str(_common_trace(session_fit[0])), 0)
     fit = json.loads(session_fit[1].read_text())
     for row in (ho.point(None, 1, corpus=c, detail=True, **base), ho.point(fit, 1, detail=True, **base)):
         assert row["requests"] > 0 and len(row["per"]) == row["requests"]
@@ -1194,7 +1194,7 @@ def test_heldout_point_replays_the_corpus_s_sessions_at_a_load_point(monkeypatch
                                                   if k not in ("per", "prompt_chunks", "new_chunks")}
     pf = tmp_path / "case.params.json"
     pf.write_text(json.dumps({"params_version": 2, "abstract": "x", "params": {k: {"default": v} for k, v in base.items()}}))
-    r = _heldout("point", "--trace", _common_trace(session_fit[0]), "--params", pf, "--seed", 1, "--detail")
+    r = _heldout("point", "--trace", _common_trace(session_fit[0]), "--main-prefix", 0, "--params", pf, "--seed", 1, "--detail")
     assert r.returncode == 0, r.stderr
     assert json.loads(r.stdout)["form"] == "point.corpus"
     r = _heldout("point", "--trace", _common_trace(session_fit[0]), "--fit", session_fit[1], "--params", pf, "--seed", 1)
@@ -1438,19 +1438,19 @@ def test_agentx_fits_a_small_corpus_and_says_what_one_too_small_lacks(tmp_path):
     out = tmp_path / "o.json"
     grows = ((0, 10), (5, 20), (10, 30), (20, 40))
     corpus = _small_corpus(tmp_path, grows, grows, (), grows)
-    r = _agentx("fit", corpus, "-o", out)
+    r = _agentx("fit", corpus, "--main-prefix", 0, "-o", out)
     assert r.returncode == 0, r.stderr
     assert values_of(json.loads(out.read_text()))["trim"] == {"const": 0}
-    r = _agentx("sessions", corpus, "-o", out)                    # eight classes asked, three sessions with a request
+    r = _agentx("sessions", corpus, "--main-prefix", 0, "-o", out)                    # eight classes asked, three sessions with a request
     assert r.returncode == 0 and "sessions 3 in 3 classes" in r.stdout, r.stdout + r.stderr
     assert [c["weight"] for c in json.loads(out.read_text())["classes"]] == [1, 1, 1]
-    r = _agentx("sessions", _small_corpus(tmp_path, grows, grows, [(i, 50 + i) for i in range(40)]), "--classes", 3, "-o", out)
+    r = _agentx("sessions", _small_corpus(tmp_path, grows, grows, [(i, 50 + i) for i in range(40)]), "--main-prefix", 0, "--classes", 3, "-o", out)
     assert r.returncode == 0 and [c["weight"] for c in json.loads(out.read_text())["classes"]] == [3], r.stderr
     out.unlink()
     for what, sessions, said in (("fit", [((0, 10),)], "no request goes on from another of its chain"), ("fit", [()], "no request"),
                                  ("reference", [()], "no request"), ("sessions", [()], "no request"),
                                  ("sessions", [((0, 10),)], "no request of a main agent extends a prompt")):
-        r = _agentx(what, _small_corpus(tmp_path, *sessions), "-o", out)
+        r = _agentx(what, _small_corpus(tmp_path, *sessions), "--main-prefix", 0, "-o", out)
         assert r.returncode == 1 and r.stderr.startswith("agentx.py: ") and said in r.stderr and not out.exists(), (what, sessions, r.stderr)
 
 
@@ -3343,7 +3343,7 @@ def test_dcp_load_steps_back_through_each_item_s_end_under_a_4096_byte_buffer(tm
 
 @pytest.mark.skipif(not RUNNER_BIN.exists(), reason="runner binary not built")
 def test_diskann_build_reads_a_base_no_longer_than_a_block_in_one_read(tmp_path):
-    """DiskANN's block reader caches the smaller of 64 MiB and its file: every pass over a base of 51 MB is one read of
+    """DiskANN's block reader caches the smaller of 64 MiB and its file: every pass over a base of 51 0 is one read of
     all of it and three seeks (diskannpy 0.7.0, traced 2026-12-31), where the abstract went row by row through the
     stream, two million seeks a build. A base of more than a block is read as it was."""
     values = {"dim": 64, "shards": 7, "pq_code": 16, "degree": 32, "shard_index_bytes": 5_000_000, "index_bytes": 20_000_000,

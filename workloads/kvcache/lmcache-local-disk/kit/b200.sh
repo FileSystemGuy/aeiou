@@ -25,6 +25,8 @@
 #   BUDGET_FROM  what BUDGET_H counts from: `now`, the start of this `all` or phase, its checks passed (default), or `first`,
 #             the start of the first `all` on this OUT, for one node's time given over several commands
 #   CORPUS    1 to download the AgentX corpus and run its own sessions too (default 1); CORPUS_URL its address
+#   CORPUS_PREFIX  the blocks of 64 tokens the corpus's sessions all start with, their system prompt and tool definitions, 0 for none
+#             (default 511, the AgentX corpus's; a CORPUS_URL of your own needs its own: no trace tells it)
 #   SUITE     0 to leave the suite out (default 1): it runs the case whole, over an hour, whatever LOAD_ARGS says
 #   HOSTS     hosts for the suite's run across nodes, as aeiou-launch takes them (n1 n2, or n[1-4]; default none: this
 #             node alone); each needs
@@ -42,7 +44,7 @@ KIT=$(cd "$(dirname "$0")" && pwd)
 ENVF=${B200_ENV:-./b200.env}
 case "$ENVF" in */*) ;; *) ENVF=./$ENVF ;; esac     # `.` looks for a bare name on PATH
 # the file's settings exported (HF_HOME and HF_TOKEN are vLLM's to read), one already in the environment kept as it is
-SETTINGS="G3_DIR G4_DIR OUT AEIOU PY MODEL HF_HOME HF_TOKEN G2_GB G3_GB G4_GB SEEDS BUDGET_H CORPUS SUITE CORPUS_URL HOSTS RESULTS_SHARED BUDGET_FROM
+SETTINGS="G3_DIR G4_DIR OUT AEIOU PY MODEL HF_HOME HF_TOKEN G2_GB G3_GB G4_GB SEEDS BUDGET_H CORPUS SUITE CORPUS_URL CORPUS_PREFIX HOSTS RESULTS_SHARED BUDGET_FROM
     VLLM_ARGS SERVER_ARGS COMPUTE_ARGS LOAD_ARGS PORT SPORT PROM TRACE_GB READY_S STEP_S POLL_S ROOM_S DRY"
 env_bad=
 if [ -f "$ENVF" ]; then
@@ -71,7 +73,10 @@ SEEDS=${SEEDS:-1 2 3 4 5 6}; SEEDS=$(set -f; echo $SEEDS)   # one blank between,
 BUDGET_H=${BUDGET_H:-0}; BUDGET_FROM=${BUDGET_FROM:-now}
 CORPUS=${CORPUS:-1}
 SUITE=${SUITE:-1}
-CORPUS_URL=${CORPUS_URL:-https://huggingface.co/datasets/semianalysisai/cc-traces-weka-062126/resolve/main/traces.jsonl}
+AGENTX_URL=https://huggingface.co/datasets/semianalysisai/cc-traces-weka-062126/resolve/main/traces.jsonl
+CORPUS_URL=${CORPUS_URL:-$AGENTX_URL}
+[ "$CORPUS_URL" != "$AGENTX_URL" ] || CORPUS_PREFIX=${CORPUS_PREFIX:-511}
+CORPUS_PREFIX=${CORPUS_PREFIX:-}
 HOSTS=${HOSTS:-}
 VLLM_ARGS=${VLLM_ARGS:-}; SERVER_ARGS=${SERVER_ARGS:-}; COMPUTE_ARGS=${COMPUTE_ARGS:-}; LOAD_ARGS=${LOAD_ARGS:-}
 PORT=${PORT:-8000}; SPORT=${SPORT:-5555}; PROM=${PROM:-9400}
@@ -155,6 +160,11 @@ kinds() {
     [ "$PORT" != "$SPORT" ] && [ "$PORT" != "$PROM" ] && [ "$SPORT" != "$PROM" ] || fail "PORT, SPORT, and PROM ($PORT, $SPORT, $PROM) are not three ports"
     case "$BUDGET_FROM" in now|first) ;; *) fail "BUDGET_FROM is '$BUDGET_FROM': give now or first" ;; esac
     count_of CORPUS 0 1; count_of SUITE 0 1
+    # a corpus's run by its name has it read under CORPUS=0 too
+    of_corpus=$CORPUS; case "$cmd" in floor-corpus-*) of_corpus=1 ;; esac
+    if [ "$of_corpus" = 1 ] && [ -z "$CORPUS_PREFIX" ]; then
+        fail "CORPUS_URL is a corpus of your own: set CORPUS_PREFIX to the length of the system prompt, with its tool definitions, that all its sessions start with, in whole blocks of 64 tokens, 0 for none (511 if it is a copy of the AgentX corpus), or CORPUS=0 to go without it"
+    elif [ "$of_corpus" = 1 ]; then count_of CORPUS_PREFIX 0 999999999; fi
     [ -n "$SEEDS" ] || fail "SEEDS names no seed: give whole numbers with spaces between, as \"1 2 3\""
     for s in $SEEDS; do is_seed "$s" || fail "SEEDS has $s: give whole numbers with spaces between, as \"1 2 3\""; done
     [ -z "$env_bad" ] || fail "$ENVF: $(echo "$env_bad" | tail -1 | sed 's/.*: \([^:]*: [^:]*\)$/\1/'): a value of several words needs quotes, as HOSTS=\"n1 n2\", and = no blanks about it"
@@ -615,7 +625,7 @@ ph_floor() { # SEED SOURCE MODE DIR: a run of the case's sessions on an engine w
     trace=""
     if [ "$src" = corpus ]; then
         [ -f "$OUT/corpus/DONE" ] || [ "$DRY" = 1 ] || { say "no corpus: run the corpus phase first"; return 1; }
-        trace="--trace $OUT/corpus/trace.jsonl"
+        trace="--trace $OUT/corpus/trace.jsonl --main-prefix $CORPUS_PREFIX"
     fi
     start "$mode" "$d" 1 || return 1
     # shellcheck disable=SC2086
@@ -906,7 +916,7 @@ EOF
         why=$(bound 900 "$PY" "$KIT/b200_load.py" compute --check --params $PARAMS $COMPUTE_ARGS -o /dev/null 2>&1) || fail "COMPUTE_ARGS ($COMPUTE_ARGS): $(echo "$why" | tail -1)"
         # the corpus itself is looked at where it will be read: one not done, or to be made anew, says nothing
         t=$OUT/corpus/trace.jsonl; [ -f "$OUT/corpus/DONE" ] && case "$cmd" in check|all|floor-corpus-*) ;; *) false ;; esac || t=$OUT/corpus/none
-        for src in "" "--trace $t"; do
+        for src in "" "--trace $t --main-prefix $CORPUS_PREFIX"; do
             [ -z "$src" ] || [ "$CORPUS" = 1 ] || continue
             # shellcheck disable=SC2086
             why=$(bound 900 "$PY" "$KIT/b200_load.py" run --check --params $PARAMS --seed 1 $src $LOAD_ARGS -o /dev/null 2>&1) || {

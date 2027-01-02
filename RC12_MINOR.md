@@ -7,12 +7,12 @@ of `RC11_MINOR.md` and the lists before it that no round has fixed still stand. 
 user meets it, or rare. One that is fixed is struck through, with its commit.
 
 ## S1 and S2, left with the reason
-- S1, the KV fit's shared prompt stays a judgement, its rule now changed for the fourth time
+- ~~S1, the KV fit's shared prompt stays a judgement, its rule now changed for the fourth time
   (`RC12_BUG_LOG.md` 3): sessions that each pin a document or a profile of one size have it taken as shared;
   chats whose prompts end in per-turn text that the next drops, the question kept, get 0 (44 of 70 made
   traces; the line names a length within 3 blocks of the truth in 39). Block ids are each session's own, so no
   trace tells. Check the line printed, and state `--main-prefix N`. A cure is a design change, for the user:
-  the fit asks for the length, or stops, where the trace leaves it open.
+  the fit asks for the length, or stops, where the trace leaves it open.~~ The fit asks for the length, always, since 2027-01-01, RC13.
 - S1 rare, `digest`: a store or cache started again in one trace whose hits are exactly one file, or one
   directory's, is taken for a job that resumed (`RC12_BUG_LOG.md` 8), and its `reuse`, `keys`, and `requests` are
   refused; a job that saves once a start stays `keyed`. The trace shows the same for both.

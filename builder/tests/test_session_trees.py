@@ -7,6 +7,7 @@ import json
 import math
 import os
 import pathlib
+import shlex
 import shutil
 import subprocess
 import sys
@@ -125,7 +126,7 @@ def _fit(tmp_path, sessions, *more):
     t, out = tmp_path / "trace.jsonl", tmp_path / "trees.json"
     r = _run("read_agentx.py", _agentx(tmp_path, sessions), "-o", t)
     assert r.returncode == 0, r.stderr
-    r = _run("trees.py", "fit", t, "-o", out, *(() if "--main-prefix" in more else ("--main-prefix", len(PRE))), *more)      # too few cuts to tell by
+    r = _run("trees.py", "fit", t, "-o", out, *(() if "--main-prefix" in more else ("--main-prefix", len(PRE))), *more)
     return r, json.loads(out.read_text()) if out.exists() else None
 
 
@@ -152,11 +153,11 @@ def test_a_trace_whose_block_ids_hold_over_all_its_sessions_is_refused(tmp_path)
         assert r.returncode == 1 and f"{t}: its block ids hold over the whole trace" in r.stderr and 'blocks "session"' in r.stderr, r.stderr
     assert out.read_text() == "before"
     t.write_text("".join(json.dumps(x) + "\n" for x in [HEAD, *rows]))
-    r = _run("trees.py", "fit", t, "-o", out)
+    r = _run("trees.py", "fit", t, "-o", out, "--main-prefix", 1)
     assert r.returncode == 0 and "2 trees" in r.stdout, r.stderr
     raw = _agentx(tmp_path, [_session(), _session()])                     # the scripts that read the corpus's own file
     how = (("agentx.py", "fit"), ("agentx.py", "reference"), ("agentx.py", "sessions"))
-    of = lambda h: (*h, raw, "-o", tmp_path / "o.json")
+    of = lambda h: (*h, raw, "-o", tmp_path / "o.json", "--main-prefix", 10)
     for h in how:
         r = _run(*of(h))
         assert "block ids" not in r.stderr and (r.returncode == 0 or "no request" in r.stderr), (h, r.stderr)
@@ -179,31 +180,60 @@ def _cutting(k, *kept):
     return v
 
 
-@pytest.mark.parametrize("sessions, prefix, said", [
-    ([_cutting(1, 52)] + [_cutting(k) for k in range(2, 6)], 0, "at most 1 of the 1 cuts, in 1 sessions, kept 52 blocks); each"),
-    ([_cutting(1, *[52] * 15), _cutting(2, 52)], 0, "at most 16 of the 16 cuts, in 2 sessions, kept 52 blocks"),        # one user's retries, and a chance
-    ([_cutting(k, 10) for k in range(1, 9)], 10, "main prefix 10 blocks, taken as shared by every session (8 of the 8 cuts, in 8 sessions, kept 10 blocks); if"),
-    ([_cutting(k, 10) for k in range(1, 4)], 0, "at most 3 of the 3 cuts, in 3 sessions, kept 10 blocks"),
-    ([_cutting(k, 10) for k in range(1, 5)] + [_cutting(5, *[52] * 9)], 10, "4 of the 13 cuts, in 4 sessions, kept 10 blocks); if"),
-    ([_cutting(k, 10) for k in range(1, 7)] + [_cutting(7, *[52] * 59), _cutting(8, 52)], 10, "6 of the 66 cuts, in 6 sessions, kept 10 blocks); if"),   # two sessions of one project
-    ([_cutting(k, 10) for k in range(1, 6)] + [_cutting(k, 52) for k in (6, 7)], 0, "at most 5 of the 7 cuts, in 5 sessions, kept 10 blocks"),
-    ([_cutting(1, *[10] * 49), _cutting(2, 10, *[52] * 16)], 10, "50 of the 66 cuts, in 2 sessions, kept 10 blocks); if"),       # as the corpus's 511
-    ([_cutting(1, *[10] * 49), _cutting(2, 10, *[52] * 17)], 0, "at most 50 of the 67 cuts, in 2 sessions, kept 10 blocks"),
-    ([_cutting(1, *[10] * 50), _cutting(2)], 0, "at most 50 of the 50 cuts, in 1 sessions, kept 10 blocks"),
-    ([_cutting(1), _cutting(2)], 0, "no main agent cut its prompt"),
+def _asked(r, command):
+    """The rows of the list with which the run `r` of `command` stopped to ask for `--main-prefix`, the command to give in its place last."""
+    assert r.returncode == 2 and r.stdout == "" and "error: --main-prefix BLOCKS is needed" in r.stderr and "Traceback" not in r.stderr, r.stderr
+    rows = [line.split() for line in r.stderr.split("sessions\n", 1)[-1].split("\n\n")[0].splitlines()] if "Likeliest" in r.stderr else []
+    assert r.stderr.splitlines()[-1] == "  " + shlex.join([sys.executable, str(KIT / command[0]), *map(str, command[1:]), "--main-prefix", "N"]), r.stderr
+    return rows
+
+
+@pytest.mark.parametrize("sessions, rows, none", [
+    ([_cutting(1, 10, 52)] + [_cutting(k, 10) for k in range(2, 6)], [["10", "640", "5", "5"], ["52", "3328", "1", "1"]], False),
+    ([_cutting(k, 10) for k in range(1, 9)], [["10", "640", "8", "8"]], False),       # shown as plainly as can be, and asked all the same
+    ([_cutting(1, 10)], [["10", "640", "1", "1"]], False),                             # one session: the generator draws many of it
+    ([_cutting(1), _cutting(2)], [], True),
 ])
-def test_the_main_prefix_is_a_length_that_stands_out(tmp_path, kit, sessions, prefix, said):
-    """One edited message in one session made the blocks it kept, a document's among them, every session's, stored once, and about half
-    the plan's writes were lost with no word (RC11): a length counts when enough sessions cut to it, or as many cuts as the corpus's; every
-    reader takes the same, and the fit says it, with the way out where it takes none."""
-    ho, t = kit("heldout"), str(tmp_path / "trace.jsonl")
-    assert _run("read_agentx.py", _agentx(tmp_path, sessions), "-o", t).returncode == 0
-    r = _run("trees.py", "fit", t, "-o", tmp_path / "f.json")
-    assert r.returncode == 0, r.stderr
-    assert json.loads((tmp_path / "f.json").read_text())["main_prefix"] == prefix == ho.Corpus(t).mb == kit("agentx").main_blocks(tmp_path / "traces.jsonl")
-    assert said in r.stdout, r.stdout
-    assert ("a document or a profile of one size in each session looks the same" in r.stdout) == bool(prefix)
-    assert "--main-prefix" in r.stdout and ("--main-prefix N, 0 for none" in r.stdout) == bool(prefix) and ("--main-prefix 52 if" in r.stdout) == ("kept 52" in said)
+def test_every_command_without_the_main_prefix_stops_and_asks(tmp_path, sessions, rows, none):
+    """The length was guessed by a rule changed four times, each change a bug (RC11, RC12), since no trace of ids that are each session's own
+    tells it: a command that uses it and is not given it stops before any output, says why, lists the likeliest, and gives the command to run."""
+    raw, t, out, pf = _agentx(tmp_path, sessions), tmp_path / "trace.jsonl", tmp_path / "o ut.json", tmp_path / "p.json"
+    assert _run("read_agentx.py", raw, "-o", t).returncode == 0
+    pf.write_text(json.dumps({"params": {k: {"default": v} for k, v in POINT.items()}}))
+    before = sorted(tmp_path.iterdir())
+    for command in (("trees.py", "fit", t, "-o", out), ("agentx.py", "fit", raw, "-o", out), ("agentx.py", "sessions", raw, "-o", out),
+                    ("agentx.py", "holds", raw, "--replay", "no.log", "no.serve", "-o", out), ("replay_agentx.py", raw, "--url", "http://127.0.0.1:1"),
+                    ("heldout.py", "replay", t, "--whole", "--seed", 1), ("heldout.py", "replay", t, "--half", "odd", "--seed", 1),
+                    ("heldout.py", "point", "--trace", t, "--params", pf, "--seed", 1),
+                    ("b200_load.py", "run", "--trace", t, "--params", pf, "--seed", 1, "-o", out)):
+        r = _run(*command)
+        assert _asked(r, command) == rows and ("No main agent in this trace cut a prompt short" in r.stderr) == none, (command, r.stderr)
+        assert sorted(tmp_path.iterdir()) == before, command
+
+
+def test_a_trace_with_no_main_agent_is_not_asked_about(tmp_path):
+    """No session has a prompt a shared one could start: no length changes anything, and what the trace lacks is said as before."""
+    raw = _agentx(tmp_path, [[{"type": "subagent", "requests": [_q(0, [1, 2], 3), _q(5, [1, 2, 3], 3)]}]])
+    r = _run("agentx.py", "fit", raw, "-o", tmp_path / "o.json")
+    assert "--main-prefix" not in r.stderr and "main prefix 0 blocks" in r.stderr, r.stderr
+
+
+def test_heldout_takes_the_length_its_fits_record(tmp_path):
+    """`replay --fit` and `check`: the fits state it, when they agree."""
+    sessions = [_cutting(k, 10, 52) for k in range(1, 5)]
+    _, f = _fit(tmp_path, sessions, "--main-prefix", 12)
+    t, a, b, out = tmp_path / "trace.jsonl", tmp_path / "trees.json", tmp_path / "b.json", tmp_path / "rows.jsonl"
+    small = ("--streams", 2, "--slots", 1)
+    r = _run("heldout.py", "replay", t, "--fit", a, "--seed", 1, *small)
+    assert r.returncode == 0 and r.stderr == "heldout.py: main prefix 12 blocks, the fit's: shared by every session with a prompt that long\n", r.stderr
+    assert r.stdout == _run("heldout.py", "replay", t, "--fit", a, "--seed", 1, *small, "--main-prefix", 12).stdout
+    b.write_text(json.dumps(dict(f, main_prefix=0)))
+    check = lambda odd, *more: _run("heldout.py", "check", t, "--even", a, "--odd", odd, "--seeds", 1, "--jobs", 1, *small, "-o", out, *more)
+    r = check(b)
+    assert r.returncode == 2 and "made with main prefixes of 0 and 12 blocks" in r.stderr and not out.exists(), r.stderr
+    assert check(b, "--main-prefix", 12).returncode == 0
+    r = check(a)
+    assert r.returncode == 0 and "main prefix 12 blocks, the fit's" in r.stderr, r.stderr
 
 
 def _cut_to(*lengths, first=60, pad=0):
@@ -234,47 +264,47 @@ _SHORT = [_rag(46, (2 + i % 2, 2, 3)) for i in range(12)]                     # 
 _EDITS = [_cut_to(70 + 3 * i, 90 + 5 * i) for i in range(20)]                 # an edited message keeps a length of its own
 
 
-@pytest.mark.parametrize("shared, taken, sessions", [
+@pytest.mark.parametrize("shared, shown, sessions", [
     # a system prompt, its blocks known, that the cuts show
-    (46, 46, _SHORT),                                                         # RC12: 0 until then, as 48 had half the sessions of 46
-    (46, 46, [_rag(46, (2,) * 6) for _ in range(12)]),                        # lengths all alike: 46, 48, 50, 52, and 54 in all 12
-    (46, 46, _SHORT + _EDITS),                                                # in 12 of 32 sessions, among chats with edits
-    (46, 46, [_rag(46, (2 + i % 2, 2, 3), docs=4) for i in range(12)]),       # documents shorter than the history becomes
-    (46, 46, [_rag(46, (2 + i % 2, 2, 3), pad=1) for i in range(12)]),        # a title asked first
-    (46, 46, [_rag(46, (4 + i, 9)) for i in range(12)]),                      # answers of many lengths: v0.10.8 had it
-    (10, 10, [_cut_to(10)] * 8),                                              # v0.10.7 had it, RC11's first rule not
-    (10, 10, [_cut_to(10)] * 8 + _EDITS),
-    (10, 10, [_cut_to(10, pad=1)] * 8),
-    (10, 10, [_cut_to(10)] * 8 + [_cut_to(*[52] * 15)]),                      # one user's retries beside it
-    (500, 500, [_cut_to(500, first=560)] * 9 + [_cut_to(*[620] * 60, first=625), _cut_to(620, first=625)]),         # a project's own 120 after it, in 2 sessions
-    (511, 511, [_cut_to(*[511] * 133, *[590] * 18, first=620), _cut_to(511, 50, 50, first=620)]                     # the corpus's: 134 cuts in 2 sessions
+    (46, True, _SHORT),                                                         # RC12: 0 until then, as 48 had half the sessions of 46
+    (46, True, [_rag(46, (2,) * 6) for _ in range(12)]),                        # lengths all alike: 46, 48, 50, 52, and 54 in all 12
+    (46, True, _SHORT + _EDITS),                                                # in 12 of 32 sessions, among chats with edits
+    (46, True, [_rag(46, (2 + i % 2, 2, 3), docs=4) for i in range(12)]),       # documents shorter than the history becomes
+    (46, True, [_rag(46, (2 + i % 2, 2, 3), pad=1) for i in range(12)]),        # a title asked first
+    (46, True, [_rag(46, (4 + i, 9)) for i in range(12)]),                      # answers of many lengths: v0.10.8 had it
+    (10, True, [_cut_to(10)] * 8),                                              # v0.10.7 had it, RC11's first rule not
+    (10, True, [_cut_to(10)] * 8 + _EDITS),
+    (10, True, [_cut_to(10, pad=1)] * 8),
+    (10, True, [_cut_to(10)] * 8 + [_cut_to(*[52] * 15)]),                      # one user's retries beside it
+    (500, True, [_cut_to(500, first=560)] * 9 + [_cut_to(*[620] * 60, first=625), _cut_to(620, first=625)]),         # a project's own 120 after it, in 2 sessions
+    (511, True, [_cut_to(*[511] * 133, *[590] * 18, first=620), _cut_to(511, 50, 50, first=620)]                     # the corpus's: 134 cuts in 2 sessions
      + [_cut_to(n, first=700) for n in [682, 82] * 5 + [451, 537, 577] * 4] + [_cut_to(701 + i, first=700) for i in range(291)]),
-    # nothing shared, or nothing that shows it: 0, and the line says how to state one
-    (0, 0, _EDITS), (0, 0, _EDITS + [_cut_to(*[52] * 15)]), (0, 0, [_cut_to()] * 20),
-    (0, 0, [_rag(0, (16,) * n) for n in range(2, 9)]),                        # no system prompt, turns all of one length: their own first turn is no prefix
-    (0, 0, [_cut_to((500, 200)[i % 2], first=560) for i in range(20)]),       # two prompts, half and half
-    (10, 0, [_cut_to(10)] * 3),                                               # under 4 sessions
-    (10, 0, [_cut_to(10 + i, first=60) for i in range(20)]),                  # a compaction that keeps some of the conversation too
-    (46, 0, [(lambda v: v[:1] + [(-1, {"hash_ids": [10**7 + i], "model": "m"})] + v[1:])(_rag(46, (2 + i % 2, 2, 3))) for i in range(12)]),  # a title asked after turn 1: no cut to 46 left
-    # what no rule on ids that are each session's own can tell: the line says it is a judgement, and --main-prefix states another
-    (0, 500, [_cut_to(500, 500, first=520)] * 20),                            # a document of one size a session, asked about again and again
-    (46, 56, [_rag(56, (2 + i % 2, 2, 3)) for i in range(12)]),               # 10 blocks of a user's own after the 46, in every session
-    (500, 620, [_cut_to(620, first=640)] * 9 + [_cut_to(500, first=560)] * 3),      # most sessions one project's
-    (300, 40, [_cut_to(40, 300, first=320)] * 20),                            # every session's tools change once at 40, and it goes back to the new 300: 40 is shared, and short
-    (8, 72, [_cut_to(72)] * 4 + [_cut_to()] * 60),                            # one edited session resumed under 4 ids
+    # nothing shared, or few cuts that show it
+    (0, False, _EDITS), (0, False, _EDITS + [_cut_to(*[52] * 15)]), (0, False, [_cut_to()] * 20),
+    (0, False, [_rag(0, (16,) * n) for n in range(2, 9)]),                        # no system prompt, turns all of one length: their own first turn is no prefix
+    (0, False, [_cut_to((500, 200)[i % 2], first=560) for i in range(20)]),       # two prompts, half and half
+    (10, True, [_cut_to(10)] * 3),                                               # under 4 sessions
+    (10, True, [_cut_to(10 + i, first=60) for i in range(20)]),                  # a compaction that keeps some of the conversation too
+    (46, False, [(lambda v: v[:1] + [(-1, {"hash_ids": [10**7 + i], "model": "m"})] + v[1:])(_rag(46, (2 + i % 2, 2, 3))) for i in range(12)]),  # a title asked after turn 1: no cut to 46 left
+    # what the trace shows wrongly, or not at all: why the length is asked for and not taken from the list
+    (0, False, [_cut_to(500, 500, first=520)] * 20),                            # a document of one size a session, asked about again and again
+    (46, False, [_rag(56, (2 + i % 2, 2, 3)) for i in range(12)]),               # 10 blocks of a user's own after the 46, in every session
+    (500, True, [_cut_to(620, first=640)] * 9 + [_cut_to(500, first=560)] * 3),      # most sessions one project's
+    (300, True, [_cut_to(40, 300, first=320)] * 20),                            # every session's tools change once at 40, and it goes back to the new 300: 40 is shared, and short
+    (8, False, [_cut_to(72)] * 4 + [_cut_to()] * 60),                            # one edited session resumed under 4 ids
 ])
-def test_the_main_prefix_of_every_shape_known(kit, shared, taken, sessions):
-    """The shapes of two rounds' reviews, `shared` the truth of each: the rule was changed three times and each change lost a shape an earlier one
-    had right, so a change is held to them all. RC12: a RAG chat's second prompt keeps the system prompt and its third that and a turn, and with
-    short turns the third's length had over a third of the sessions, so that the prompt 191 of 191 sessions went back to "did not stand out"."""
+def test_the_likeliest_lengths_hold_the_true_one_of_every_shape_known(kit, shared, shown, sessions):
+    """The shapes of two rounds' reviews, `shared` the truth of each and `shown` whether a cut keeps it: the rule that chose one length was
+    changed four times and had some of these wrong each time, so the kit lists the likeliest and asks. A true length that a cut shows is listed."""
     agentx, kept = kit("agentx"), {}
     for s in sessions:
         agentx.cuts(s, kept)
-    assert agentx.most_kept(kept) == taken, agentx.prefix_said(kept)
+    assert (shared in kept) == shown
+    assert not shown or shared in [x[0] for x in agentx.likely(kept)[:agentx.LISTED]], agentx.likely(kept)
 
 
 def test_a_main_prefix_given_is_the_fit_s_and_the_trace_s(tmp_path, kit):
-    """`--main-prefix`: a prompt really shared that too few cuts show is stated by hand, kept in the fit, and given to `heldout.py --trace` the same."""
+    """`--main-prefix`: the prompt the sessions share is stated, kept in the fit, and given to `heldout.py --trace` the same."""
     r, f = _fit(tmp_path, [_cutting(1, 10), _cutting(2)], "--main-prefix", 10)
     assert r.returncode == 0 and "main prefix 10 blocks, given: shared by every session" in r.stdout and f["main_prefix"] == 10 == f["trees"][1]["main"]["kept"]
     assert _fit(tmp_path, [_cutting(1, 10), _cutting(2)], "--main-prefix", 0)[1]["main_prefix"] == 0
@@ -287,8 +317,8 @@ def test_a_main_prefix_given_is_the_fit_s_and_the_trace_s(tmp_path, kit):
     pf.write_text(json.dumps({"params": {k: {"default": v} for k, v in dict(POINT, g1_bytes=200 * 64 * 4, g2_bytes=1000, warmup_s=1).items()}}))
     point = lambda *a: _run("heldout.py", "point", *a, "--params", pf, "--seed", 1)
     _fit(tmp_path, [_cutting(k) for k in range(1, 7)])
-    own, given = (point("--trace", tmp_path / "trace.jsonl", *a) for a in ((), ("--main-prefix", 10)))
-    assert own.returncode == given.returncode == 0 and "main prefix 0 blocks" in own.stderr and "main prefix 10 blocks, given" in given.stderr, given.stderr
+    own, given = (point("--trace", tmp_path / "trace.jsonl", *a) for a in (("--main-prefix", 0), ("--main-prefix", 10)))
+    assert own.returncode == given.returncode == 0 and "main prefix 0 blocks, given" in own.stderr and "main prefix 10 blocks, given" in given.stderr, given.stderr
     assert json.loads(given.stdout)["g3_stores"] < json.loads(own.stdout)["g3_stores"]           # the shared blocks stored once
     r = point("--fit", tmp_path / "trees.json", "--main-prefix", 10)
     assert r.returncode == 2 and "a fit holds its own" in r.stderr

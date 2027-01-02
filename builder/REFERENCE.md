@@ -1025,16 +1025,17 @@ and block ids; null for what a source does not record), and `kit/trees.py fit` r
 writes each session's tree (`kit/trees.fit.json`: 393 trees, 1,697 sub-agents, 59,443 numbers).
 Another source needs a reader of its own and nothing else. A trace whose block ids hold
 over all its sessions (`blocks: "trace"`, the corpus's `hash_id_scope: "global"`) is refused, since of what the
-sessions share the kit keeps at most the prefix their main agents go back to when they cut a prompt and their sub-agents'
+sessions share the kit keeps at most the prefix that is stated to it (below) and their sub-agents'
 common one; written as `"session"` (`"local"`), it is fitted, and anything else they share is planned as each session's own.
-The main agents' prefix is the length their cuts keep, when one stands out (since 2027-01-01: in at least 4 sessions, or
-by at least 50 cuts in 2, and 3 times the next length's; the corpus's 511 blocks have 134 cuts in 2 sessions, the next 19), the
-sessions counted whole and then only those whose first prompt begins with the blocks kept (a chat that drops each turn's documents goes back to its
-system prompt, then to that and a turn, which its first prompt has not), else none: one edited message keeps a length too. `trees.py fit` prints which.
-Check it against the system prompt you know: a document or a profile of one size that follows it in each session looks the same as a longer shared prompt, and then
-too little is written. That, and a prompt really shared that too few cuts show, is
-stated with `--main-prefix BLOCKS`, to `fit` and alike to `heldout.py` (`point --trace`, `replay`, `check`), `agentx.py`, and
-`replay_agentx.py`. `trees.generate` is the reference
+The main agents' prefix, the system prompt and the tool definitions that every session's first prompt starts with, is stated:
+`--main-prefix BLOCKS`, in whole blocks of 64 tokens, 0 for none, 511 for the AgentX corpus. It decides how much is stored once and how
+much once a session, and no trace tells it: a block's id is its session's own, so a prompt that all share looks the same as a document
+of one size in each. A command that needs it and is not given it stops (exit 2, nothing written) with the five lengths the main agents' cuts
+kept most often, their cuts, sessions, and tokens, how to count the true one, and the command to run with `--main-prefix N` added
+(since 2027-01-01; ~~the length their cuts keep, when one stands out, else none~~, a rule changed four times). Those commands are
+`trees.py fit`, `agentx.py fit`, `holds`, and `sessions`, `replay_agentx.py`, `heldout.py point --trace` and `replay --half` or `--whole`, and
+`b200_load.py run --trace`; give them all the same. A fit records its own, which `heldout.py replay --fit` and `check` take when they are
+not given one (`check` stops where its fits differ). Only a corpus with no main agent's prompt at all is not asked about. `trees.generate` is the reference
 generator: one tree whole, its events drawn. `kit/heldout.py` reads the corpus as the common trace
 (`point --trace TRACE [--half even|odd]`, the helpers in lanes of their own) and takes either fit
 (`--fit`); `point --match` (2026-12-21) draws each session's arrival and tree as the KV abstract does at

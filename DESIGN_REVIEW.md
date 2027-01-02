@@ -3957,9 +3957,9 @@ prefix measured per session and model (another model's tokens are other tokens).
 agent's prefix is 511 blocks, 32,704 tokens: the length a main-agent prompt keeps when it
 cuts the previous one, 134 times in the corpus against at most 19 for any other length
 (`agentx.main_blocks`); 80 % of main-agent prompts begin with their session's first 511
-blocks, the rest after a tool set changed. (2027-01-01: that length is taken only when it stands
+blocks, the rest after a tool set changed. (~~2027-01-01: that length is taken only when it stands
 out so, by at least 50 cuts in 2 sessions, or when at least 4 sessions cut to it, each 3 times the next
-length's, the sessions counted whole and then only those whose first prompt begins with the blocks kept, else the prefix is 0 or `--main-prefix`'s; one edited message in a trace of another source had been taken for it.) Three more parameters, each found by a fit that
+length's, the sessions counted whole and then only those whose first prompt begins with the blocks kept, else the prefix is 0 or `--main-prefix`'s; one edited message in a trace of another source had been taken for it.~~ Since later the same day no length is taken from a trace: `--main-prefix` states it, the last note of this file.) Three more parameters, each found by a fit that
 failed without it, each drawn after every existing draw and defaulting to the old
 behaviour (so every committed parameter file keeps its fingerprints; the three ASTs'
 hashes re-recorded):
@@ -19837,3 +19837,27 @@ memory, its own threads also `read` every shard whole in 16 MiB blocks. Elsewher
 - **Open, for the user and the WG:** which of these; and the general rule, since other applications will
   adapt too: what an application may look at (kernel, memory, file system type, supported flags) before
   its choice makes another workload.
+
+**The KV fit asks for the shared prompt's length and no longer guesses it (decided by the user 2027-01-01, built
+the same day; RC13).** `trees.py`, `agentx.py`, `heldout.py`, `replay_agentx.py`, and `b200_load.py --trace` need the
+length of the system prompt, with its tool definitions, that every session's first prompt starts with: it is stored
+once, and the rest once a session.
+- **Why not from the trace:** a block's id is its session's own, so a prompt that all sessions share and a document or
+  profile of one size in each look the same. The rule that chose a length from the main agents' cuts was changed four
+  times (`RC11_BUG_LOG.md` 9, `RC12_BUG_LOG.md` 3), and each change lost a trace that an earlier one had right. A
+  wrong length moved the judged stores by up to a half, with one printed line to show it.
+- **What is done:** a command that needs the length and is not given `--main-prefix BLOCKS` stops, exit 2, before any
+  output: why it asks, the five lengths with the most cuts (then the most sessions, then the shortest) with their
+  blocks, tokens, cuts, and sessions, how to count the true one, and the person's command with `--main-prefix N`
+  added. The list is a help, not a judgement. `SESSIONS`, `CUTS`, `AHEAD`, `most_cut`, and `most_kept` are gone.
+- **Asked always:** of a trace of one session too, since the generator draws many sessions from its one tree, and of
+  one with no cuts, without a list. Not asked where no session has a main agent's prompt: no length changes anything.
+- **A fit answers for itself:** `heldout.py replay --fit` and `check` take the length their fits record, and `check`
+  stops where the fits differ. A fit made before this may record a guessed one; fit such a trace again.
+- **Rejected:** an option to have the guess back, and stopping only where the trace leaves it open, which it always does.
+- **The B200 kit:** `b200.sh` states 511 for the AgentX corpus, and its check asks for `CORPUS_PREFIX` with a `CORPUS_URL`
+  of one's own.
+- **No number moved:** the AgentX corpus whole, fitted with `--main-prefix 511`, is byte for byte the committed
+  `trees.fit.json`, and `agentx.py sessions`'s the committed `sessions.fit.json`. `agentx.py fit`, of the corpus and of the
+  replay at 2 GiB, gives every committed value; only its `doc` now says `--main-prefix` where it said the prefix the
+  cuts most often keep. No abstract, lock, or shape is touched.

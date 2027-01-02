@@ -3,12 +3,12 @@ InferenceX AgentX sessions (Claude Code through a proxy, published on HuggingFac
 `semianalysisai/cc-traces-weka-062126` and its 256k-context variant, Apache-2.0).
 
     curl -L -o traces.jsonl https://huggingface.co/datasets/semianalysisai/cc-traces-weka-062126/resolve/main/traces.jsonl
-    python agentx.py fit traces.jsonl [--traces N] [--bins 20] [--turn-bins 100] [--set name=value]... [--doc TEXT] -o fitted.agentx.params.json
-    python agentx.py fit traces.jsonl --replay replay.log serve.log [--context TOKENS] [--set name=value]... -o fitted.PARAMS.json
+    python agentx.py fit traces.jsonl --main-prefix 511 [--traces N] [--bins 20] [--turn-bins 100] [--set name=value]... [--doc TEXT] -o fitted.agentx.params.json
+    python agentx.py fit traces.jsonl --main-prefix 511 --replay replay.log serve.log [--context TOKENS] [--set name=value]... -o fitted.PARAMS.json
     python agentx.py reference traces.jsonl [--traces N] [--context TOKENS] -o agentx.reference.json
     python agentx.py log serve.log -o agentx.lmcache.log
-    python agentx.py holds traces.jsonl --replay replay.log serve.log [--pool TOKENS] [--timeline engine|paced|serial|rounds] [--service C_IN C_OUT] [--chunk-bytes B] [-o FILE]
-    python agentx.py sessions traces.jsonl [--classes 8] [--points 24] [--half even|odd] [--gaps gaps.json] [--bands 50000,...] -o sessions.fit.json
+    python agentx.py holds traces.jsonl --main-prefix 511 --replay replay.log serve.log [--pool TOKENS] [--timeline engine|paced|serial|rounds] [--service C_IN C_OUT] [--chunk-bytes B] [-o FILE]
+    python agentx.py sessions traces.jsonl --main-prefix 511 [--classes 8] [--points 24] [--half even|odd] [--gaps gaps.json] [--bands 50000,...] -o sessions.fit.json
     python agentx.py life traces.jsonl --params ACCELERATOR.params.json [--horizon H_PLUS_W_SECONDS]
 
 One line of the file is one session: `requests` in time order, each with `t` (seconds), `in`
@@ -63,9 +63,9 @@ What the corpus gives, and how the abstracts take it:
              another sub-agent type's tools, which the session had stored)
   turn_out   the generated tokens
   think      the client's delay before a request, in nanoseconds
-  sys_tokens the main agent's prefix, its tools and system prompt: the length a main-agent
-             prompt most often keeps when it cuts the previous one, when one stands out, else 0
-             (`main_blocks`; `--main-prefix` states it); ~~the
+  sys_tokens the main agent's prefix, its tools and system prompt: `--main-prefix`, asked for
+             where it is not given (`unstated`, 2027-01-01; 511 blocks for this corpus); ~~the
+             length a main-agent prompt most often keeps when it cuts the previous one~~; ~~the
              prefix a sub-agent's first prompt shares with what its session already stored
              (the system prompt and the tool definitions), its median; every chain starts
              past it~~ (2026-10-08: that measure is the sub-agents' prefix, `sub_tokens`)
@@ -106,7 +106,7 @@ parameters is compared with: per request, the whole 256-token chunks its prompt 
 many of them the session had stored before of its model (the prefix the store would hit), and how many
 are new (stored now), with totals, means, and equal shares.
 """
-import argparse, bisect, collections, datetime, json, math, pathlib, re, statistics, sys
+import argparse, bisect, collections, datetime, json, math, pathlib, re, shlex, statistics, sys
 
 from fit import conditions, kept, write
 import gaps
@@ -114,8 +114,8 @@ import gaps
 BLOCK = 64                                            # tokens per hash id
 
 
-WHOLE = ("its block ids hold over the whole trace, and of what its sessions share the kit keeps at most two prefixes, which it finds within them: "
-         "the one their main agents go back to when they cut a prompt, and their sub-agents' common one. Anything else they share would be each "
+WHOLE = ("its block ids hold over the whole trace, and of what its sessions share the kit keeps at most two prefixes: "
+         "the main agents', which --main-prefix states, and their sub-agents' common one. Anything else they share would be each "
          "session's own. To take it so, write blocks \"session\" in a prompt trace's first line, or hash_id_scope \"local\" in each session of an "
          "AgentX corpus")
 
@@ -191,64 +191,66 @@ def shared_prefix(flat, per, model=None, pooled=False):
 
 def cuts(flat, kept):
     """Adds to `kept`, a dict, the length each main-agent prompt of a session keeps of the previous one of its
-    model when it cuts it, in blocks: the length's list gets one pair, this session's cuts that keep it, and whether what one
-    kept starts the session's first prompt that long (`main_prefix`), as what all sessions share does."""
-    last, here, starts = {}, collections.Counter(), set()
+    model when it cuts it, in blocks: the length's list gets this session's count of cuts that keep it."""
+    last, here = {}, collections.Counter()
     for g, r in flat:
         if g >= 0:
             continue
         h, p = r["hash_ids"], last.get(r["model"])
         if p is not None and 0 < common(p, h) < len(p) - 1:
-            k = common(p, h)
-            here[k] += 1
-            if k not in starts and main_prefix(flat, k, r["model"]) == h[:k]:
-                starts.add(k)
+            here[common(p, h)] += 1
         last[r["model"]] = h
     for k, n in here.items():
-        kept.setdefault(k, []).append((n, k in starts))
+        kept.setdefault(k, []).append(n)
 
 
-SESSIONS, CUTS, AHEAD = 4, 50, 3                 # a length is the sessions' prefix when so many sessions cut to it, or so many cuts (of 2 sessions at least), so many times the next length's
+LISTED = 5                                       # the lengths `unstated` lists
 
 
-def most_cut(kept, by=0):
-    """The lengths of `kept` as (cuts, sessions, sessions whose first prompt it starts, blocks), the most cuts first, or the most of
-    the one at `by`, and two of none after them."""
-    return sorted(((sum(n for n, _ in v), len(v), sum(s for _, s in v), k) for k, v in kept.items()), key=lambda x: (x[by], *x), reverse=True) + [(0, 0, 0, 0)] * 2
+def likely(kept):
+    """The lengths of `kept` as (blocks, cuts, sessions), the most cuts first, then the most sessions, then the shortest."""
+    return sorted(((k, sum(v), len(v)) for k, v in kept.items()), key=lambda x: (-x[1], -x[2], x[0]))
 
 
-def most_kept(kept):
-    """The main agent's prefix, in blocks: the length the main-agent prompts of the most sessions keep of the previous
-    one of their model when they cut it (a restart keeps its tools and system prompt, an edited message a length of its
-    own), when it stands out, or else the one the most cuts keep, when it stands out as the 062126 build's 511 blocks do
-    (32,704 tokens, in 134 cuts of 2 sessions, no other length above 19), else 0 (RC11; until then the commonest was
-    taken whatever its count, one cut's included). `SESSIONS`, `CUTS`, and `AHEAD` say what stands out. A length that does not
-    among all the sessions may among those whose first prompt it starts (RC12): a chat whose documents are not kept goes back to
-    its system prompt, and then to that and its first turn, which its first prompt does not have."""
-    for by in (1, 2):                                    # sessions first: a few sessions' many restarts do not overrule what the most sessions show
-        s = most_cut(kept, by)
-        if s[0][by] >= max(SESSIONS, AHEAD * s[1][by]):
-            return s[0][-1]
-    c = most_cut(kept)
-    return c[0][-1] if c[0][0] >= max(CUTS, AHEAD * c[1][0]) and c[0][1] >= 2 else 0
+def command(argv=None):
+    """This command as it was typed, `--main-prefix N` added; `argv`, a `main`'s own arguments in place of the process's."""
+    words = list(sys.orig_argv) if argv is None else [sys.argv[0], *argv]
+    at = words.index("--") if "--" in words else len(words)
+    return shlex.join(words[:at] + ["--main-prefix", "N"] + words[at:])
 
 
-def prefix_said(kept, given=None, longest=None):
-    """A line on the main prefix taken: from which cuts, or that none stood out and how to state one; `given`, one stated by
-    hand, and `longest`, the trace's longest main-agent prompt, which it may pass."""
-    blocks = most_kept(kept) if given is None else given
-    n = next((x for x in most_cut(kept) if x[-1] == blocks), None) if blocks else most_cut(kept, 1)[0]
-    of = "%%d of the %d cuts, in %%d sessions, kept %%d blocks" % sum(n for v in kept.values() for n, _ in v)
-    if given is not None:
-        if blocks and longest is not None and blocks > longest:
-            return "main prefix %d blocks, given, is longer than every prompt (the longest %d): no session has it, each one's first prompt is its own" % (blocks, longest)
-        return "main prefix %d blocks, given: %s" % (blocks, "shared by every session with a prompt that long" if blocks else "each session's first prompt is its own")
-    if blocks:
-        return "main prefix %d blocks, taken as shared by every session (%s); if your system prompt is not that long (a document or a profile of one size in each session looks the same), give --main-prefix N, 0 for none" % (blocks, of % (*n[:2], n[-1]))
-    if not kept:
-        return "main prefix 0 blocks: no main agent cut its prompt, so nothing shows one; each session's first prompt is planned as its own. If they share one, give --main-prefix BLOCKS"
-    return ("main prefix 0 blocks: no length stands out (at most %s); each session's first prompt is planned as its own. "
-            "If they share one, give its blocks, --main-prefix %d if it is that one" % (of % (*n[:2], n[-1]), n[-1]))
+def unstated(parser, flats, argv=None):
+    """Where `--main-prefix` is not given: stops `parser`'s command, exit 2, asking for it, with the lengths the cuts of the sessions
+    `flats` (`flatten`'s lists; None, a trace not there yet) make likely (2027-01-01, decided by the user; ~~`most_kept` chose one of
+    them by a rule changed four times~~: a block's id is its session's own, so no trace tells a prompt all sessions share from a document
+    of one size in each). Returns 0 where no session has a prompt of a main agent, the one case where no length changes anything."""
+    kept, n, longest = {}, 0, 0
+    for flat in flats or ():
+        cuts(flat, kept)
+        n, longest = n + 1, max(longest, longest_main(flat))
+    if flats is not None and not longest:
+        return 0
+    say = ["--main-prefix BLOCKS is needed: how long is the system prompt, with its tool definitions, that all your sessions start with?",
+           "",
+           "Sessions that share it store it once, so its length changes how much is read and written. The trace cannot show it: block",
+           "ids are numbered within each session, so a prompt that all share looks the same as a document of one size in each."]
+    if kept:
+        say += ["", "Likeliest lengths: what main agents most often kept when they cut a prompt short (%d cuts, %d sessions in the trace)."
+                % (sum(map(sum, kept.values())), n), "These are hints; the true length may be another.",
+                "  %8s  %8s  %6s  %8s" % ("blocks", "tokens", "cuts", "sessions")]
+        say += ["  %8d  %8d  %6d  %8d" % (k, k * BLOCK, c, m) for k, c, m in likely(kept)[:LISTED]]
+    elif flats is not None:
+        say += ["", "No main agent in this trace cut a prompt short, so it suggests no length."]
+    say += ["", "To find it: count the tokens of the system prompt and the tool definitions, divide by %d (the trace's block size), and drop" % BLOCK,
+            "the remainder. If the sessions share none, give 0.", "", "Then run this, with the number in place of N:", "  " + command(argv)]
+    parser.error("\n".join(say))
+
+
+def prefix_said(blocks, longest, whose="given"):
+    """A line on the main prefix taken, `whose` it is, and `longest`, the trace's longest main-agent prompt, which it may pass."""
+    if blocks > longest:
+        return "main prefix %d blocks, %s, is longer than every prompt (the longest %d): no session has it, each one's first prompt is its own" % (blocks, whose, longest)
+    return "main prefix %d blocks, %s: %s" % (blocks, whose, "shared by every session with a prompt that long" if blocks else "each session's first prompt is its own")
 
 
 def longest_main(flat):
@@ -256,17 +258,19 @@ def longest_main(flat):
     return max((len(r["hash_ids"]) for g, r in flat if g < 0), default=0)
 
 
-def main_blocks(path, given=None):
-    """`most_kept` over the corpus at `path`, or the one `given`, said on stderr."""
-    kept, longest = {}, 0
+def sessions_of(path):
+    """Each session of the corpus at `path`, flattened."""
     with open(path) as f:
         for line in f:
             flat = []
             flatten(own_ids(line, path)["requests"], flat)
-            cuts(flat, kept)
-            longest = max(longest, longest_main(flat))
-    print("agentx.py: " + prefix_said(kept, given, longest), file=sys.stderr)
-    return most_kept(kept) if given is None else given
+            yield flat
+
+
+def main_blocks(path, blocks):
+    """The main prefix stated, `blocks`, said on stderr against the corpus at `path`."""
+    print("agentx.py: " + prefix_said(blocks, max(map(longest_main, sessions_of(path)), default=0)), file=sys.stderr)
+    return blocks
 
 
 def count_of_blocks(s):
@@ -806,7 +810,7 @@ def fit(a):
     over = sum(b for _, b in growth) / max(1, sum(g for g, _ in growth))
     doc = a.doc or ("Fitted by agentx.py to %s (%d sessions): %d requests in %d chains; %.1f%% of continuing requests cut their chain "
                     "(trim) and the chain grows by %.0f%% of the corpus's prompt growth (the reply counted whole where the model kept "
-                    "less of it); sys_tokens the main agent's prefix (the prefix its cuts most often keep), sub_tokens the median prefix a "
+                    "less of it); sys_tokens the main agent's prefix (`--main-prefix`), sub_tokens the median prefix a "
                     "sub-agent's first prompt shares with its session, kind the chains' first prompts by the prefix they open with; keep not measured "
                     "(the proxy saw no engine)." % (
                         a.corpus.rsplit("/", 1)[-1], sessions, n, len({r["chain"] for r in rows}), 100 * rewrite, 100 * over))
@@ -1165,7 +1169,8 @@ def main():
     ap.add_argument("--abstract", default="lmcache_local_disk")
     ap.add_argument("--traces", type=int, default=10 ** 9, help="use the first N sessions")
     ap.add_argument("--main-prefix", type=count_of_blocks, metavar="BLOCKS",
-                    help="the blocks every session's first prompt shares, 0 for none (default: the length the main agents' cuts keep, when one stands out)")
+                    help="fit, holds, sessions: required: the blocks of 64 tokens every session's first prompt shares, its system prompt and tool definitions, 0 for none "
+                         "(511 for the AgentX corpus); without it the command stops and lists the likeliest")
     ap.add_argument("--bins", type=int, default=20)
     ap.add_argument("--turn-bins", type=int, default=100, help="shares of `turns`: the long sessions hold the prefix hits, so its tail needs resolving")
     ap.add_argument("--chunk-tokens", type=int, default=256)
@@ -1203,6 +1208,8 @@ def main():
         ap.error("fit, reference, log, and sessions need -o; holds needs --replay")
     if a.what == "log":                            # its one argument is the server's log
         return trim(a.corpus, a.out)
+    if a.what != "reference" and a.main_prefix is None:
+        a.main_prefix = unstated(ap, sessions_of(a.corpus))
     {"fit": fit, "reference": reference, "holds": holds, "sessions": sessions}[a.what](a)
 
 

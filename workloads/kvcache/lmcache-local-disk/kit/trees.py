@@ -2,7 +2,7 @@
 "Item 74: a session drawn as a tree of the corpus"):
 
   python3 read_agentx.py traces.jsonl -o trace.jsonl
-  python3 trees.py fit trace.jsonl -o trees.fit.json [--half even|odd] [--main-prefix BLOCKS] [--jobs N]
+  python3 trees.py fit trace.jsonl -o trees.fit.json --main-prefix BLOCKS [--half even|odd] [--jobs N]
 
 It reads the common prompt trace (`prompt_trace.py`) and knows no source's format. A session is a tree of nodes of
 three classes over one structure: the **main** session, its **sub**-agents, and the **helpers** of either, requests
@@ -22,8 +22,8 @@ its own, and never an event:
                    the blocks past what it keeps its first prompt shares with the sub-agent's before it (2026-12-28)
   shared           the sub-agents' shared prefix, in blocks
 
-and of all of them `main_prefix`, the blocks every session's first prompt shares, 0 when no length the main agents' cuts keep stands out
-(`agentx.most_kept`) and none is given (`--main-prefix`); `longest`, the longest prompt, in blocks; ~~`growth_tenths`, the main agent's plain steps
+and of all of them `main_prefix`, the blocks every session's first prompt shares, its system prompt and tool definitions: `--main-prefix`,
+511 for the AgentX corpus, 0 for none; without it the fit stops and lists the likeliest (`agentx.unstated`); `longest`, the longest prompt, in blocks; ~~`growth_tenths`, the main agent's plain steps
 by the tenth of its requests they fall in, over all of theirs;~~ `growth_edges` and `growth_bands`, a main agent's plain
 steps' growth by their request's index (each band's first, from 0) against their node's (2026-12-28); `helpers`, the groups one request sets off, drawn whole, at most 300 a class;
 `shapes`, a class's standardized waits and replies and its growth over its mean, 101 equal shares each or every value of
@@ -453,22 +453,31 @@ def count(x):
     return sum(map(count, x.values() if isinstance(x, dict) else x)) if isinstance(x, (dict, list)) else int(isinstance(x, (int, float)))
 
 
-def fit(path, half=None, jobs=1, main_prefix=None):
-    """The trees of the trace at `path` (`half` of them, by place, the main prefix still the whole trace's, or
-    `main_prefix` when given); and the line that says what the prefix rests on."""
+def header(path):
+    """The header of the trace at `path`, when the kit can fit it."""
     head, _ = prompt_trace.read(path)
     if head.get("block_tokens") != agentx.BLOCK:    # a chunk is PER blocks here and in the abstracts: one of other blocks planned the wrong I/O
         raise ValueError("its blocks are of %s tokens, and the kit replays blocks of %d" % (head.get("block_tokens"), agentx.BLOCK))
     if head["blocks"] == "trace":                   # a session's ids are its own here and in the abstracts
         raise ValueError(agentx.WHOLE)
-    kept, at, longest = {}, [], 0
+    return head
+
+
+def sessions_of(path):
+    """Each session of the trace at `path`, flattened."""
+    header(path)
+    for _, _, requests in prompt_trace.scan(path):
+        yield rows_of(requests)
+
+
+def fit(path, main_prefix, half=None, jobs=1):
+    """The trees of the trace at `path` (`half` of them, by place), their sessions sharing `main_prefix` blocks; and the line that says so."""
+    head, at, longest = header(path), [], 0
     for _, a, requests in prompt_trace.scan(path):
-        fl = rows_of(requests)
-        agentx.cuts(fl, kept)
-        longest = max(longest, agentx.longest_main(fl))
+        longest = max(longest, agentx.longest_main(rows_of(requests)))
         at.append(a)
-    prefix, said = agentx.most_kept(kept) if main_prefix is None else main_prefix, agentx.prefix_said(kept, main_prefix, longest)
-    work = [(path, a, prefix) for i, a in enumerate(at) if half is None or i % 2 == ("even", "odd").index(half)]
+    said = agentx.prefix_said(main_prefix, longest)
+    work = [(path, a, main_prefix) for i, a in enumerate(at) if half is None or i % 2 == ("even", "odd").index(half)]
     if jobs > 1 and len(work) > 1:
         with multiprocessing.Pool(jobs) as p:
             trees = p.map(_tree, work, chunksize=1)
@@ -481,7 +490,7 @@ def fit(path, half=None, jobs=1, main_prefix=None):
         m = t["main"]
         if m["growth"] is not None:
             m["growth"] = round(m["growth"] / band_mean(bands, m["requests"]), 3)
-    return {"aeiou_session_trees": 1, "source": head["source"], "half": half, "block_tokens": head["block_tokens"], "main_prefix": prefix,
+    return {"aeiou_session_trees": 1, "source": head["source"], "half": half, "block_tokens": head["block_tokens"], "main_prefix": main_prefix,
             "longest": longest, "growth_edges": list(GROWTH), "growth_bands": bands, "pos_edges": list(POS), "opening": opening, "shapes": shapes, "helpers": pools(trees), "trees": trees}, said
 
 
@@ -622,12 +631,14 @@ def main():
     s.add_argument("-o", "--out", required=True)
     s.add_argument("--half", choices=("even", "odd"), help="the sessions of even or odd place only, for a held-out check")
     s.add_argument("--main-prefix", type=agentx.count_of_blocks, metavar="BLOCKS",
-                   help="the blocks every session's first prompt shares (its system prompt and tools), 0 for none (default: the length the main agents' cuts "
-                        "keep, when one stands out); give `heldout.py --trace` the same")
+                   help="required: the blocks of 64 tokens every session's first prompt shares, its system prompt and tool definitions, 0 for none (511 for the "
+                        "AgentX corpus); without it the fit stops and lists the likeliest; give `heldout.py --trace` the same")
     s.add_argument("--jobs", type=int, default=len(os.sched_getaffinity(0)), help="processes (default: this host's CPUs)")
     a = p.parse_args()
     try:
-        f, said = fit(a.trace, a.half, a.jobs, a.main_prefix)
+        if a.main_prefix is None:
+            a.main_prefix = agentx.unstated(s, sessions_of(a.trace))
+        f, said = fit(a.trace, a.main_prefix, a.half, a.jobs)
     except ValueError as e:
         raise SystemExit("trees.py: %s: %s" % (a.trace, e))
     with open(a.out, "w") as o:                    # a tree a line, so that a diff names the tree it moved

@@ -2,7 +2,7 @@
 sent to a vLLM server as requests, each request's time to first token measured, so a case's floor, its compute
 constants, and its G1 can be judged against a real engine rather than the roofline and the model the case states.
 
-    python b200_load.py run --params CASE.params.json... --seed S [--fit trees.fit.json | --trace CORPUS]
+    python b200_load.py run --params CASE.params.json... --seed S [--fit trees.fit.json | --trace CORPUS --main-prefix BLOCKS]
                             [--url http://127.0.0.1:8000] [--model NAME] [--set NAME=VALUE]... [--vocab 200000]
                             [--metrics-every 10] [--metrics-url URL]... [--drain-s 900] [--procs 8] -o OUT.jsonl
     python b200_load.py compute [--url ...] [--model NAME] [--lengths 1024,...] [--contexts 65536,...]
@@ -13,7 +13,8 @@ constants, and its G1 can be judged against a real engine rather than the roofli
 
 `run`: the sessions are `heldout.point`'s with `--match` (`heldout.point_sessions`), the abstract's own at `--seed`
 (their arrivals and trees from the runner's keys), the generator's events drawn from `--fit` (the kit's
-`trees.fit.json`), or the corpus's own sessions with `--trace` (`read_agentx.py`'s common prompt trace). ARR =
+`trees.fit.json`), or the corpus's own sessions with `--trace` (`read_agentx.py`'s common prompt trace) and
+`--main-prefix`, the blocks they all start with (511 for the AgentX corpus; without it the command stops and lists the likeliest). ARR =
 sessions_copy × (W + M) ÷ life_s sessions arrive over [0, W + M) of the run's clock, real seconds from its start, as the
 abstract's do on its demand clock; the case's history must be 0 (an engine starts empty). A request is sent when every
 request it waits for (`after`) has ended and its delay has passed, on the run's clock: the loop is closed by the engine,
@@ -434,20 +435,24 @@ def run_status(counts, unseen):
     return 0 if not counts['errors'] else 3 if counts['errors'] * FEW <= counts['issued'] else 1
 
 
-def run(a):
+def run(a, parser, argv=None):
     P = heldout.case_params(a.params)
     P.update(overrides(a.set, P))
     if P['history_s']:
         raise SystemExit('b200_load.py: the case starts at a history of %s s; a real engine starts empty, give --set history_s=0' % P['history_s'])
     if not a.trace and not os.path.isfile(a.fit):
         raise SystemExit('b200_load.py: --fit %s: no such file' % a.fit)
+    if a.main_prefix is not None and not a.trace:
+        parser.error("--main-prefix is of a --trace's sessions; a fit holds its own")
     try:
+        if a.trace and a.main_prefix is None:
+            a.main_prefix = heldout.agentx.unstated(parser, heldout.sessions_of(a.trace) if os.path.isfile(a.trace) or not a.check else None, argv)
         D = None if a.trace else heldout.load_fit(a.fit)
         if a.check:                                 # a trace may not be there yet
             if a.trace and os.path.isfile(a.trace):
                 heldout.of_blocks(heldout.prompt_trace.read(a.trace)[0], a.trace)
             return 0
-        corpus = heldout.Corpus(a.trace) if a.trace else None
+        corpus = heldout.Corpus(a.trace, a.main_prefix) if a.trace else None
     except ValueError as e:
         raise SystemExit('b200_load.py: %s' % e) from None
     if corpus:
@@ -725,6 +730,9 @@ def main(argv=None):
     src.add_argument('--fit', default=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'trees.fit.json'),
                      help="the generator's fit (default the kit's trees.fit.json)")
     src.add_argument('--trace', help="the corpus's common prompt trace: its own sessions in place of the generator's")
+    r.add_argument('--main-prefix', type=heldout.agentx.count_of_blocks, metavar='BLOCKS',
+                   help="required with --trace: the blocks of 64 tokens every session's first prompt shares, its system prompt and tool definitions, "
+                        "0 for none (511 for the AgentX corpus); without it the command stops and lists the likeliest")
     r.add_argument('--set', action='append', default=[], metavar='NAME=VALUE', help="a load point's value in place of the case's")
     r.add_argument('--metrics-every', type=float, default=10.0, help='seconds between samples of /metrics (0: none)')
     r.add_argument('--metrics-url', action='append', default=[], help="another server's metrics to sample")
@@ -746,7 +754,7 @@ def main(argv=None):
     g.add_argument('log')
     g.add_argument('--params', nargs='+', required=True)
     a = ap.parse_args(argv)
-    return dict(run=run, compute=compute, summary=summary, g1=g1)[a.what](a)
+    return run(a, r, argv) if a.what == 'run' else dict(compute=compute, summary=summary, g1=g1)[a.what](a)
 
 
 if __name__ == '__main__':

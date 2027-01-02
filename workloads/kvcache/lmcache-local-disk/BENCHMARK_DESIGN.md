@@ -172,6 +172,8 @@ closer one. That detours are tools' own requests is a guess: the corpus has no t
 - ~~`tenths`: the main agent's growth by tenth of its session.~~ `growth_edges` and `growth_bands`
   (built 2026-12-28): the main agent's growth by its request's index (4.5).
 - `cap`: the longest prompt.
+- `mb`: the blocks of the shared system prompt. ~~Fitted~~ stated to the fit (`--main-prefix`, 511 for this corpus;
+  since 2027-01-01), since a trace whose block ids are each session's own cannot show it.
 - `human_ms`: the boundary between the two modes, 4.3.
 
 **4.3 A main agent's waits come in two modes** (built on `item74-two-mode-wip`, not yet merged). The waits between a main agent's requests mix a

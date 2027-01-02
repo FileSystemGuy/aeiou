@@ -16,11 +16,11 @@ user meets it, or rare. One that is fixed is struck through, with its commit.
 - S1 rare, `digest`: near the half of the rule of `RC11_BUG_LOG.md` 3, two captures of one program can get
   different verdicts (`iter_batches` of 10 columns in 3 row groups: a set in 4 runs of 13, and exact
   then), and `compare` of them says DIFFERENT.
-- S1, the KV fit's shared prompt is a judgement: a false length can still be taken where contexts have one
+- ~~S1, the KV fit's shared prompt is a judgement: a false length can still be taken where contexts have one
   fixed size and are edited, where one edited session is forked to several ids, where a trace has two
   prompts, or where two sessions have 50 cuts or more to one length and too few others cut to theirs; and none is taken where fewer than four sessions go back to it. The line printed says which,
   and `--main-prefix N` states it. The corpus's own 511 blocks rest on 134 cuts, 133 of them in one of its
-  sessions: for the refit of the growth model.
+  sessions: for the refit of the growth model.~~ Asked for, not judged, since 2027-01-01, RC13; that the corpus's own 511 rest on those cuts still stands.
 - S1 rare, export: a file opened `O_RDWR|O_CREAT` whose name another process removes or renames before the
   first read shows its bytes stays in `creates`, as in v0.10.7. So does one that `mv tmp state.json` covers
   where no earlier call names it (§13 says so). Use `--clean-namespaces` on a copy.
@@ -56,5 +56,5 @@ user meets it, or rare. One that is fixed is struck through, with its commit.
 - S3 rare: `hops.py --params` drops the remainder of queries by threads without a word (10 on 8: 8).
 - S3 rare: `aeiou-params safetensors --column` cuts a fused mixture-of-experts tensor by expert, where an engine
   cuts within each: the bytes are right, their places and the number of reads are not.
-- S3 rare: `b200_load.py --trace` prints the line on the shared prompt, which names `--main-prefix`, and has no such
-  option: state it to `trees.py fit --main-prefix N` and give `b200_load.py` that `--fit`.
+- ~~S3 rare: `b200_load.py --trace` prints the line on the shared prompt, which names `--main-prefix`, and has no such
+  option: state it to `trees.py fit --main-prefix N` and give `b200_load.py` that `--fit`.~~ It has the option since 2027-01-01, RC13.
