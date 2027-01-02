@@ -976,10 +976,14 @@ of each node's trace and offset. A set's requests are not read as one: read a no
   (`opens_linked_to_write`), `digest` calls no save `kept`. A root whose every open led out of it is
   refused. A working directory entered by a link's name (`cd /data/x`) has its own from the first
   call after that shows it: every one with `-y` that names a file by `AT_FDCWD`, as each program's
-  start does, or, without `-y`, a `getcwd`; relative names are then that directory's. The names
-  calls gave before that, and whole names by the link (`mkdir /data/x/out`), are warned of (and
-  noted, `names_through_a_link`), and so is a directory entered by a name that leads to the root
-  and led out of it (`directories_linked_out_of_root`).
+  start does, or, without `-y`, a `getcwd`; relative names are then that directory's. What
+  calls made, renamed, or removed by a relative name before that, or by the link's whole name
+  (`mkdir /data/x/out`), is left out, or counted under the link's name, and warned of with the first
+  such name (and noted, `names_through_a_link`); after a rename or a removal of these
+  (`renames_and_removals_through_a_link`) an export lists all that the trace made as `in_doubt`, so
+  `--clean-namespaces` removes none of it, for a person's file may have been taken. A directory
+  entered by a name that leads to the root, and led out of it, is warned of too
+  (`directories_linked_out_of_root`).
 - **--exclude** *GLOB*
 
   Leave out paths whose part below the root matches *GLOB*, whatever the trace is: an

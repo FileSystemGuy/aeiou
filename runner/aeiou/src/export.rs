@@ -1675,7 +1675,10 @@ impl Exporter {
         let plan = Plan { t0: self.t0, positioned: self.opens.iter().map(|o| o.multi || o.pinned).collect(), cleared: self.opens.iter().map(|o| o.cleared && !o.again).collect(), rets: self.rets.clone(), ats: self.ats.clone(), dropped: self.dropped.clone(), synth, beside, moved: self.moves.keys().copied().collect(), ids: self.ids() };
         let mut creates: Vec<(&String, usize)> = self.creates.iter().map(|(p, c)| (p, c.0)).collect();
         creates.sort_unstable_by_key(|c| c.1);
-        let (doubt, sure): (Vec<_>, Vec<_>) = creates.into_iter().partition(|c| self.in_doubt.contains_key(c.0));
+        // a rename or a removal by a link's name, left out, may have taken a person's file, whose name, or
+        // one it came to since, the trace then made: none is surely its own (RC13)
+        let lost = source_notes.contains_key(crate::strace::LINKED_TAKES);
+        let (doubt, sure): (Vec<_>, Vec<_>) = creates.into_iter().partition(|c| lost || self.in_doubt.contains_key(c.0));
         let header = json!({
             "aeiou_trace": TRACE_FORMAT,
             "source": source,

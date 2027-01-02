@@ -3574,7 +3574,9 @@ empty file is then removed by the option; none of the three counts in a capture 
 (a rename of a link the trace made, `ln -sfn`'s, is no such rename since 2027-01-01, RC12, for it brings no file: only what the trace then
 makes at the name that link took, where a replay still has what was there, is in doubt, unless the trace had made or been shown that): absent
 before a run as those of `creates`, never removed for it, and refused as perhaps the person's own (not with the option where that
-empties an output namespace's root it is in, or another trace of the abstract made it). Since 2027-01-01 (RC10) an `io_uring` under
+empties an output namespace's root it is in, or another trace of the abstract made it). Since 2027-01-02 (RC13) all
+that the trace made is there where a rename or a removal by the name of a symbolic link, which the export leaves out
+(its note `renames_and_removals_through_a_link`), may have taken a person's file of one of these names. Since 2027-01-01 (RC10) an `io_uring` under
 `strace` is a reason for doubt only where it may have done I/O: a ring the kernel polls (`SQPOLL`) or whose flags the trace does not print,
 or any ring from the first `io_uring_enter` that submits something, whatever it submits, for that is not shown (libuv, in Node and in
 torch's TCPStore, submits `epoll_ctl`s alone unless told otherwise, which its source says and no `strace` does). And where a call showed the

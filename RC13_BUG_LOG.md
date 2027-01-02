@@ -223,3 +223,31 @@ each mending. A fix that moves a published number is not here until the user has
   fails on the first fix and passes after the second. 400 random programs that swap directories,
   each stopped at six points and then run with the option: in the 132 that differed from
   v0.10.9, no file of the person's that the program keeps was lost, and none is newly listed.
+
+## 13. After a `cd` through a symbolic link, renames, removals, and mkdirs by relative names were dropped with no word
+
+- **Level:** S1, common
+- **Where:** `runner/aeiou/src/strace.rs`, `chdir` in `Tracer::call()`, and `cwd_of()`
+- **Found by:** The replay finder, finding 1
+- **Defect:** Strace prints `chdir("/data/x")` as called and every `AT_FDCWD<...>` after by the
+  directory's own name; the tool kept the first, so calls with no directory argument went
+  outside --root (6 renames and 4 unlinks of 10 gone from metrics, digest, and export, and the
+  replay left another tree with exit 0), or, for a link inside the root, to a second name no
+  tree has.
+- **Fix:** The directory is the one the trace names it by, at the first call that does (without
+  -y, at a `getcwd`, where that brings it to a root). Names given before that, and whole names
+  by the link, are counted and warned of (`names_through_a_link`), and so is a directory led out
+  of a root (`directories_linked_out_of_root`). The first fix looked through every link for each
+  directory; the second looks up each link's names, and its warning gives the first name and
+  counts only calls that made, renamed, or removed something.
+- **Evidence:** Twelve real jobs (bash, pushd, subshell, Python, a thread, `fchdir`), straced
+  with and without -y: with -y every rename and unlink by a relative name is counted in the
+  eleven whose --root is the real name, and the twelfth, --root by the link, is refused; the
+  replay leaves the program's tree in nine, and the other two (a mkdir right after the chdir,
+  and a mkdir and an mv by the link's whole name) are warned of and not replayed right.
+  `a_cd_through_a_link_leaves_relative_names_under_the_directory_s_own` and
+  `a_directory_s_other_name_that_no_link_gave_is_no_link` fail before and pass after. A trace of
+  1,000,000 lines with 125,000 directories each entered by a link: metrics 76 s after the first
+  fix, about as v0.10.9 after the second;
+  `many_directories_entered_by_a_link_are_read_in_a_time_that_grows_with_them` took 197 s before
+  it and passes after.

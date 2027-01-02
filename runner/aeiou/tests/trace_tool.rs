@@ -3261,7 +3261,7 @@ fn a_cd_through_a_link_leaves_relative_names_under_the_directory_s_own() {
         assert_eq!((&v["notes"]["names_through_a_link"], &v["notes"]["opens_linked_to_write"]), (&json!(names), &writes), "{first}");
         for cmd in ["metrics", "export", "digest"] {
             let err = run(cmd, &t, "/r").2;
-            assert!(err.contains(&format!("{names} name(s) that calls gave")) && err.contains("readlink -f"), "{cmd} {first}: {err}");
+            assert!(err.contains(&format!("{names} name(s) that calls gave")) && err.contains(if names == 1 { "`/l/new` the first" } else { "`/l/a` the first" }) && err.contains("readlink -f"), "{cmd} {first}: {err}");
         }
     }
     // --root by the link's name, of a bare trace: no descriptor is under it
@@ -3274,6 +3274,82 @@ fn a_cd_through_a_link_leaves_relative_names_under_the_directory_s_own() {
     assert_eq!([&counts(&t)["total"]["counts"]["rename"], &counts(&t)["total"]["counts"]["open"]], [3, 3]);
     let v: Value = serde_json::from_str(&run("metrics", &t, "/l").1).unwrap();
     assert_eq!([&v["total"]["counts"]["rename"], &v["total"]["counts"]["open"]], [3, 3], "{v}");
+}
+
+/// A rename or a removal by a link's name, left out of the export, may have taken a person's file whose
+/// name the trace then made: nothing is listed as surely the trace's (RC13, S1: the run advised
+/// --clean-namespaces, which removed the person's file), however the link was shown and whenever.
+#[test]
+fn a_file_taken_by_a_link_s_name_is_never_the_trace_s() {
+    let make = |by: &str| [format!("7 openat(AT_FDCWD</r>, \"{by}in\", O_WRONLY|O_CREAT|O_TRUNC, 0666) = 3</r/in>"), "7 close(3</r/in>) = 0".to_string()];
+    let job = |first: &[&str], by: &str| first.iter().map(|l| format!("7 {l}")).chain(make(by)).collect::<Vec<_>>();
+    let text = |l: &[String]| l.iter().enumerate().map(|(i, l)| l.split_once(' ').map(|(p, c)| format!("{p} {} {c} <0.000010>\n", &at_us(i)[3..])).unwrap()).collect::<String>();
+    let none = json!([]);
+    for (tag, first, by, doubt, takes) in [
+        ("before the directory is shown", &["chdir(\"/l\") = 0", "rename(\"in\", \"in.old\") = 0"][..], "", true, 2),
+        ("removed", &["chdir(\"/l\") = 0", "unlink(\"in\") = 0"], "", true, 1),
+        ("by `..`", &["chdir(\"/h/l/d\") = 0", "chdir(\"..\") = 0", "unlink(\"in\") = 0"], "", true, 1),
+        ("whole", &["chdir(\"/l\") = 0", "openat(AT_FDCWD</r>, \"/etc/x\", O_RDONLY) = 3</etc/x>", "renameat2(AT_FDCWD</r>, \"/l/in\", AT_FDCWD</r>, \"/l/in.old\", RENAME_NOREPLACE) = 0"], "", true, 2),
+        ("whole, and no cd", &["rename(\"/l/in\", \"/l/in.old\") = 0"], "/l/", true, 2),
+        ("whole, of a directory above", &["chdir(\"/l/d\") = 0", "openat(AT_FDCWD</r/d>, \"/etc/x\", O_RDONLY) = 3</etc/x>", "rename(\"/l/in\", \"/l/in.old\") = 0"], "/r/", true, 2),
+        ("and the link is gone after", &["chdir(\"/l\") = 0", "openat(AT_FDCWD</r>, \"/etc/x\", O_RDONLY) = 3</etc/x>", "unlink(\"/l/in\") = 0", "unlink(\"/l\") = 0", "mkdir(\"/l\", 0777) = 0", "unlink(\"/l/y\") = 0"], "", true, 1),
+        ("refused", &["chdir(\"/l\") = 0", "rename(\"in\", \"in.old\") = -1 ENOENT (No such file or directory)"], "", false, 0),
+        ("looked at", &["chdir(\"/l\") = 0", "stat(\"/l/in\", {st_mode=S_IFREG|0644, st_size=3, ...}) = 0"], "", false, 0),
+        ("beside the link", &["openat(AT_FDCWD</h>, \"/h/f\", O_RDONLY) = 3</h/f>", "chdir(\"/h/r\") = 0", "unlink(\"/h/z\") = 0"], "", false, 0),
+    ] {
+        let (x, err) = exported("linked-takes", text(&job(first, by)).as_bytes(), "/r");
+        let h = &x[0];
+        let listed = (h["creates"].clone(), h.get("in_doubt").unwrap_or(&none).clone());
+        assert_eq!(listed, if doubt { (json!([]), json!(["in"])) } else { (json!(["in"]), json!([])) }, "{tag}: {h}");
+        assert_eq!(h["notes"]["renames_and_removals_through_a_link"].as_u64().unwrap_or(0), takes, "{tag}: {h}");
+        assert_eq!(err.contains("--clean-namespaces removes nothing"), doubt, "{tag}: {err}");
+        assert!(doubt || !err.contains("name(s) that calls gave"), "{tag}: {err}");
+    }
+    // `/h/r` leads to `/m/r`, and the link is `/h` or `/h/r`: not `/h` where the kernel names a file in it
+    for (other, takes) in [("/h/f", Value::Null), ("/m/f", json!(1))] {
+        let t = [format!("7 openat(AT_FDCWD</m>, \"{other}\", O_RDONLY) = 3<{other}>"), "7 chdir(\"/h/r\") = 0".into(), "7 openat(AT_FDCWD</m/r>, \"/m/g\", O_RDONLY) = 3</m/g>".into(), "7 unlink(\"/h/z\") = 0".into()];
+        assert_eq!(exported("which-link", text(&t).as_bytes(), "/m").0[0]["notes"]["renames_and_removals_through_a_link"], takes, "{other}");
+    }
+    // `/h` was a directory, and the trace then made it a link: the removal is told, or is the export's
+    let t = ["7 openat(AT_FDCWD</m>, \"/h/f\", O_RDONLY) = 3</h/f>", "7 rename(\"/h\", \"/o\") = 0", "7 symlink(\"/m\", \"/h\") = 0", "7 chdir(\"/h/r\") = 0", "7 openat(AT_FDCWD</m/r>, \"/m/g\", O_RDONLY) = 4</m/g>", "7 unlink(\"/h/z\") = 0"].map(String::from);
+    let (x, _) = exported("made-link", text(&t).as_bytes(), "/m");
+    let told = x[0]["notes"]["renames_and_removals_through_a_link"] == 1;
+    assert!(told || x.iter().any(|l| l["op"] == "unlink" && l["path"] == "z"), "{x:?}");
+    // the person's file of a tree like the program's is there after the run that refuses it
+    let d = tmp("linked-takes-run");
+    let (t, x, root) = (d.join("t.txt"), d.join("x.jsonl"), d.join("root"));
+    std::fs::write(&t, text(&job(&["chdir(\"/l\") = 0", "rename(\"in\", \"in.old\") = 0"], ""))).unwrap();
+    assert!(tool(&["export", s(&t), "--root", "/r", "-o", s(&x)]).status.success());
+    std::fs::write(d.join("t.ast.json"), json!({"ast": "0.36", "name": "t", "doc": "t", "params": {}, "datasets": {}, "actors": {"app": {"count": 1, "body": [{"trace": {"file": "x.jsonl", "sha256": sha256_of(&x)}}]}}}).to_string()).unwrap();
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(root.join("in"), b"mine").unwrap();
+    for option in [&[][..], &["--clean-namespaces"]] {
+        let o = Command::new(env!("CARGO_BIN_EXE_aeiou")).args(["run", s(&d.join("t.ast.json")), "--replicas", "1", "--no-drop-caches", "--time-scale", "0", "--root", s(&root)]).args(option).env_remove("AEIOU_CONFIG").output().unwrap();
+        let err = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert!(!o.status.success() && err.contains("may be your own") && err.contains("by the name of a symbolic link") && !err.contains("or pass --clean"), "{err}");
+        assert_eq!(std::fs::read(root.join("in")).unwrap(), b"mine");
+    }
+}
+
+/// The links are looked up, not each tried for each directory (RC13: 125,000 took 76 s).
+#[test]
+fn many_directories_entered_by_a_link_are_read_in_a_time_that_grows_with_them() {
+    let d = tmp("many-links");
+    let f = d.join("t.txt");
+    let mut t = String::new();
+    for i in 0..60_000 {
+        let p = 1000 + i;
+        // a link each
+        for c in [format!("chdir(\"/l/s{i}\") = 0"), "mkdir(\"m\", 0777) = 0".to_string(), format!("newfstatat(AT_FDCWD</r/t{i}>, \"b\", 0x7, 0) = 0")] {
+            t += &format!("{p} 1700000000.000001 {c} <0.000010>\n");
+        }
+    }
+    std::fs::write(&f, t).unwrap();
+    let from = std::time::Instant::now();
+    let o = tool(&["metrics", s(&f), "--root", "/r"]);
+    let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(v["notes"]["names_through_a_link"], 60_000, "{}", v["notes"]);
+    assert!(from.elapsed().as_secs() < 12, "{:?}", from.elapsed());
 }
 
 /// What may print another directory than the one held and is no link's: a rename in flight, another

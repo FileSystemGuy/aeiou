@@ -1785,7 +1785,8 @@ fn check_kept<'t>(tf: &'t TraceFile, place: &(impl Place + ?Sized), creates: boo
             let was = was.map_or(String::new(), |n| format!(" (it is {len} bytes, and the one the trace may have found was {n}: put that back, if it is yours)"));
             let ring = if tf.header.notes.contains_key("not_counted:io_uring_setup") { ". An io_uring of the program's, whose requests strace does not show, can be why: a capture with --source ebpf shows them" } else { "" };
             let swap = if tf.header.notes.contains_key("not_exported:renameat2:RENAME_EXCHANGE") { ". A name it exchanged with another (RENAME_EXCHANGE), which a replay leaves out, may hold what that one held" } else { "" };
-            bail!("trace `{}`: {} ({at}) exists, and the trace writes to a file it found there or made, and does not show which: it may be your own, so --clean-namespaces does not remove it, unless another trace of this abstract makes it or it is in an output namespace's root. Remove it if a replay left it; else move it aside, or replay on a copy without it{was}{ring}{swap}", tf.name, p);
+            let link = if tf.header.notes.contains_key(crate::strace::LINKED_TAKES) { ". The program renamed or removed files by the name of a symbolic link, which the trace file leaves out, so what was there may have been yours, and the replay is not the program's: capture it again with the program given its directories by their own names" } else { "" };
+            bail!("trace `{}`: {} ({at}) exists, and the trace writes to a file it found there or made, and does not show which: it may be your own, so --clean-namespaces does not remove it, unless another trace of this abstract makes it or it is in an output namespace's root. Remove it if a replay left it; else move it aside, or replay on a copy without it{was}{ring}{swap}{link}", tf.name, p);
         }
     }
     Ok(absent)
