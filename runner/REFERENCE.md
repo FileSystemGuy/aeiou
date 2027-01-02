@@ -3409,7 +3409,9 @@ back before the second.
   the new name; `mv out out.old` of what was there before moves the application's own data, also (since 2027-01-01, RC10) where
   another process's `mkdir out` began after it and returned first, as far as the trace does not show `out` to have been its own before. What a rename
   brought that returned only after the trace had renamed that name on is taken to have gone along, in whatever order renames that overlapped may have been done, so the name it went to is the application's data too, or in doubt as the file brought is; one
-  that was refused brought nothing (a worker's that lost a job to another). That
+  that was refused brought nothing (a worker's that lost a job to another). What the trace had made in a
+  directory that it then replaced with its own file or directory stays listed (since 2027-01-01, RC13): a replay
+  stopped before that leaves it. That
   destination is in the header's **`moved_to`** instead (absent when there is none): it must not exist
   before the run, and `--clean-namespaces` never removes it. The header's **`marked`** (2027-01-01, RC12; an object log's
   export, absent when there is none) is each prefix the trace put a directory's marker at, an empty object whose key ends

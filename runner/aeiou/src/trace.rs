@@ -1814,7 +1814,8 @@ pub fn clean(tf: &TraceFile, place: &(impl Place + ?Sized)) -> Result<usize> {
                 r => r,
             },
             Ok(_) => std::fs::remove_file(&full),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            // (below a name that is a file by now, which was a directory: gone with it, RC13)
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound || e.kind() == std::io::ErrorKind::NotADirectory => continue,
             Err(e) => Err(e),
         };
         r.with_context(|| format!("trace `{}`: removing {}", tf.name, full.display()))?;

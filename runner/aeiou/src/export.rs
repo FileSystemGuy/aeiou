@@ -1340,7 +1340,10 @@ impl Exporter {
         // what was listed at the new name and below it is there no more
         let here: HashSet<&str> = own.iter().map(|o| o.0.as_str()).collect();
         let listed = self.creates.contains_key(to);
-        for k in under(&self.creates, to).into_iter().filter(|k| !here.contains(k.as_str())) {
+        // (but what the trace's own, with nothing else in it, replaced, was the trace's, removed by then:
+        // a replay stopped before that leaves it, RC13)
+        let whole = here.contains(to) && brought.is_empty();
+        for k in under(&self.creates, to).into_iter().filter(|k| !whole && !here.contains(k.as_str())) {
             self.creates.remove(&k);
         }
         self.brought.extend(brought.into_iter().map(|k| (k, ())));

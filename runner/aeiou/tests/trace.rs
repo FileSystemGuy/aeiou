@@ -334,6 +334,44 @@ fn clean_namespaces_keeps_what_the_trace_did_not_make() {
     }
 }
 
+/// A name that is a directory and later a file, made there or renamed there (RC13): the option stopped with
+/// "Not a directory" at what the directory had held, some already removed; and what an interrupted replay left
+/// of the directory was refused, the export not listing it. A person's file in it is still refused.
+#[test]
+fn a_directory_that_becomes_a_file_is_cleaned_at_any_point() {
+    let d = tmpdir("dir-to-file");
+    let made = ["mkdir(\"/d/work\", 0777) = 0", "openat(AT_FDCWD</d>, \"/d/work/w\", O_WRONLY|O_CREAT|O_TRUNC, 0666) = 3</d/work/w>", "close(3</d/work/w>) = 0", "unlink(\"/d/work/w\") = 0", "rmdir(\"/d/work\") = 0"];
+    let file = |n: &str| [format!("openat(AT_FDCWD</d>, \"/d/{n}\", O_WRONLY|O_CREAT|O_TRUNC, 0666) = 3</d/{n}>"), format!("close(3</d/{n}>) = 0")];
+    for (tag, last) in [("made", file("work").to_vec()), ("renamed", [&file("tmp")[..], &["rename(\"/d/tmp\", \"/d/work\") = 0".to_string()]].concat())] {
+        let text: String = made.iter().map(|c| c.to_string()).chain(last).enumerate().map(|(i, c)| format!("7 1700000000.{:06} {c} <0.000010>\n", i * 1000)).collect();
+        let mut out = Vec::new();
+        aeiou::export::strace(&|| Ok(Box::new(text.as_bytes())), "/d", &[], None, &mut out).unwrap();
+        let p = abstract_with(&d, std::str::from_utf8(&out).unwrap(), Some(1));
+        let root = d.join(tag);
+        std::fs::create_dir_all(&root).unwrap();
+        let run = || {
+            let o = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou"))
+                .args(["run", p.to_str().unwrap(), "--replicas", "1", "--root", root.to_str().unwrap(), "--clean-namespaces", "--no-drop-caches", "--time-scale", "0"])
+                .env_remove("AEIOU_CONFIG").output().unwrap();
+            (o.status.success(), String::from_utf8_lossy(&o.stderr).to_string())
+        };
+        for pass in 0..2 {
+            let (ok, e) = run();
+            assert!(ok && root.join("work").is_file(), "{tag} {pass}: {e}");
+        }
+        // stopped while the directory stood
+        std::fs::remove_file(root.join("work")).unwrap();
+        std::fs::create_dir(root.join("work")).unwrap();
+        std::fs::write(root.join("work/w"), b"").unwrap();
+        std::fs::write(root.join("work/mine"), b"mine").unwrap();
+        let (ok, e) = run();
+        assert!(!ok && e.contains("work") && e.contains("exists, and the trace creates it") && root.join("work/mine").exists() && root.join("work/w").exists(), "{tag}: {e}");
+        std::fs::remove_file(root.join("work/mine")).unwrap();
+        let (ok, e) = run();
+        assert!(ok && root.join("work").is_file(), "{tag}: {e}");
+    }
+}
+
 /// A run that is refused for what is under the root has removed nothing with `--clean-namespaces`,
 /// of this trace's or another's (RC8: the trace's other files went first).
 #[test]
