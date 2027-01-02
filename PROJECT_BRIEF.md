@@ -2853,7 +2853,9 @@ numbers; the order is this note's.
     turns on what is under test. Either each behavior is a workload of its own, compared with its like only,
     or one is fixed for every system by the application's own option
     (`--safetensors-load-strategy=prefetch`), which then is a run few users of the other file systems have.
-    No choice is made; the WG's to make.
+    No choice is made; the WG's to make. The debate, with the user's question (how does this
+    differ from an application that finds `io_uring` and uses it?), the answer, and the ways seen:
+    `DESIGN_REVIEW.md` §3.100, "Debate, open: an application that changes its I/O by the storage it finds".
 
 ## 7. Environment
 

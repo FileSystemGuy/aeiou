@@ -19800,3 +19800,40 @@ files, whole Parquet on Arrow's threads, `.h5` of many datasets, zip members in 
   the others are beside it. Joining them needs a rule for which questions the joined site has.
 - **`kind`:** a phase may hold a set and such a site. An answer then names which, and one that does not is the
   set's, so no answers file made before changes its effect.
+
+**Debate, open: an application that changes its I/O by the storage it finds (raised by the user
+2027-01-01, of vLLM's reads on NFS and Lustre; nothing decided; brief item 104).** vLLM 0.30 looks up the
+file system a model is on, and on `nfs`, `nfs4`, and `lustre`, where the model fits in 90 % of the free
+memory, its own threads also `read` every shard whole in 16 MiB blocks. Elsewhere it does not.
+- **First question, the user's:** is that below the interposition line, and so the system under test's
+  matter? "We care about what POSIX (or AIO or io_uring) operations the application does"; if the system
+  under test decides to read the whole file ahead, that is up to it. Answer, from vLLM's source: the calls
+  are `open` and `read` in vLLM's own Python (`_prefetch_checkpoint`, `weight_utils.py`), which an
+  `LD_PRELOAD` shim would see, so they are the application's. Read-ahead by the kernel or the NFS client
+  would be the system's, as the user says.
+- **The user's nuance:** "we should be very careful when we propose to reach into the application and
+  change its behavior. What is the difference between an application that detects that io_uring is
+  supported and then decides to use it instead of system calls versus vLLM's NFS/Lustre optimization?"
+- **The response: none in kind.** Both are the application looking at where it runs and choosing, and both
+  are above the line. Three things differ in practice:
+
+  | | choosing `io_uring` | vLLM on NFS or Lustre |
+  |---|---|---|
+  | what changes | how reads are issued: normally the same files, offsets, and bytes, often more at once | which reads are issued: up to one more pass over the whole model |
+  | what triggers it | usually the client's kernel, which can be held constant | the file system's type, which is part of the system under test |
+  | effect on comparing | every system can still be given the same operations | two systems get different amounts of work |
+
+  The third row is the trouble, not the first two: CLOSED means the same operations for every system. The
+  line blurs: an application that uses `io_uring` or `O_DIRECT` only where the file system supports it
+  reacts to the system under test too. aeiou already treats the milder case strictly (§3.48): a run uses
+  the traced application's API, and one under another API is another workload.
+- **Ways seen.** (a) Fix one behavior for every system by the application's own option
+  (`--safetensors-load-strategy=prefetch`). vLLM is not modified, but other file systems then run what few
+  of their users run. Claude proposed this first and withdrew it on the user's caution. (b) Model what the
+  application does by default on each kind of storage, as separate workloads, never compared with each
+  other. Claude's preference now; its cost is that results on NFS and on a local disk cannot be ranked
+  together for that workload. (c) Not examined: give the same work above the choice (the model's bytes in
+  memory, by a deadline) and let the operations follow, as the KV workload is compared by its demand.
+- **Open, for the user and the WG:** which of these; and the general rule, since other applications will
+  adapt too: what an application may look at (kernel, memory, file system type, supported flags) before
+  its choice makes another workload.
