@@ -1300,6 +1300,15 @@ struct Led<'p, P: Place + ?Sized> {
     bases: HashMap<String, PathBuf>,
 }
 
+/// What a call does at a path: takes away or changes what is there, makes what is not, or puts there what it
+/// takes from another path (a rename's second).
+#[derive(Clone, Copy, PartialEq)]
+enum At {
+    Takes,
+    Makes,
+    Lands,
+}
+
 /// Where a walk ended, and the link that led out on the way with where it leads.
 type Walked = (PathBuf, Option<(PathBuf, PathBuf)>);
 
@@ -1391,7 +1400,7 @@ impl<'p, P: Place + ?Sized> Led<'p, P> {
 
     /// Refuses a change of `p`, by a call that returned `ret` in the trace, that a link leads out of `p`'s
     /// place; else its name by where it is. `last`: the call follows a link at `p` itself.
-    fn check(&mut self, tf: &TraceFile, p: &str, last: bool, ret: &Ret) -> Result<Option<String>> {
+    fn check(&mut self, tf: &TraceFile, p: &str, does: At, last: bool, ret: &Ret) -> Result<Option<String>> {
         if self.place.object(p).is_some() || p == self.base(p).0 {
             return Ok(None);
         }
@@ -1410,10 +1419,16 @@ impl<'p, P: Place + ?Sized> Led<'p, P> {
         if name.is_some() {
             return Ok(name);
         }
-        // one refused then, that what is there refuses again, changes nothing
+        // one refused then, that what is there, or the lack of it, refuses again, changes nothing
         if let Ret::Err(e) = ret {
-            let there = std::fs::symlink_metadata(&at).is_ok();
-            if e.iter().any(|e| e == if there { "EEXIST" } else { "ENOENT" }) {
+            let there = |at: &Path| std::fs::symlink_metadata(at).is_ok();
+            let again = |e: &String| match e.as_str() {
+                "ENOENT" if does == At::Takes => !there(&at),
+                "ENOENT" => !at.parent().is_some_and(there),
+                "EEXIST" => does == At::Makes && there(&at),
+                _ => false,
+            };
+            if e.iter().any(again) {
                 return Ok(None);
             }
         }
@@ -1442,31 +1457,39 @@ impl<'p, P: Place + ?Sized> Led<'p, P> {
         for op in tf.lines.iter().flat_map(|l| l.op.members()) {
             match op {
                 LineOp::Open { fd, path, flags, ret, .. } if written.contains(fd) || flags.iter().any(|f| matches!(f, OpenFlag::CREAT | OpenFlag::TRUNC)) => {
-                    if let (Some(n), Ret::Int(_)) = (self.check(tf, path, follows(op), ret)?, ret) {
+                    if let (Some(n), Ret::Int(_)) = (self.check(tf, path, if flags.contains(&OpenFlag::CREAT) { At::Makes } else { At::Takes }, follows(op), ret)?, ret) {
                         self.absent.remove(&n);
                     }
                 }
                 LineOp::Truncate { path, ret, .. } => {
-                    self.check(tf, path, true, ret)?;
+                    self.check(tf, path, At::Takes, true, ret)?;
                 }
                 LineOp::Unlink { path, ret } => {
-                    if let (Some(n), Ret::Int(_)) = (self.check(tf, path, false, ret)?, ret) {
+                    if let (Some(n), Ret::Int(_)) = (self.check(tf, path, At::Takes, false, ret)?, ret) {
                         self.gone.extend(self.names.input(&n));
                         self.absent.insert(n);
                     }
                 }
                 LineOp::Rmdir { path, ret } => {
-                    self.check(tf, path, false, ret)?;
+                    self.check(tf, path, At::Takes, false, ret)?;
                 }
                 LineOp::Mkdir { path, ret, .. } => {
-                    if let (Some(n), Ret::Int(_)) = (self.check(tf, path, false, ret)?, ret) {
+                    if let (Some(n), Ret::Int(_)) = (self.check(tf, path, At::Makes, false, ret)?, ret) {
                         self.names.make(&n);
                         self.changed(&n);
                         self.absent.remove(&n);
                     }
                 }
                 LineOp::Rename { path, to, ret } => {
-                    let (from, to) = (self.check(tf, path, false, ret)?, self.check(tf, to, false, ret)?);
+                    let from = self.check(tf, path, At::Takes, false, ret)?;
+                    // nor does one of what is not there, as it was not then, whatever it was to go to
+                    if let Ret::Err(e) = ret {
+                        let none = |n: &String| self.names.input(n).is_some_and(|was| std::fs::symlink_metadata(self.place.at(&was)).is_err());
+                        if e.iter().any(|e| e == "ENOENT") && from.as_ref().is_none_or(none) {
+                            continue;
+                        }
+                    }
+                    let to = self.check(tf, to, At::Lands, false, ret)?;
                     if let (Some(from), Some(to), Ret::Int(_)) = (from, to, ret) {
                         if from != to && !self.absent.contains(&from) {
                             self.names.rename(&from, &to);
@@ -1502,7 +1525,7 @@ pub fn check_links(ast: &Ast, traces: &[&Arc<TraceFile>], place: &(impl Place + 
         let mut led = Led::new(place);
         // one that is not there is not removed, and is made by a line below
         for p in tf.made() {
-            led.check(tf, p, false, &Ret::Err(vec!["ENOENT".to_string()]))?;
+            led.check(tf, p, At::Takes, false, &Ret::Err(vec!["ENOENT".to_string()]))?;
         }
         led.pass(tf)?;
     }

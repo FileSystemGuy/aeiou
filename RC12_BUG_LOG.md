@@ -221,3 +221,34 @@ each mending. A fix that moves a published number is not here until the user has
   d.py plink2: the old binary removed the file, the new one leaves the tree untouched. In place
   with the option: twolatest runs to the program's tree; latest, where v0.10.8 removed run_N and
   stopped half way, is refused with the tree untouched.
+
+## 12. A replay on a copy followed a symbolic link out of --root and removed the original's files
+
+- **Level:** S1, common
+- **Where:** runner/aeiou/src/trace.rs (check_links, Led), main.rs, endpoint.rs (Place::base),
+  run.rs
+- **Found by:** Round 11, findings/delete.md 1; the mends: reviews/delete.md G1, G4, G5, G6 and
+  cost (the attacker), and the random trees (the fixer)
+- **Defect:** A person's `ck -> /scratch/ck` is copied by `cp -a` as it is. The run joined the
+  trace's path to --root and the kernel followed the link, so an unlink, a rename, or a mkdir on
+  the copy changed the original, exit 0, with the option or without. The checks looked at the
+  spelling only.
+- **Fix:** Before anything is removed or made, and on every host before rank 0 cleans, the links
+  are walked for each path the trace changes, by the names as they stand at that line, and for
+  each path of `creates` that is there. One that ends outside --root and its endpoint is
+  refused, by the link and where it leads, with what to do, a namespace with an --endpoint among
+  it. Mended: a link that one execution of a trace moves is followed by the executions that may
+  come after it (a loop, a later trace of the actor, another actor's); a rename, a mkdir, or a
+  creating open that failed in the trace with ENOENT is refused unless what refuses it again is
+  so here; what a directory resolved to is kept, so the calls grow with the directories. Reads
+  through such a link run.
+- **Evidence:** trace::a_link_that_leads_out_of_the_root_is_not_followed_to_change_what_is_there
+  (33 cases, with the option and without), a_link_below_an_endpoint_is_held_to_it,
+  a_link_that_leads_out_is_followed_from_one_execution_to_the_next (7 cases), and
+  a_link_that_leads_out_on_one_host_stops_the_clean_of_another. The cases of each mend failed
+  before it. The finder's abs/go.sh: v0.10.8's original lost two files, now none. The attacker's
+  random trees on the last build, 930 of one trace and 367 of loops and pairs: v0.10.8 changed a
+  file outside in 119, the last build in none; before 38d48671 one such tree of 247 did. 80,000
+  lines through a link inside the root: 120,067 readlinks became 99, 0.65 s became 0.37 s
+  (v0.10.8 0.24 s). The attacker's random trees: v0.10.8 changed a file outside in 174 of 1,885
+  runs and in 408 of 1,000 of swapped names, the new one in none. Left: RC12_MINOR.md.
