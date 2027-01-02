@@ -2194,7 +2194,7 @@ def test_a_corpus_of_one_s_own_needs_its_main_prefix(node):
     env["CORPUS_URL"] = "file:///mine.jsonl"
     for cmd in ("check", "corpus", "floor-1"):
         r = _sh(env, cmd)
-        assert r.returncode == 1 and "set CORPUS_PREFIX to the length of the system prompt" in r.stderr and "start (" not in r.stderr, r.stderr
+        assert r.returncode == 1 and "set CORPUS_PREFIX to the length of the system prompt" in r.stderr and "LOAD_ARGS" not in r.stderr and "start (" not in r.stderr, r.stderr
     assert "CORPUS_PREFIX" in _sh(dict(env, CORPUS_PREFIX="x"), "check").stderr
     assert "CORPUS_PREFIX" not in _sh(dict(env, CORPUS="0"), "check").stderr
     r = _sh(dict(env, CORPUS="0"), "floor-corpus-1")                          # by its name, whatever CORPUS says

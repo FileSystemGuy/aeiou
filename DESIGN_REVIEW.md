@@ -19847,7 +19847,8 @@ once, and the rest once a session.
   times (`RC11_BUG_LOG.md` 9, `RC12_BUG_LOG.md` 3), and each change lost a trace that an earlier one had right. A
   wrong length moved the judged stores by up to a half, with one printed line to show it.
 - **What is done:** a command that needs the length and is not given `--main-prefix BLOCKS` stops, exit 2, before any
-  output: why it asks, the five lengths with the most cuts (then the most sessions, then the shortest) with their
+  output: why it asks, the five likeliest lengths (the one the most sessions cut to, the one with the most cuts, the next
+  of each in turn: by cuts alone one session's retries filled the list) with their
   blocks, tokens, cuts, and sessions, how to count the true one, and the person's command with `--main-prefix N`
   added. The list is a help, not a judgement. `SESSIONS`, `CUTS`, `AHEAD`, `most_cut`, and `most_kept` are gone.
 - **Asked always:** of a trace of one session too, since the generator draws many sessions from its one tree, and of

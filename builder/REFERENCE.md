@@ -1031,7 +1031,7 @@ The main agents' prefix, the system prompt and the tool definitions that every s
 `--main-prefix BLOCKS`, in whole blocks of 64 tokens, 0 for none, 511 for the AgentX corpus. It decides how much is stored once and how
 much once a session, and no trace tells it: a block's id is its session's own, so a prompt that all share looks the same as a document
 of one size in each. A command that needs it and is not given it stops (exit 2, nothing written) with the five lengths the main agents' cuts
-kept most often, their cuts, sessions, and tokens, how to count the true one, and the command to run with `--main-prefix N` added
+kept in the most sessions or the most often, their cuts, sessions, and tokens, how to count the true one, and the command to run with `--main-prefix N` added
 (since 2027-01-01; ~~the length their cuts keep, when one stands out, else none~~, a rule changed four times). Those commands are
 `trees.py fit`, `agentx.py fit`, `holds`, and `sessions`, `replay_agentx.py`, `heldout.py point --trace` and `replay --half` or `--whole`, and
 `b200_load.py run --trace`; give them all the same. A fit records its own, which `heldout.py replay --fit` and `check` take when they are

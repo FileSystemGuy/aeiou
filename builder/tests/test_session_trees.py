@@ -279,6 +279,8 @@ _EDITS = [_cut_to(70 + 3 * i, 90 + 5 * i) for i in range(20)]                 # 
     (500, True, [_cut_to(500, first=560)] * 9 + [_cut_to(*[620] * 60, first=625), _cut_to(620, first=625)]),         # a project's own 120 after it, in 2 sessions
     (511, True, [_cut_to(*[511] * 133, *[590] * 18, first=620), _cut_to(511, 50, 50, first=620)]                     # the corpus's: 134 cuts in 2 sessions
      + [_cut_to(n, first=700) for n in [682, 82] * 5 + [451, 537, 577] * 4] + [_cut_to(701 + i, first=700) for i in range(291)]),
+    (46, True, [_cut_to(46)] * 7 + [_cut_to(*[n for n in (59, 72, 86, 101, 117) for _ in range(10)], 46)]),      # one session's retries at five places, each more cuts than the prompt's 8
+    (46, True, [_cut_to(46)] * 11 + [_cut_to(*[n for n in (59, 72, 86, 101, 117, 130) for _ in range(15)], 46)]),
     # nothing shared, or few cuts that show it
     (0, False, _EDITS), (0, False, _EDITS + [_cut_to(*[52] * 15)]), (0, False, [_cut_to()] * 20),
     (0, False, [_rag(0, (16,) * n) for n in range(2, 9)]),                        # no system prompt, turns all of one length: their own first turn is no prefix
@@ -295,7 +297,8 @@ _EDITS = [_cut_to(70 + 3 * i, 90 + 5 * i) for i in range(20)]                 # 
 ])
 def test_the_likeliest_lengths_hold_the_true_one_of_every_shape_known(kit, shared, shown, sessions):
     """The shapes of two rounds' reviews, `shared` the truth of each and `shown` whether a cut keeps it: the rule that chose one length was
-    changed four times and had some of these wrong each time, so the kit lists the likeliest and asks. A true length that a cut shows is listed."""
+    changed four times and had some of these wrong each time, so the kit lists the likeliest and asks. In each of these a true length that a cut shows is listed, which
+    no order promises of every trace: by cuts alone one session's retries filled the list."""
     agentx, kept = kit("agentx"), {}
     for s in sessions:
         agentx.cuts(s, kept)

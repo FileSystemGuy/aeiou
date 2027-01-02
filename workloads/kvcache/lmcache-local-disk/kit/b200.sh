@@ -918,6 +918,7 @@ EOF
         t=$OUT/corpus/trace.jsonl; [ -f "$OUT/corpus/DONE" ] && case "$cmd" in check|all|floor-corpus-*) ;; *) false ;; esac || t=$OUT/corpus/none
         for src in "" "--trace $t --main-prefix $CORPUS_PREFIX"; do
             [ -z "$src" ] || [ "$CORPUS" = 1 ] || continue
+            [ -z "$src" ] || case "$CORPUS_PREFIX" in ""|*[!0-9]*) continue ;; esac      # named already, and no fault of LOAD_ARGS
             # shellcheck disable=SC2086
             why=$(bound 900 "$PY" "$KIT/b200_load.py" run --check --params $PARAMS --seed 1 $src $LOAD_ARGS -o /dev/null 2>&1) || {
                 fail "LOAD_ARGS ($LOAD_ARGS)${src:+, on the corpus (CORPUS=0 goes without it)}: $(echo "$why" | tail -1)"; break; }

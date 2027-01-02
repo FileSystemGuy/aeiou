@@ -208,8 +208,11 @@ LISTED = 5                                       # the lengths `unstated` lists
 
 
 def likely(kept):
-    """The lengths of `kept` as (blocks, cuts, sessions), the most cuts first, then the most sessions, then the shortest."""
-    return sorted(((k, sum(v), len(v)) for k, v in kept.items()), key=lambda x: (-x[1], -x[2], x[0]))
+    """The lengths of `kept` as (blocks, cuts, sessions): the one the most sessions cut to, the one with the most cuts, the next of each in
+    turn. By cuts alone one session's retries fill the list; by sessions alone the AgentX corpus's 511, 134 cuts in 2, are not on it."""
+    rows = [(k, sum(v), len(v)) for k, v in kept.items()]
+    by = (sorted(rows, key=lambda x: (-x[2], -x[1], x[0])), sorted(rows, key=lambda x: (-x[1], -x[2], x[0])))
+    return list(dict.fromkeys(x for pair in zip(*by) for x in pair))
 
 
 def command(argv=None):
@@ -235,19 +238,21 @@ def unstated(parser, flats, argv=None):
            "Sessions that share it store it once, so its length changes how much is read and written. The trace cannot show it: block",
            "ids are numbered within each session, so a prompt that all share looks the same as a document of one size in each."]
     if kept:
-        say += ["", "Likeliest lengths: what main agents most often kept when they cut a prompt short (%d cuts, %d sessions in the trace)."
+        say += ["", "Likeliest lengths: what main agents kept when they cut a prompt short, in the most sessions or the most often (%d cuts, %d sessions in all)."
                 % (sum(map(sum, kept.values())), n), "These are hints; the true length may be another.",
                 "  %8s  %8s  %6s  %8s" % ("blocks", "tokens", "cuts", "sessions")]
         say += ["  %8d  %8d  %6d  %8d" % (k, k * BLOCK, c, m) for k, c, m in likely(kept)[:LISTED]]
     elif flats is not None:
         say += ["", "No main agent in this trace cut a prompt short, so it suggests no length."]
-    say += ["", "To find it: count the tokens of the system prompt and the tool definitions, divide by %d (the trace's block size), and drop" % BLOCK,
+    say += ["", "To find it: count the tokens of the system prompt and the tool definitions, divide by %d (the kit counts in 64-token blocks), and drop" % BLOCK,
             "the remainder. If the sessions share none, give 0.", "", "Then run this, with the number in place of N:", "  " + command(argv)]
     parser.error("\n".join(say))
 
 
 def prefix_said(blocks, longest, whose="given"):
     """A line on the main prefix taken, `whose` it is, and `longest`, the trace's longest main-agent prompt, which it may pass."""
+    if not longest:
+        return "main prefix %d blocks: no session has a main agent's prompt to begin with it" % blocks
     if blocks > longest:
         return "main prefix %d blocks, %s, is longer than every prompt (the longest %d): no session has it, each one's first prompt is its own" % (blocks, whose, longest)
     return "main prefix %d blocks, %s: %s" % (blocks, whose, "shared by every session with a prompt that long" if blocks else "each session's first prompt is its own")
