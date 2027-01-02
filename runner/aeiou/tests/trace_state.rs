@@ -433,7 +433,7 @@ fn a_call_on_the_empty_name_is_on_nothing() {
         (r#"rename("", "/d/q")"#, "rename"),
         (r#"rename("/d/p/x", "")"#, "rename"),
         (r#"renameat2(AT_FDCWD</d/p>, "x", AT_FDCWD</d/p>, "", RENAME_NOREPLACE)"#, "rename"),
-        (r#"renameat(AT_FDCWD</x>, "", AT_FDCWD</d/p>, "y")"#, "rename"),
+        (r#"renameat(5</x>, "", AT_FDCWD</d/p>, "y")"#, "rename"),
     ] {
         let t = strace(&[&[cd, &format!("{call} = {no}")][..], &other].concat());
         let (h, lines) = exported("empty-name", "/d", &t);

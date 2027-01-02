@@ -974,7 +974,12 @@ of each node's trace and offset. A set's requests are not read as one: read a no
   `opens_linked_out_of_root`, `opens_linked_into_root`), as are those a link inside a root led
   elsewhere in it (`opens_linked_within_root`); where a file was written through such a link
   (`opens_linked_to_write`), `digest` calls no save `kept`. A root whose every open led out of it is
-  refused.
+  refused. A working directory entered by a link's name (`cd /data/x`) has its own from the first
+  call after that shows it: every one with `-y` that names a file by `AT_FDCWD`, as each program's
+  start does, or, without `-y`, a `getcwd`; relative names are then that directory's. The names
+  calls gave before that, and whole names by the link (`mkdir /data/x/out`), are warned of (and
+  noted, `names_through_a_link`), and so is a directory entered by a name that leads to the root
+  and led out of it (`directories_linked_out_of_root`).
 - **--exclude** *GLOB*
 
   Leave out paths whose part below the root matches *GLOB*, whatever the trace is: an

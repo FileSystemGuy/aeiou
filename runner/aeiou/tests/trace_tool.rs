@@ -3214,6 +3214,118 @@ fn a_save_pruned_by_a_link_s_name_in_the_root_is_not_called_kept() {
     assert!(!err.contains("link"), "{err}");
 }
 
+/// A script's `cd` through a symbolic link (RC13): strace prints the `chdir` as called and every
+/// open after by the directory's own name, and what the calls with no directory argument rename,
+/// remove, and make by relative names was dropped with no word, or counted under the link's name.
+#[test]
+fn a_cd_through_a_link_leaves_relative_names_under_the_directory_s_own() {
+    let d = tmp("cd-link");
+    let job = |cd: &str, real: &str, first: &str| -> String {
+        let mut t = vec![format!("7 chdir(\"{cd}\") = 0"), format!("7 {first}"), "7 clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|SIGCHLD) = 8".into()];
+        t.push(format!("8 openat(AT_FDCWD<{real}>, \"/etc/ld.so.cache\", O_RDONLY|O_CLOEXEC) = 3</etc/ld.so.cache>"));
+        t.push("8 mkdir(\"ck\", 0777) = 0".into());
+        for k in 0..3 {
+            t.push(format!("8 openat(AT_FDCWD<{real}>, \"ck/tmp\", O_WRONLY|O_CREAT|O_TRUNC, 0666) = 3<{real}/ck/tmp>"));
+            t.push(format!("8 write(3<{real}/ck/tmp>, \"\"..., 4096) = 4096"));
+            t.push(format!("8 close(3<{real}/ck/tmp>) = 0"));
+            t.push(format!("8 rename(\"ck/tmp\", \"ck/s_{k}\") = 0"));
+            if k > 0 {
+                t.push(format!("8 unlink(\"ck/s_{}\") = 0", k - 1));
+            }
+        }
+        t.push("8 rmdir(\"old\") = 0".into());
+        t.iter().enumerate().map(|(i, l)| l.split_once(' ').map(|(p, c)| format!("{p} {} {c} <0.000010>\n", &at_us(i)[3..])).unwrap()).collect()
+    };
+    let quiet = "getpid() = 7";
+    let run = |cmd: &str, t: &str, root: &str| -> (Option<i32>, String, String) {
+        let (f, out) = (d.join("t.txt"), d.join("out.json"));
+        std::fs::write(&f, t).unwrap();
+        let _ = std::fs::remove_file(&out);
+        let o = tool(&[&[cmd, s(&f), "--root", root, "-o", s(&out)][..], if cmd == "digest" { &["--no-questions"] } else { &[] }].concat());
+        (o.status.code(), std::fs::read_to_string(&out).unwrap_or_default(), text(&o).1)
+    };
+    for (cd, real, root) in [("/l", "/r", "/r"), ("/l/p/q", "/r/q", "/r"), ("/r/cur", "/r/exp5", "/r"), ("/l", "/r", "/r/ck")] {
+        for cmd in ["metrics", "export", "digest"] {
+            let strip = |t: String| t.lines().filter(|l| !l.contains("trace_sha256")).collect::<Vec<_>>().join("\n");
+            let (got, want) = (run(cmd, &job(cd, real, quiet), root), run(cmd, &job(real, real, quiet), root));
+            assert_eq!((got.0, strip(got.1), got.2.replace(cd, real)), (Some(0), strip(want.1), want.2), "{cmd} {cd}");
+        }
+    }
+    let counts = |t: &str| serde_json::from_str::<Value>(&run("metrics", t, "/r").1).unwrap();
+    let c = counts(&job("/l", "/r", quiet))["total"]["counts"].clone();
+    assert_eq!([&c["rename"], &c["unlink"], &c["mkdir"], &c["rmdir"]], [3, 2, 1, 1], "{c}");
+    // before the trace shows the directory's name, and by the link's whole name: said, not resolved
+    for (first, writes) in [("mkdir(\"new\", 0777) = 0", Value::Null), ("rename(\"/l/a\", \"/l/b\") = 0", json!(2))] {
+        let (t, names) = (job("/l", "/r", first), if writes.is_null() { 1 } else { 2 });
+        let v = counts(&t);
+        assert_eq!((&v["notes"]["names_through_a_link"], &v["notes"]["opens_linked_to_write"]), (&json!(names), &writes), "{first}");
+        for cmd in ["metrics", "export", "digest"] {
+            let err = run(cmd, &t, "/r").2;
+            assert!(err.contains(&format!("{names} name(s) that calls gave")) && err.contains("readlink -f"), "{cmd} {first}: {err}");
+        }
+    }
+    // --root by the link's name, of a bare trace: no descriptor is under it
+    let (code, _, err) = run("metrics", &job("/l", "/r", quiet), "/l");
+    assert!(code == Some(1) && err.contains("leads every open by a name under --root /l out of it (the working directory led out, as /l to /r)"), "{err}");
+    // without -y a `getcwd` tells it, and under the name the application uses nothing moves
+    let bare = |t: String| t.replace("AT_FDCWD</r>", "AT_FDCWD").lines().map(|l| match l.find("</r/").or(l.find("</etc")) { Some(i) => format!("{}{}\n", &l[..i], &l[i + l[i..].find('>').unwrap() + 1..]), None => format!("{l}\n") }).collect::<String>();
+    let t = bare(job("/l", "/r", "getcwd(\"/r\", 4096) = 3"));
+    assert!(!t.contains("</"), "{t}");
+    assert_eq!([&counts(&t)["total"]["counts"]["rename"], &counts(&t)["total"]["counts"]["open"]], [3, 3]);
+    let v: Value = serde_json::from_str(&run("metrics", &t, "/l").1).unwrap();
+    assert_eq!([&v["total"]["counts"]["rename"], &v["total"]["counts"]["open"]], [3, 3], "{v}");
+}
+
+/// What may print another directory than the one held and is no link's: a rename in flight, another
+/// thread's `chdir` in flight, a `..` (RC13).
+#[test]
+fn a_directory_s_other_name_that_no_link_gave_is_no_link() {
+    let d = tmp("cd-no-link");
+    let run = |lines: &[&str]| -> Value {
+        let f = d.join("t.txt");
+        std::fs::write(&f, lines.iter().enumerate().map(|(i, l)| l.split_once(' ').map(|(p, c)| format!("{p} {} {c}\n", &at_us(i)[3..])).unwrap()).collect::<String>()).unwrap();
+        let o = tool(&["metrics", s(&f), "--root", "/r"]);
+        assert!(o.status.success() && !text(&o).1.contains("link"), "{}", text(&o).1);
+        serde_json::from_slice::<Value>(&o.stdout).unwrap()
+    };
+    let v = run(&[
+        "7 clone(child_stack=NULL, flags=CLONE_FS|CLONE_FILES|CLONE_THREAD) = 8 <0.000010>",
+        "7 chdir(\"/r/a\") = 0 <0.000010>",
+        "7 chdir(\"/w\" <unfinished ...>",
+        "8 openat(AT_FDCWD</w>, \"/r/x\", O_RDONLY) = 3</r/x> <0.000010>",
+        "7 <... chdir resumed>) = 0 <0.000010>",
+        "8 mkdir(\"m\", 0777) = 0 <0.000010>",
+        "7 chdir(\"/r/a\") = 0 <0.000010>",
+        "8 rename(\"/r/a\", \"/r/b\" <unfinished ...>",
+        "7 openat(AT_FDCWD</r/b>, \"y\", O_RDONLY) = 4</r/b/y> <0.000010>",
+        "8 <... rename resumed>) = 0 <0.000010>",
+        "7 unlink(\"/r/a/gone\") = 0 <0.000010>",
+        "7 unlink(\"y\") = 0 <0.000010>",
+    ]);
+    let c = &v["total"]["counts"];
+    assert_eq!((&c["mkdir"], &c["unlink"], &c["rename"]), (&Value::Null, &json!(2), &json!(1)), "{v}");
+    let v = run(&[
+        "7 chdir(\"/h/l\") = 0 <0.000010>",
+        "7 chdir(\"..\") = 0 <0.000010>",
+        "7 openat(AT_FDCWD</r>, \"/r/x\", O_RDONLY) = 3</r/x> <0.000010>",
+        "7 unlink(\"y\") = 0 <0.000010>",
+        "7 unlink(\"/h/z\") = 0 <0.000010>",
+    ]);
+    assert_eq!(v["total"]["counts"]["unlink"], 1, "{v}");
+    // an eBPF capture's text, which may keep the name of a link the trace made and has since removed
+    let v = run(&[
+        "7 --- aeiou: trace format 1",
+        "7 symlink(\"e1\", \"/r/new\") = 0 <0.000010>",
+        "7 rename(\"/r/new\", \"/r/cur\") = 0 <0.000010>",
+        "7 chdir(\"/r/cur\") = 0 <0.000010>",
+        "7 unlink(\"/r/cur\") = 0 <0.000010>",
+        "7 openat(AT_FDCWD</r/cur>, \"/r/x\", O_RDONLY) = 3</r/x> <0.000010>",
+        "7 mkdir(\"/r/e1/a\", 0777) = 0 <0.000010>",
+        "7 rmdir(\"a\") = 0 <0.000010>",
+    ]);
+    assert_eq!(v["total"]["counts"]["rmdir"], 1, "{v}");
+}
+
 /// A rotation whose files are all of one template, `ckpt.0` to `ckpt.2`: each save lost, the one
 /// the oldest name gave up, is counted deleted once (RC6: twice).
 #[test]
