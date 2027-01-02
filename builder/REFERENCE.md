@@ -587,9 +587,11 @@ required`, `identity_options: locked`) and its constraints, infix text over `fac
 state constraints of its own (since 2026-12-01, brief item 85, E6: vLLM's startup check), a
 `[[constraint]]` table in its `case.toml` with `expr`, `doc`, and `invalid` (true when its failure makes a run invalid, not a run that did not pass; contract 0.36's stage), over the same names and its
 parameters, `param.NAME` (a number every run's abstract declares; never `replicas`, `gpus`, or a
-parameter the storage reports, `lock.check_param_names`), copied in after the rules'. What nothing would read is
-refused (`lock.check_case_keys`): a key in a `[[run]]` but `ast` and `params`, and constraints or
-runs under another name (`[[constraints]]`). A lock
+parameter the storage reports, `lock.check_param_names`), copied in after the rules'. Refused, since
+nothing would read them (`lock.check_case_keys`): a key in a `[[run]]` but `ast` and `params`; a
+list or a table under a name that begins with `constrain` and is not `constraint`
+(`[[constraints]]`), or under a slip of it (`[[contraint]]`) with an `expr`; and a `[[runs]]` with
+an `ast` or `params`. Any other key of the top level is the case's own and passes. A lock
 carries the case's `accelerator` and `model-architecture`, the attributes every result prints
 beside the GPU shape, as `attributes`, those its `case.toml` states (since 2026-12-02, brief
 item 85, E3, `lock.PRINTED`; not parameters, so never in the workload id). The lock

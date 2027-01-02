@@ -17,6 +17,7 @@ never last-one-wins.
 """
 from __future__ import annotations
 
+import difflib
 import hashlib
 import json
 import pathlib
@@ -281,15 +282,17 @@ def read_case_constraints(case_dir) -> list[dict]:
 
 def check_case_keys(case_dir) -> None:
     """Refuses what a `case.toml` says where nothing reads it, so that the lock would go without it
-    in silence: a constraint or a run under another name than `[[constraint]]` or `[[run]]`, and a
-    `[[run]]`'s key but `ast` and `params`. Any other key of the top level is the case's own (the
+    in silence: a `[[run]]`'s key but `ast` and `params`; a list or a table whose name begins with
+    `constrain`, or is a slip of `constraint` and has an `expr`; and a `runs` with an `ast` or
+    `params`. Any other key of the top level is the case's own (the
     catalog, `aeiou-catalog check`, holds the committed ones to its vocabulary)."""
     f = pathlib.Path(case_dir) / "case.toml"
     for k, v in record(f, tomllib.loads).items():
         tables = [t for t in (v if isinstance(v, list) else [v]) if isinstance(t, dict)]
-        if k != "constraint" and v and (k.lower() == "constraints" or any("expr" in t for t in tables)):
+        like = k.lower().startswith("constrain") or any("expr" in t for t in tables) and difflib.get_close_matches(k.lower(), ["constraint"], cutoff=0.8)
+        if k != "constraint" and v and isinstance(v, (list, dict)) and like:
             raise BuildError(f"{f}: `{k}` is read by nothing: a case's constraints are [[constraint]] tables, each `expr`, `doc`, and `invalid`")
-        if k.lower() in ("run", "runs") and k != "run" and tables:
+        if k.lower() in ("run", "runs") and k != "run" and any("ast" in t or "params" in t for t in tables):
             raise BuildError(f"{f}: `{k}` is read by nothing: a case's runs are [[run]] tables, each `ast` and `params`")
         for extra in sorted({x for t in tables for x in t} - {"ast", "params"}) if k == "run" else []:
             raise BuildError(f"{f}: `{extra}` in a [[run]] is read by nothing: a run is `ast` and `params`, and an attribute of the case "

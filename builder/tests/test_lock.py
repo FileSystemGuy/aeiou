@@ -576,7 +576,11 @@ RUN = '[[run]]\nast = "toy"\nparams = "job.params.json"\n'
     (RUN + '[[constraints]]\nexpr = "param.batch <= 2"\n', "`constraints` is read by nothing: a case's constraints are [[constraint]] tables"),
     ('constraints = ["param.batch <= 2"]\n' + RUN, "`constraints` is read by nothing"),
     (RUN + '[[constrain]]\nexpr = "param.batch <= 2"\n', "`constrain` is read by nothing"),
+    ('constrains = ["param.batch <= 2"]\n' + RUN, "`constrains` is read by nothing"),
+    (RUN + '[[constrain]]\nexp = "param.batch <= 2"\n', "`constrain` is read by nothing"),
+    (RUN + '[[contraint]]\nexpr = "param.batch <= 2"\n', "`contraint` is read by nothing"),
     (RUN + '[Constraint]\nexpr = "param.batch <= 2"\n', "`Constraint` is read by nothing"),
+    (RUN + '[[runs]]\nparams = "other.json"\n', "`runs` is read by nothing"),
     (RUN + '[[runs]]\nast = "other"\n', "`runs` is read by nothing: a case's runs are [[run]] tables"),
     ('[[run]]\nast = "toy"\nparms = "job.params.json"\n', "`parms` in a [[run]] is read by nothing"),
     (RUN + 'accelerator = "h100"\n', "`accelerator` in a [[run]] is read by nothing: a run is `ast` and `params`, and an attribute of the case stands above the first [[run]]"),
@@ -605,6 +609,10 @@ def test_a_cases_own_attributes_are_its_own(tmp_path):
     want = _lock(case)
     (case / "case.toml").write_text('owner = "me"\nruns = 5\ntags = ["a"]\n' + RUN + '[site]\nname = "x"\n[[seen]]\non = 2027-01-01\n', encoding="utf-8")
     assert _lock(case) == want
+    for top, below in [('constraints = "ext4 only"\n', ""), ("constraints = []\n", ""), ("", '[runs]\nmonday = "ok"\n'),
+                       ("", '[[alert]]\nexpr = "up == 0"\n')]:
+        (case / "case.toml").write_text(top + RUN + below, encoding="utf-8")
+        assert _lock(case) == want, top + below
 
 
 @pytest.mark.parametrize("text, why", [(b"\xe9", "not UTF-8 (byte 0xe9 at offset 0)"), (b"[" * 100_000, "nested too deeply")], ids=["latin1", "deep"])
