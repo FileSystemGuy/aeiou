@@ -326,14 +326,17 @@ of them, came back to an offset, which a search seldom does, else a *within* sit
 saying, as that of every *within* read before the first write does, that it may be a restore, of a
 part of the file or late, after the application's start-up I/O and its
 model) and the writes after it a bulk write; starting later, they are a reader. A job started again in the
-trace, its processes begun once those before had all ended, is no keyed store: where each start reads only before its
-own first write, and only the last save before it or the one before that, where no path is written once it was
-read, and where a start left an earlier save unread (or the one save there was is a file a process), its reads are
-a *restore*, which counts the later starts that loaded a save (`resumed`), and its writes one bulk write; a path
-that only a later start writes again is no evidence against a checkpoint. Where a start that writes nothing
-read several saves, as an evaluation of them all does, the reads are a reader instead. Anything else stays *keyed*: names with a hex field of more
-values than starts, an evaluation beside the training, a process whose end is not in the trace, a file saved
-over after it was loaded. A *bulk write* site, opened at least twice and only written (a checkpoint, an index
+trace, its processes begun once those before had all ended, is told from a keyed store where each start that
+writes read, before its own first write, one save alone, the last or the one before it: one file, or all the files
+one field of the name marks (`step-{a}/`); where no path is written once it was read; and where a start that
+loaded a save, or the one it loaded from, wrote two saves or more. Its reads are then a *restore*, which counts
+the later starts that loaded a save (`resumed`), and its writes one bulk write; a path that only a later start
+writes again is no evidence against a checkpoint. Where a start that writes nothing read several saves, as an
+evaluation of them all does, the reads are a reader instead. Anything else stays *keyed*: a cache or a store
+started again that finds several of its files, a merge, stages that each take the last one's output, a job of one
+save a start, names with a hex field of more values than starts, an evaluation beside the training, a process
+whose end is not in the trace, a file saved over after it was loaded. A store whose hits were exactly one file,
+or one such save, has a restart's shape and is read as one. A *bulk write* site, opened at least twice and only written (a checkpoint, an index
 build), finds its *saves*: bursts of opens, each starting within the burst's own length of
 the one before, and bursts a pause parted in one save's directory (`checkpoint-{a}/`) joined, where
 the directories tell the saves apart and other ranks wrote other files of it in each (rank 0's file

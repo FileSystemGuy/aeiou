@@ -144,3 +144,29 @@ each mending. A fix that moves a published number is not here until the user has
   (other); in it 1,000 shuffles of 12 to 110 files are never sequential. ImageFolder with 0 and
   2 workers is sequential and its answer taken; compare of the two scans of 150 files says same.
   In 10 kept captures 14 sets went from other to sequential, none another way.
+
+## 8. A job that resumed from its checkpoint had its checkpoints digested as a KV cache
+
+- **Level:** S1, common
+- **Where:** runner/aeiou/src/digest.rs: parts_of, resumes_of, bulk_of, retention_of
+- **Found by:** Round 11's trace finder, with torch.save, Lightning, Hugging Face, and Megatron
+  layouts and DCP on two ranks, each job stopped and started again in one capture
+- **Defect:** Every template whose writes and reads interleave was keyed, so a job started again
+  after a failure or a time limit lost its checkpoints' saves, retention, and label, was asked
+  how many keys its cache holds, and had every true answer refused.
+- **Fix:** The job's starts are told apart by their processes' ends. Where each reads only
+  before its own first write, a start that writes read one save alone (a file, or all those one
+  field of the name marks) of the last two before it, one of the starts that loaded or were
+  loaded from saved twice, no path is written once read, and no name is a key's hash, the reads
+  are a restore (a reader, where a start that writes nothing read several saves) and the writes
+  one bulk write; else the site is keyed, as before. The first commit asked only for reads of
+  the last two saves, and took an embedding cache run again, a block store, merges, and stages
+  for resumes; the second mends that.
+- **Evidence:** digest::tests::a_job_started_again_reads_its_checkpoint_and_goes_on_saving
+  failed before (keyed), and its four false shapes failed on the first commit. New captures of
+  the finder's programs and of 2, 3, and 4 starts, a killed job, a save cut short, and retention
+  have the true saves and keep. Of 841 listed captures (86 unread by both) one keyed site
+  changed, the finder's DCP job. Still keyed: a job of one save a start. Still wrong, and new: a
+  store started again whose hits are exactly one file, or all of one field's files, is read as a
+  restart (4 % of 2,668 random numbered stores), and the label's support says a restart, or a
+  step that takes the last one's output.

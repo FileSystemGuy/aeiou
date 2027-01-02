@@ -2990,10 +2990,13 @@ fn moving(tp: &Template, touches: &[usize]) -> Vec<usize> {
 /// Whether a template written and read is a job's saves, the job started again in the trace (RC12): of
 /// its starts, processes that came once every one of the start before had ended, how many loaded a save
 /// of an earlier start, one or more of them then writing their own; and whether a start that wrote
-/// nothing read more than one save, as an evaluation of them all does. None where anything else shows, as a store's process
-/// started again does: a read after the start's own first write, a path written once it was read, a
-/// save read older than the last two (the last may be cut short), no save ever left unread, unless the
-/// one there was is a file a process, or a hex field of more values than starts, a key's hash.
+/// nothing read more than one save, as an evaluation of them all does. A save is one file, or all the
+/// files written so far that one field's value names (`step-40/`, `iter_40_`), another naming others.
+/// None, a keyed store, where anything else shows: a read after the start's own first write, a path
+/// written once it was read, more than one save read by a start that writes, as a cache's hits and a
+/// merge's inputs are, or one older than the last two (the last may be cut short); a hex field of more
+/// values than starts, a key's hash; or no start that wrote two saves, of those that loaded one and
+/// those loaded from, as of steps that each take the last one's output.
 fn resumes_of(tp: &Template, w: &[usize], r: &[usize]) -> Option<(usize, bool)> {
     let (saves, margin) = saves_of(tp, &w.iter().map(|&i| &tp.touches[i]).collect::<Vec<_>>());
     if tp.untimed && !(tp.seconds && margin >= WHOLE_MARGIN) {
@@ -3016,11 +3019,22 @@ fn resumes_of(tp: &Template, w: &[usize], r: &[usize]) -> Option<(usize, bool)> 
     for (k, s) in saves.iter().enumerate() {
         s.paths.iter().for_each(|p| saved.entry(*p).or_default().push(k));
     }
+    let fields: HashMap<u32, Vec<&str>> = w.iter().map(|&i| tp.touches[i].path).map(|p| {
+        let name = &tp.paths[p as usize];
+        let split = if tp.text.is_empty() { split_fans(name, &tp.fans).1 } else { split_tmp(name, &tp.fans).expect("a path of this template").1 };
+        (p, split.into_iter().map(|(_, v)| v).collect())
+    }).collect();
+    // what each start wrote; and how many saves those are, told apart by field `f`, else by their bursts
+    let wrote_by: Vec<HashSet<u32>> = starts.iter().map(|s| s.iter().filter(|x| x.1).map(|x| tp.touches[x.0].path).collect()).collect();
+    let several = |k: usize, f: Option<usize>| match f {
+        Some(f) => wrote_by[k].iter().map(|p| fields[p][f]).collect::<HashSet<_>>().len() > 1,
+        None => saves.iter().filter(|s| s.paths.iter().any(|p| wrote_by[k].contains(p))).count() > 1,
+    };
     let (mut read, mut resumed, mut shown, mut others) = (HashSet::<u32>::default(), 0, false, false);
-    for s in &starts {
+    for (n, s) in starts.iter().enumerate() {
         let begun = tp.touches[s[0].0].first;
         let before = saves.partition_point(|x| x.first < begun);
-        let (mut wrote, mut loaded) = (false, HashSet::<Option<usize>>::default());
+        let (mut wrote, mut loaded) = (false, HashSet::<u32>::default());
         for &(i, writes) in s {
             let p = tp.touches[i].path;
             if writes && read.contains(&p) || !writes && wrote {
@@ -3029,26 +3043,34 @@ fn resumes_of(tp: &Template, w: &[usize], r: &[usize]) -> Option<(usize, bool)> 
             wrote |= writes;
             if !writes {
                 read.insert(p);
-                // the last of the saves before this start that wrote it; None: not the trace's
-                loaded.insert(saved.get(&p).and_then(|k| k.iter().rev().find(|&&k| k < before)).copied());
+                loaded.insert(p);
             }
         }
-        let recent = loaded.iter().all(|k| k.is_some_and(|k| k + 2 >= before));
         if loaded.is_empty() || before == 0 {
             continue; // the job's first start, or one that found nothing, or a save from before the trace
         }
-        if !wrote {
-            let several = loaded.len() > 1 || loaded.contains(&None);
-            others |= several;
-            resumed += usize::from(!several);
+        // the one save it loaded: a file, or a field whose value names those read and no others
+        let earlier: HashSet<u32> = wrote_by[..n].iter().flatten().copied().collect();
+        let any = *loaded.iter().next().unwrap();
+        let names = |f: usize| {
+            let v = fields[&any][f];
+            fields.values().any(|o| o[f] != v) && earlier.iter().filter(|p| fields[*p][f] == v).count() == loaded.len() && loaded.iter().all(|p| fields[p][f] == v)
+        };
+        let save = if !loaded.is_subset(&earlier) { None } else if loaded.len() == 1 { Some(None) } else { (0..fields[&any].len()).find(|&f| names(f)).map(Some) };
+        let Some(by) = save else {
+            if wrote {
+                return None;
+            }
+            others = true;
             continue;
-        }
-        if !recent {
-            return None;
-        }
+        };
         resumed += 1;
-        let alone = |s: &Save| s.paths.iter().collect::<HashSet<_>>().len() == s.processes.iter().collect::<HashSet<_>>().len();
-        shown |= loaded.len() < before || before == 1 && alone(&saves[0]);
+        if wrote {
+            if !loaded.iter().flat_map(|p| &saved[p]).any(|&k| k < before && k + 2 >= before) {
+                return None;
+            }
+            shown |= several(n, by) || (0..n).any(|k| !wrote_by[k].is_disjoint(&loaded) && several(k, by));
+        }
     }
     shown.then_some((resumed, others))
 }
@@ -3767,7 +3789,7 @@ fn bulk_of(tp: &Template, part: &Part) -> Value {
         supports.push(format!("{} file(s) of it read before its first write and never written: a restore", part.restored));
     }
     if part.resumed > 0 {
-        supports.push(format!("{} later start(s) of the job, its processes before ended, read a save of it before any write of their own: a restart", part.resumed));
+        supports.push(format!("{} later start(s), the processes before ended, read one save before any write of their own: a restart, or a step that takes the last one's output", part.resumed));
     }
     if retention["verdict"] == "keeps" && itself == 0 {
         supports.push(format!("{STABLE_FIRST} (keeps {})", retention["n"]));
@@ -4690,7 +4712,7 @@ pub fn site_line(s: &Value) -> String {
             pct(s["sync"]["fsync_share"].as_f64().unwrap_or(0.0), 0)
         ),
         "restore" => {
-            let when = s["restore"]["resumed"].as_u64().map_or("before the first write".into(), |n| format!("by {n} later start(s) of the job, before any write of their own"));
+            let when = s["restore"]["resumed"].as_u64().map_or("before the first write".into(), |n| format!("by {n} later start(s), the processes before ended, before any write of their own"));
             format!("restore: {} files, {} read {when}", s["restore"]["files"], bytes_text(s["restore"]["bytes"].as_i64().unwrap_or(0)))
         }
         "metadata" => format!("metadata: {} items, {} removed, no data moved", s["items"], s["lifetime"]["removed"]),
@@ -6189,12 +6211,14 @@ mod tests {
             let name = doc["templates"][0]["template"].clone();
             let doc = doc_of_text_answered(&text, &[json!({"template": name, "phase": "write", "question": "label", "answer": "checkpoint"}), json!({"template": name, "phase": "write", "fact": "keep", "value": 10})]);
             assert_eq!((&doc["rejected"], doc["asserted"].as_array().unwrap().len()), (&json!([]), 2), "{}", doc["rejected"]);
-            assert!(render(&doc).contains("read by 1 later start(s) of the job"), "{}", render(&doc));
+            assert!(render(&doc).contains("read by 1 later start(s), the processes before ended"), "{}", render(&doc));
             // the first start's processes there still: not one job started again
             assert_eq!(kinds(&of(&[(&[], one), (&["50"], two)], ranks, true)), "keyed");
         }
-        // three starts of one save each, the last loaded; one that loads and does not save
-        assert_eq!(kinds(&of(&[(&[], &["10"]), (&["10"], &["20"]), (&["20"], &["30"]), (&["30"], &[])], 1, false)), "bulk_write restore");
+        // one save and then several, and one that loads and does not save; one save a start is as well a
+        // step that takes the last one's output (the newest state in, the next out)
+        assert_eq!(kinds(&of(&[(&[], &["10"]), (&["10"], &["20", "30"]), (&["30"], &[])], 1, false)), "bulk_write restore");
+        assert_eq!(kinds(&of(&[(&[], &["10"]), (&["10"], &["20"]), (&["20"], &["30"]), (&["30"], &["40"])], 1, false)), "keyed");
         // the save its end cut short, or those after the one it loaded, written again: no evidence
         // against a checkpoint; written twice by one start, or read and then written, it is
         let s = sites(&of(&[(&[], one), (&["40"], &["50", "60"])], 1, false));
@@ -6227,6 +6251,47 @@ mod tests {
             traced(&[11, 12], FORK, calls).replacen("12 1700000020.000000 ", "11 1700000010.000000 +++ exited with 0 +++\n12 1700000020.000000 ", 1)
         };
         assert_eq!((kinds(&served(&[])), kinds(&served(&[(23.5, "50")])), kinds(&served(&[(30.0, "60")]))), ("bulk_write restore".into(), "keyed".into(), "keyed".into()));
+        // processes one after another that are no job started again: each reads these, then writes these, a
+        // file begun `apart` seconds after the last
+        let runs = |starts: &[(Vec<String>, Vec<String>)], apart: f64| {
+            let (mut calls, mut ends): (Calls, Vec<String>) = (vec![], vec![]);
+            for (s, (reads, writes)) in starts.iter().enumerate() {
+                let (t, pid) = (1.0 + 100.0 * s as f64, 11 + s as u32);
+                reads.iter().enumerate().for_each(|(i, f)| file_read(&mut calls, pid, t + 0.01 * i as f64, f));
+                // batches of ten, a second between
+                writes.iter().enumerate().for_each(|(i, f)| file_written(&mut calls, pid, t + 40.0 + (i / 10) as f64 + apart * (i % 10) as f64, f, 0.0008));
+                ends.push(format!("{pid} {:.6} +++ exited with 0 +++", 1_700_000_090.0 + t));
+            }
+            let pids: Vec<u32> = (0..starts.len() as u32).map(|s| 11 + s).collect();
+            let mut lines: Vec<String> = traced(&pids, FORK, calls).lines().map(String::from).chain(ends).collect();
+            lines.sort_by(|a, b| a.split(' ').nth(1).cmp(&b.split(' ').nth(1)));
+            lines.join("\n") + "\n"
+        };
+        let ids = |r: std::ops::Range<u32>| r.map(|i| format!("emb_{i:03}.npy")).collect::<Vec<_>>();
+        // an embedding cache over overlapping ids, its hits the last two batches, or exactly the last
+        for hits in [20, 10] {
+            let text = runs(&[(vec![], ids(0..60)), (ids(60 - hits..60), ids(60..100)), (ids(100 - hits..100), ids(100..140))], 0.0005);
+            assert_eq!(kinds(&text), "keyed", "{hits} hits");
+            let name = doc_of_text(&text)["templates"][0]["template"].clone();
+            let doc = doc_of_text_answered(&text, &[json!({"template": name, "fact": "keys", "value": 1000}), json!({"template": name, "fact": "requests", "value": 5000})]);
+            assert_eq!(doc["rejected"], json!([]));
+        }
+        // a store of numbered blocks started again; a merge of the newest two segments into the next
+        let blocks = |r: std::ops::Range<u32>| r.map(|i| format!("blk_{i}.bin")).collect::<Vec<_>>();
+        assert_eq!(kinds(&runs(&[(vec![], blocks(0..10)), (blocks(0..10), blocks(10..20)), (blocks(10..20), blocks(20..30))], 0.0005)), "keyed");
+        assert_eq!(kinds(&runs(&[(vec![], blocks(0..4)), (blocks(2..4), blocks(4..5)), (vec![], blocks(5..8)), (blocks(6..8), blocks(8..9))], 0.05)), "keyed");
+        // stages that each read all the parts of the one before, written in a burst or one by one
+        let stage = |s: u32| (0..8).map(|p| format!("stage_{s}/part_{p}.npy")).collect::<Vec<_>>();
+        for apart in [0.0005, 0.05] {
+            assert_eq!(kinds(&runs(&[(vec![], stage(0)), (stage(0), stage(1)), (stage(1), stage(2)), (stage(2), stage(3))], apart)), "keyed", "{apart}");
+        }
+        // saves of four files each, parted by pauses or not, are a job's, its first start's one or several;
+        // a part of one is not told from a store's hits
+        let shards = |steps: &[u32]| steps.iter().flat_map(|s| (0..4).map(move |p| format!("step-{s}/shard_{p}.pt"))).collect::<Vec<_>>();
+        for (apart, first) in [(0.0005, &[10, 20, 30][..]), (0.05, &[10, 20, 30]), (0.0005, &[30])] {
+            assert_eq!(kinds(&runs(&[(vec![], shards(first)), (shards(&[30]), shards(&[40, 50]))], apart)), "bulk_write restore", "{apart} {first:?}");
+        }
+        assert_eq!(kinds(&runs(&[(vec![], shards(&[10, 20, 30])), (shards(&[30])[..2].to_vec(), shards(&[40, 50]))], 0.0005)), "keyed");
         // keys that are hashes, whichever the second process reads
         let hashed = served(&[]).split("ckpt_").map(|p| match p.split_once(".pt") {
             Some((n, rest)) if n.parse::<u64>().is_ok() => format!("ckpt_{:016x}.pt{rest}", 0x9e37_79b9_7f4a_7c15u64.wrapping_mul(n.parse().unwrap())),
