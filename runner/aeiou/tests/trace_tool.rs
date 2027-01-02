@@ -425,10 +425,11 @@ fn a_multipart_upload_is_exported_as_the_object_it_makes() {
     assert!(notes.get("multipart_without_start").is_none(), "{notes}");
 }
 
-/// Only a part refused and sent again is left out (RC12): one never taken stays the failed write it was, of the
-/// upload it was refused in, and one taken twice is written twice, which an object's replay refuses.
+/// A part the store refused is left out of a replay's export (RC12), whether the upload got it through or not: the
+/// replay's store takes what it is sent, and what came next was then out of order. One taken twice is written twice,
+/// which an object's replay refuses. `metrics` counts every one.
 #[test]
-fn a_part_refused_is_left_out_only_where_it_was_sent_again() {
+fn a_part_refused_is_left_out_of_a_replay() {
     let entry = |i: usize, (api, code, id, n): (&str, u32, &str, u32)| {
         format!(
             r#"{{"version": "1", "time": "2026-10-29T12:00:00.{i:03}000000Z", "trigger": "incoming", "api": {{"name": "{api}", "bucket": "b", "object": "r/m", "statusCode": {code}, "rx": 10, "tx": 0, "timeToResponseInNS": "1000"}}, "requestQuery": {{"uploadId": "{id}", "partNumber": "{n}"}}, "remotehost": "h"}}"#
@@ -437,13 +438,14 @@ fn a_part_refused_is_left_out_only_where_it_was_sent_again() {
     let (new, part, done, abort) = ("NewMultipartUpload", "PutObjectPart", "CompleteMultipartUpload", "AbortMultipartUpload");
     let (again, unordered) = ("multipart_parts_refused", "multipart_parts_out_of_order");
     for (tag, log, want, notes) in [
-        ("never taken", vec![(new, 200, "", 0), (part, 200, "u", 1), (part, 503, "u", 2), (part, 503, "u", 2), (abort, 204, "u", 0)], vec![json!(10), json!("EIO"), json!("EIO")], [None, None]),
-        ("taken by another upload", vec![(new, 200, "", 0), (part, 503, "u", 1), (abort, 204, "u", 0), (new, 200, "", 0), (part, 200, "v", 1), (done, 200, "v", 0)], vec![json!("EIO"), json!(10)], [None, None]),
+        ("never taken", vec![(new, 200, "", 0), (part, 200, "u", 1), (part, 503, "u", 2), (part, 503, "u", 2), (abort, 204, "u", 0)], vec![json!(10)], [Some(2), None]),
+        ("taken by another upload", vec![(new, 200, "", 0), (part, 503, "u", 1), (abort, 204, "u", 0), (new, 200, "", 0), (part, 200, "v", 1), (done, 200, "v", 0)], vec![json!(10)], [Some(1), None]),
         ("taken twice", vec![(new, 200, "", 0), (part, 200, "u", 1), (part, 200, "u", 1), (done, 200, "u", 0)], vec![json!(10), json!(10)], [None, Some(1)]),
         ("refused, then taken twice", vec![(new, 200, "", 0), (part, 503, "u", 1), (part, 200, "u", 1), (part, 200, "u", 1), (done, 200, "u", 0)], vec![json!(10), json!(10)], [Some(1), Some(1)]),
         ("taken, then refused", vec![(new, 200, "", 0), (part, 200, "u", 1), (part, 503, "u", 1), (part, 200, "u", 2), (done, 200, "u", 0)], vec![json!(10), json!(10)], [Some(1), None]),
-        ("one of two", vec![(new, 200, "", 0), (part, 503, "u", 1), (part, 200, "u", 1), (part, 403, "u", 2), (abort, 204, "u", 0)], vec![json!(10), json!("EACCES")], [Some(1), None]),
+        ("one of two", vec![(new, 200, "", 0), (part, 503, "u", 1), (part, 200, "u", 1), (part, 403, "u", 2), (abort, 204, "u", 0)], vec![json!(10)], [Some(2), None]),
     ] {
+        let sent = log.iter().filter(|e| e.0 == part).count();
         let d = tmp(&format!("part {tag}").replace([' ', ','], "-"));
         let (input, out) = (d.join("audit.log"), d.join("t.jsonl"));
         std::fs::write(&input, log.into_iter().enumerate().map(|(i, e)| entry(i + 1, e)).collect::<String>()).unwrap();
@@ -455,6 +457,8 @@ fn a_part_refused_is_left_out_only_where_it_was_sent_again() {
         assert_eq!((writes, [n(again), n(unordered)]), (want, notes), "{tag}: {lines:#?}");
         assert_eq!(lines[0]["lines"], lines.len() - 1, "{tag}");
         assert_eq!(text(&o).1.contains("multipart part(s) refused"), notes[0].is_some(), "{tag}: {}", text(&o).1);
+        let doc: Value = serde_json::from_str(&text(&tool(&["metrics", s(&input), "--root", "b/r"])).0).unwrap();
+        assert_eq!((&doc["total"]["counts"]["write"], doc["notes"].get(again)), (&json!(sent), None), "{tag}: {doc}");
     }
 }
 

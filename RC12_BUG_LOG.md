@@ -111,3 +111,18 @@ each mending. A fix that moves a published number is not here until the user has
   98021 bytes. The attacker found that 4582a878 alone refused a listed prefix with only a marker
   below it, which v0.10.8 replays, and had moved the metrics: f5f4288a, with the first test
   grown and a_directory_marker_is_counted_where_nothing_is_replayed.
+
+## 6. A multipart part the store refused stopped the replay half way
+
+- **Level:** S2, rare
+- **Where:** runner/aeiou/src/objectlog.rs (pass, plan)
+- **Found by:** Finder replay, finding 3
+- **Defect:** A refused part was exported as a failed write of its length; the replay's store
+  took it, and what came next, the same part again or the next one, was out of order (ESPIPE).
+- **Fix:** A replay's export leaves out every refused part, counted under
+  `multipart_parts_refused` and warned of; `metrics` and `digest` count them as failed writes,
+  as v0.10.8 did. A part taken twice is as it was.
+- **Evidence:** a_part_refused_is_not_replayed and a_part_refused_is_left_out_of_a_replay fail
+  before and pass after; the finder's boto3 capture through the 503 proxy replays to a
+  20971520-byte object under both APIs. The attacker found that c49e63b2 alone still stopped
+  where a part was refused at every try and the upload begun again: 3d27836d.

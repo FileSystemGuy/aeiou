@@ -1380,6 +1380,7 @@ fn exported_log(dir: &Path, library: bool, requests: &[(&str, &str, i64, i64)]) 
                 ("GET", true) => "ListObjectsV2",
                 ("GET", _) => "GetObject",
                 ("HEAD", _) => "HeadObject",
+                ("DELETE", _) if pairs.contains_key("uploadId") => "AbortMultipartUpload",
                 ("DELETE", _) => "DeleteObject",
                 ("POST", _) if pairs.contains_key("uploads") => "NewMultipartUpload",
                 ("POST", _) => "CompleteMultipartUpload",
@@ -1458,12 +1459,12 @@ fn a_directory_marker_of_an_object_log_hides_nothing_in_a_replay() {
     }
 }
 
-/// A part the store refused and the client sent again is in the object once, and the replay writes it once
+/// A part the store refused is in no object, and the replay writes none of its refusals
 /// (RC12: it was a write refused and then one at the same place, and the replay, whose store refuses none,
 /// stopped half way for an object written out of order).
 #[test]
-fn a_part_refused_and_sent_again_is_replayed_once() {
-    let m = minio("a_part_refused_and_sent_again_is_replayed_once");
+fn a_part_refused_is_not_replayed() {
+    let m = minio("a_part_refused_is_not_replayed");
     let (big, last) = (5i64 << 20, 1000);
     let requests = [
         ("POST", "/o/ck?uploads", 200, 0),
@@ -1481,7 +1482,16 @@ fn a_part_refused_and_sent_again_is_replayed_once() {
         assert_eq!((&head["notes"]["multipart_parts_refused"], head["notes"].get("multipart_parts_out_of_order")), (&serde_json::json!(3), None), "{library}: {head}");
         assert!(said.contains("WARNING: 3 multipart part(s) refused"), "{library}: {said}");
         let want = std::collections::BTreeMap::from([("ck".to_string(), (big + last) as u64)]);
-        assert_eq!(run_exported(&m, &dir, &exported, &format!("pa{library}")), [want.clone(), want], "{library}");
+        assert_eq!(run_exported(&m, &dir, &exported, &format!("pa{library}")), [want.clone(), want.clone()], "{library}");
+        // refused at every try, and the upload begun again; and refused once, with the next part sent before the end
+        for (i, log) in [
+            [&requests[..1], &[("PUT", "/o/ck?partNumber=1&uploadId=u", 200, big)], &[requests[4]; 5], &[("DELETE", "/o/ck?uploadId=u", 204, 0)], &requests[..1], &[("PUT", "/o/ck?partNumber=1&uploadId=v", 200, big), ("PUT", "/o/ck?partNumber=2&uploadId=v", 200, last), ("POST", "/o/ck?uploadId=v", 200, 0)]].concat(),
+            [&requests[..1], &[("PUT", "/o/ck?partNumber=1&uploadId=u", 503, big), ("PUT", "/o/ck?partNumber=2&uploadId=u", 200, last), ("DELETE", "/o/ck?uploadId=u", 204, 0)], &requests[..1], &[("PUT", "/o/ck?partNumber=1&uploadId=v", 200, big), ("PUT", "/o/ck?partNumber=2&uploadId=v", 200, last), ("POST", "/o/ck?uploadId=v", 200, 0)]].concat(),
+        ].into_iter().enumerate() {
+            let dir = tmpdir(&format!("part-never-{library}-{i}"));
+            let (exported, _) = exported_log(&dir, library, &log);
+            assert_eq!(run_exported(&m, &dir, &exported, &format!("pn{library}{i}")), [want.clone(), want.clone()], "{library} {i}");
+        }
     }
 }
 
