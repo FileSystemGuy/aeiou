@@ -1036,6 +1036,7 @@ fn plan(open: &Opener, root: &str, exclude: &[String], format: &str, ahead: Opti
     let (mut ex, (mut n, mut notes)) = first(&mut parts)?;
     if replay && !parts.copied.is_empty() {
         // once more, without the uploads it showed to be copies, whose starts come before their parts
+        drop(ex);
         (ex, (n, notes)) = first(&mut parts)?;
     }
     parts.fixed = true;

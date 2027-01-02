@@ -3418,7 +3418,10 @@ back before the second.
   by v0.10.8 or before has the markers as files, which hide what is below them on a store such as MinIO: export the log again.
   The header's **`copied`** (2027-01-01, RC13; an object log's export, absent when there is none) is `{path: request}` of each
   object a copy inside the store made (`CopyObject`, `UploadPartCopy`), which no line makes: the check before the gate refuses a trace
-  that comes to one that is not there by then, or that reads past the end of what is, and names the copy.
+  that comes to one that is not there by then, or that reads past the end of what is, and names the copy. It looks up
+  those among the trace's inputs, each once, and no other. A delete of one that is not there is no lack in an object store, which answers
+  it as any other, unless the object is an input; under a directory it is. Such an object is put under a data set's root: an output
+  namespace's starts empty. A runner of v0.10.9 or before ignores the key.
   The header's **`processes`** (the same day;
   absent where every lane is a process of its own that the trace does not show ending) is each lane's
   `[process, its end in the lines' time or null]`, read by `aeiou-trace digest` and not by a run. Nothing is listed at or below a path the

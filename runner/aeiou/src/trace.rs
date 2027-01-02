@@ -1259,11 +1259,14 @@ impl RootCheck {
     }
 }
 
+/// What `found` gives: where the path is, and what is there.
+type Found = (String, std::io::Result<Option<(bool, u64)>>);
+
 /// What is at a trace's path where the run issues its ops (`place`: under `--root`, or at the
 /// endpoint of the dataset or namespace whose root it falls under, a directory or an object
 /// store), and where that is, for messages: `Ok(None)` when nothing is there, else whether it
 /// is a regular file (an object) and its size.
-fn found(place: &(impl Place + ?Sized), p: &str) -> (String, std::io::Result<Option<(bool, u64)>>) {
+fn found(place: &(impl Place + ?Sized), p: &str) -> Found {
     if let Some((store, rest)) = place.object(p) {
         let r = match crate::object::block(store.stat(&rest)) {
             Ok(n) => Ok(Some((true, n as u64))),
@@ -1666,22 +1669,26 @@ fn made_exists(tf: &TraceFile, p: &str, at: &str) -> anyhow::Error {
 const MV_LEFT_OUT: &str = "not_exported:renameat2:RENAME_NOREPLACE";
 
 /// The first object the trace needs that a copy inside the store had made (`Header::copied`), and that is not
-/// there when it does, or is shorter than what it reads: neither is what the replay finds.
-fn uncopied<'t>(tf: &'t TraceFile, place: &(impl Place + ?Sized)) -> Option<&'t String> {
+/// there when it does, or is shorter than what it reads: neither is what the replay finds. `looked` gets the
+/// inputs looked up, and no other object is: one the trace makes first is absent at its start, and one it does
+/// not use is no matter (a job that commits by copies has one for each of its objects).
+fn uncopied<'t>(tf: &'t TraceFile, place: &(impl Place + ?Sized), looked: &mut HashMap<&'t str, Found>) -> Option<&'t String> {
+    if tf.header.copied.is_empty() {
+        return None;
+    }
+    for p in tf.inputs.iter().filter(|p| tf.header.copied.contains_key(*p)) {
+        looked.insert(p, found(place, p));
+    }
     // per such object, the bytes there now, and after each line: none when it is not there
     let mut have: HashMap<&str, Option<i64>> = HashMap::new();
     for p in tf.header.copied.keys() {
-        let there = match found(place, p).1 {
-            Ok(f) if tf.inputs.contains(p) => f.map(|f| f.1 as i64),
-            // one the trace makes first, which is absent at its start
-            Ok(_) => None,
+        let there = match looked.get(p.as_str()) {
+            Some((_, Ok(f))) => f.map(|f| f.1 as i64),
             // what the check of the inputs says
-            Err(_) => continue,
+            Some((_, Err(_))) => continue,
+            None => None,
         };
         have.insert(p, there);
-    }
-    if have.is_empty() {
-        return None;
     }
     for op in tf.lines.iter().flat_map(|l| l.op.members()) {
         let Some(path) = op.fd().map(|fd| tf.opens[fd].path.as_str()).or(op.paths().next()) else { continue };
@@ -1698,7 +1705,8 @@ fn uncopied<'t>(tf: &'t TraceFile, place: &(impl Place + ?Sized)) -> Option<&'t 
             }
             LineOp::Read { offset, ret, .. } => now.is_some_and(|n| ret.count() > 0 && offset.unwrap_or(0).saturating_add(ret.count()) > n),
             LineOp::Open { .. } | LineOp::Stat { .. } => now.is_none(),
-            LineOp::Unlink { .. } => now.take().is_none(),
+            // a store answers the delete of an absent object as any other; an input's absence is refused all the same
+            LineOp::Unlink { .. } => now.take().is_none() && (place.object(path).is_none() || matches!(looked.get(path), Some((_, Ok(None))))),
             _ => false,
         };
         if lacks {
@@ -1723,13 +1731,14 @@ fn check_kept<'t>(tf: &'t TraceFile, place: &(impl Place + ?Sized), creates: boo
     // neither the inputs nor `creates` are right then
     let mv = tf.header.notes.contains_key(MV_LEFT_OUT);
     let left = if mv { "; or a rename of `mv`'s made it, which this file, of v0.10.3 or before, leaves out: export the trace again".to_string() } else if left.is_empty() { String::new() } else { format!("; or a call the trace file leaves out made it, of {}, and it cannot be replayed", left.join(", ")) };
-    let by_copy = |k: &str| format!("the program made `{k}` by a copy inside the store ({}), which a replay does not make: put that object there, or leave the calls on it out (`aeiou-trace export --exclude`)", tf.header.copied[k]);
-    if let Some(p) = uncopied(tf, place) {
+    let by_copy = |k: &str| format!("the program made `{k}` by a copy inside the store ({}), which a replay does not make: put that object there, under a data set's root (an output namespace starts empty, and --clean-namespaces deletes what is put in one), or leave the calls on it out (`aeiou-trace export --exclude`)", tf.header.copied[k]);
+    let mut looked = HashMap::new();
+    if let Some(p) = uncopied(tf, place, &mut looked) {
         bail!("trace `{}`: {} ({}) is not there when the trace comes to it, or is shorter than what it reads: {}", tf.name, p, found(place, p).0, by_copy(p));
     }
     let mut absent = Vec::new();
     for p in &tf.inputs {
-        let (at, r) = found(place, p);
+        let (at, r) = looked.remove(p.as_str()).unwrap_or_else(|| found(place, p));
         if matches!(r, Ok(None)) && tf.filled.contains_key(p) && place.object(p).is_some() {
             absent.push(p);
             continue;

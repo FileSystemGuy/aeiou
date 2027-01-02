@@ -1535,10 +1535,24 @@ fn an_object_copied_in_the_store_is_not_replayed_as_an_empty_one() {
             vec![put, small, read],
             [&[put, ("PUT", "/o/ck", 200, 3)], &copied[..], &[read]].concat(),
             vec![put, ("PUT", "/o/ck", 200, 9), ("DELETE", "/o/ck", 204, 0), small, read],
+            // one the trace deletes and never made is its input, copied or not
+            vec![put, small, ("DELETE", "/o/ck", 204, 0)],
         ].into_iter().enumerate() {
             let dir = tmpdir(&format!("copy-read-{library}-{i}"));
             let said = refused(&dir, &exported_log(&dir, library, &log).0, &format!("cr{library}{i}"));
-            assert!(said.contains("o/ck") && said.contains("a copy inside the store") && !said.contains("an earlier replay"), "{library} {i}: {said}");
+            assert!(said.contains("o/ck") && said.contains("a copy inside the store") && said.contains("under a data set's root") && !said.contains("an earlier replay"), "{library} {i}: {said}");
+        }
+        // nor with a delete of one that is not there, which a store answers as any other (RC13: a `latest` put once,
+        // and then deleted and copied anew at each checkpoint, was refused)
+        let (rm, no) = (("DELETE", "/o/ck", 204, 0), ("HEAD", "/o/ck", 404, 0));
+        for (i, log) in [
+            vec![("PUT", "/o/ck", 200, 9), rm, put, small, rm, small, rm],
+            vec![("PUT", "/o/ck", 200, 9), rm, small, no, rm, ("PUT", "/o/ck", 200, 3), ("GET", "/o/ck", 200, 3), rm, put],
+            vec![("PUT", "/o/ck", 200, 9), small, ("HEAD", "/o/ck", 200, 9), rm, no, small, rm, put],
+        ].into_iter().enumerate() {
+            let dir = tmpdir(&format!("copy-rm-{library}-{i}"));
+            let want = std::collections::BTreeMap::from([("w".to_string(), 5)]);
+            assert_eq!(run_exported(&m, &dir, &exported_log(&dir, library, &log).0, &format!("cd{library}{i}")), [want.clone(), want], "{library} {i}");
         }
         // nothing is wrong with what the replay has as the program did
         let dir = tmpdir(&format!("copy-fine-{library}"));
@@ -1546,6 +1560,43 @@ fn an_object_copied_in_the_store_is_not_replayed_as_an_empty_one() {
         let want = std::collections::BTreeMap::from([("w".to_string(), 5), ("ck".to_string(), 4)]);
         assert_eq!(run_exported(&m, &dir, &exported_log(&dir, library, &log).0, &format!("cf{library}")), [want.clone(), want], "{library}");
     }
+}
+
+/// Of the objects copies inside the store made, a run looks up before the gate those the trace uses and did not
+/// make itself, each once (RC13: every one of them was, 20 s for 20,000 on a store of this machine, whatever the
+/// trace did with them). Under a directory an unlink of one that is not there fails, so it is refused there.
+#[test]
+fn only_the_copied_objects_a_trace_needs_are_looked_up() {
+    struct Counts(PathBuf, std::cell::RefCell<Vec<String>>);
+    impl aeiou::endpoint::Place for Counts {
+        fn at(&self, rel: &str) -> PathBuf {
+            self.1.borrow_mut().push(rel.to_string());
+            self.0.join(rel)
+        }
+    }
+    let dir = tmpdir("copies-looked-up");
+    let root = dir.join("root");
+    std::fs::create_dir_all(root.join("o")).unwrap();
+    let looked = |copied: &[&str], lines: &str| {
+        let copied: serde_json::Map<String, serde_json::Value> = copied.iter().map(|k| (k.to_string(), "CopyObject".into())).collect();
+        let head = serde_json::json!({"aeiou_trace": 1, "lanes": 1, "creates": ["o/w"], "copied": copied});
+        let ast = trace_on_objects(&dir, &format!("{head}\n{lines}"));
+        let place = Counts(root.clone(), Default::default());
+        let r = aeiou::trace::check_root(&aeiou::load(&ast).unwrap().traces["t.jsonl"], &place, true).map(|_| ()).map_err(|e| e.to_string());
+        (r, place.1.into_inner().into_iter().filter(|p| p.starts_with("o/c")).collect::<Vec<_>>())
+    };
+    let w = r#"{"lane":0,"op":"open","fd":0,"path":"o/w","flags":["WRONLY","CREAT","TRUNC"]}
+{"lane":0,"op":"close","fd":0}
+"#;
+    let stat = r#"{"lane":0,"op":"stat","path":"o/c1"}
+"#;
+    assert_eq!(looked(&["o/c0", "o/c1", "o/c2"], w), (Ok(()), vec![]));
+    std::fs::write(root.join("o/c1"), "x").unwrap();
+    assert_eq!(looked(&["o/c0", "o/c1", "o/c2"], &format!("{w}{stat}")), (Ok(()), vec!["o/c1".to_string()]));
+    let rm = r#"{"lane":0,"op":"unlink","path":"o/c1"}
+"#;
+    let said = looked(&["o/c1"], &format!("{w}{rm}{rm}")).0.unwrap_err();
+    assert!(said.contains("o/c1") && said.contains("a copy inside the store"), "{said}");
 }
 
 /// A trace replays what the application called, whatever it was, so on a name placed in an

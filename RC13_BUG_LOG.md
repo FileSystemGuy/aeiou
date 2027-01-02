@@ -105,3 +105,28 @@ each mending. A fix that moves a published number is not here until the user has
   no request under --root names the buckets and hosts the log has.
 - **Evidence:** an_express_bucket_is_read_and_a_wrong_root_is_told_the_buckets failed before;
   the finder's rewritten capture gives 188 ops. No real S3 Express log was at hand.
+
+## 7. A large copy inside an object store was replayed as an empty object
+
+- **Level:** S1, common
+- **Where:** runner/aeiou/src/objectlog.rs (library_request, minio_request, pass, plan),
+  trace.rs (check_kept)
+- **Found by:** w-object finder, round 12
+- **Defect:** The library's log had each UploadPartCopy as a part of 0 bytes, and every log's
+  export kept the open and close of the upload, so the replay made an object of 0 bytes and
+  exited 0; a later read of it stopped the replay half way and blamed the store.
+- **Fix:** An upload with a copied part is left out of an export whole, counted under
+  multipart_copies_left_out, and warned of with its first key. The header's `copied` names what
+  copies made, a small CopyObject's too, and a run that needs one that is absent or too short is
+  refused before the gate for that cause. Its attacker found that the check refused the delete
+  of an absent copied object, which a store answers as any other, and looked up every copied
+  object first (19.6 s for 20,000). The second commit refuses such a delete only under a
+  directory or of an input, looks up the inputs alone, and says where a placed object can stand:
+  under a data set's root.
+- **Evidence:** an_upload_of_copied_parts_is_left_out_of_a_replay (three logs) and
+  an_object_copied_in_the_store_is_not_replayed_as_an_empty_one (MinIO, both object APIs) failed
+  before. The finder's three real logs of copybig export no ck.pt. Second commit: that test
+  failed at the first of its three new replays, and
+  only_the_copied_objects_a_trace_needs_are_looked_up failed. The attacker's jobs, 25, library
+  and audit logs: every one v0.10.9 replays is replayed; 20,000 copies and one PUT start in 0.1
+  s, as in v0.10.9.

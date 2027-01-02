@@ -807,8 +807,10 @@ at its start, a write per part (`export` leaves out those the store refused, cou
 the store copied itself (UploadPartCopy, as `s3.copy` of boto3 sends above 8 MiB) is left out of an `export` whole,
 counted under `multipart_copies_left_out` and warned of; `metrics` and `digest` have its open and its close, and no write for such
 a part. The header's `"copied"` has each object a copy inside the store made, a small CopyObject's too, and a run
-that needs one that is not there, or is shorter than what the trace reads, is refused before it starts: put the object there, or leave
-the calls on it out with `--exclude`. In a MinIO log the object a copy made is named by the entry's `requestPath`, its `object` being the one read. A lane is a client host,
+that needs one that is not there, or is shorter than what the trace reads, is refused before it starts: put the object there, under a data set's root
+(an output namespace starts empty, and `--clean-namespaces` deletes what is put in one), or leave the calls on it out with `--exclude`.
+A delete of one that is not there is answered as any other. A runner of v0.10.9 or before ignores `"copied"`: it refuses such an object as data missing
+under `--root`, or stops at the read that comes up short, and names no copy. In a MinIO log the object a copy made is named by the entry's `requestPath`, its `object` being the one read. A lane is a client host,
 since the log knows no thread; `--root` is `BUCKET[/PREFIX]`, one, no `s3://` before it, and requests outside it
 are counted and left out, as are the requests with no call of the engine behind them
 (bucket operations, copies), by name under `notes`. The exported trace file of an object
