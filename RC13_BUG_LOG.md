@@ -44,3 +44,26 @@ each mending. A fix that moves a published number is not here until the user has
 - **Evidence:** `a_ctrl_c_leaves_the_workers_of_a_script_traced_to_their_end`, and the daemon's
   test grown, in `capture_ebpf.rs`: compiled, not run by the fixer. The same steps under strace
   pass; that source was not wrong.
+
+## 3. An eBPF capture named a file opened through a link the job moves for where the link led at the conversion
+
+- **Level:** S1, common
+- **Where:** runner/aeiou/src/ebpf_text.rs (resolve, opened, link, links_renamed, convert);
+  capture.rs, ebpf.rs, bin/aeiou_trace.rs (the note); man/aeiou-trace.1.md
+- **Found by:** Finder ebpf: a job that saves step-N, moves latest, and loads latest/model.pt,
+  under strace and eBPF; the attacker of the first mend found that a link the job made and
+  another program moved was still named by the job's own calls
+- **Defect:** Every load through latest/ was named for the last step, with
+  links_changed_since_opened 0 and complete true: objects' counts, reuse, the digest's verdict,
+  and the export were wrong, and a later --convert changed the names again.
+- **Fix:** The converter keeps the links that the trace's own symlink, rename, and unlink calls
+  made, by time, and names each open by them. A link that stood before the trace changed it
+  leaves the open the link's name, counted and said by capture, --convert, metrics, and digest.
+  Where such a link holds something else now than the trace left in it, changed before the
+  trace's last call, opens from its change time on are of the disk's target, and those before
+  it, since the trace's last change, are counted.
+- **Evidence:** Two unit tests failed on the old code and pass. On five programs captured by
+  both sources the eBPF names are strace's, but for the one load before the first move of a link
+  that stood already, which is counted; replays of the exports leave the trees strace's do. The
+  attacker's program out has its second open right again; 47 other captures convert as with the
+  first mend.

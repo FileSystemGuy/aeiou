@@ -570,7 +570,11 @@ they say when the open was made; any other, a directory on the way or the file's
 it leads at the conversion. One of those changed since, by the command (which link stood before
 its first move is not recorded) or by anyone before a later `--convert`, leaves the open the link's name (`latest/model.pt`), counted
 (`links_changed_since_opened`) and said by `capture`, `metrics`, and `digest`, and one removed since does so uncounted.
-A link changed through `io_uring`, or by another node, is known by its change time alone.
+A link that the command made and something its trace does not show then moved (another program,
+another node, an `io_uring` request) is the one the disk has for the opens after its change time;
+those between the command's last change and that time have the link's name, counted. Nothing tells of such a
+move that the command's own next change, or a move after its last call, has covered: the opens go by the command's own calls,
+uncounted.
 **Faults on mappings** (`DESIGN_REVIEW.md` §3.98 "Phase 4 step 2"): where the kernel can attach
 programs to functions (BPF trampolines) and its BTF has what they read (`capture.json`'s
 `faults` says whether, and why not; the capture goes on without them), an `fentry` and an

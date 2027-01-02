@@ -656,21 +656,24 @@ fn read_header(r: &mut impl BufRead, bin: &Path) -> Result<Value> {
 /// (`FAULT_AROUND_CHANGED`, which the header, written at the start, cannot know).
 ///
 /// Read again where a link the trace changed had been followed before that as it is now: its
-/// change time, by a file server's clock or the kernel's coarse one, said it was the same.
+/// change time, by a file server's clock or the kernel's coarse one, said it was the same; or
+/// where one the trace made leads elsewhere now, something outside the trace having moved it.
 pub fn convert(bin: &Path, out: &Path, first_touch_why: Option<&str>) -> Result<Stats> {
-    let mut changed = BTreeMap::new();
+    let (mut changed, mut outside) = (BTreeMap::new(), BTreeMap::new());
     loop {
-        let (stats, more) = convert_with(bin, out, first_touch_why, &changed)?;
-        if more.is_empty() {
+        let (stats, more, moved) = convert_with(bin, out, first_touch_why, &changed, &outside)?;
+        if more.is_empty() && moved.is_empty() {
             return Ok(stats);
         }
         changed.extend(more);
+        outside.extend(moved);
     }
 }
 
 /// `convert`, told when the trace last `changed` each link that it must not follow before; and
-/// the links it followed all the same, and when the trace then changed them.
-fn convert_with(bin: &Path, out: &Path, first_touch_why: Option<&str>, changed: &BTreeMap<String, u64>) -> Result<(Stats, BTreeMap<String, u64>)> {
+/// the links it followed all the same, and when the trace then changed them; and those moved
+/// from `outside` the trace, and the ones it found so (`Text::moved_outside`).
+fn convert_with(bin: &Path, out: &Path, first_touch_why: Option<&str>, changed: &BTreeMap<String, u64>, outside: &BTreeMap<String, Outside>) -> Result<(Stats, BTreeMap<String, u64>, BTreeMap<String, Outside>)> {
     let mut r = BufReader::with_capacity(8 << 20, std::fs::File::open(bin).with_context(|| bin.display().to_string())?);
     let hdr = read_header(&mut r, bin)?;
     if hdr["arch"].as_str() != Some(crate::ebpf::ARCH) {
@@ -682,6 +685,7 @@ fn convert_with(bin: &Path, out: &Path, first_touch_why: Option<&str>, changed: 
         t.first_touch_unseen = Some(why.to_string());
     }
     t.changed = changed.clone();
+    t.outside = outside.clone();
     let mut heap: BinaryHeap<Reverse<(u64, u64, Vec<u8>)>> = BinaryHeap::new();
     let mut seq = 0u64;
     let mut read = 0u64;
@@ -726,9 +730,10 @@ fn convert_with(bin: &Path, out: &Path, first_touch_why: Option<&str>, changed: 
     }
     t.end()?;
     t.stats.bytes_not_read = records.saturating_sub(read);
+    let moved = t.moved_outside();
     crate::saved::finish(t.w).with_context(|| out.display().to_string())?;
     t.followed.retain(|_, at| *at > 0);
-    Ok((t.stats, t.followed))
+    Ok((t.stats, t.followed, moved))
 }
 
 /// The names at `at` and below it.
@@ -738,6 +743,13 @@ fn names_below<V>(m: &BTreeMap<String, V>, at: &str) -> Vec<String> {
     v.extend(m.range(format!("{at}/")..format!("{at}0")).map(|(k, _)| k.clone()));
     v
 }
+
+/// A link the trace made that something else moved after: when the trace last changed it, when
+/// it was changed by its change time (both a record's time), and what it holds now.
+type Outside = (u64, i128, String);
+
+/// How early the kernel may stamp a change, in ns: its coarse clock's longest tick.
+const TICK: i128 = 10_000_000;
 
 /// What is at a name when a call goes through it.
 enum Link {
@@ -797,6 +809,10 @@ struct Text<W: Write> {
     /// and those of the conversion before this one (`convert`).
     followed: BTreeMap<String, u64>,
     changed: BTreeMap<String, u64>,
+    /// The names of `trace_links` a call went through, and when the last did; and those found
+    /// moved from outside the trace by the conversion before this one.
+    asked: HashMap<String, u64>,
+    outside: BTreeMap<String, Outside>,
     /// The time of the return being read.
     now: u64,
     /// Threads whose end the trace showed, so a later record of theirs is a new thread's.
@@ -900,6 +916,8 @@ impl<W: Write> Text<W> {
             trace_links: BTreeMap::new(),
             followed: BTreeMap::new(),
             changed: BTreeMap::new(),
+            asked: HashMap::new(),
+            outside: BTreeMap::new(),
             now: 0,
             gone: HashSet::new(),
             uring: hdr["uring"]["layout"].is_object().then(|| hdr["uring"]["layout"].clone()),
@@ -2717,21 +2735,20 @@ impl<W: Write> Text<W> {
     fn link(&mut self, at: &str, ts: u64) -> Link {
         if let Some((to, since)) = self.trace_links.get(at) {
             // changed while the call was under way: it may have met either
-            return match to {
-                _ if *since > ts || self.changing(at) => Link::Unknown,
-                Some(to) => Link::To(to.clone()),
-                None => Link::Not,
-            };
-        }
-        if !self.links.contains_key(at) {
-            if self.links.len() >= LINKS {
-                self.links.clear();
+            if *since > ts || self.changing(at) {
+                return Link::Unknown;
             }
-            use std::os::unix::fs::MetadataExt;
-            let l = std::fs::symlink_metadata(at).ok().filter(|m| m.file_type().is_symlink());
-            let l = l.and_then(|m| Some((std::fs::read_link(at).ok()?.to_string_lossy().into_owned(), m.ctime() as i128 * 1_000_000_000 + m.ctime_nsec() as i128)));
-            self.links.insert(at.to_string(), l);
+            // moved by something else after the trace's last change of it: as it is now from then on
+            if let Some((_, changed, to)) = self.outside.get(at).filter(|o| o.0 == *since) {
+                return if *changed + TICK > *since as i128 && *changed + TICK <= ts as i128 { Link::To(to.clone()) } else { Link::Unknown };
+            }
+            match self.asked.get_mut(at) {
+                Some(t) => *t = ts,
+                None => drop(self.asked.insert(at.to_string(), ts)),
+            }
+            return to.clone().map_or(Link::Not, Link::To);
         }
+        self.on_disk(at);
         match &self.links[at] {
             None => Link::Not,
             Some((to, changed)) if (at.starts_with("/sys/") || *changed <= ts as i128 + (self.offset * 1e9) as i128) && self.changed.get(at).is_none_or(|c| *c <= ts) => {
@@ -2741,6 +2758,38 @@ impl<W: Write> Text<W> {
             }
             Some(_) => Link::Unknown,
         }
+    }
+
+    /// `links` told of the name `at`.
+    fn on_disk(&mut self, at: &str) {
+        if !self.links.contains_key(at) {
+            if self.links.len() >= LINKS {
+                self.links.clear();
+            }
+            use std::os::unix::{ffi::OsStrExt, fs::MetadataExt};
+            let l = std::fs::symlink_metadata(at).ok().filter(|m| m.file_type().is_symlink());
+            let l = l.and_then(|m| Some((crate::strace::name_text(std::fs::read_link(at).ok()?.as_os_str().as_bytes()), m.ctime() as i128 * 1_000_000_000 + m.ctime_nsec() as i128)));
+            self.links.insert(at.to_string(), l);
+        }
+    }
+
+    /// The links a call went through after the trace's last change of them that hold something
+    /// else now: another program moved them, another node, or an `io_uring` request. By what they
+    /// hold and not their change time alone, which a server's clock may set after the trace's own
+    /// change. One moved after the trace's last return says nothing of the calls before it.
+    fn moved_outside(&mut self) -> BTreeMap<String, Outside> {
+        let mut found = BTreeMap::new();
+        for (at, last) in std::mem::take(&mut self.asked) {
+            let Some((to, since)) = self.trace_links.get(&at).filter(|l| last >= l.1).cloned() else { continue };
+            self.on_disk(&at);
+            if let Some((is, changed)) = self.links[&at].as_ref().filter(|l| to.as_ref() != Some(&l.0)) {
+                let changed = changed - (self.offset * 1e9) as i128;
+                if changed <= self.now as i128 {
+                    found.insert(at, (since, changed, is.clone()));
+                }
+            }
+        }
+        found
     }
 
     /// Whether a call under way may be changing the link at `at`, by its name.
@@ -4210,6 +4259,36 @@ mod tests {
             }
             assert_eq!(st.links_changed_since_opened, 1, "{t}");
         }
+        // made by the trace, and moved by another program after: the disk's link, from its change
+        // on; between the two, not known. One moved after the capture's end changes no name
+        let (made, mid, late) = ((now - 1100) * S, (now - 1050) * S, (now - 1000 + 3600) * S);
+        for (to, opens, names, n) in [("step1", vec![mid, late], vec!["latest/m", "step3/m"], 1), ("step1", vec![mid], vec!["step1/m"], 0), ("step3", vec![mid, late], vec!["step3/m", "step3/m"], 0)] {
+            let mut r = exec(1);
+            r.push(enter(made, 10, 10, "symlink", [1, 2, 0, 0, 0, 0], &[(0, STR, to.as_bytes()), (1, STR, p("latest").as_bytes())]));
+            r.push(exit(made + 1, 10, 10, "symlink", 0, &[]));
+            for (i, t) in opens.iter().enumerate() {
+                r.push(enter(*t, 10, 10, "openat", [FDCWD, 1, 0, 0, 0, 0], &[(1, STR, p("latest/m").as_bytes())]));
+                r.push(exit(t + 1, 10, 10, "openat", 30 + i as i64, &[]));
+            }
+            let (t, st) = text(&r);
+            for (i, want) in names.iter().enumerate() {
+                assert!(t.contains(&format!(" = {}<{}>", 30 + i, p(want))), "{to} {i} {want}\n{t}");
+            }
+            assert_eq!(st.links_changed_since_opened, n, "{t}");
+        }
+        // the kernel's stamp up to a tick before the trace's own change that it came after
+        use std::os::unix::fs::MetadataExt;
+        let m = std::fs::symlink_metadata(d.join("latest")).unwrap();
+        let stamp = (m.ctime() as u64 - 1000) * S + m.ctime_nsec() as u64;
+        let mut r = exec(1);
+        r.push(enter(stamp + 1_000_000, 10, 10, "symlink", [1, 2, 0, 0, 0, 0], &[(0, STR, b"step1"), (1, STR, p("latest").as_bytes())]));
+        r.push(exit(stamp + 1_000_100, 10, 10, "symlink", 0, &[]));
+        for (fd, t) in [(40, stamp + 5_000_000), (41, stamp + 11_000_000)] {
+            r.push(enter(t, 10, 10, "openat", [FDCWD, 1, 0, 0, 0, 0], &[(1, STR, p("latest/m").as_bytes())]));
+            r.push(exit(t + 1, 10, 10, "openat", fd, &[]));
+        }
+        let (t, st) = text(&r);
+        assert!(t.contains(&format!("40<{}>", p("latest/m"))) && t.contains(&format!("41<{}>", p("step3/m"))) && st.links_changed_since_opened == 1, "{t}");
         // moved by one thread while another opens through it: which it was of is not known
         for (from, to) in [(S + 40, S + 50), (S + 48, S + 70), (S + 30, S + 70)] {
             let link = |ts, t: &str| [enter(ts, 10, 10, "symlink", [1, 2, 0, 0, 0, 0], &[(0, STR, t.as_bytes()), (1, STR, p(t).replace("step", "l").as_bytes())]), exit(ts + 1, 10, 10, "symlink", 0, &[])];
