@@ -671,7 +671,7 @@ fn metrics(a: MetricsArgs) -> Result<()> {
         }
         let (d, header) = objectlog::metrics(&opener, &a.root[0], &a.exclude, kind, block).map_err(|e| anyhow!("{trace}: {e:#}"))?;
         if d["total"]["ops"].as_u64() == Some(0) {
-            return Err(anyhow!("{trace}: no request under --root {} ({} request(s) read)", a.root[0].trim_matches('/'), header["requests"]));
+            return Err(anyhow!("{trace}: {}", objectlog::none_under(&a.root[0], &header)));
         }
         log = header;
         d
@@ -776,7 +776,7 @@ fn export_cmd(a: ExportArgs) -> Result<()> {
                 if let Some(n) = s.header["notes"].get(objectlog::COPIES_LEFT_OUT) {
                     return Err(anyhow!("{trace}: nothing to replay under --root {}: {n} multipart upload(s) have parts the store copied itself (UploadPartCopy), which an export leaves out; {} not written", root.trim_matches('/'), out.display()));
                 }
-                return Err(anyhow!("{trace}: no request under --root {} ({} request(s) read)", root.trim_matches('/'), s.header["requests"].as_u64().unwrap_or(0)));
+                return Err(anyhow!("{trace}: {}", objectlog::none_under(&root, &s.header)));
             }
             s
         } else {

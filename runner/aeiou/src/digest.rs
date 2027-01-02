@@ -4346,7 +4346,7 @@ pub fn analyze(open: &Opener, first: &str, root: Option<&str>, exclude: &[String
         let summary = if let Some(kind) = objectlog::source_of(first) {
             let s = objectlog::export(open, root, exclude, kind, Some(&ahead), &mut sink)?;
             if s.lines == 0 {
-                bail!("no request under --root {} ({} request(s) read)", root.trim_matches('/'), s.header["requests"].as_u64().unwrap_or(0));
+                bail!("{}", objectlog::none_under(root, &s.header));
             }
             s
         } else {

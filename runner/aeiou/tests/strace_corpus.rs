@@ -42,7 +42,8 @@
 //! only difference).
 //! And an object log's small copy named in the header's `copied` (2027-01-01, RC13; one case, the
 //! key the only difference), and two requests of one of its hosts in flight at once noted
-//! (`requests_overlapping`, `requests_in_flight_most`; the same day and case, the notes the only difference).
+//! (`requests_overlapping`, `requests_in_flight_most`; the same day and case, the notes the only difference); and
+//! the buckets of a log with none under its root in the header that is then not written (`asked`; the same day; one case).
 //! Added by the port, not the Python's: an eBPF capture's `io_uring` records (2026-11-04, brief
 //! item 54 phase 4, `DESIGN_REVIEW.md` §3.98; three cases, each checked by hand against its
 //! input): every record form written out (an open, reads and writes in one enter, a registered

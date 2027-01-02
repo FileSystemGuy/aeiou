@@ -4,6 +4,6 @@
   "exclude": [],
   "root": "nowhere"
  },
- "error": "no request under --root nowhere (19 request(s) read)",
+ "error": "no request under --root nowhere (19 request(s) read): they are of `a-bucket` (18), `other-bucket` (1)",
  "input": "trace-1a3f6d94.in"
 }

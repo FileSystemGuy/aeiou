@@ -293,10 +293,10 @@ fn range_total(c: &str) -> Option<i64> {
 }
 
 /// The bucket and the key a request names by its host and its path: the bucket is the host's first label
-/// under an `s3.` host (virtual-hosted style), else the path's first segment.
+/// under an `s3.` host or a zone's of S3 Express (virtual-hosted style), else the path's first segment.
 fn named_by(host: &str, path: &str) -> (String, String) {
     let name = host.rsplit_once(':').map_or(host, |(h, p)| if p.bytes().all(|c| c.is_ascii_digit()) { h } else { host });
-    let virtual_bucket = name.split_once('.').filter(|(b, rest)| !b.is_empty() && *b != "s3" && (rest.starts_with("s3.") || rest.starts_with("s3-"))).map(|(b, _)| b.to_string());
+    let virtual_bucket = name.split_once('.').filter(|(b, rest)| !b.is_empty() && *b != "s3" && ["s3.", "s3-", "s3express-"].iter().any(|s| rest.starts_with(s))).map(|(b, _)| b.to_string());
     let path = path.trim_start_matches('/');
     match virtual_bucket {
         Some(b) => (b, path.to_string()),
@@ -337,7 +337,7 @@ fn library_request(doc: &Value, no: usize) -> Result<Option<Request>> {
     let (bucket, key) = named_by(host, &path);
     let has = |k: &str| query.split('&').any(|p| p.split('=').next() == Some(k));
     let listing = ["list-type", "prefix", "delimiter", "marker", "continuation-token", "max-keys", "start-after", "encoding-type"];
-    let object_subresources = ["acl", "tagging", "attributes", "retention", "legal-hold", "torrent", "restore", "select"];
+    let object_subresources = ["acl", "tagging", "attributes", "retention", "legal-hold", "torrent", "restore", "select", "renameObject"];
     let other = || format!("{method}?{}", query.split('&').filter_map(|p| p.split('=').next()).filter(|k| !k.is_empty()).collect::<Vec<_>>().join("&"));
     let op = match (method, key.is_empty()) {
         ("GET", true) if has("uploads") => "ListMultipartUploads".to_string(),
@@ -764,6 +764,9 @@ fn pass(open: &Opener, root: &str, exclude: &[String], format: &str, ex: &mut Ex
                 _ => latest = Some(t),
             }
         }
+        if !parts.fixed && !r.bucket.is_empty() && (ex.asked.len() < 64 || ex.asked.contains_key(&(r.bucket.clone(), r.store.clone()))) {
+            *ex.asked.entry((r.bucket.clone(), r.store.clone())).or_insert(0u64) += 1;
+        }
         let k = hosts.len() as i64;
         let tid = *hosts.entry(r.host.clone()).or_insert(k);
         if let (true, Some((pid, rest))) = (tid == k && format == "aeiou-requests", r.host.split_once('/')) {
@@ -1042,6 +1045,13 @@ fn plan(open: &Opener, root: &str, exclude: &[String], format: &str, ahead: Opti
         a.borrow_mut().fans = ex.ahead().fans;
     }
     header["requests"] = json!(n);
+    if header["lines"] == 0 {
+        let mut asked: Vec<_> = ex.asked.iter().collect();
+        asked.sort_by_key(|((b, s), n)| (std::cmp::Reverse(**n), b, s));
+        // a MinIO entry's store is an id, which tells a person nothing
+        let at = |s: &str| if s.is_empty() || format == "minio-audit" { String::new() } else { format!(" at {s}") };
+        header["asked"] = json!(asked.iter().take(5).map(|((b, s), n)| format!("`{b}`{} ({n})", at(s))).collect::<Vec<_>>().join(", "));
+    }
     let h = header["notes"].as_object_mut().unwrap();
     for (k, v) in notes {
         h.entry(k).or_insert(json!(v));
@@ -1062,6 +1072,12 @@ fn plan(open: &Opener, root: &str, exclude: &[String], format: &str, ahead: Opti
         h.entry("lanes").or_insert(json!("one per client host; the log knows no thread"));
     }
     Ok((plan, header, parts))
+}
+
+/// What is said of a log with no request under `root`, by the header of its export: the buckets it has.
+pub fn none_under(root: &str, header: &Value) -> String {
+    let asked = header["asked"].as_str().filter(|a| !a.is_empty()).map_or(String::new(), |a| format!(": they are of {a}"));
+    format!("no request under --root {} ({} request(s) read){asked}", root.trim_matches('/'), header["requests"].as_u64().unwrap_or(0))
 }
 
 /// Export an object log under `root` = `BUCKET[/PREFIX]`. `ahead`: as `export::strace_with_metrics`'s; with it

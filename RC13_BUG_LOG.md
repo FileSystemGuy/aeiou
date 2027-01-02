@@ -93,3 +93,15 @@ each mending. A fix that moves a published number is not here until the user has
   two host styles, any Amazon S3 host, a proxy, and a redirect are one store.
 - **Evidence:** a_bucket_of_several_hosts_is_said failed before; the finder's two-store capture
   is warned of, its virtual-host and proxy ones are not.
+
+## 6. A bucket of S3 Express One Zone was refused
+
+- **Level:** S2, rare
+- **Where:** runner/aeiou/src/objectlog.rs (named_by, library_request, none_under)
+- **Found by:** w-object finder, round 12
+- **Defect:** Only `s3.` and `s3-` hosts were read as virtual-hosted, so the key's first
+  directory was taken for the bucket.
+- **Fix:** `s3express-` hosts are read too, ?renameObject is no empty write, and a refusal for
+  no request under --root names the buckets and hosts the log has.
+- **Evidence:** an_express_bucket_is_read_and_a_wrong_root_is_told_the_buckets failed before;
+  the finder's rewritten capture gives 188 ops. No real S3 Express log was at hand.

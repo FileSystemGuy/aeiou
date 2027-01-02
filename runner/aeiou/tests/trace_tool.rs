@@ -500,6 +500,43 @@ fn a_bucket_of_several_hosts_is_said() {
     }
 }
 
+/// A bucket of S3 Express One Zone is its host's first label, as botocore's endpoint rules have it (RC13: the key's
+/// first directory was taken for the bucket, and the bucket refused); and where no request is under the root the
+/// refusal names the buckets the log has, with their hosts.
+#[test]
+fn an_express_bucket_is_read_and_a_wrong_root_is_told_the_buckets() {
+    let lib = |i: usize, method: &str, host: &str, target: &str| json!({"start": 1.8e9 + i as f64, "end": 1.8e9 + i as f64 + 0.1, "pid": 7, "tid": 7, "method": method, "target": target, "status": 200, "request": {"host": host}, "response": {"content-length": "9"}}).to_string();
+    let express = "ck--use1-az4--x-s3.s3express-use1-az4.us-east-1.amazonaws.com";
+    let d = tmp("express");
+    let (input, out) = (d.join("log"), d.join("t.jsonl"));
+    let log = [
+        json!({"aeiou_requests": 1}).to_string(),
+        lib(1, "GET", "ck--use1-az4--x-s3.s3express-fips-use1-az4.dualstack.us-east-1.amazonaws.com", "/?session"),
+        lib(2, "GET", express, "/run/a"),
+        lib(3, "GET", express, "/?list-type=2&prefix=run/&delimiter=/"),
+        lib(4, "PUT", express, "/run/b?renameObject"),
+        // the zone's own host has the bucket in the path
+        lib(5, "GET", "s3express-control.us-east-1.amazonaws.com", "/ck--use1-az4--x-s3/run/c"),
+        lib(6, "GET", "data.minio.lab:9000", "/k/0"),
+    ];
+    std::fs::write(&input, log.join("\n") + "\n").unwrap();
+    let o = tool(&["export", s(&input), "--root", "ck--use1-az4--x-s3", "-o", s(&out)]);
+    assert!(o.status.success(), "{:?}", text(&o));
+    let lines: Vec<Value> = std::fs::read_to_string(&out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert_eq!(lines[1..].iter().filter(|e| e["op"] == "open").map(|e| e["path"].as_str().unwrap()).collect::<Vec<_>>(), ["run/a", "run", "run/c"], "{lines:#?}");
+    assert_eq!((&lines[0]["notes"]["requests_not_exported:PUT?renameObject"], lines[0].get("creates")), (&json!(1), Some(&json!([]))), "{}", lines[0]);
+    for args in [&["export", s(&input), "--root", "data", "-o", s(&out)][..], &["metrics", s(&input), "--root", "data"], &["digest", s(&input), "--root", "data", "--no-questions"]] {
+        let o = tool(args);
+        assert_eq!(o.status.code(), Some(1));
+        let said = text(&o).1;
+        assert!(said.contains("no request under --root data (6 request(s) read): they are of `ck--use1-az4--x-s3` at Amazon S3 (5), `k` at data.minio.lab:9000 (1)"), "{said}");
+    }
+    let minio = json!({"time": "2026-10-29T12:00:01Z", "api": {"name": "GetObject", "bucket": "train", "object": "a", "statusCode": 200, "rx": 0, "tx": 9}, "remotehost": "h"}).to_string();
+    std::fs::write(&input, minio + "\n").unwrap();
+    let said = text(&tool(&["metrics", s(&input), "--root", "tain"])).1;
+    assert!(said.contains("no request under --root tain (1 request(s) read): they are of `train` (1)"), "{said}");
+}
+
 /// Requests in flight at once on one lane are made one after another by a replay and read so by a digest: both
 /// say so, with how many and the most at once (RC13: an aiohttp client's sixteen at a time were one at a time, and
 /// nothing said it). Said only where the log shows it: never of a client whose times touch, nor of whole seconds.

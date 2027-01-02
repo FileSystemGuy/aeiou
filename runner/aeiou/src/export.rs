@@ -410,6 +410,8 @@ pub struct Exporter {
     copied: BTreeMap<String, &'static str>,
     /// The hosts, or MinIO deployments, an object log's requests under the root went to (`objectlog.rs`).
     pub(crate) stores: BTreeSet<String>,
+    /// And the requests of each bucket, at each of those, for a root that has none (`objectlog::none_under`).
+    pub(crate) asked: BTreeMap<(String, String), u64>,
     /// Of `creates`, those such an open made, and of them those opened to append, or shown with bytes
     /// by a trace that does not show all (`bytes_in`), whatever name a rename gave them since: a
     /// person's looks the same, so the header lists them apart.
@@ -508,6 +510,7 @@ impl Exporter {
             marked: BTreeSet::new(),
             copied: BTreeMap::new(),
             stores: BTreeSet::new(),
+            asked: BTreeMap::new(),
             unsure: HashSet::new(),
             absent: HashMap::new(),
             shows_all: false,

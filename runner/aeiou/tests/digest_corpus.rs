@@ -28,7 +28,8 @@
 //! no pair across them), the last three `undecided` as before. And `digest-6ec72e2c` again
 //! (2026-12-29): its request the store refused, an open that failed, is no longer an open left
 //! open (the note `opens_not_closed` gone, its template's `opens` 4, not 5); and (2027-01-01, RC13) two of a
-//! host's requests in flight at once noted (`requests_overlapping`, `requests_in_flight_most`, the only difference).
+//! host's requests in flight at once noted (`requests_overlapping`, `requests_in_flight_most`, the only difference),
+//! and `digest-612a4162`'s refusal names the buckets its log has.
 //! And for RC5 (2026-12-30), a verdict decided only where chance would not give the like 5 % of the
 //! time: `digest-d7c0e334` (two files read twice, `consume`, now undecided).
 //! For an order that is a shuffle's or not: `digest-95d1d6f8` (the note's words) and `digest-e5755746`
