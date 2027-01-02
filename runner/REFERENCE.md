@@ -3546,7 +3546,9 @@ found so where the trace may not show what put them there (lost events, a hard l
 opened with `O_APPEND`, with nothing to tell by (a file is the trace's own in a directory its `mkdir` made, where a
 call found nothing at the file's own path before, and where that open's first `lseek` to the end or `fstat` shows no byte in it: a person's
 empty file is then removed by the option; none of the three counts in a capture set of several nodes, after lost events, a mount, an
-`io_uring` under `strace`, or a rename left out, nor against bytes then found), is in the header's `in_doubt`, under each name a rename gave it: absent
+`io_uring` under `strace`, or a rename left out, nor against bytes then found), is in the header's `in_doubt`, under each name a rename gave it
+(a rename of a link the trace made, `ln -sfn`'s, is no such rename since 2027-01-01, RC12, for it brings no file: only what the trace then
+makes at the name that link took, where a replay still has what was there, is in doubt, unless the trace had made or been shown that): absent
 before a run as those of `creates`, never removed for it, and refused as perhaps the person's own (not with the option where that
 empties an output namespace's root it is in, or another trace of the abstract made it). Since 2027-01-01 (RC10) an `io_uring` under
 `strace` is a reason for doubt only where it may have done I/O: a ring the kernel polls (`SQPOLL`) or whose flags the trace does not print,

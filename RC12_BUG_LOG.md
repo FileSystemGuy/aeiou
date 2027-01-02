@@ -71,3 +71,21 @@ each mending. A fix that moves a published number is not here until the user has
   takes system prompt and document as shared. On the attacker's trace the judged stores are then
   about half the truth (961, 642, 659 for 1,803, 1,229, 1,445), where v0.10.8 was about 35 %
   over. Ids that are each session's own cannot tell the two apart.
+
+## 4. A `latest` link moved by a rename put every log appended to in doubt
+
+- **Level:** S2, common
+- **Where:** runner/aeiou/src/export.rs (renames_left_out, linked_over), strace.rs (the rename
+  of a made link)
+- **Found by:** Finder replay, finding 2
+- **Defect:** Any rename left out of the export made the evidence of what a log held before
+  count for nothing, the rename of the trace's own link too. A set of two nodes was refused on
+  the tree from before.
+- **Fix:** The rename of a link the trace made is passed over. What the trace makes later at a
+  name that link was renamed over is in `in_doubt`, a file opened with O_TRUNC too, which
+  v0.10.8 had in `creates`: safe, but a second replay needs it moved by hand. A link exchanged
+  with a file is treated as the exchange.
+- **Evidence:** a_link_s_rename_puts_no_other_file_in_doubt fails before and passes after; the
+  finder's lnsfn, dashln, linkck, mpil, and nodeck captures have no log in doubt and replay to
+  the program's tree, and no person's file entered `creates` in any strace capture of the
+  finder's but one that the release lists too.

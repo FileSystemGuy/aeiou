@@ -1348,6 +1348,7 @@ and without a kind the set, not the `within` site beside it. An open item and an
   first write to it, `"in_doubt_sizes"` has that (`{path: bytes}`), and a run accepts a file there of exactly that size, the one the trace found.
   A `renameat2` with `RENAME_EXCHANGE`, which a replay leaves out, puts in `"in_doubt"` what the trace made at either name, or below it, and what it makes there
   later, unless both names were the trace's own; a name it had found there before the exchange is the application's data, and in no list.
+  So is what it makes at a name that a symbolic link of its own was renamed over, which a replay, making no link, leaves as it was.
   Under `strace` an `io_uring` that was submitted to puts every such log in doubt, Node's and torchrun's own too, for what it was given is not
   shown: `--source ebpf` shows it. A file opened neither to append nor to truncate, with no size
   shown (`truncate -s`, `dd conv=notrunc`, `fallocate -l`), is taken as made and listed, a person's too, which the option then

@@ -275,6 +275,9 @@ type Place = (usize, u8, usize);
 /// The note of an strace's lines stamped to the second (`-t`), and of an export's with no stamp:
 /// where a trace is of them, what its calls' times say is not known (`digest::times_not_told`).
 pub const WHOLE_SECONDS: &str = "lines_with_whole_seconds";
+
+/// The note of a rename of a symbolic link the trace made.
+const LINK_RENAMED: &str = "not_exported:rename:a symbolic link the trace made";
 pub const NO_TIMES: &str = "lines_without_timestamps";
 
 /// The opens named again after a close line, by id, each with how many ops name it: what tells a
@@ -390,7 +393,7 @@ pub struct Exporter {
     /// The paths the trace renamed away and had not made: what was below before the trace is not
     /// known (a directory it removed was empty, and what emptied it is shown).
     gone: HashSet<String>,
-    /// Names whose content an exchange, which no line has, took elsewhere (`exchanged`), and whether either
+    /// Names whose content an exchange, or a link over it, which no line has, took away (`exchanged`, `linked_over`), and whether either
     /// held anything of the trace's; and of them and the paths below those a call had shown before, not the trace's.
     traded: HashMap<String, bool>,
     inputs: HashSet<String>,
@@ -826,7 +829,7 @@ impl Exporter {
             let to = e.to.as_ref().unwrap_or(p);
             let keys = if e.op == "rename" { under(&self.found, to) } else { vec![to.clone()] };
             let met: Vec<(String, Found)> = keys.into_iter().filter_map(|k| self.found.get(&k).map(|f| (k.clone(), *f))).filter(|(_, f)| before(issued, e.lane, f.1) && !(creat && f.2)).collect();
-            if let Some(first) = met.iter().map(|(_, f)| f.0).min().filter(|_| self.no_other && !self.renames_left_out()) {
+            if let Some(first) = met.iter().map(|(_, f)| f.0).min().filter(|_| self.no_other && !self.renames_left_out(to)) {
                 let dirs = |p: &str| p.match_indices('/').filter_map(|(i, _)| self.there.get(&p[..i]).copied()).any(|l| l > first);
                 let source = e.to.is_some() && under(&self.named, p).iter().any(|k| self.named[k] > first);
                 if before_it.is_none_or(|l| l < first) && !source && !dirs(p) && !dirs(to) {
@@ -954,7 +957,7 @@ impl Exporter {
     /// is then another program's. Not once a rename was left out, which may have. Or it found the file
     /// empty (`end` 0): nothing in it was a person's.
     pub fn held(&mut self, oid: usize, path: &str, end: i64, all: bool) {
-        let Some((p, most)) = self.still_fresh(oid, path).filter(|_| !self.renames_left_out()) else { return };
+        let Some((p, most)) = self.still_fresh(oid, path).filter(|(p, _)| !self.renames_left_out(p)) else { return };
         if end == 0 && most == 0 && self.fresh[&p] == oid || end > most && (most == 0 || all && self.unsure.contains(&p)) {
             if end == 0 {
                 self.unsure.remove(&p);
@@ -1040,14 +1043,26 @@ impl Exporter {
         }
     }
 
-    fn renames_left_out(&self) -> bool {
-        self.notes.keys().any(|k| k.starts_with("not_exported:rename"))
+    /// Whether a rename that no line has may have brought a person's file to `p`: one of a link the trace
+    /// made brought no file (RC12), and is asked about only at the name it took (`linked_over`).
+    fn renames_left_out(&self, p: &str) -> bool {
+        self.notes.keys().any(|k| k.starts_with("not_exported:rename") && k != LINK_RENAMED) || self.was_traded(p)
+    }
+
+    /// A link the trace made was renamed to `path`, which was none: in a replay, which makes no link, what was
+    /// there stays, so what the trace makes there later is in doubt, unless it had made or been shown what was there.
+    pub fn linked_over(&mut self, path: &str) {
+        if let (true, Ok(p)) = (self.first_pass(), self.rel(path)) {
+            if !self.seen.contains(&p) && !self.own.contains_key(&p) {
+                self.traded.insert(p, true);
+            }
+        }
     }
 
     /// Nothing was at `p` before the trace: a call found nothing there, or a directory above it is
     /// of the trace's making. Never where the trace may not show what came there since.
     fn was_absent(&self, p: &str) -> bool {
-        self.shows_all && !self.renames_left_out() && (self.absent.contains_key(p) || p.match_indices('/').any(|(i, _)| self.own.contains_key(&p[..i])))
+        self.shows_all && !self.renames_left_out(p) && (self.absent.contains_key(p) || p.match_indices('/').any(|(i, _)| self.own.contains_key(&p[..i])))
     }
 
     /// A directory's marker was put at `path`.
@@ -1140,7 +1155,7 @@ impl Exporter {
         let made = |d: &str| self.own.get(d).is_some_and(|e| e.0 <= at) || !self.seen.contains(d) && self.creates.get(d).is_some_and(|c| c.1.0 <= at);
         let above = || p.match_indices('/').rev().map(|(i, _)| &p[..i]).find(|d| made(d) || self.seen.contains(*d)).is_some_and(made);
         let told = || telling && self.absent.get(p).is_some_and(|a| *a <= at) || self.creates.get(p).is_some_and(|c| !c.3 && c.1.0 <= at);
-        !self.seen.contains(p) && !self.strange(p) && !self.renames_left_out() && (told() || above())
+        !self.seen.contains(p) && !self.strange(p) && !self.renames_left_out(p) && (told() || above())
     }
 
     /// Whether a call issued at `issued` on `lane` may have met another `p` than the one made by a call that

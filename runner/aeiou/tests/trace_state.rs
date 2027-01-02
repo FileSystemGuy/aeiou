@@ -767,6 +767,46 @@ fn a_symbolic_link_the_trace_made_is_left_out_and_seen_through() {
     assert_eq!(l.len(), 1, "{l:?}");
 }
 
+/// The rename of a link the trace made brought no person's file anywhere (RC12: `ln -sfn step_3 latest` put
+/// every log appended to in doubt, whatever had shown it there before or made by the trace). One left out that may
+/// have, and a name the link was renamed over, which a replay leaves as it was, still do.
+#[test]
+fn a_link_s_rename_puts_no_other_file_in_doubt() {
+    let link = [r#"symlink("s2", "/d/l.tmp") = 0"#, r#"rename("/d/l.tmp", "/d/latest") = 0"#];
+    let log = |p: &str, size: i64| vec![
+        format!(r#"openat(AT_FDCWD</d>, "{p}", O_WRONLY|O_CREAT|O_APPEND, 0644) = 3<{p}>"#),
+        format!("fstat(3<{p}>, {{st_mode=S_IFREG|0644, st_size={size}, ...}}) = 0"),
+        format!(r#"write(3<{p}>, ""..., 46) = 46"#),
+        format!("close(3<{p}>) = 0"),
+    ];
+    let h = |tag: &str, before: &[&str], p: &str, size: i64| {
+        let after = log(p, size);
+        exported_only(&format!("link {tag}"), &strace(&before.iter().copied().chain(after.iter().map(String::as_str)).collect::<Vec<_>>()))
+    };
+    let (none, x, a) = (json!([]), json!(["log"]), json!(["s2", "s2/log"]));
+    for (tag, before, p, size, creates, doubt) in [
+        ("a person's", &link[..], "/d/log", 11, &none, None),
+        ("the trace's", &link[..], "/d/log", 0, &x, None),
+        ("in its directory", &[r#"mkdir("/d/s2", 0755) = 0"#, link[0], link[1]], "/d/s2/log", 0, &a, None),
+        ("two that change places", &[link[0], link[1], r#"symlink("s3", "/d/y") = 0"#, r#"renameat2(AT_FDCWD</d>, "/d/latest", AT_FDCWD</d>, "/d/y", RENAME_EXCHANGE) = 0"#], "/d/log", 0, &x, None),
+        // a file from elsewhere, or the other side of an exchange, may be a person's
+        ("with one from outside", &[link[0], link[1], r#"rename("/x/log", "/d/log") = 0"#], "/d/log", 11, &none, Some(&x)),
+        ("exchanged with a file", &[link[0], r#"renameat2(AT_FDCWD</d>, "/d/l.tmp", AT_FDCWD</d>, "/d/log", RENAME_EXCHANGE) = 0"#, r#"unlink("/d/log") = 0"#], "/d/log", 0, &none, Some(&x)),
+        ("exchanged with a file, then used", &[link[0], r#"renameat2(AT_FDCWD</d>, "/d/l.tmp", AT_FDCWD</d>, "/d/log", RENAME_EXCHANGE) = 0"#], "/d/l.tmp", 11, &none, Some(&json!(["l.tmp"]))),
+        // the link over what may be a person's log, which is there in a replay, which makes no link
+        ("over it", &[link[0], r#"rename("/d/l.tmp", "/d/log") = 0"#, r#"unlink("/d/log") = 0"#], "/d/log", 0, &none, Some(&x)),
+    ] {
+        let h = h(tag, before, p, size);
+        assert_eq!((&h["creates"], h.get("in_doubt")), (creates, doubt), "{tag}: {h}");
+    }
+    // the same, made anew by an open that would have failed on one there
+    let h = exported_only("link over, excl", &strace(&[link[0], r#"rename("/d/l.tmp", "/d/log") = 0"#, r#"unlink("/d/log") = 0"#, r#"openat(AT_FDCWD</d>, "/d/log", O_WRONLY|O_CREAT|O_EXCL, 0644) = 3</d/log>"#]));
+    assert_eq!((&h["creates"], &h["in_doubt"]), (&none, &x), "{h}");
+    // and one a call had shown there is the application's own, in no list
+    let h = exported_only("link over, seen", &strace(&[r#"stat("/d/log", {st_mode=S_IFREG|0644, st_size=11, ...}) = 0"#, link[0], r#"rename("/d/l.tmp", "/d/log") = 0"#, r#"unlink("/d/log") = 0"#, r#"openat(AT_FDCWD</d>, "/d/log", O_WRONLY|O_CREAT|O_EXCL, 0644) = 3</d/log>"#]));
+    assert_eq!((&h["creates"], h.get("in_doubt")), (&none, None), "{h}");
+}
+
 /// What only a call the file leaves out put in a file (`sendfile`, `copy_file_range`, `FICLONE`) is
 /// not there in a replay: a trace that reads it back says so in its header and at the export
 /// (RC8: a mapped read of such a file ended at byte 0 and the run passed).

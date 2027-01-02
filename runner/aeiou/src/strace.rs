@@ -3772,9 +3772,16 @@ impl Tracer {
             let dir = di.map(|d| a[d].clone());
             let path = self.resolve(tid, dir.as_deref(), arg).map(|p| self.through(p, kind == "truncate"));
             let p = self.under(path.as_deref());
-            let link = path.as_deref().is_some_and(|p| self.made_links.contains_key(name_key(p).as_str()));
+            let mut link = path.as_deref().is_some_and(|p| self.made_links.contains_key(name_key(p).as_str()));
             if let (0, "rename" | "unlink", false) = (ret, kind, self.made_links.is_empty()) {
                 let (from, to, exchange) = if kind == "rename" { self.rename_paths(tid, name, a) } else { (path.clone(), None, false) };
+                if let (true, Some(at)) = (link, to.as_deref().filter(|t| !self.made_links.contains_key(name_key(t).as_str()))) {
+                    // over what is no link of the trace's; exchanged with it, that is at the link's name now
+                    link = !exchange;
+                    if let (false, Some(at), Some(ex)) = (exchange, self.under(Some(at)), self.export.as_mut()) {
+                        ex.linked_over(&at);
+                    }
+                }
                 self.links_moved(&name_key(from.as_deref().unwrap_or_default()), to.as_deref().map(name_key).as_deref(), exchange);
             }
             // renameat2's flags (exchange, whiteout): no rename of the trace file's yet
