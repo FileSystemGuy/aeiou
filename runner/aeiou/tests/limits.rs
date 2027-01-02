@@ -569,6 +569,15 @@ fn refusals(what: &str, rooms: u64, bin: &str, args: &[&str], may: impl Fn(i32, 
     refused
 }
 
+/// `refusals`, again while none is refused, 30 times at most: another test's task that ends between
+/// the count of this user's tasks and the thread asked for leaves room for it (2027-01-02, in CI).
+/// Root is never refused.
+fn refused_once(what: &str, rooms: u64, bin: &str, args: &[&str], may: impl Fn(i32, &str) -> bool) {
+    // SAFETY: no arguments, no side effects
+    let root = unsafe { libc::geteuid() } == 0;
+    assert!((0..30).any(|_| refusals(what, rooms, bin, args, &may) > 0 || root), "never refused");
+}
+
 /// A dry run walks on the threads it gets, its own at the least.
 #[test]
 fn a_dry_run_goes_on_with_the_threads_it_gets() {
@@ -584,9 +593,7 @@ fn a_digest_refused_a_thread_names_the_limit() {
     let dir = tmpdir("exproom");
     let trace = dir.join("t.strace");
     std::fs::write(&trace, "1 1700000000.000001 openat(AT_FDCWD, \"/d/f\", O_RDONLY) = 3 <0.000010>\n1 1700000000.000100 read(3, \"\"..., 512) = 512 <0.000010>\n1 1700000000.000200 close(3) = 0 <0.000010>\n").unwrap();
-    let n = refusals("digest", 3, env!("CARGO_BIN_EXE_aeiou-trace"), &["digest", trace.to_str().unwrap(), "--root", "/d"], |c, _| c == 0);
-    // SAFETY: no arguments, no side effects
-    assert!(n > 0 || unsafe { libc::geteuid() } == 0, "never refused");
+    refused_once("digest", 3, env!("CARGO_BIN_EXE_aeiou-trace"), &["digest", trace.to_str().unwrap(), "--root", "/d"], |c, _| c == 0);
 }
 
 /// The object engine's threads: its workers, and one for what blocks (a name's lookup), which
@@ -614,9 +621,7 @@ fn an_object_engine_refused_a_thread_names_the_limit() {
     std::fs::write(&doc, r#"{"ast": "0.36", "name": "d", "namespaces": {"o": {"pattern": "o/{k}", "fields": {"k": "int"}, "size": 4096, "seed": 1, "protocol": "s3"}},
         "actors": {"a": {"count": 1, "body": [{"let": {"name": "f", "value": {"object": {"namespace": "o", "fields": {"k": 0}}}}},
         {"open": {"file": {"ref": "f"}, "flags": ["CREAT", "WRONLY", "TRUNC"]}}, {"write": {"file": {"ref": "f"}, "len": 4096}}, {"close": {"file": {"ref": "f"}}}]}}}"#).unwrap();
-    let n = refusals("run", 14, AEIOU, &["run", doc.to_str().unwrap(), "--replicas", "1", "--root", dir.to_str().unwrap(), "--endpoint", "o=s3://b/p", "--object-threads", "4", "--ignore-limits"], |c, t| c == 1 && t.contains("s3://b/p"));
-    // SAFETY: no arguments, no side effects
-    assert!(n > 0 || unsafe { libc::geteuid() } == 0, "never refused");
+    refused_once("run", 14, AEIOU, &["run", doc.to_str().unwrap(), "--replicas", "1", "--root", dir.to_str().unwrap(), "--endpoint", "o=s3://b/p", "--object-threads", "4", "--ignore-limits"], |c, t| c == 1 && t.contains("s3://b/p"));
 }
 
 /// A read that asks 2 GiB of a 625 KiB file, as DiskANN's do, takes the memory of what it returns
