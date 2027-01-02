@@ -2614,7 +2614,9 @@ fn order_verdict(out: &mut Value, (pairs, asc, one, steps): (i64, i64, i64, BTre
 /// follows from another file (RC13) is a scan begun again only where the set was, a path of the second
 /// read before by some lane (threads whose shares move from pass to pass). Where no lane had read
 /// any, the scan goes on to other files: rounds over folders, the first file of each and then the
-/// second, or every other file and then the rest. `at` is where each touch lies among the set's, and
+/// second, or every other file and then the rest. Nor is a step back a scan's where the set was
+/// read less than half as often during the climb before it as it has files between that climb's ends: a round
+/// reads one file a folder. `at` is where each touch lies among the set's, and
 /// `first_read` where each path's first does.
 fn begun_again(passes: &[Vec<u32>], at: &[usize], ranks: &HashMap<u32, i64>, first_read: &HashMap<u32, usize>, step: i64) -> i64 {
     let of: Vec<u32> = passes.concat();
@@ -2635,13 +2637,20 @@ fn begun_again(passes: &[Vec<u32>], at: &[usize], ranks: &HashMap<u32, i64>, fir
     let next = |i: usize| i + 1 < all.len() && (1..=step).contains(&(all[i + 1] - all[i]));
     let alone = |i: usize| !next(i) && !(i > 0 && next(i - 1));
     let end = |i: usize| (i + 1..all.len()).find(|&j| all[j] < all[j - 1]).unwrap_or(all.len());
+    // the climb that ends before `i`, but for a last path alone: the set was read at least half
+    // as often meanwhile as it has files there
+    let climbed = |i: usize| {
+        let start = (1..i).rev().find(|&j| all[j] < all[j - 1]).unwrap_or(0);
+        let last = if i - 1 > start && alone(i - 1) { i - 2 } else { i - 1 };
+        2 * (at[i] - at[start]) as i64 >= all[last] - all[start]
+    };
     let (mut n, mut first) = (0, 0);
     for e in passes {
         for i in first + 1..first + e.len() {
             let (a, b) = (all[i - 1], all[i]);
             let round = hi - a < step && b - lo < step && to[i] + step >= from[i - 1];
             let round = round && (from[i - 1] - lo >= step || from[i - 1] == b || (i..end(i)).any(|j| first_read[&of[j]] < at[i]));
-            n += i64::from(b < a && (round || alone(i - 1) || alone(i)));
+            n += i64::from(b < a && climbed(i) && (round || alone(i - 1) || alone(i)));
         }
         first += e.len();
     }
@@ -5937,6 +5946,16 @@ mod tests {
             for r in [&reads, &one] {
                 let o = order(r);
                 assert!(o["verdict"] == "other" || o["verdict"] == "undecided", "{folders} folders of {files}, {workers} workers: {o}");
+            }
+        }
+        // folders of two sizes (400 files over 12), by one process, and equal ones from midway on: a round's
+        // last file is reached by the other step
+        let two: Vec<String> = (0..400).map(|i| format!("c{:02}/{:04}.bin", i % 12, i / 12)).collect();
+        let midway: Vec<String> = (437..1200).map(|i| format!("c{:02}/{:04}.bin", i % 12, i / 12)).collect();
+        for list in [&two, &midway] {
+            for passes in [1, 2] {
+                let o = order(&(0..passes).flat_map(|_| list.iter().map(|p| (100, p.clone()))).collect::<Vec<_>>());
+                assert!(o["verdict"] == "other" || o["verdict"] == "undecided", "{} files, {passes} passes: {o}", list.len());
             }
         }
         // every other file and then the rest, by one process

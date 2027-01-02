@@ -311,3 +311,30 @@ each mending. A fix that moves a published number is not here until the user has
   SQLite programs take `uniform`; hot keys behind the same small read are `skewed` still only
   where the hot set reaches the file: SQLite's own cache takes the hot pages of one connection,
   and then the skew is undecided.
+
+## 17. A scan split among ranks and their workers by a small batch had the order `other`, and `sequential` was refused
+
+- **Level:** S1, common
+- **Where:** runner/aeiou/src/digest.rs, order_verdict, two_steps, order_by_name
+- **Found by:** The digest finder, with torchrun and DistributedSampler(shuffle=False); the
+  attacker found that the first version took rounds over 12 equal folders or more for a scan,
+  and then that the second still did where the folders are of two sizes or the list begins
+  midway
+- **Defect:** The rule for a scan split by the batch asked for steps of one within a batch;
+  ranks make them two or more.
+- **Fix:** The two commonest steps are taken, whatever they are, and a scan begun again is found
+  by the commonest. A lane that climbs to the end and then starts from another file has begun
+  the scan again only where some lane had read a file of that second climb before; in rounds
+  over folders none had. That also ends a false `sequential` of v0.10.9: rounds over 8 to 12
+  folders or more read by one process, and every other file and then the rest, are now
+  undecided. A step back is excused only where the set was read, during the climb before it, at
+  least half as often as it has files between that climb's ends, so a round's last file, reached
+  by the other step, no longer passes for one out of its turn. Lost to undecided: scans in order
+  by 2 or 4 ranks that leave out another fifth of the files each epoch. And one scan of 1,126 by
+  4 ranks of 2 workers that drift far apart.
+- **Evidence:** Tests a_scan_split_by_ranks_and_batches_is_sequential and
+  rounds_over_folders_are_no_scan, each failing before. Of 2,052 settings of rounds none goes
+  from `other` to `sequential`; of 1,480 real scans by ranks, workers, and threads none that was
+  `sequential` is lost, and 444 refused ones are now right. Of 300 lists over folders of two
+  sizes or from midway on, 39 went from `other` to `sequential` before the last change and none
+  do now; of 900 mixed lists 22 did and none do, and 4 false `sequential` of v0.10.9 are left.
