@@ -233,6 +233,8 @@ fn a_connection_that_sends_no_hello_is_no_host() {
 fn raw_host(server: &Server, rank: i64, ranks: i64, cfg: &str, welcome: bool) -> std::net::TcpStream {
     use std::io::Write;
     let mut s = std::net::TcpStream::connect(server.addr).unwrap();
+    // a server that has given this host up reads no more: the test fails, and does not hang
+    s.set_write_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
     let hello = serde_json::json!({"Hello": {"rank": rank, "ranks": ranks, "host": format!("raw{rank}"), "identity": {"cfg": cfg}, "layers": {}, "participants": [], "facts": null}}).to_string();
     s.write_all(&[&(hello.len() as u32).to_be_bytes()[..], hello.as_bytes()].concat()).unwrap();
     if welcome {
@@ -513,11 +515,16 @@ fn run_ranks_mixed(root: &PathBuf) -> Vec<(bool, String, String)> {
 /// (heartbeat 50 ms, dead after 300 ms), which are read once a process: true in that process,
 /// where the test goes on.
 fn with_short_times(name: &str) -> bool {
+    with_times(name, "50")
+}
+
+/// `with_short_times` with a heartbeat of `ms`; a host is dead after six of them.
+fn with_times(name: &str, ms: &str) -> bool {
     const HOOK: &str = "AEIOU_COORD_HEARTBEAT_MS";
     if std::env::var_os(HOOK).is_some() {
         return true;
     }
-    let o = Command::new(std::env::current_exe().unwrap()).args(["--exact", name, "--nocapture"]).env(HOOK, "50").output().unwrap();
+    let o = Command::new(std::env::current_exe().unwrap()).args(["--exact", name, "--nocapture"]).env(HOOK, ms).output().unwrap();
     let text = String::from_utf8_lossy(&o.stdout);
     assert!(o.status.success() && text.contains("1 passed"), "{text}\n{}", String::from_utf8_lossy(&o.stderr));
     false
@@ -581,7 +588,9 @@ fn read_until(mut s: std::net::TcpStream, last: &str, a_read: usize, pause: std:
 /// and tells them (RC2: rank 0 held its lock while it wrote to such a host, for ever).
 #[test]
 fn a_host_that_takes_nothing_does_not_hold_rank_0() {
-    if !with_short_times("coord::a_host_that_takes_nothing_does_not_hold_rank_0") {
+    // 1.2 s, as `r0` sends nothing until its first change: on a busy host 300 ms went by first,
+    // rank 0 was given up, and its writes here, with no one to read them, waited for ever (RC13)
+    if !with_times("coord::a_host_that_takes_nothing_does_not_hold_rank_0", "200") {
         return;
     }
     let server = Arc::new(Server::start("127.0.0.1:0", 2).unwrap());
@@ -603,7 +612,7 @@ fn a_host_that_takes_nothing_does_not_hold_rank_0() {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     let e = judge.join().unwrap().unwrap_err();
-    assert!(e.contains("rank 1 (raw1): took none of the ") && e.contains("bytes sent to it for 300ms"), "{e}");
+    assert!(e.contains("rank 1 (raw1): took none of the ") && e.contains("bytes sent to it for 1.2s"), "{e}");
     let (_, stop) = reader.join().unwrap();
     assert!(stop.contains("rank 1 (raw1): took none of the "), "{stop}");
 }
