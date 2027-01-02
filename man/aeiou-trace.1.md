@@ -419,7 +419,9 @@ verdict says how many touches would decide it. *Order* within a pass (`sequentia
 `permuted`, `other`) and the bytes per open (`constant`, `per-path`, `drawn`) are judged
 the same way, each decided only where chance would show the like less than 5 % of the time, each `undecided` with what settles it. The order is each lane's, over the
 lane's own passes and the paths' natural order (a number in a name as the number, a hex key
-as text), so lanes that each scan their share are `sequential`, with the `step` a lane takes
+as text), or, where that shows no scan and the names sorted as text do (`f.10` before `f.2`, by their bytes, as
+Python's `sorted` of whole paths or a directory's names at a time give them), that one, `sorted` then `text`; a sort
+by a locale's rules, as `ls` may give it, by time, or by a directory's own order is in neither. So lanes that each scan their share are `sequential`, with the `step` a lane takes
 through the set (1 a scan; more where lanes split one scan; 1 with a `skip` where they split it by
 the batch, each taking some in a row and passing over the others', never going back but to begin
 again, as a scan resumed midway does, one whose first file an epoch misses, or a rank's share padded

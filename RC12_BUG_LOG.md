@@ -126,3 +126,21 @@ each mending. A fix that moves a published number is not here until the user has
   before and pass after; the finder's boto3 capture through the 503 proxy replays to a
   20971520-byte object under both APIs. The attacker found that c49e63b2 alone still stopped
   where a part was refused at every try and the upload begun again: 3d27836d.
+
+## 7. A scan of files in the order of their names as text had the order other, and its true answer was refused
+
+- **Level:** S1, common
+- **Where:** runner/aeiou/src/digest.rs: order_by_name, as_a_set
+- **Found by:** Round 11's trace finder, with torchvision's ImageFolder and sorted(glob) over
+  unpadded names
+- **Defect:** The paths were ranked by the numbers in their names alone, so img_10 before img_2,
+  as Python's sorted and ImageFolder read them, looked like jumps: order other, decided,
+  sequential refused, and compare with the right abstract DIFFERENT.
+- **Fix:** The names are judged as text too, whole paths and a directory at a time, and that
+  order is taken only where its steps are a scan's and the numbers' are not, or go back more
+  often; the document says sorted: text. An order that is no scan is judged by the numbers
+  alone.
+- **Evidence:** digest::tests::a_scan_in_the_order_of_the_names_as_text_is_one failed before
+  (other); in it 1,000 shuffles of 12 to 110 files are never sequential. ImageFolder with 0 and
+  2 workers is sequential and its answer taken; compare of the two scans of 150 files says same.
+  In 10 kept captures 14 sets went from other to sequential, none another way.

@@ -2639,6 +2639,41 @@ fn order_of(lanes: &[Vec<u32>], merged: &[Vec<u32>], ranks: &HashMap<u32, i64>) 
     out
 }
 
+/// A set's order by whichever sort of its names it is a scan of (RC12): the numbers in them as numbers
+/// (`natural_cmp`), or the names as text, whole paths as Python's `sorted(glob(...))` has them or each
+/// directory's in turn as `ImageFolder` and a sorted `os.walk` do (`f.10` before `f.2`), then said
+/// (`sorted`). The text is taken only where its steps are a scan's and the numbers' are not, or go back
+/// more often: an order that is no scan is judged by the numbers alone, and no shuffle twice.
+fn order_by_name(tp: &Template, lanes: &[Vec<u32>], merged: &[Vec<u32>], paths: &[u32]) -> Value {
+    let names = |p: &u32| tp.paths[*p as usize].as_str();
+    let mut sorted: Vec<u32> = paths.iter().copied().collect::<HashSet<_>>().into_iter().collect();
+    sorted.sort_by(|a, b| natural_cmp(names(a), names(b)));
+    let ranks_of = |sorted: &[u32]| -> HashMap<u32, i64> { sorted.iter().enumerate().map(|(i, &p)| (p, i as i64)).collect() };
+    let mut out = order_of(lanes, merged, &ranks_of(&sorted));
+    let own: Vec<Vec<u32>> = lanes.iter().flat_map(|l| epochs_of(l)).collect();
+    let mut seen = vec![sorted.clone()];
+    for dirs in [false, true] {
+        sorted.sort_by(|a, b| if dirs { names(a).split('/').cmp(names(b).split('/')) } else { names(a).cmp(names(b)) });
+        if seen.contains(&sorted) {
+            continue;
+        }
+        let ranks = ranks_of(&sorted);
+        let (pairs, asc, one, steps) = pair_stats(&own, &ranks);
+        let most = |skip: bool| steps.iter().filter(|(&k, _)| !skip || k > 1).map(|(_, &c)| c).max().unwrap_or(0);
+        // the steps of a scan, or of one that lanes split by the batch
+        let scan = 10 * most(false) >= 9 * pairs || one > 0 && 10 * (one + most(true)) >= 9 * pairs && asc + lanes.iter().map(|l| begun_again(&epochs_of(l), &ranks, 1)).sum::<i64>() == pairs;
+        if pairs >= 8 && scan && (out["verdict"] != "sequential" || asc as f64 / pairs as f64 > out["ascending"].as_f64().unwrap_or(0.0)) {
+            let text = order_of(lanes, merged, &ranks);
+            if text["verdict"] == "sequential" || out["verdict"] != "sequential" {
+                out = text;
+                out["sorted"] = json!("text");
+            }
+        }
+        seen.push(sorted.clone());
+    }
+    out
+}
+
 /// How a set's lanes share its paths: `one_lane`, `disjoint` (no path touched by two lanes),
 /// `same` (every lane every path), or `overlapping`; with each lane's touches, which follow
 /// the run where lanes take work as they free (G27).
@@ -3199,9 +3234,6 @@ fn span_of(touches: &[&Touch]) -> i64 {
 #[allow(clippy::too_many_arguments)]
 fn as_a_set(s: &mut Value, within: bool, tp: &Template, touches: &[&Touch], paths: &[u32], facts: &BTreeMap<String, i64>, candidates: Option<i64>, epochs: i64, notes: &mut BTreeMap<String, Value>) {
     let epochs_seen = epochs_of(paths);
-    let mut sorted: Vec<u32> = paths.iter().copied().collect::<HashSet<_>>().into_iter().collect();
-    sorted.sort_by(|a, b| natural_cmp(&tp.paths[*a as usize], &tp.paths[*b as usize]));
-    let ranks: HashMap<u32, i64> = sorted.iter().enumerate().map(|(i, &p)| (p, i as i64)).collect();
     // each lane's paths in time order, the lanes in the order they first touched the set
     let mut lane_of: Vec<i64> = vec![];
     let mut by_lane: HashMap<i64, Vec<u32>> = HashMap::default();
@@ -3215,7 +3247,7 @@ fn as_a_set(s: &mut Value, within: bool, tp: &Template, touches: &[&Touch], path
     let c = facts.get("candidates").copied().or(candidates);
     s["epochs"] = json!(epochs_seen.iter().map(Vec::len).collect::<Vec<_>>());
     s["selection"] = selection_of(paths, &epochs_seen, lanes.len(), c, notes, tp.id);
-    let (draw, d) = (s["selection"]["verdict"] == "choose", sorted.len());
+    let (draw, d) = (s["selection"]["verdict"] == "choose", paths.iter().collect::<HashSet<_>>().len());
     let parts = if draw || d == 1 && s["selection"]["verdict"] == "consume" && !come_to_once(touches) { parts_read(touches, within) } else { None };
     if let Some(parts) = &parts {
         s["selection"] = selection_by_parts(s["selection"].take(), d, parts, lanes.len());
@@ -3225,7 +3257,7 @@ fn as_a_set(s: &mut Value, within: bool, tp: &Template, touches: &[&Touch], path
         s["selection"] = json!({"verdict": "undecided", "consistent": ["consume"], "consume": {"epoch": d}, "refuted": {"choose": format!("{what}: {why}")},
             "settles": "the application's sampler: what is read whole for each record of it comes again in one pass over the records"});
     }
-    s["order"] = order_of(&lanes, &epochs_seen, &ranks);
+    s["order"] = order_by_name(tp, &lanes, &epochs_seen, paths);
     s["shares"] = shares_of(&lanes);
     s["size"] = size_of(touches);
     (s["projection"]["candidates"], s["projection"]["passes"]) = (json!(c), json!(facts.get("passes").copied().unwrap_or(epochs)));
@@ -4732,6 +4764,9 @@ fn set_lines(s: &Value) -> Vec<String> {
     if o["pairs"].as_i64().unwrap_or(0) != 0 {
         line += &format!(" (ascending {:.2} of {} pairs, step of one {:.2})", o["ascending"].as_f64().unwrap_or(0.0), o["pairs"], o["step_of_one"].as_f64().unwrap_or(0.0));
     }
+    if o["sorted"] == "text" {
+        line += ", the names sorted as text (10 before 2)";
+    }
     if let Some(k) = o.get("step").and_then(Value::as_i64).filter(|&k| k != 1) {
         line += &format!(", a step of {k}");
     }
@@ -5260,6 +5295,64 @@ mod tests {
     /// The set of files read whole in this order, by two lanes in turn.
     fn set_of(ids: &[usize]) -> Value {
         first_set(&ids.iter().enumerate().map(|(k, i)| (100 + (k % 2) as u32, format!("s/{i:04}.bin"))).collect::<Vec<_>>())
+    }
+
+    /// RC12: files named by unpadded numbers and read in the order `sorted` gives the names, `img_10`
+    /// before `img_2`, had the order `other`, and the true answer `sequential` was refused.
+    #[test]
+    fn a_scan_in_the_order_of_the_names_as_text_is_one() {
+        let order = |reads: &[(u32, String)]| first_set(reads)["order"].clone();
+        let by = |names: &[String], dirs: bool| {
+            let mut v = names.to_vec();
+            v.sort_by(|a, b| if dirs { a.split('/').cmp(b.split('/')) } else { a.cmp(b) });
+            v
+        };
+        let said = |o: &Value| (o["verdict"].as_str().unwrap().to_string(), o["sorted"].as_str().unwrap_or("").to_string(), o["step"].as_i64().unwrap_or(0));
+        let text = |step| ("sequential".to_string(), "text".to_string(), step);
+        for n in [12usize, 40, 150, 1000] {
+            let names: Vec<String> = (0..n).map(|i| format!("v/img_{i}.npy")).collect();
+            let sorted = by(&names, false);
+            let passes = |v: &[String], lane: &dyn Fn(usize) -> u32| (0..2).flat_map(|_| v.iter().enumerate().map(|(i, p)| (100 + lane(i), p.clone()))).collect::<Vec<_>>();
+            assert_eq!(said(&order(&passes(&sorted, &|_| 0))), text(1), "{n}");
+            // ranks that take every other file, workers that take batches of four
+            if n >= 40 {
+                assert_eq!(said(&order(&passes(&sorted, &|i| (i % 2) as u32))), text(2), "{n}");
+            }
+            if n >= 150 {
+                let o = order(&passes(&sorted, &|i| (i / 4 % 2) as u32));
+                assert_eq!((said(&o), &o["skip"]), (text(1), &json!(5)), "{n}: {o}");
+            }
+            // in the order of the numbers it is what it was
+            let o = order(&passes(&names, &|_| 0));
+            assert_eq!((said(&o), o.get("sorted")), (("sequential".into(), String::new(), 1), None), "{n}");
+        }
+        // a directory at a time, as ImageFolder, and whole paths, as sorted: `a-b/` is before `a/` in
+        // the second alone
+        let names: Vec<String> = ["s/a", "s/a-b"].iter().flat_map(|d| (0..25).map(move |i| format!("{d}/{i}.jpg"))).collect();
+        let (dirs, whole) = (by(&names, true), by(&names, false));
+        assert_ne!(dirs, whole);
+        let site = |v: &[String]| first_set(&v.iter().filter(|p| p.starts_with("s/a/")).map(|p| (100, p.clone())).collect::<Vec<_>>())["order"].clone();
+        assert_eq!((said(&site(&dirs)), said(&site(&whole))), (text(1), text(1)));
+        let names: Vec<String> = [1, 2, 10].iter().flat_map(|c| (0..25).map(move |i| format!("c{c}/{i}.jpg"))).collect();
+        assert_eq!(said(&order(&by(&names, true).into_iter().map(|p| (100, p)).collect::<Vec<_>>())), text(1));
+        // one step back, as a validation set of two runs of it: not refused either answer
+        let mut two = by(&(0..40).map(|i| format!("v/img_{i}.npy")).collect::<Vec<_>>(), false);
+        two.rotate_left(15);
+        two.swap(0, 24);
+        assert_ne!(order(&two.into_iter().map(|p| (100, p)).collect::<Vec<_>>())["verdict"], "other");
+
+        // no shuffle is one by the second look, of few files or many, nor loses `permuted`
+        let r = &mut numbers(5);
+        for (n, passes, least) in [(12usize, 1, 0), (12, 4, 150), (40, 1, 150), (110, 1, 198), (110, 2, 198)] {
+            let mut permuted = 0;
+            for _ in 0..200 {
+                let reads: Vec<(u32, String)> = (0..passes).flat_map(|_| shuffled((0..n).collect(), r)).map(|i| (100, format!("v/img_{i}.npy"))).collect();
+                let o = order(&reads);
+                assert!(o["verdict"] != "sequential" && o.get("sorted").is_none(), "{n} files: {o}");
+                permuted += usize::from(o["verdict"] == "permuted");
+            }
+            assert!(permuted >= least, "{n} files in {passes} passes: {permuted} of 200 permuted");
+        }
     }
 
     /// Passes that overlap (prefetch, several workers) are passes still (RC2, 2026-12-29): four
