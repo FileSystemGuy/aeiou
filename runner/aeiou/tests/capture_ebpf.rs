@@ -434,6 +434,11 @@ fn a_signal_ends_a_capture_the_command_has_left() {
     crate::capture::a_signal_ends_a_capture_of_processes_left_behind(&privileged(), "ebpf");
 }
 
+#[test]
+fn a_ctrl_c_leaves_the_workers_of_a_script_traced_to_their_end() {
+    crate::capture::a_ctrl_c_leaves_the_workers_traced_to_their_end(&privileged(), "ebpf");
+}
+
 /// libaio by its system calls, and vectored reads: `N` reads of a page in one `io_submit`, their
 /// results in one `io_getevents`, then a `readv` of 200 parts.
 const AIO: &str = r#"

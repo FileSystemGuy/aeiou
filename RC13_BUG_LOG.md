@@ -27,3 +27,20 @@ each mending. A fix that moves a published number is not here until the user has
   Ctrl-Cs: 8 sets incomplete before, 0 after.
   `a_ctrl_c_the_command_ends_at_once_by_is_in_the_record` fails before and passes after. The
   eBPF source's path, the same lines, was read and not run.
+
+## 2. Under eBPF a Ctrl-C that ended a script ended the capture before its workers had saved, `complete: true`
+
+- **Level:** S1, rare
+- **Where:** `runner/aeiou/src/capture.rs`, `capture()`'s wait loop and its record,
+  `convert_trace`
+- **Found by:** The fixer of `interrupt.json`'s row by reading, its attacker by running
+- **Defect:** A signal read in the turn that reaped the command counted as one sent after its
+  end, which ends an eBPF capture: a worker that saved 100 blocks after the Ctrl-C had 0 or 1 of
+  them in the trace, and nothing said so. A capture ended on purpose while a daemon ran said
+  `complete: true` too.
+- **Fix:** Only a signal read in a later turn ends the capture. Where processes of the command
+  still run at its end, `complete` is false with the reason, the box is printed, and --convert
+  keeps it.
+- **Evidence:** `a_ctrl_c_leaves_the_workers_of_a_script_traced_to_their_end`, and the daemon's
+  test grown, in `capture_ebpf.rs`: compiled, not run by the fixer. The same steps under strace
+  pass; that source was not wrong.

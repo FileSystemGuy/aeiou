@@ -144,7 +144,8 @@ again when the warning matters to you.
 The tool exits with your command's status. Ctrl-C, or a `SIGTERM` sent to the tool (a
 scheduler's time limit), reaches the command; the record says the capture was interrupted,
 and the trace up to then is kept. Where your command has ended and a process it started runs on
-(a daemon), the capture runs with it, and the same signals end the capture.
+(a daemon), the capture runs with it, and the same signals end the capture. Under eBPF that
+process then runs on untraced, and the capture says so: the trace is incomplete.
 
 `%h` in `-o` is the host name and `%p` the pid, so one line serves every node.
 

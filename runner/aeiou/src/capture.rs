@@ -1293,10 +1293,11 @@ fn strace_incomplete(besides: u64, trace: &Path) -> Vec<String> {
 //            foreground process group got. The tool goes on until the command ends.
 //   LEFT     the command has ended and processes it started run on (a daemon), the capture with
 //            them. A signal of `ENDS` ends it. Under eBPF the tool stops there and they run on,
-//            untraced (`processes_traced_at_end`). Under strace, which ends when its last tracee
-//            does, they are sent it, and SIGKILL at a second one, a terminal's only where the
-//            terminal did not. Any other signal has no one to go to: the command's pid is no
-//            longer its own.
+//            untraced, the trace incomplete (`ran_on`); one caught in the turn that reaps the
+//            command is RUNNING's, which may have ended it and be ending them (RC13). Under
+//            strace, which ends when its last tracee does, they are sent it, and SIGKILL at a
+//            second one, a terminal's only where the terminal did not. Any other signal has no
+//            one to go to: the command's pid is no longer its own.
 //   WRITING  the command and what it left have ended: the record is written whatever comes, but a
 //            SIGQUIT, which ends the tool at once.
 //   WAITING  on several ranks, its own record written, for the others' (rank 0) or for rank 0's
@@ -1525,6 +1526,11 @@ fn exit_of(status: i32) -> Value {
     } else {
         json!({"status": null})
     }
+}
+
+/// Why an eBPF trace is not whole where `n` processes of the command still ran at its end.
+fn ran_on(n: u64) -> Option<String> {
+    (n > 0).then(|| format!("{n} process(es) the command started still ran when a signal ended the capture, and ran on untraced (let them end before it)"))
 }
 
 /// `incomplete_because` of a record whose capture is under way, or was killed.
@@ -2074,6 +2080,7 @@ fn capture(o: Opts, ended: &mut End) -> Result<()> {
                 None => (),
             }
         }
+        let had_ended = status.is_some();
         let mut st = 0;
         // under eBPF every descendant, as strace -f waits for every tracee; the command's own
         // status is the one kept
@@ -2105,7 +2112,7 @@ fn capture(o: Opts, ended: &mut End) -> Result<()> {
             }
             // LEFT, under eBPF
             if ebpf && status.is_some() {
-                left |= ENDS.contains(&sig);
+                left |= had_ended && ENDS.contains(&sig);
                 continue;
             }
             // a terminal's signal reached the command's process group already; one sent to
@@ -2165,11 +2172,12 @@ fn capture(o: Opts, ended: &mut End) -> Result<()> {
     let fault_around: Option<String> = fault_around.map(|a| a.before.clone());
     let ebpf_rec = match (probes, reader) {
         (Some(p), Some(reader)) => {
+            // before the reader stops: what one of these does from here on may not be read
+            let at_end = p.traced_at_end()?;
             stop.store(true, Ordering::SeqCst);
             let reading = reader.join().map_err(|_| anyhow!("the reader thread panicked"))?;
             let losses = p.losses()?;
             let skipped = p.skipped();
-            let at_end = p.traced_at_end()?;
             drop(p);
             let mut tail = crate::ebpf_text::not_written_gap(&reading.lost);
             tail.extend(crate::ebpf_text::trailing_gaps(&losses));
@@ -2253,7 +2261,7 @@ fn capture(o: Opts, ended: &mut End) -> Result<()> {
             .map(|n| if library.is_some() && n.starts_with("object-store requests") { crate::requests::NOT_SEEN } else { n }).collect::<Vec<_>>();
     // why the trace is not whole, if it is not
     let because: Vec<String> = match &ebpf_rec {
-        Some((l, _, s, _)) => crate::ebpf::incomplete_because(l, &s.json()),
+        Some((l, _, s, n)) => crate::ebpf::incomplete_because(l, &s.json()).into_iter().chain(ran_on(*n as u64)).collect(),
         None => strace_incomplete(besides, &trace),
     };
     let aio_rec = aio.as_ref().map(|a| json!({"traced": a["traced"], "why": a.get("why"), "completions_at": a["layout"].get("complete")}));
@@ -2432,6 +2440,7 @@ fn convert_trace(bin: &Path, trace: &Path, rec: &mut Value) -> Result<()> {
     rec["conversion"] = stats.json();
     let mut because = if rec["in_progress"].is_object() { vec![DID_NOT_FINISH.to_string()] } else { vec![] };
     because.extend(crate::ebpf::incomplete_because(&rec["losses"], &rec["conversion"]));
+    because.extend(ran_on(rec["processes_traced_at_end"].as_u64().unwrap_or(0)));
     rec["complete"] = json!(because.is_empty());
     if because.is_empty() {
         rec.as_object_mut().expect("a record").remove("incomplete_because");

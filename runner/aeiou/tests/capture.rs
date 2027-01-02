@@ -418,52 +418,130 @@ fn every_signal_sent_to_the_tool_reaches_the_command() {
     the_signals_sent_to_the_tool_reach_the_command(Path::new(bin()), "strace");
 }
 
-/// Ctrl-C reaches the command and the tool at once, and a command that ends at once is as a rule
-/// reaped before the tool looks at its signals: the record says SIGINT all the same (RC13). The
-/// tool is held stopped while the command ends, so that order is certain.
-#[test]
-fn a_ctrl_c_the_command_ends_at_once_by_is_in_the_record() {
-    use std::io::Write;
+/// The tool on a shell script as the foreground job of a terminal of its own, its standard error
+/// in `OUT.err`, and the terminal's master.
+fn on_a_pty(exe: &Path, source: &str, root: &Path, out: &Path, script: &str) -> (std::process::Child, std::fs::File) {
     use std::os::fd::{AsRawFd, FromRawFd};
     use std::os::unix::process::CommandExt;
+    let (master, slave) = unsafe {
+        let (mut m, mut s) = (0, 0);
+        assert_eq!(libc::openpty(&mut m, &mut s, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()), 0);
+        libc::fcntl(m, libc::F_SETFD, libc::FD_CLOEXEC);
+        (std::fs::File::from_raw_fd(m), std::fs::File::from_raw_fd(s))
+    };
+    let tty = slave.as_raw_fd();
+    let mut c = Command::new(exe);
+    c.args(["capture", "--source", source, "--root", s(root), "-o", s(out), "--accept", "fault-around"]).args(WAIVE).args(["--", "sh", "-c", script]);
+    c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(std::fs::File::create(out.with_extension("err")).unwrap());
+    unsafe {
+        c.pre_exec(move || {
+            if libc::setsid() < 0 || libc::ioctl(tty, libc::TIOCSCTTY as _, 0) < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        })
+    };
+    (c.spawn().unwrap(), master)
+}
+
+fn state(pid: i32) -> Option<char> {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).ok().and_then(|t| t.rsplit(") ").next().and_then(|r| r.chars().next()))
+}
+
+/// The pid a script wrote to `ready`.
+fn pid_in(ready: &Path) -> i32 {
+    wait_for("the command never started", 60, || std::fs::read_to_string(ready).is_ok_and(|t| t.ends_with('\n')));
+    std::fs::read_to_string(ready).unwrap().trim().parse().unwrap()
+}
+
+/// Ctrl-C with the tool held stopped until process `ends` has ended by it, so that the tool finds
+/// both at once, as it does by chance on a busy host.
+fn ctrl_c_held(tool: i32, master: &mut std::fs::File, ends: i32) {
+    use std::io::Write;
+    unsafe { libc::kill(tool, libc::SIGSTOP) };
+    wait_for("the tool did not stop", 20, || state(tool) == Some('T'));
+    master.write_all(b"\x03").unwrap();
+    wait_for("the command did not end", 60, || matches!(state(ends), Some('Z') | None));
+    unsafe { libc::kill(tool, libc::SIGCONT) };
+}
+
+/// Ctrl-C reaches the command and the tool at once, and a command that ends at once is as a rule
+/// reaped before the tool looks at its signals: the record says SIGINT all the same (RC13).
+#[test]
+fn a_ctrl_c_the_command_ends_at_once_by_is_in_the_record() {
     let d = tmp("ctrl-c");
     let root = d.join("data");
     std::fs::create_dir(&root).unwrap();
-    let state = |pid: i32| std::fs::read_to_string(format!("/proc/{pid}/stat")).ok().and_then(|t| t.rsplit(") ").next().and_then(|r| r.chars().next()));
     for i in 0..3 {
         let (out, ready) = (d.join(format!("cap-{i}")), d.join(format!("ready-{i}")));
-        let (mut master, slave) = unsafe {
-            let (mut m, mut s) = (0, 0);
-            assert_eq!(libc::openpty(&mut m, &mut s, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()), 0);
-            libc::fcntl(m, libc::F_SETFD, libc::FD_CLOEXEC);
-            (std::fs::File::from_raw_fd(m), std::fs::File::from_raw_fd(s))
-        };
-        let tty = slave.as_raw_fd();
         let script = format!("trap 'exit 0' INT; echo $PPID > {}; while :; do sleep 0.01; done", s(&ready));
-        let mut c = Command::new(bin());
-        c.args(["capture", "--source", "strace", "--root", s(&root), "-o", s(&out)]).args(WAIVE).args(["--", "sh", "-c", &script]);
-        c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
-        unsafe {
-            c.pre_exec(move || {
-                if libc::setsid() < 0 || libc::ioctl(tty, libc::TIOCSCTTY as _, 0) < 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                Ok(())
-            })
-        };
-        let child = c.spawn().unwrap();
-        wait_for("the command never started", 60, || std::fs::read_to_string(&ready).is_ok_and(|t| t.ends_with('\n')));
-        let strace: i32 = std::fs::read_to_string(&ready).unwrap().trim().parse().unwrap();
-        let tool = child.id() as i32;
-        unsafe { libc::kill(tool, libc::SIGSTOP) };
-        wait_for("the tool did not stop", 20, || state(tool) == Some('T'));
-        master.write_all(b"\x03").unwrap();
-        wait_for("the command did not end", 60, || state(strace) == Some('Z'));
-        unsafe { libc::kill(tool, libc::SIGCONT) };
-        let o = child.wait_with_output().unwrap();
+        let (mut child, mut master) = on_a_pty(Path::new(bin()), "strace", &root, &out, &script);
+        // strace, whose end is what the tool waits for
+        let strace = pid_in(&ready);
+        ctrl_c_held(child.id() as i32, &mut master, strace);
+        child.wait().unwrap();
         let rec = record(&out);
-        assert_eq!((&rec["interrupted"], &rec["exit"]), (&serde_json::json!("SIGINT"), &serde_json::json!({"status": 0})), "{i}: {}", text(&o).1);
+        assert_eq!((&rec["interrupted"], &rec["exit"]), (&serde_json::json!("SIGINT"), &serde_json::json!({"status": 0})), "{i}");
     }
+}
+
+/// A script that dies of Ctrl-C before the worker it started has saved: the capture goes on until
+/// the worker ends, its writes in the trace (RC13: under eBPF a Ctrl-C read as the script was
+/// reaped ended the capture, `complete: true`). A second Ctrl-C ends it at once, and under eBPF,
+/// where the worker runs on, the trace is not complete.
+pub fn a_ctrl_c_leaves_the_workers_traced_to_their_end(exe: &Path, source: &str) {
+    use std::io::Write;
+    let d = tmp(&format!("workers-{source}"));
+    let root = d.join("data");
+    std::fs::create_dir(&root).unwrap();
+    for twice in [false, true] {
+        let (out, ready, go) = (d.join(format!("cap-{twice}")), d.join(format!("ready-{twice}")), d.join(format!("go-{twice}")));
+        let saved = |i: usize| root.join(format!("{twice}-block-{i}"));
+        // a shell starts a background job with SIGINT ignored
+        let worker = format!("n=0; while [ ! -e {} ] && [ $n -lt 1200 ]; do sleep 0.05; n=$((n+1)); done; for i in 1 2 3 4 5; do echo x > {}/{twice}-block-$i; done", s(&go), s(&root));
+        let (mut child, mut master) = on_a_pty(exe, source, &root, &out, &format!("({worker}) & echo $$ > {}; wait", s(&ready)));
+        let sh = pid_in(&ready);
+        ctrl_c_held(child.id() as i32, &mut master, sh);
+        wait_for("the command was not reaped", 20, || state(sh).is_none());
+        // many turns of the tool's wait
+        std::thread::sleep(Duration::from_millis(300));
+        if twice {
+            master.write_all(b"\x03").unwrap();
+            let mut over = false;
+            let until = Instant::now() + Duration::from_secs(20);
+            while !over && Instant::now() < until {
+                over = child.try_wait().unwrap().is_some();
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            // the worker, where it runs on, ends
+            std::fs::write(&go, "").unwrap();
+            assert!(over, "a second Ctrl-C did not end the capture");
+        } else {
+            std::fs::write(&go, "").unwrap();
+            child.wait().unwrap();
+        }
+        let (rec, said) = (record(&out), std::fs::read_to_string(out.with_extension("err")).unwrap());
+        assert_eq!((&rec["interrupted"], &rec["exit"]), (&serde_json::json!("SIGINT"), &serde_json::json!({"signal": "SIGINT"})), "{said}");
+        if !twice {
+            let trace = std::fs::read_to_string(out.join("trace.txt")).unwrap();
+            assert!((1..=5).all(|i| trace.contains(s(&saved(i)))), "{said}\n{trace}");
+            assert_eq!(rec["complete"], true, "{said}");
+        } else if source == "ebpf" {
+            ran_on_untraced(&rec, &said);
+        }
+    }
+}
+
+/// An eBPF capture ended while a process of the command ran says it is not whole.
+fn ran_on_untraced(rec: &Value, said: &str) {
+    assert!(rec["processes_traced_at_end"].as_u64().unwrap() >= 1, "{said}");
+    assert_eq!(rec["complete"], false, "{said}");
+    assert!(rec["incomplete_because"][0].as_str().unwrap().contains("ran on untraced") && said.contains("THE TRACE IS INCOMPLETE"), "{said}");
+}
+
+#[test]
+fn a_ctrl_c_leaves_the_workers_of_a_script_traced_to_their_end() {
+    a_ctrl_c_leaves_the_workers_traced_to_their_end(Path::new(bin()), "strace");
 }
 
 /// A signal before the command starts (here, while an anchor waits on an endpoint that never
@@ -537,6 +615,7 @@ pub fn a_signal_ends_a_capture_of_processes_left_behind(exe: &Path, source: &str
         assert_eq!(alive, source == "ebpf", "{}", text(&o).1);
         if source == "ebpf" {
             assert_eq!(rec["processes_traced_at_end"], 1);
+            ran_on_untraced(&rec, &text(&o).1);
         }
     }
 }

@@ -501,8 +501,9 @@ terminal's Ctrl-C already reaches the command's process group. One that comes be
 command is started (at the checks' end, the barrier, an anchor) ends the tool, and nothing is
 run (since 2026-12-29: the command was started first, and then sent it). Once the command has
 ended and processes it started run on, `SIGHUP`, `SIGINT`, `SIGQUIT`, or `SIGTERM` ends the
-capture (since 2026-12-29: it went on until they ended): under eBPF they run on untraced, and
-under strace, which cannot leave them, they are sent the signal, and `SIGKILL` at a second one.
+capture (since 2026-12-29: it went on until they ended): under eBPF they run on untraced, which
+the record says (`complete` false), and under strace, which cannot leave them, they are sent
+the signal, and `SIGKILL` at a second one.
 Messages go to standard error,
 prefixed, so the command's standard output stays its own.
 
@@ -1294,7 +1295,8 @@ and without a kind the set, not the `within` site beside it. An open item and an
   tree could not hold, `untraced_rings`, `untraced_aio`, `calls_32_bit` (calls of 32-bit programs, not traced), `skipped` (the times the kernel did not run a
   probe since it was running on that CPU already, by its name; since 2026-12-29), and `unidentified`, records of threads whose ids could
   not be read, and `not_written`, records the reader had no room for, with `not_written_why`);
-  `complete`, false when any event was lost, any process untraced, any
+  `complete`, false when any event was lost, any process untraced
+  or, under eBPF, still running at the capture's end, any
   path or element of a call's array not copied, or any request left out, and under strace when it wrote
   anything to its own standard error (all it says of a trace it could not write) or its trace
   does not end with the last process's end, `incomplete_because` saying which;
