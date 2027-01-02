@@ -437,9 +437,6 @@ fn capture_incomplete(trace: &str, set: Option<&capset::Set>) -> Option<String> 
         None => {
             let rec: Value = serde_json::from_str(&std::fs::read_to_string(path.parent()?.join("capture.json")).ok()?).ok()?;
             if path.file_name()? == aeiou::requests::FILE {
-                if let Some(w) = aeiou::requests::not_reached_by(&rec["requests"]) {
-                    aeiou::eprintln_or_drop!("WARNING: {trace}: {w}");
-                }
                 (aeiou::requests::incomplete_because(&rec["requests"]), "its requests")
             } else {
                 let why = capset::incomplete_because(&rec);
@@ -550,7 +547,8 @@ fn print_out(text: &str) {
 }
 
 fn notes_lines(notes: &Value) -> String {
-    notes.as_object().map(|m| m.iter().map(|(k, v)| format!("note: {k}: {}\n", v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string()))).collect()).unwrap_or_default()
+    let word = |k: &str| if k == "processes_not_reached" { "WARNING".to_string() } else { format!("note: {k}") };
+    notes.as_object().map(|m| m.iter().map(|(k, v)| format!("{}: {}\n", word(k), v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string()))).collect()).unwrap_or_default()
 }
 
 /// The warning that a trace is incomplete (`DESIGN_REVIEW.md` §3.92): descriptors used without

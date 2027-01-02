@@ -696,7 +696,8 @@ whose own bytes look like a request or an answer is neither, `requests.heads_in_
 2026-12-30), and writes `requests.jsonl` (FILES). It cannot see TLS inside the program (python-build-standalone's
 Python, the AWS CRT's s2n, rustls, the JVM), Go's clients (no libc), HTTP/2, or a static or
 setuid binary: every process the trace saw begin that the library did not is named
-(`requests.processes.not_reached`, a warning). Nor, in a process it reaches, a request on a
+(`requests.processes.not_reached`, each with whether it, its threads, and its children opened a connection,
+`connected`, null where the trace cannot tell; a warning but for one that opened none, and, where that is not known, for `ldconfig`). Nor, in a process it reaches, a request on a
 socket connected before an `exec` or received from another process (`SCM_RIGHTS`), or connected
 by no `connect` of libc's, nor any of a thread once it has left an SSL call by `siglongjmp` (a
 timeout by signal), nor one sent or answered through OpenSSL's BIO functions, stdio, `sendmmsg`,
@@ -1370,7 +1371,7 @@ and without a kind the set, not the `within` site beside it. An open item and an
   `answers_not_seen`, `requests_not_seen`; `connections_not_seen`, where there are any (each `pid`, `exe`, `peer`, `connections`, and
   `store`, whether it is the object store's); `complete`, and `incomplete_because` when false; `log`, `requests.bin`'s `capacity`, `used`, `records`,
   `dropped`, `dropped_bytes`, `torn`, `unreadable_bytes`; `processes`, `reached`, `forked`,
-  `not_reached` (each `pid` and `exe`; null when the log filled, `not_reached_unknown` saying
+  `not_reached` (each `pid`, `exe`, and `connected`; null when the log filled, `not_reached_unknown` saying
   why), `connected_without_heads`; and `visible_calls`); and `anchors` (each `url`, `name`,
   `target`, `sent`, `addresses`, those of its host, `received`, `status`, or `error`, or `not_sent`).
 - `DIR/syscalls.bin`

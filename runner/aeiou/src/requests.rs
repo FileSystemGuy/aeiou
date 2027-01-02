@@ -20,7 +20,7 @@
 //! connection, as HTTP/1.1 answers them, a descriptor connected again or an `SSL` given up
 //! another connection after it (`Connections`); an informational one (`100 Continue`) is no request's
 //! answer and is passed over (`informational`).
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -81,37 +81,95 @@ pub fn create_log(path: &Path, capacity: u64) -> Result<()> {
     aeiou_interpose::log::create(path, capacity).with_context(|| format!("{}: the request log's {} (--requests-buffer) could not be reserved, so nothing was started", path.display(), crate::dryrun::human_bytes(capacity)))
 }
 
-/// The successful `execve`s of an strace's text (`-f`, so each line begins with its pid): each
-/// process and the program it began, in order.
-pub fn execs(trace: &Path) -> Result<Vec<(u32, String)>> {
-    let mut out = Vec::new();
+/// A program a process began, by the trace: and whether it opened a connection of the Internet's,
+/// itself or a thread or child of its own, where the trace shows that.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Exec {
+    pub pid: u32,
+    pub exe: String,
+    pub connected: Option<bool>,
+}
+
+/// Which program each process and thread of a trace runs, an index of its `execve`s, and what
+/// connected: a child's own lines may come before the answer of the call that made it.
+#[derive(Default)]
+struct Programs {
+    of: HashMap<u32, usize>,
+    /// those made by a process not known yet, by it
+    made: HashMap<u32, Vec<u32>>,
+    connected: HashSet<usize>,
+    /// those that connected and are not known yet
+    whose: HashSet<u32>,
+}
+
+impl Programs {
+    fn runs(&mut self, pid: u32, program: usize) {
+        let mut left = vec![pid];
+        while let Some(p) = left.pop() {
+            // what it did before it began a program of its own was its parent's program
+            if self.whose.remove(&p) {
+                self.connected.insert(program);
+            }
+            self.of.entry(p).or_insert(program);
+            left.extend(self.made.remove(&p).unwrap_or_default());
+        }
+    }
+}
+
+/// The successful `execve`s of an strace's text (`-f`, so each line begins with its pid), in order.
+pub fn execs(trace: &Path) -> Result<Vec<Exec>> {
+    let mut out: Vec<Exec> = Vec::new();
     let mut pending: HashMap<u32, String> = HashMap::new();
-    let path_of = |s: &str| -> String {
-        // the first quoted argument: execve's path, execveat's after its descriptor
-        let after = s.split_once(" execve(").or_else(|| s.split_once(" execveat(")).map_or("", |(_, r)| r);
-        after.split('"').nth(1).unwrap_or("").to_string()
-    };
-    let ok = |s: &str| s.rsplit_once(" = ").is_some_and(|(_, r)| r.split_whitespace().next() == Some("0"));
+    let (mut programs, mut lost) = (Programs::default(), false);
+    // the first quoted argument: execve's path, execveat's after its descriptor
+    let path_of = |s: &str| s.split('"').nth(1).unwrap_or("").to_string();
+    let answer = |s: &str| s.rsplit_once(" = ").and_then(|(_, r)| r.split_whitespace().next()?.parse::<u32>().ok());
     let f = std::fs::File::open(trace).with_context(|| trace.display().to_string())?;
     crate::strace::for_each_line(Box::new(std::io::BufReader::new(f)), |line| {
         let Some((pid, rest)) = line.split_once(char::is_whitespace) else { return Ok(()) };
         let Ok(pid) = pid.parse::<u32>() else { return Ok(()) };
-        if rest.contains("<... execve resumed>") || rest.contains("<... execveat resumed>") {
-            if let Some(p) = pending.remove(&pid) {
-                if ok(rest) {
-                    out.push((pid, p));
+        let Some((_, rest)) = rest.trim_start().split_once(' ') else { return Ok(()) };
+        let (call, resumed) = match rest.strip_prefix("<... ") {
+            Some(r) => (r.split(' ').next().unwrap_or(""), true),
+            None => (rest.split('(').next().unwrap_or(""), false),
+        };
+        match call {
+            "execve" | "execveat" => {
+                let path = if resumed { pending.remove(&pid) } else { Some(path_of(rest)) };
+                let Some(exe) = path else { return Ok(()) };
+                if rest.trim_end().ends_with("<unfinished ...>") {
+                    pending.insert(pid, exe);
+                } else if answer(rest) == Some(0) {
+                    out.push(Exec { pid, exe, connected: None });
+                    programs.of.insert(pid, out.len() - 1);
                 }
             }
-        } else if rest.contains(" execve(") || rest.contains(" execveat(") {
-            let p = path_of(rest);
-            if rest.trim_end().ends_with("<unfinished ...>") {
-                pending.insert(pid, p);
-            } else if ok(rest) {
-                out.push((pid, p));
+            "clone" | "clone3" | "fork" | "vfork" => {
+                if let Some(child) = answer(rest).filter(|c| *c > 0) {
+                    match programs.of.get(&pid) {
+                        Some(&program) => programs.runs(child, program),
+                        None => programs.made.entry(pid).or_default().push(child),
+                    }
+                }
             }
+            "socket" | "connect" | "sendto" | "sendmsg" | "sendmmsg" if rest.contains("AF_INET") => match programs.of.get(&pid) {
+                Some(&program) => drop(programs.connected.insert(program)),
+                None => drop(programs.whose.insert(pid)),
+            },
+            // its calls are the ring's
+            "io_uring_setup" => match programs.of.get(&pid) {
+                Some(&program) => drop(programs.connected.insert(program)),
+                None => drop(programs.whose.insert(pid)),
+            },
+            _ if rest.starts_with("+++ ") => drop(programs.of.remove(&pid)),
+            _ => lost |= rest.starts_with("--- aeiou: ") && rest.contains(" event(s) lost "),
         }
         Ok(())
     })?;
+    let known = !lost && programs.whose.is_empty();
+    for (i, e) in out.iter_mut().enumerate() {
+        e.connected = if programs.connected.contains(&i) { Some(true) } else { known.then_some(false) };
+    }
     Ok(out)
 }
 
@@ -154,10 +212,17 @@ pub fn connections_not_seen(r: &Value, store: bool) -> Option<String> {
     })
 }
 
-/// The processes the trace saw begin that the library did not: a line for the person, or none. Any
-/// small static tool is one, so they leave the requests no less `complete`.
+/// The processes the trace saw begin that the library did not: a line for the person, or none.
+/// One known to have made no connection is not told of, nor, where that is not known, ldconfig,
+/// which Python's `ctypes.util.find_library` runs. They leave the requests no less `complete`:
+/// a connection is not one to the store.
 pub fn not_reached_by(r: &Value) -> Option<String> {
-    let missed = r["processes"]["not_reached"].as_array().filter(|m| !m.is_empty())?;
+    let ldconfig = |p: &Value| p["exe"].as_str().is_some_and(|e| e.rsplit('/').next().is_some_and(|n| n.starts_with("ldconfig")));
+    let told = |p: &&Value| p["connected"].as_bool().unwrap_or(!ldconfig(p));
+    let missed: Vec<&Value> = r["processes"]["not_reached"].as_array()?.iter().filter(told).collect();
+    if missed.is_empty() {
+        return None;
+    }
     let names: Vec<String> = missed.iter().map(|p| format!("{} (pid {})", p["exe"].as_str().unwrap_or("?"), p["pid"])).collect();
     Some(format!("{} process(es) began without the library (LD_PRELOAD dropped from its environment, or a static or setuid binary); their requests are not in {FILE}: {}", missed.len(), names.join(", ")))
 }
@@ -540,13 +605,13 @@ impl Connections {
 /// reached against those the trace saw begin (`execs`).
 /// `endpoints`, the capture's `--endpoint` URLs, and `anchors`, its record of those sent to them,
 /// say which server is the store.
-pub fn convert(log: &Path, out: &Path, execs: &[(u32, String)], endpoints: &[String], anchors: &[Value]) -> Result<Value> {
+pub fn convert(log: &Path, out: &Path, execs: &[Exec], endpoints: &[String], anchors: &[Value]) -> Result<Value> {
     converted(log, out, execs, endpoints, anchors, true)
 }
 
 /// `convert`, the log left as it is unless `cut`: a killed capture's command may run on, and
 /// would record into the file replaced.
-pub fn converted(log: &Path, out: &Path, execs: &[(u32, String)], endpoints: &[String], anchors: &[Value], cut: bool) -> Result<Value> {
+pub fn converted(log: &Path, out: &Path, execs: &[Exec], endpoints: &[String], anchors: &[Value], cut: bool) -> Result<Value> {
     let mut f = std::fs::File::open(log).with_context(|| log.display().to_string())?;
     let mut header = [0u8; aeiou_interpose::log::HEADER as usize];
     f.read_exact(&mut header).with_context(|| log.display().to_string())?;
@@ -834,17 +899,29 @@ pub fn converted(log: &Path, out: &Path, execs: &[(u32, String)], endpoints: &[S
     // every exec the trace saw is a program the library should have loaded in: known by its id
     // and its path, by its path alone in a PID namespace, whose ids are not the trace's, or by its
     // id alone, its path another way written
-    let mut missed_execs: Vec<&(u32, String)> = execs.iter().collect();
-    let same: [fn(&(u32, String), &(u32, String)) -> bool; 3] = [|a, b| a == b, |a, b| a.1 == b.1, |a, b| a.0 == b.0];
+    let mut missed_execs: Vec<&Exec> = execs.iter().collect();
+    let same: [fn(&Exec, &(u32, String)) -> bool; 3] = [|a, b| a.pid == b.0 && a.exe == b.1, |a, b| a.exe == b.1, |a, b| a.pid == b.0];
     for same in same {
         missed_execs.retain(|e| loaded.iter().position(|l| same(e, l)).map(|i| loaded.swap_remove(i)).is_none());
     }
-    let missed_execs: BTreeMap<u32, &str> = missed_execs.into_iter().map(|(pid, path)| (*pid, path.as_str())).collect();
+    // a process is told of once, by its last program, or the one that connected
+    let sure = |e: &Exec| match e.connected {
+        Some(true) => 2,
+        None => 1,
+        Some(false) => 0,
+    };
+    let mut by_pid: BTreeMap<u32, &Exec> = BTreeMap::new();
+    for e in missed_execs {
+        let kept = by_pid.entry(e.pid).or_insert(e);
+        if sure(e) >= sure(kept) {
+            *kept = e;
+        }
+    }
     // a full log dropped processes' records too: which it missed is then unknown
     let not_reached: Value = if reading.dropped > 0 {
         json!(null)
     } else {
-        missed_execs.iter().map(|(pid, path)| json!({"pid": pid, "exe": path})).collect()
+        by_pid.values().map(|e| json!({"pid": e.pid, "exe": e.exe, "connected": e.connected})).collect()
     };
     let missed = not_reached_by(&json!({"processes": {"not_reached": not_reached}}));
     let because = incomplete_because(&counts);
@@ -1021,6 +1098,10 @@ pub fn anchor(url: &str, name: &str) -> Value {
 mod tests {
     use super::*;
 
+    fn began(pid: u32, exe: &str) -> Exec {
+        Exec { pid, exe: exe.to_string(), connected: None }
+    }
+
     #[test]
     fn sizes_take_binary_units_and_a_floor() {
         assert_eq!(parse_size("1GiB").unwrap(), 1 << 30);
@@ -1127,9 +1208,9 @@ mod tests {
         l.append(rec::HEAD, &[&at(4).bytes(), &rec::head(3, rec::VIA_SOCKET, rec::SENT, false, 3), b"GET /b/k HTTP/1.1\n"]);
         l.append(rec::HEAD, &[&at(5).bytes(), &rec::head(3, rec::VIA_SOCKET, rec::RECEIVED, true, 3), b"HTTP/1.1 200 OK\nContent-Le"]);
         l.append(99, &[b"later"]);
-        let r = convert(&log, &d.join(FILE), &[(5, "/bin/c".into()), (8, "/static".into())], &[], &[]).unwrap();
+        let r = convert(&log, &d.join(FILE), &[began(5, "/bin/c"), began(8, "/static")], &[], &[]).unwrap();
         assert_eq!((r["requests"].as_u64(), r["answered"].as_u64(), r["responses_unpaired"].as_u64(), r["heads_cut"].as_u64()), (Some(1), Some(1), Some(1), Some(1)), "{r}");
-        assert_eq!(r["processes"]["not_reached"], json!([{"pid": 8, "exe": "/static"}]));
+        assert_eq!(r["processes"]["not_reached"], json!([{"pid": 8, "exe": "/static", "connected": null}]));
         // a Unix socket is no store's peer: no process connected without heads
         assert_eq!(r["processes"]["connected_without_heads"], json!([]));
         let text = std::fs::read_to_string(d.join(FILE)).unwrap();
@@ -1440,14 +1521,14 @@ mod tests {
         // a fork's child, whose parent's id is as little its own
         put(3, rec::PROCESS, &rec::process(1, rec::FORKED, 1), "/bin/a");
         head(3, rec::SENT, "GET /c HTTP/1.1\n");
-        let execs = [(700, "/bin/a".to_string()), (701, "/bin/b".into()), (702, "/static".into())];
+        let execs = [began(700, "/bin/a"), began(701, "/bin/b"), began(702, "/static")];
         let r = convert(&log, &d.join(FILE), &execs, &[], &[]).unwrap();
         let text = std::fs::read_to_string(d.join(FILE)).unwrap();
         let q: Vec<Value> = text.lines().skip(1).map(|l| serde_json::from_str(l).unwrap()).collect();
         assert_eq!(pairs(&q), [("/a", Some("/a")), ("/b", Some("/b")), ("/c", None)]);
         assert_eq!(q.iter().map(|q| (q["process"].as_u64(), q["peer"].as_str().unwrap())).collect::<Vec<_>>(), [(Some(1), "1.1.1.1:80"), (Some(2), "2.2.2.2:80"), (Some(3), "1.1.1.1:80")]);
         assert_eq!((r["processes"]["reached"].as_u64(), r["processes"]["forked"].as_u64()), (Some(2), Some(1)), "{r}");
-        assert_eq!(r["processes"]["not_reached"], json!([{"pid": 702, "exe": "/static"}]));
+        assert_eq!(r["processes"]["not_reached"], json!([{"pid": 702, "exe": "/static", "connected": null}]));
         std::fs::remove_dir_all(&d).unwrap();
     }
 
@@ -1529,6 +1610,36 @@ mod tests {
         assert!(a["error"].as_str().unwrap().contains("not an HTTP answer: \"nope\""), "{a}");
     }
 
+    /// A process the library did not reach is warned of unless the trace shows that it, its threads,
+    /// and its children opened no connection (`ctypes.util.find_library` runs ldconfig, a static
+    /// program: RC13's attack); where the trace cannot tell, all but ldconfig are.
+    #[test]
+    fn a_process_known_to_have_made_no_connection_is_not_warned_of() {
+        let d = std::env::temp_dir().join(format!("aeiou-requests-quiet-{}", std::process::id()));
+        let _gone = crate::testing::Gone::at(&d);
+        let of = |more: &str| {
+            let begun: String = [(10, "/a"), (20, "/b"), (30, "/sbin/ldconfig.real")].iter().map(|(p, e)| format!("{p} 1.0 execve(\"{e}\", 0x1, 0x2) = 0 <0.1>\n")).collect();
+            std::fs::write(&d, begun + more).unwrap();
+            execs(&d).unwrap().iter().map(|e| e.connected).collect::<Vec<_>>()
+        };
+        let to = "connect(3<socket:[1]>, {sa_family=AF_INET, sin_port=htons(80)}, 16) = 0 <0.1>\n";
+        let (no, yes) = (Some(false), Some(true));
+        assert_eq!(of("10 2.0 connect(3, {sa_family=AF_UNIX, sun_path=\"/run/nscd\"}, 110) = -1 ENOENT <0.1>\n"), [no, no, no]);
+        assert_eq!(of(&format!("10 2.0 {to}")), [yes, no, no]);
+        // a thread's, its line before its clone's answer, and its child's child's
+        assert_eq!(of(&format!("20 2.0 clone3({{flags=CLONE_VM}}, 88 <unfinished ...>\n21 2.1 {to}20 2.2 <... clone3 resumed>) = 21 <0.1>\n")), [no, yes, no]);
+        assert_eq!(of(&format!("21 2.0 fork() = 22 <0.1>\n22 2.1 {to}20 2.2 vfork() = 21 <0.1>\n")), [no, yes, no]);
+        // one a later program of the same process made is that one's
+        assert_eq!(of(&format!("10 2.0 execve(\"/c\", 0x1, 0x2) = 0 <0.1>\n10 2.1 {to}")), [no, no, no, yes]);
+        // whose it is not known, or the trace lost some
+        assert_eq!(of(&format!("77 2.0 {to}")), [None; 3]);
+        assert_eq!(of("10 2.0 --- aeiou: 7 event(s) lost on cpu 2 from 1.0 to 2.0: the ring buffer was full ---\n"), [None; 3]);
+        let named = |connected: Value| not_reached_by(&json!({"processes": {"not_reached": [{"pid": 1, "exe": "/s", "connected": connected}, {"pid": 2, "exe": "/sbin/ldconfig.real", "connected": connected}]}}));
+        assert_eq!(named(json!(false)), None);
+        assert!(named(json!(null)).is_some_and(|w| w.starts_with("1 process(es)") && w.ends_with(": /s (pid 1)")));
+        assert!(named(json!(true)).is_some_and(|w| w.starts_with("2 process(es)")));
+    }
+
     #[test]
     fn execs_are_read_from_an_strace_whole_or_resumed() {
         let d = std::env::temp_dir().join(format!("aeiou-requests-execs-{}", std::process::id()));
@@ -1544,7 +1655,7 @@ mod tests {
 not a line\n",
         )
         .unwrap();
-        assert_eq!(execs(&d).unwrap(), vec![(10, "/usr/bin/env".into()), (11, "/bin/true".into()), (13, "x".into())]);
+        assert_eq!(execs(&d).unwrap().into_iter().map(|e| (e.pid, e.exe)).collect::<Vec<_>>(), vec![(10, "/usr/bin/env".into()), (11, "/bin/true".into()), (13, "x".into())]);
         std::fs::remove_file(&d).unwrap();
     }
 }

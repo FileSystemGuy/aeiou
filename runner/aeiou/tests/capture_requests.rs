@@ -255,7 +255,7 @@ fn a_full_log_counts_what_it_dropped_and_a_process_the_library_missed_is_named()
     assert_eq!(rec["anchors"][0]["status"], 404, "{}", rec["anchors"]);
 
     let out = d.join("cap2");
-    let script = format!("curl -s -o /dev/null {url}/; env -u LD_PRELOAD true");
+    let script = format!("curl -s -o /dev/null {url}/; env -u LD_PRELOAD curl -s -o /dev/null {url}/; env -u LD_PRELOAD true");
     let mut args = vec!["--endpoint", &url, "-o", s(&out)];
     args.extend(WAIVE);
     args.extend(["--", "sh", "-c", &script]);
@@ -263,8 +263,9 @@ fn a_full_log_counts_what_it_dropped_and_a_process_the_library_missed_is_named()
     assert!(o.status.success(), "{}", err(&o));
     let r = &record(&out)["requests"];
     let missed = r["processes"]["not_reached"].as_array().unwrap();
-    assert_eq!(missed.len(), 1, "{missed:?}");
-    assert!(missed[0]["exe"].as_str().unwrap().ends_with("/true"), "{missed:?}");
+    // one that made no connection is told of in the record alone
+    let missed: Vec<(&str, bool)> = missed.iter().map(|m| (m["exe"].as_str().unwrap().rsplit('/').next().unwrap(), m["connected"].as_bool().unwrap())).collect();
+    assert_eq!(missed, [("curl", true), ("true", false)]);
     assert!(err(&o).contains("WARNING: 1 process(es) began without the library"), "{}", err(&o));
     assert_eq!((r["requests"].as_u64(), r["complete"].as_bool()), (Some(1), Some(true)), "{r}");
     // and so does every reader, whose document leaves the capture's directory; the root path's object
@@ -275,10 +276,11 @@ fn a_full_log_counts_what_it_dropped_and_a_process_the_library_missed_is_named()
     for (cmd, notes) in [("metrics", "/notes"), ("export", "/notes"), ("digest", "/metrics/notes")] {
         let f = d.join(cmd);
         let o = Command::new(bin()).args([cmd, s(&q), "--root", "b", "-o", s(&f)]).stdin(Stdio::null()).output().unwrap();
-        assert!(o.status.success() && err(&o).contains("WARNING: ") && err(&o).contains("1 process(es) began without the library"), "{cmd}: {}", err(&o));
+        let all = err(&o) + &String::from_utf8_lossy(&o.stdout);
+        assert!(o.status.success() && all.contains("WARNING: 1 process(es) began without the library") && all.matches("began without").count() == 1, "{cmd}: {all}");
         let text = std::fs::read_to_string(&f).unwrap();
         let doc: Value = serde_json::from_str(if cmd == "export" { text.lines().next().unwrap() } else { &text }).unwrap();
-        assert!(doc.pointer(notes).unwrap()["processes_not_reached"].as_str().is_some_and(|w| w.contains("/true")), "{cmd}: {doc}");
+        assert!(doc.pointer(notes).unwrap()["processes_not_reached"].as_str().is_some_and(|w| w.contains("/curl") && !w.contains("/true")), "{cmd}: {doc}");
     }
 }
 
