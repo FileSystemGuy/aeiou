@@ -408,6 +408,8 @@ pub struct Exporter {
     marked: BTreeSet<String>,
     /// The objects a copy inside the store made, which no line has, each with the request (`objectlog.rs`).
     copied: BTreeMap<String, &'static str>,
+    /// The hosts, or MinIO deployments, an object log's requests under the root went to (`objectlog.rs`).
+    pub(crate) stores: BTreeSet<String>,
     /// Of `creates`, those such an open made, and of them those opened to append, or shown with bytes
     /// by a trace that does not show all (`bytes_in`), whatever name a rename gave them since: a
     /// person's looks the same, so the header lists them apart.
@@ -505,6 +507,7 @@ impl Exporter {
             unfilled: BTreeMap::new(),
             marked: BTreeSet::new(),
             copied: BTreeMap::new(),
+            stores: BTreeSet::new(),
             unsure: HashSet::new(),
             absent: HashMap::new(),
             shows_all: false,
@@ -1698,6 +1701,9 @@ impl Exporter {
         }
         if !self.copied.is_empty() {
             header["copied"] = json!(self.copied);
+        }
+        if self.stores.len() > 1 {
+            header["stores"] = json!(self.stores);
         }
         if !self.missing.is_empty() {
             header["missing_opens"] = json!(self.missing);

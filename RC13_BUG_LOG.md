@@ -81,3 +81,15 @@ each mending. A fix that moves a published number is not here until the user has
 - **Evidence:** requests_in_flight_at_once_on_one_lane_are_said failed before. On the finder's
   captures: aiohttp 285 of 300, up to 16 at once, its true limit; no warning for any sequential
   client checked.
+
+## 5. Two stores with one bucket name were read as one, unsaid
+
+- **Level:** S1, rare
+- **Where:** runner/aeiou/src/objectlog.rs (store_of, pass), bin/aeiou_trace.rs (several_stores)
+- **Found by:** w-object finder, round 12
+- **Defect:** A job that copies between two stores under one bucket name was digested as reading
+  and overwriting the same objects.
+- **Fix:** Metrics, digest, and export warn and name the hosts, or the MinIO deployments; the
+  two host styles, any Amazon S3 host, a proxy, and a redirect are one store.
+- **Evidence:** a_bucket_of_several_hosts_is_said failed before; the finder's two-store capture
+  is warned of, its virtual-host and proxy ones are not.

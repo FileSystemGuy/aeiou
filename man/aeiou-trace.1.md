@@ -859,6 +859,11 @@ log is an ordinary trace file: the `trace` node runs it against the declared end
   containers); a request's end is when its response's head arrived, the body's end not seen
   (`end_is_response_head`).
 
+`--root` names a bucket and no store. Where the requests under it went to several hosts (`Host`, without a bucket in front of it
+and a default port, all of Amazon S3's one), or a MinIO log has those of several deployments (`deploymentid`), their objects of one name are
+read as one: `metrics`, `digest`, and `export` warn, naming them, and count them under `stores_or_their_hosts`; the exported file's header
+has them in `"stores"`. Several hosts may be one store's, which the log does not tell.
+
 A limit: a lane has its requests one after another, so those an async client (aiohttp, s3fs, a
 tokio client) has in flight at once on one thread, or the threads and processes of one host in a store's log, become one
 sequential lane, in `digest` and in a replay, whose concurrency is then not the program's. Those that began before an earlier one of their lane

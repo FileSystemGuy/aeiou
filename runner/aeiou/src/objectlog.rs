@@ -63,6 +63,8 @@ pub const COPIES_LEFT_OUT: &str = "multipart_copies_left_out";
 /// at once, of those the log shows so (`in_flight`).
 pub const OVERLAPPING: &str = "requests_overlapping";
 pub const IN_FLIGHT: &str = "requests_in_flight_most";
+/// The note of how many hosts, or MinIO deployments, the requests under the root went to, where several.
+pub const STORES: &str = "stores_or_their_hosts";
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 fn errno(status: i64) -> &'static str {
@@ -194,6 +196,8 @@ struct Request {
     start: Option<f64>,
     end: Option<f64>,
     host: String,
+    /// What tells its store from another, where the log does: the host asked, or MinIO's deployment.
+    store: String,
     offset: Option<i64>,
     length: Option<i64>,
     prefix: Option<String>,
@@ -300,6 +304,17 @@ fn named_by(host: &str, path: &str) -> (String, String) {
     }
 }
 
+/// The store a request names by its host: without the bucket of a virtual-hosted one and a default port, and
+/// one for every host of Amazon S3, whose buckets' names are its own alone.
+fn store_of(host: &str) -> String {
+    let host = host.to_ascii_lowercase();
+    let host = host.strip_suffix(":80").or(host.strip_suffix(":443")).unwrap_or(&host);
+    if host.ends_with(".amazonaws.com") || host.ends_with(".amazonaws.com.cn") {
+        return "Amazon S3".into();
+    }
+    host.split_once('.').filter(|(b, rest)| !b.is_empty() && *b != "s3" && (rest.starts_with("s3.") || rest.starts_with("s3-"))).map_or(host, |(_, rest)| rest).to_string()
+}
+
 /// A request of the capture's library (`requests.jsonl`, `requests.rs`), as the S3 REST API
 /// names it from its method, path, query, and headers; `None` for one never answered. The
 /// bucket is the path's first segment, or the host's first label under an `s3.` host
@@ -358,6 +373,7 @@ fn library_request(doc: &Value, no: usize) -> Result<Option<Request>> {
         _ => false,
     };
     Ok(Some(Request {
+        store: store_of(host),
         bucket,
         key,
         status,
@@ -422,6 +438,7 @@ fn minio_request(doc: &Value, no: usize) -> Result<Request> {
     }
     Ok(Request {
         op: name.to_string(),
+        store: text(doc.get("deploymentid")).unwrap_or_default(),
         bucket,
         key,
         status: int_of(api.get("statusCode"), 0),
@@ -537,6 +554,8 @@ fn s3_request(line: &str, no: usize) -> Result<Request> {
         start,
         end,
         host: ip.to_string(),
+        // a bucket's name is one bucket's in all of Amazon S3
+        store: String::new(),
         offset: None,
         length: None,
         prefix: query_value(query, "prefix"),
@@ -769,6 +788,10 @@ fn pass(open: &Opener, root: &str, exclude: &[String], format: &str, ex: &mut Ex
         if !r.key.is_empty() && out(&full) {
             return drain(ex);
         }
+        // not one a store sent on to another host (a 307 to a bucket's region)
+        if !parts.fixed && under(&full, root) && !r.store.is_empty() && (r.status == 304 || !(300..400).contains(&r.status)) && !ex.stores.contains(&r.store) {
+            ex.stores.insert(r.store.clone());
+        }
         if let (Some(_), true, true, Some(a), Some(b)) = (slack, r.timed, under(&full, root), r.start, r.end) {
             spans.entry(tid).or_default().push(((a * 1e9) as i64, (b * 1e9) as i64));
         }
@@ -975,6 +998,9 @@ fn pass(open: &Opener, root: &str, exclude: &[String], format: &str, ex: &mut Ex
         notes.insert(OVERLAPPING.into(), flight.0);
         notes.insert(IN_FLIGHT.into(), flight.1);
     }
+    if ex.stores.len() > 1 {
+        notes.insert(STORES.into(), ex.stores.len() as u64);
+    }
     if back > 0.0 {
         notes.insert("records_out_of_order_max_back_us".into(), (back * 1e6).round() as u64);
     }
@@ -1059,8 +1085,8 @@ pub fn export(open: &Opener, root: &str, exclude: &[String], format: &str, ahead
     Ok(Summary { header, lines, sha256, seen })
 }
 
-/// The `aeiou_metrics: 2` document of an object log, and the requests it read.
-pub fn metrics(open: &Opener, root: &str, exclude: &[String], format: &str, block: Option<u64>) -> Result<(Value, u64)> {
+/// The `aeiou_metrics: 2` document of an object log, and the header its export would have.
+pub fn metrics(open: &Opener, root: &str, exclude: &[String], format: &str, block: Option<u64>) -> Result<(Value, Value)> {
     let root = check(root, format)?;
     let (plan, header, mut parts) = plan(open, &root, exclude, format, None, false)?;
     let mut fm = export::FileMetrics::new(block);
@@ -1075,8 +1101,7 @@ pub fn metrics(open: &Opener, root: &str, exclude: &[String], format: &str, bloc
         }
         Ok(())
     })?;
-    let requests = header["requests"].as_u64().unwrap_or(0);
-    Ok((fm.document(&header)?, requests))
+    Ok((fm.document(&header)?, header))
 }
 
 #[cfg(test)]
@@ -1213,8 +1238,8 @@ mod tests {
         let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
         assert_eq!(source_of(text.lines().next().unwrap()), Some("aeiou-requests"));
         let open = || -> std::io::Result<Box<dyn std::io::BufRead>> { Ok(Box::new(std::io::Cursor::new(text.clone().into_bytes()))) };
-        let (doc, requests) = metrics(&open, "bench", &[], "aeiou-requests", None).unwrap();
-        assert_eq!(requests, 3);
+        let (doc, header) = metrics(&open, "bench", &[], "aeiou-requests", None).unwrap();
+        assert_eq!(header["requests"], 3);
         assert_eq!((doc["total"]["bytes_read"].as_u64(), doc["total"]["bytes_written"].as_u64()), (Some(100), Some(5)), "{}", doc["total"]);
         assert_eq!(doc["notes"]["requests_unanswered"], 1, "{}", doc["notes"]);
         assert_eq!(doc["notes"]["requests_outside_root"], 1, "{}", doc["notes"]);
@@ -1242,9 +1267,9 @@ mod tests {
             ];
             let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
             let open = || -> std::io::Result<Box<dyn std::io::BufRead>> { Ok(Box::new(std::io::Cursor::new(text.clone().into_bytes()))) };
-            let (doc, requests) = metrics(&open, "b", &[], "minio-audit", None).unwrap();
+            let (doc, header) = metrics(&open, "b", &[], "minio-audit", None).unwrap();
             assert_eq!((doc["total"]["counts"]["stat"].as_u64(), doc["total"]["counts"]["open"].as_u64()), (Some(2), Some(2)), "{}", doc["total"]);
-            assert_eq!((requests, doc["notes"]["anchors_left_out"].as_u64()), (6, Some(2)), "{}", doc["notes"]);
+            assert_eq!((header["requests"].as_u64(), doc["notes"]["anchors_left_out"].as_u64()), (Some(6), Some(2)), "{}", doc["notes"]);
         }
     }
 

@@ -607,6 +607,15 @@ fn one_at_a_time(prog: &str, header: &Value) -> String {
     format!("{prog}: WARNING: {n} request(s) began before an earlier one of their client {lane} had ended, up to {most} at once ({who}): a lane has them one after another, and so has a replay, whose concurrency is then not the program's\n")
 }
 
+/// The warning that an object log's requests under the root went to several hosts, or MinIO deployments, which may
+/// be several stores, each with a bucket of that name.
+fn several_stores(prog: &str, header: &Value) -> String {
+    let Some(stores) = header["stores"].as_array() else { return String::new() };
+    let named = stores.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ");
+    let (what, may) = if header["source"] == "minio-audit" { ("MinIO deployments", "") } else { ("hosts", " if they are several stores, and nothing is wrong if they are one store's") };
+    format!("{prog}: WARNING: the requests under --root went to {} {what} ({named}): their objects of one name are read as one{may}; for one of them alone, give a log of its lines (and the log's first, in a capture's requests.jsonl)\n", stores.len())
+}
+
 fn missing_object_root(kind: &str) -> anyhow::Error {
     let mut m = Missing::new();
     m.need(false, "--root <BUCKET[/PREFIX]>", "the bucket, and the prefix under it, whose requests count", Some(&format!("needed for an object log ({kind})")));
@@ -643,6 +652,7 @@ fn metrics(a: MetricsArgs) -> Result<()> {
     let opener = || input.reader();
     let short = capture_incomplete(&trace, input.set.as_ref());
     refuse_strace_only(&trace, &first, &digest::MetricsOpts { instance_roots: a.instance_root.clone(), chain_gap_us: a.chain_gap_us, ..Default::default() })?;
+    let mut log = Value::Null;
     let mut doc = if first.starts_with("{\"aeiou_trace\"") {
         let header: Value = serde_json::from_str(&first).unwrap_or(Value::Null);
         for (carried, root) in header["root"].as_str().iter().flat_map(|c| a.root.iter().map(move |r| (*c, r))) {
@@ -659,10 +669,11 @@ fn metrics(a: MetricsArgs) -> Result<()> {
             1 => {}
             n => return Err(anyhow!("{trace}: an object log takes one --root BUCKET[/PREFIX], not {n}")),
         }
-        let (d, requests) = objectlog::metrics(&opener, &a.root[0], &a.exclude, kind, block).map_err(|e| anyhow!("{trace}: {e:#}"))?;
+        let (d, header) = objectlog::metrics(&opener, &a.root[0], &a.exclude, kind, block).map_err(|e| anyhow!("{trace}: {e:#}"))?;
         if d["total"]["ops"].as_u64() == Some(0) {
-            return Err(anyhow!("{trace}: no request under --root {} ({requests} request(s) read)", a.root[0].trim_matches('/')));
+            return Err(anyhow!("{trace}: no request under --root {} ({} request(s) read)", a.root[0].trim_matches('/'), header["requests"]));
         }
+        log = header;
         d
     } else {
         if a.root.is_empty() {
@@ -711,6 +722,7 @@ fn metrics(a: MetricsArgs) -> Result<()> {
         aeiou::eprintln_or_drop!("aeiou-trace metrics: WARNING: no path of the trace is under --root {roots}: nothing is counted of it");
     }
     aeiou::eprint_or_drop!("{}", strace::linked("aeiou-trace metrics", &doc["notes"]));
+    aeiou::eprint_or_drop!("{}", several_stores("aeiou-trace metrics", &log));
     aeiou::eprint_or_drop!("{}", incomplete("aeiou-trace metrics", held, None, "their calls are counted from position 0, the open's own work not at all"));
     let text = serde_json::to_string_pretty(&doc)? + "\n";
     match &a.out {
@@ -799,6 +811,7 @@ fn export_cmd(a: ExportArgs) -> Result<()> {
     }
     aeiou::eprint_or_drop!("{}", left_out_of_a_log(h));
     aeiou::eprint_or_drop!("{}", one_at_a_time("aeiou-trace export", h));
+    aeiou::eprint_or_drop!("{}", several_stores("aeiou-trace export", h));
     print_out(&format!(
         "{} line(s) on {} lane(s), {} open(s), {} path(s) created under {}; {}\nsha256 {}\n{}",
         h["lines"],
@@ -967,6 +980,7 @@ fn digest_cmd(a: DigestArgs) -> Result<()> {
     aeiou::eprint_or_drop!("{}", strace::linked("aeiou-trace digest", &an.header["notes"]));
     aeiou::eprint_or_drop!("{}", incomplete_of("aeiou-trace digest", &an.header));
     aeiou::eprint_or_drop!("{}", one_at_a_time("aeiou-trace digest", &an.header));
+    aeiou::eprint_or_drop!("{}", several_stores("aeiou-trace digest", &an.header));
     if let Some(why) = digest::times_not_told(&an.header) {
         aeiou::eprintln_or_drop!("aeiou-trace digest: WARNING: {why}");
     }

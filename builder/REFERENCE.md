@@ -1418,7 +1418,8 @@ completed was closed at the trace's start; a discard and part numbers for the ob
 wait on brief item 58);
 a lane per client host, or per client thread in the capture's log, its requests one after another, those that
 overlapped counted under `requests_overlapping` and `requests_in_flight_most` and warned of by `digest` and `export` (2027-01-01, RC13; not
-of an access log, its times whole seconds; lanes that model them are not built); errors by status (404 `ENOENT`, 403 `EACCES`, else `EIO`) as the
+of an access log, its times whole seconds; lanes that model them are not built); requests under the root that went to several hosts, or MinIO deployments, read as one
+store's, counted under `stores_or_their_hosts`, named in the header's `stores`, and warned of (2027-01-01, RC13); errors by status (404 `ENOENT`, 403 `EACCES`, else `EIO`) as the
 open's or the stat's `ret`, and a failed completion or abort's as the close's, a failed abort
 removing nothing; a GET or HEAD answered 304 Not Modified a stat that succeeded, counted under
 `not_modified` (2026-11-02, `FS_API_SWEEP.md` S-16: it was an `EIO` open, and a failed

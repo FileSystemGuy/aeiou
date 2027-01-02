@@ -462,6 +462,44 @@ fn a_part_refused_is_left_out_of_a_replay() {
     }
 }
 
+/// The requests under one bucket's name that went to several hosts, or to several MinIO deployments, are read as
+/// one store's, and the hosts are named, since the log cannot tell whose they are (RC13: a job that copied from one
+/// store to another under one bucket's name read and wrote the same objects, by the digest). One store by two host
+/// styles, by its regions' names, or through a proxy is one.
+#[test]
+fn a_bucket_of_several_hosts_is_said() {
+    let lib = |i: usize, host: &str, target: &str, status: u32| json!({"start": 1.8e9 + i as f64, "end": 1.8e9 + i as f64 + 0.1, "pid": 7, "tid": 7, "peer": "10.0.0.9:3128", "method": "GET", "target": target, "status": status, "request": {"host": host}, "response": {"content-length": "9"}}).to_string();
+    let minio = |i: usize, id: &str, key: &str| json!({"deploymentid": id, "time": format!("2026-10-29T12:00:{i:02}Z"), "api": {"name": "GetObject", "bucket": "train", "object": key, "statusCode": 200, "rx": 0, "tx": 9, "timeToResponseInNS": "1000"}, "remotehost": "h"}).to_string();
+    let first = json!({"aeiou_requests": 1}).to_string();
+    for (tag, log, want) in [
+        ("two stores", vec![first.clone(), lib(1, "10.0.0.1:9000", "/train/r/a", 200), lib(2, "10.0.0.2:9000", "/train/r/a", 200), lib(3, "10.0.0.3:9000", "/other/r/a", 200)], Some("2 hosts (10.0.0.1:9000, 10.0.0.2:9000)")),
+        ("one store", vec![first.clone(), lib(1, "train.s3.lab:9000", "/r/a", 200), lib(2, "S3.lab:9000", "/train/r/a", 200), lib(3, "proxy:3128", "http://s3.lab:9000/train/r/a", 200)], None),
+        ("one port", vec![first.clone(), lib(1, "s3.lab:80", "/train/r/a", 200), lib(2, "s3.lab", "/train/r/a", 200)], None),
+        ("amazon", vec![first.clone(), lib(1, "s3.amazonaws.com", "/train/r/a", 200), lib(2, "train.s3.us-west-2.amazonaws.com", "/r/a", 200), lib(3, "train.s3.dualstack.us-west-2.amazonaws.com:443", "/r/a", 200)], None),
+        ("sent on", vec![first.clone(), lib(1, "front:9000", "/train/r/a", 307), lib(2, "node2:9000", "/train/r/a", 200)], None),
+        ("two deployments", vec![minio(1, "aa-1", "r/a"), minio(2, "bb-2", "r/a")], Some("2 MinIO deployments (aa-1, bb-2)")),
+        ("one deployment", vec![minio(1, "aa-1", "r/a"), minio(2, "aa-1", "r/a"), minio(3, "bb-2", "q/a")], None),
+    ] {
+        let d = tmp(&format!("hosts {tag}").replace(' ', "-"));
+        let (input, out) = (d.join("log"), d.join("t.jsonl"));
+        std::fs::write(&input, log.join("\n") + "\n").unwrap();
+        for args in [&["export", s(&input), "--root", "train/r", "-o", s(&out)][..], &["metrics", s(&input), "--root", "train/r"], &["digest", s(&input), "--root", "train/r", "--no-questions"]] {
+            let o = tool(args);
+            assert!(o.status.success(), "{tag}: {:?}", text(&o));
+            let (made, said) = text(&o);
+            match want {
+                Some(w) => assert!(said.contains(&format!("aeiou-trace {}: WARNING: the requests under --root went to {w}", args[0])), "{tag} {}: {said}", args[0]),
+                None => assert!(!said.contains("went to"), "{tag} {}: {said}", args[0]),
+            }
+            if args[0] != "export" {
+                let doc: Value = serde_json::from_str(&made).unwrap();
+                assert_eq!(doc["notes"].get("stores_or_their_hosts").and_then(Value::as_u64), want.map(|_| 2), "{tag}: {doc}");
+                assert!(!made.contains("10.0.0.1"), "{tag}: a document to share names a host");
+            }
+        }
+    }
+}
+
 /// Requests in flight at once on one lane are made one after another by a replay and read so by a digest: both
 /// say so, with how many and the most at once (RC13: an aiohttp client's sixteen at a time were one at a time, and
 /// nothing said it). Said only where the log shows it: never of a client whose times touch, nor of whole seconds.
