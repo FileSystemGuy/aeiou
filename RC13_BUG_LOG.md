@@ -251,3 +251,32 @@ each mending. A fix that moves a published number is not here until the user has
   fix, about as v0.10.9 after the second;
   `many_directories_entered_by_a_link_are_read_in_a_time_that_grows_with_them` took 197 s before
   it and passes after.
+
+## 14. A person's file renamed or removed by a link's name was listed as the trace's when it was made again
+
+- **Level:** S1, rare
+- **Where:** `runner/aeiou/src/strace.rs`, `by_link()`; `runner/aeiou/src/export.rs`,
+  `finish()`; `runner/aeiou/src/trace.rs`, `check_kept()`
+- **Found by:** The attacker of this round's replay fixes, twice
+- **Defect:** `os.chdir(link); os.rename("in", "in.old"); open("in", "w")`: the rename is left
+  out of the export, with a warning, but `in` was listed in `creates`, so the run was refused
+  and advised --clean-namespaces, which removed the person's `in`. Older than this round.
+- **Fix:** After a rename or removal by a link's name that is outside the root, and so left out,
+  all that the trace made goes to `in_doubt`: the option removes none of it, and the refusal
+  names the paths, up to ten, and says what to do by hand. Where the link's name is under the
+  root, only what is at or below the file's own name (the first fix doubted all, also for a link
+  to a file). A link changed while a process stands in it is told when the directory is next
+  shown. Not closed: a link that only the rename or removal itself names, for no trace shows
+  where it leads (the second fix asked the disk, which the third took out: an export is of its
+  capture and options alone); aeiou(1) and aeiou-trace(1) say so, and to use the option on a
+  copy.
+- **Evidence:** `a_file_taken_by_a_link_s_name_is_never_the_trace_s` (relative, by `..`, and
+  whole names, a link gone since, and four traces that must not be in doubt) fails before and
+  passes after, and a run with the option leaves the person's file. The attacker's job, by a
+  link outside the root and one inside: refused, the file there.
+  `a_file_removed_by_a_link_s_name_under_the_root_leaves_the_rest_the_trace_s` fails on the
+  first fix and passes after the second.
+  `an_export_asks_nothing_of_the_disk_and_a_refusal_names_all_in_doubt` passes after the third.
+  The attacker's 32 link jobs by three names: no file lost by the option with a new export, but
+  for `ch_rot_rplus`, which the plain replay overwrites too, warned of, and, since the third
+  fix, `wh_rot_realopen` and `wh_rot_realcd`, the case not closed.

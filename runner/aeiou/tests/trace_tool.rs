@@ -3361,38 +3361,42 @@ fn a_file_removed_by_a_link_s_name_under_the_root_leaves_the_rest_the_trace_s() 
     }
 }
 
-/// A link's name only in the rename itself: no call shows it, and the disk does where the export is
-/// made (RC13). Every name in doubt that is there is told at once, up to ten.
+/// An export is of its trace alone: a link that leads into the root on this host, which no call of the trace
+/// shows, changes nothing in it (RC13). And every name in doubt that is there is told at once, up to ten.
 #[test]
-fn a_link_the_trace_does_not_show_is_looked_up_on_the_disk() {
+fn an_export_asks_nothing_of_the_disk_and_a_refusal_names_all_in_doubt() {
     let d = tmp("linked-disk");
     let d = d.canonicalize().unwrap();
     let (real, link, t, x) = (d.join("real"), d.join("link"), d.join("t.txt"), d.join("x.jsonl"));
     std::fs::create_dir(&real).unwrap();
-    std::os::unix::fs::symlink("real", &link).unwrap();
     let (r, l) = (s(&real), s(&link));
-    // (by a directory that is there no more, too)
-    for (gone, files) in [("", 1), ("/gone", 1), ("", 12)] {
-        let mut calls = vec![format!("rename(\"{l}{gone}/f0\", \"{l}{gone}/f0.old\") = 0")];
+    let export = |first: &str, files: usize| {
+        let mut calls = vec![first.to_string(), format!("rename(\"{l}/f0\", \"{l}/f0.old\") = 0")];
         for i in 0..files {
             calls.push(format!("openat(AT_FDCWD</h>, \"{r}/f{i}\", O_WRONLY|O_CREAT|O_TRUNC, 0666) = 3<{r}/f{i}>"));
             calls.push(format!("close(3<{r}/f{i}>) = 0"));
         }
         std::fs::write(&t, calls.iter().enumerate().map(|(i, c)| format!("7 {} {c} <0.000010>\n", &at_us(i)[3..])).collect::<String>()).unwrap();
         let o = tool(&["export", s(&t), "--root", r, "-o", s(&x)]);
-        assert!(o.status.success() && String::from_utf8_lossy(&o.stderr).contains("name(s) that calls gave"), "{o:?}");
-        let h: Value = serde_json::from_str(std::fs::read_to_string(&x).unwrap().lines().next().unwrap()).unwrap();
-        assert!(h["creates"] == json!([]) && h["in_doubt"].as_array().unwrap().len() == files, "{h}");
-        std::fs::write(d.join("t.ast.json"), json!({"ast": "0.36", "name": "t", "doc": "t", "params": {}, "datasets": {}, "actors": {"app": {"count": 1, "body": [{"trace": {"file": "x.jsonl", "sha256": sha256_of(&x)}}]}}}).to_string()).unwrap();
-        for i in 0..files {
-            std::fs::write(real.join(format!("f{i}")), b"mine").unwrap();
-        }
-        let o = Command::new(env!("CARGO_BIN_EXE_aeiou")).args(["run", s(&d.join("t.ast.json")), "--replicas", "1", "--no-drop-caches", "--time-scale", "0", "--root", r, "--clean-namespaces"]).env_remove("AEIOU_CONFIG").output().unwrap();
-        let err = String::from_utf8_lossy(&o.stderr).into_owned();
-        let told = (0..files).filter(|i| err.contains(&format!("f{i} ("))).count();
-        assert!(!o.status.success() && told == files.min(10) && err.contains(", and 2 more exist, ") == (files == 12), "{err}");
-        assert!((0..files).all(|i| std::fs::read(real.join(format!("f{i}"))).unwrap() == b"mine"));
+        assert!(o.status.success(), "{o:?}");
+        std::fs::read_to_string(&x).unwrap()
+    };
+    let none = export("getpid() = 7", 1);
+    std::os::unix::fs::symlink("real", &link).unwrap();
+    assert_eq!(export("getpid() = 7", 1), none);
+    // the trace shows the link
+    let h: Value = serde_json::from_str(export(&format!("openat(AT_FDCWD</h>, \"{l}/g\", O_RDONLY) = 3<{r}/g>"), 12).lines().next().unwrap()).unwrap();
+    assert!(h["creates"] == json!([]) && h["in_doubt"].as_array().unwrap().len() == 12, "{h}");
+    std::fs::write(d.join("t.ast.json"), json!({"ast": "0.36", "name": "t", "doc": "t", "params": {}, "datasets": {}, "actors": {"app": {"count": 1, "body": [{"trace": {"file": "x.jsonl", "sha256": sha256_of(&x)}}]}}}).to_string()).unwrap();
+    std::fs::write(real.join("g"), b"mine").unwrap();
+    for i in 0..12 {
+        std::fs::write(real.join(format!("f{i}")), b"mine").unwrap();
     }
+    let o = Command::new(env!("CARGO_BIN_EXE_aeiou")).args(["run", s(&d.join("t.ast.json")), "--replicas", "1", "--no-drop-caches", "--time-scale", "0", "--root", r, "--clean-namespaces"]).env_remove("AEIOU_CONFIG").output().unwrap();
+    let err = String::from_utf8_lossy(&o.stderr).into_owned();
+    let told = (0..12).filter(|i| err.contains(&format!("f{i} ("))).count();
+    assert!(!o.status.success() && told == 10 && err.contains(", and 2 more exist, "), "{err}");
+    assert!((0..12).all(|i| std::fs::read(real.join(format!("f{i}"))).unwrap() == b"mine"));
 }
 
 /// The links are looked up, not each tried for each directory (RC13: 125,000 took 76 s).

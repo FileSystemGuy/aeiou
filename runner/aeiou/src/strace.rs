@@ -1925,32 +1925,8 @@ impl Tracer {
         }
     }
 
-    /// Where a directory out of every root, in which a call took something, is now by the disk, for an
-    /// export: a link of the program's that no call shows may lead there. It may have led elsewhere then, and the
-    /// disk may be another's, so it says what is in doubt, never what is the trace's.
-    fn links_on_disk(&mut self) {
-        let mut found = vec![];
-        for ((node, _), dirs) in &self.named_in {
-            self.at = self.links.iter().position(|(n, _)| n == node).map_or(0, |k| k + 1);
-            for dir in dirs.iter().filter(|(d, e)| e.takes > 0 && !e.kept && d.starts_with('/')).map(|d| d.0) {
-                let up = std::path::Path::new(dir).ancestors().find_map(|a| Some((a.to_str()?, a.canonicalize().ok()?)));
-                let Some((from, Ok(own))) = up.map(|(a, c)| (a, c.into_os_string().into_string())) else { continue };
-                if from != own && self.root_of(&format!("{own}{}", &dir[from.len()..])).is_some() {
-                    found.push((*node, from.to_string(), own));
-                }
-            }
-        }
-        self.at = 0;
-        for (node, from, own) in found {
-            self.entered.entry(node).or_default().entry(from).or_default().own.get_or_insert(own);
-        }
-    }
-
     /// At the end of the trace: what the links known then led to, the longest name first.
     fn names_through_links(&mut self) {
-        if self.export.is_some() {
-            self.links_on_disk();
-        }
         for (node, links) in std::mem::take(&mut self.entered) {
             let mut links: Vec<_> = links.into_iter().collect();
             links.sort_by_key(|(p, _)| std::cmp::Reverse(p.len()));

@@ -985,10 +985,8 @@ of each node's trace and offset. A set's requests are not read as one: read a no
   may have been taken; where its name is under the root too (`latest/stale`;
   `renames_and_removals_by_a_link_s_name`), only what the trace made at that file's own name or
   below it. A link that only a rename or a removal names, each other call going by the directory's
-  own name, no trace shows: an export looks where that name leads on the disk of the host it is made on, as it is then.
-  **Where the link is not there any more, or the export is made on another host, nothing tells of it, and
-  `--clean-namespaces` can remove a file of yours that the program had renamed or removed by the link
-  and made again: use it on a copy.** A directory
+  own name, no trace shows and no warning tells of. **Then `--clean-namespaces` can remove a file of yours that the
+  program had renamed or removed by the link and made again: use it on a copy.** A directory
   entered by a name that leads to the root, and led out of it, is warned of too
   (`directories_linked_out_of_root`).
 - **--exclude** *GLOB*
