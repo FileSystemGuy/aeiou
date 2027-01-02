@@ -1369,12 +1369,15 @@ fn exported_log(dir: &Path, library: bool, requests: &[(&str, &str, i64, i64)]) 
     for (i, (method, target, status, n)) in requests.iter().enumerate() {
         let (path, query) = target.split_once('?').unwrap_or((target, ""));
         let pairs: serde_json::Map<String, serde_json::Value> = query.split('&').filter(|q| !q.is_empty()).map(|q| q.split_once('=').unwrap_or((q, ""))).map(|(k, v)| (k.to_string(), json!(v))).collect();
-        let sent = if *method == "PUT" { *n } else { 0 };
+        // a PUT with a copy source is the store's own copy, as the library's log tells it
+        let copy = *method == "COPY";
+        let method = &if copy { "PUT" } else { *method };
+        let sent = if *method == "PUT" && !copy { *n } else { 0 };
         let got = if matches!(*method, "GET" | "HEAD") { *n } else { 0 };
         lines.push(if library {
             let t = 1_798_855_367.0 + i as f64 / 100.0;
             json!({"start": t, "end": t + 0.001, "pid": 7, "tid": 7, "method": method, "target": format!("/b{target}"), "status": status,
-                   "request": {"host": "127.0.0.1:9000", "content-length": sent.to_string()}, "response": {"content-length": got.to_string()}})
+                   "request": if copy { json!({"host": "127.0.0.1:9000", "content-length": "0", "x-amz-copy-source": "b/o/from"}) } else { json!({"host": "127.0.0.1:9000", "content-length": sent.to_string()}) }, "response": {"content-length": got.to_string()}})
         } else {
             let api = match (*method, path.is_empty()) {
                 ("GET", true) => "ListObjectsV2",
@@ -1384,11 +1387,13 @@ fn exported_log(dir: &Path, library: bool, requests: &[(&str, &str, i64, i64)]) 
                 ("DELETE", _) => "DeleteObject",
                 ("POST", _) if pairs.contains_key("uploads") => "NewMultipartUpload",
                 ("POST", _) => "CompleteMultipartUpload",
+                _ if copy => if pairs.contains_key("partNumber") { "CopyObjectPart" } else { "CopyObject" },
                 _ if pairs.contains_key("partNumber") => "PutObjectPart",
                 _ => "PutObject",
             };
             json!({"version": "1", "time": format!("2027-01-02T02:02:{:02}.{:02}Z", i / 100, i % 100), "trigger": "incoming", "remotehost": "127.0.0.1", "requestQuery": pairs,
-                   "api": {"name": api, "bucket": "b", "object": path.trim_start_matches('/'), "statusCode": status, "rx": sent, "tx": if *method == "HEAD" { 0 } else { got }, "timeToResponseInNS": "1000000"},
+                   // MinIO names what a copy read, and what it made in the path alone
+                   "requestPath": format!("/b{path}"), "api": {"name": api, "bucket": "b", "object": if copy { "o/from" } else { path.trim_start_matches('/') }, "statusCode": status, "rx": sent, "tx": if *method == "HEAD" { 0 } else { got }, "timeToResponseInNS": "1000000"},
                    "responseHeader": {"Content-Length": got.to_string()}})
         });
     }
@@ -1492,6 +1497,54 @@ fn a_part_refused_is_not_replayed() {
             let (exported, _) = exported_log(&dir, library, &log);
             assert_eq!(run_exported(&m, &dir, &exported, &format!("pn{library}{i}")), [want.clone(), want.clone()], "{library} {i}");
         }
+    }
+}
+
+/// An object the store made by a copy of its own, in parts (`s3.copy` above 8 MiB), is not made by a replay,
+/// which says so (RC13: it was an upload of 0 bytes, and the replay left an empty object, exit 0); and a replay
+/// that needs the object is refused before it starts, for that cause, as one is that needs a small copy's.
+#[test]
+fn an_object_copied_in_the_store_is_not_replayed_as_an_empty_one() {
+    let m = minio("an_object_copied_in_the_store_is_not_replayed_as_an_empty_one");
+    let put = ("PUT", "/o/w", 200, 5);
+    let copied = [("POST", "/o/ck?uploads", 200, 0), ("COPY", "/o/ck?partNumber=1&uploadId=u", 200, 0), ("COPY", "/o/ck?partNumber=2&uploadId=u", 200, 0), ("POST", "/o/ck?uploadId=u", 200, 0)];
+    let refused = |dir: &Path, exported: &str, at: &str| {
+        let ast = trace_on_objects(dir, exported);
+        let (a, root) = (ast.to_str().unwrap(), dir.join("root"));
+        let (r, d, o) = (root.to_str().unwrap(), format!("d=s3://bench/{at}/d"), format!("o=s3://bench/{at}/o"));
+        ok(&aeiou(Some(&m), &["datagen", a, "--root", r, "--endpoint", &d, "--endpoint", &o]));
+        let out = aeiou(Some(&m), &["run", a, "--replicas", "1", "--root", r, "--endpoint", &d, "--endpoint", &o, "--time-scale", "0"]);
+        assert_ne!(out.status.code(), Some(0), "{at}");
+        assert!(!objects(&m, &format!("{at}/o")).keys().any(|k| k.ends_with("/w") || k == "w"), "{at}: the replay had begun");
+        String::from_utf8_lossy(&out.stderr).to_string()
+    };
+    for library in [true, false] {
+        let dir = tmpdir(&format!("copy-big-{library}"));
+        let (exported, said) = exported_log(&dir, library, &[&copied[..], &[put]].concat());
+        let head: serde_json::Value = serde_json::from_str(exported.lines().next().unwrap()).unwrap();
+        assert_eq!((&head["creates"], &head["notes"]["multipart_copies_left_out"], head["opens"].as_u64()), (&serde_json::json!(["o/w"]), &serde_json::json!(1), Some(1)), "{library}: {head}");
+        assert!(said.contains("WARNING: 1 multipart upload(s)") && said.contains("`o/ck`"), "{library}: {said}");
+        let want = std::collections::BTreeMap::from([("w".to_string(), 5)]);
+        assert_eq!(run_exported(&m, &dir, &exported, &format!("cb{library}")), [want.clone(), want], "{library}");
+        // read afterwards, listed, or looked at and removed; the object of a small copy; and one over an object of the trace's own
+        let small = ("COPY", "/o/ck", 200, 0);
+        let (read, list) = (("GET", "/o/ck", 200, 9), ("GET", "?list-type=2&prefix=o/&delimiter=/", 200, 300));
+        for (i, log) in [
+            [&[put], &copied[..], &[read]].concat(),
+            [&[put], &copied[..], &[("HEAD", "/o/ck", 200, 9), ("DELETE", "/o/ck", 204, 0)]].concat(),
+            vec![put, small, read],
+            [&[put, ("PUT", "/o/ck", 200, 3)], &copied[..], &[read]].concat(),
+            vec![put, ("PUT", "/o/ck", 200, 9), ("DELETE", "/o/ck", 204, 0), small, read],
+        ].into_iter().enumerate() {
+            let dir = tmpdir(&format!("copy-read-{library}-{i}"));
+            let said = refused(&dir, &exported_log(&dir, library, &log).0, &format!("cr{library}{i}"));
+            assert!(said.contains("o/ck") && said.contains("a copy inside the store") && !said.contains("an earlier replay"), "{library} {i}: {said}");
+        }
+        // nothing is wrong with what the replay has as the program did
+        let dir = tmpdir(&format!("copy-fine-{library}"));
+        let log = [&[put, ("PUT", "/o/ck", 200, 9)], &copied[..], &[read, list, ("PUT", "/o/ck", 200, 4), ("GET", "/o/ck", 200, 4)]].concat();
+        let want = std::collections::BTreeMap::from([("w".to_string(), 5), ("ck".to_string(), 4)]);
+        assert_eq!(run_exported(&m, &dir, &exported_log(&dir, library, &log).0, &format!("cf{library}")), [want.clone(), want], "{library}");
     }
 }
 

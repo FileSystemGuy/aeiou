@@ -3416,6 +3416,9 @@ back before the second.
   in `/`, as pyarrow and consoles do: no line puts it, since an op's path has no last `/`, and the check before the gate
   takes a prefix that the trace only lists, with a marker there or below, for none of the application's data. A file exported
   by v0.10.8 or before has the markers as files, which hide what is below them on a store such as MinIO: export the log again.
+  The header's **`copied`** (2027-01-01, RC13; an object log's export, absent when there is none) is `{path: request}` of each
+  object a copy inside the store made (`CopyObject`, `UploadPartCopy`), which no line makes: the check before the gate refuses a trace
+  that comes to one that is not there by then, or that reads past the end of what is, and names the copy.
   The header's **`processes`** (the same day;
   absent where every lane is a process of its own that the trace does not show ending) is each lane's
   `[process, its end in the lines' time or null]`, read by `aeiou-trace digest` and not by a run. Nothing is listed at or below a path the

@@ -47,6 +47,8 @@ const DELETE: [&str; 2] = ["DeleteObject", "REST.DELETE.OBJECT"];
 const LIST: [&str; 4] = ["ListObjectsV2", "ListObjectsV1", "ListObjects", "REST.GET.BUCKET"];
 const MP_NEW: [&str; 2] = ["NewMultipartUpload", "REST.POST.UPLOADS"];
 const MP_PART: [&str; 2] = ["PutObjectPart", "REST.PUT.PART"];
+const MP_COPY: [&str; 2] = ["CopyObjectPart", "REST.COPY.PART"];
+const COPY: [&str; 2] = ["CopyObject", "REST.COPY.OBJECT"];
 const MP_DONE: [&str; 2] = ["CompleteMultipartUpload", "REST.POST.UPLOAD"];
 const MP_ABORT: [&str; 2] = ["AbortMultipartUpload", "REST.DELETE.UPLOAD"];
 /// The notes of the requests on directory markers, left out, and on objects of bytes whose keys end
@@ -55,6 +57,8 @@ pub const MARKERS_LEFT_OUT: &str = "directory_markers_left_out";
 pub const KEYS_END_IN_SLASH: &str = "keys_end_in_slash";
 /// The note of the parts of an upload that the store refused, left out.
 pub const PARTS_REFUSED: &str = "multipart_parts_refused";
+/// The note of the uploads with a part the store copied itself (UploadPartCopy), left out whole.
+pub const COPIES_LEFT_OUT: &str = "multipart_copies_left_out";
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 fn errno(status: i64) -> &'static str {
@@ -280,6 +284,18 @@ fn range_total(c: &str) -> Option<i64> {
     c.rsplit_once('/').and_then(|(_, t)| t.trim().parse().ok())
 }
 
+/// The bucket and the key a request names by its host and its path: the bucket is the host's first label
+/// under an `s3.` host (virtual-hosted style), else the path's first segment.
+fn named_by(host: &str, path: &str) -> (String, String) {
+    let name = host.rsplit_once(':').map_or(host, |(h, p)| if p.bytes().all(|c| c.is_ascii_digit()) { h } else { host });
+    let virtual_bucket = name.split_once('.').filter(|(b, rest)| !b.is_empty() && *b != "s3" && (rest.starts_with("s3.") || rest.starts_with("s3-"))).map(|(b, _)| b.to_string());
+    let path = path.trim_start_matches('/');
+    match virtual_bucket {
+        Some(b) => (b, path.to_string()),
+        None => path.split_once('/').map_or((path.to_string(), String::new()), |(b, k)| (b.to_string(), k.to_string())),
+    }
+}
+
 /// A request of the capture's library (`requests.jsonl`, `requests.rs`), as the S3 REST API
 /// names it from its method, path, query, and headers; `None` for one never answered. The
 /// bucket is the path's first segment, or the host's first label under an `s3.` host
@@ -299,13 +315,7 @@ fn library_request(doc: &Value, no: usize) -> Result<Option<Request>> {
     let query = &query.split('&').filter(|p| p.split('=').next() != Some("x-id")).collect::<Vec<_>>().join("&");
     let path = unquote(path.split('#').next().unwrap_or(""), false);
     let host = if authority.is_empty() { req("host").unwrap_or("") } else { authority };
-    let name = host.rsplit_once(':').map_or(host, |(h, p)| if p.bytes().all(|c| c.is_ascii_digit()) { h } else { host });
-    let virtual_bucket = name.split_once('.').filter(|(b, rest)| !b.is_empty() && *b != "s3" && (rest.starts_with("s3.") || rest.starts_with("s3-"))).map(|(b, _)| b.to_string());
-    let path = path.trim_start_matches('/');
-    let (bucket, key) = match virtual_bucket {
-        Some(b) => (b, path.to_string()),
-        None => path.split_once('/').map_or((path.to_string(), String::new()), |(b, k)| (b.to_string(), k.to_string())),
-    };
+    let (bucket, key) = named_by(host, &path);
     let has = |k: &str| query.split('&').any(|p| p.split('=').next() == Some(k));
     let listing = ["list-type", "prefix", "delimiter", "marker", "continuation-token", "max-keys", "start-after", "encoding-type"];
     let object_subresources = ["acl", "tagging", "attributes", "retention", "legal-hold", "torrent", "restore", "select"];
@@ -318,7 +328,7 @@ fn library_request(doc: &Value, no: usize) -> Result<Option<Request>> {
         ("HEAD", true) => "HeadBucket".to_string(),
         ("HEAD", false) => "HeadObject".to_string(),
         ("PUT", true) if query.is_empty() => "MakeBucket".to_string(),
-        ("PUT", false) if has("partNumber") && has("uploadId") => "PutObjectPart".to_string(),
+        ("PUT", false) if has("partNumber") && has("uploadId") => if req("x-amz-copy-source").is_some() { "CopyObjectPart" } else { "PutObjectPart" }.to_string(),
         ("PUT", false) if req("x-amz-copy-source").is_some() => "CopyObject".to_string(),
         ("PUT", false) if !object_subresources.iter().any(|k| has(k)) => "PutObject".to_string(),
         ("POST", false) if has("uploads") => "NewMultipartUpload".to_string(),
@@ -401,10 +411,15 @@ fn minio_request(doc: &Value, no: usize) -> Result<Request> {
         Some(Value::Number(n)) if n.as_f64() != Some(0.0) => n.to_string(),
         _ => "?".into(),
     };
+    let (mut bucket, mut key) = (text(api.get("bucket")).unwrap_or_default(), text(api.get("object")).unwrap_or_default());
+    // of a copy MinIO names the object read there, and the one made in the request's path alone
+    if let (true, Some(path)) = (name == MP_COPY[0] || name == COPY[0], text(doc.get("requestPath"))) {
+        (bucket, key) = named_by(doc.get("requestHost").and_then(Value::as_str).unwrap_or(""), &path);
+    }
     Ok(Request {
         op: name.to_string(),
-        bucket: text(api.get("bucket")).unwrap_or_default(),
-        key: text(api.get("object")).unwrap_or_default(),
+        bucket,
+        key,
         status: int_of(api.get("statusCode"), 0),
         // an aws-chunked body's rx counts its framing; the object's bytes are the header's (S-35)
         rx: header("X-Amz-Decoded-Content-Length").and_then(|v| v.trim().parse().ok()).unwrap_or_else(|| int_of(api.get("rx"), 0)),
@@ -549,6 +564,8 @@ fn s3_key(op: &str, bucket: &str, field: &str, path: &str) -> String {
         (false, false) if field == "-" => String::new(),
         (false, true) => once,
         (false, false) if own => once,
+        // the part is its upload's, whatever it was copied from
+        (false, false) if op == MP_COPY[1] && !path.is_empty() => path.strip_prefix(bucket).and_then(|p| p.strip_prefix('/')).map_or(path.clone(), bare),
         _ => twice,
     }
 }
@@ -608,9 +625,17 @@ struct Parts {
     /// Whether the lines are for a replay, which leaves out what its store would not do as the program's did
     /// (`MARKERS_LEFT_OUT`, `PARTS_REFUSED`); metrics and a digest count what the program asked.
     replay: bool,
+    /// The uploads with a part the store copied: a replay can send no such part, so none of theirs.
+    copied: HashSet<u64>,
+    /// The ids of such uploads whose part's record does not name their object.
+    copied_ids: HashSet<String>,
 }
 
 impl Parts {
+    fn left_out(&self, upload: u64) -> bool {
+        self.replay && self.copied.contains(&upload)
+    }
+
     fn sized(&mut self, upload: u64, part: i64, size: i64) {
         if !self.fixed {
             self.sizes.entry(upload).or_default().insert(part, size);
@@ -794,6 +819,12 @@ fn pass(open: &Opener, root: &str, exclude: &[String], format: &str, ex: &mut Ex
         if MP_DONE.contains(&op) || MP_ABORT.contains(&op) {
             match bind(&mut pending, &mut bound, r.upload.as_deref(), &full).and_then(|k| bound.remove(&k)) {
                 None => note(if under(&full, root) { "multipart_without_start" } else { "requests_outside_root" }),
+                Some(up) if parts.left_out(up.seq) || parts.replay && r.upload.as_ref().is_some_and(|u| parts.copied_ids.contains(u)) => {
+                    parts.copied.insert(up.seq);
+                    if err.is_none() && MP_DONE.contains(&op) {
+                        ex.copied(&full, "UploadPartCopy");
+                    }
+                }
                 Some(up) => {
                     if !up.in_order() {
                         note("multipart_parts_out_of_order");
@@ -808,9 +839,20 @@ fn pass(open: &Opener, root: &str, exclude: &[String], format: &str, ex: &mut Ex
             }
             return drain(ex);
         }
+        if MP_COPY.contains(&op) {
+            // no bytes of the program's: the store read them where it has them
+            note(&format!("requests_not_exported:{op}"));
+            match bind(&mut pending, &mut bound, r.upload.as_deref(), &full).filter(|_| err.is_none()) {
+                Some(k) => drop(parts.copied.insert(bound[&k].seq)),
+                None if err.is_none() => parts.copied_ids.extend(r.upload),
+                None => {}
+            }
+            return drain(ex);
+        }
         if MP_PART.contains(&op) {
             match bind(&mut pending, &mut bound, r.upload.as_deref(), &full).and_then(|k| bound.get_mut(&k)) {
                 None => note(if under(&full, root) { "multipart_without_start" } else { "requests_outside_root" }),
+                Some(up) if parts.left_out(up.seq) => {}
                 Some(up) => {
                     // each part at its place in the object, after the parts numbered below it,
                     // whatever order they came in (S-29); a part with no number after the last
@@ -862,13 +904,21 @@ fn pass(open: &Opener, root: &str, exclude: &[String], format: &str, ex: &mut Ex
         } else if DELETE.contains(&op) {
             ex.path_event(when, "unlink", &full, err)?;
         } else if MP_NEW.contains(&op) {
+            seq += 1;
+            if parts.left_out(seq) {
+                note(COPIES_LEFT_OUT);
+                pending.entry(full).or_default().push_back(Upload { seq, oid: usize::MAX, tid, parts: vec![] });
+                return drain(ex);
+            }
             let oid = ex.open(when, &full, "O_WRONLY|O_CREAT|O_TRUNC", Some("644"), err)?;
             if let (None, Some(oid)) = (err, oid) {
-                seq += 1;
                 pending.entry(full).or_default().push_back(Upload { seq, oid, tid, parts: vec![] });
             }
         } else {
             note(&format!("requests_not_exported:{op}"));
+            if parts.replay && COPY.contains(&op) && err.is_none() && !full.ends_with('/') {
+                ex.copied(&full, "CopyObject");
+            }
         }
         drain(ex)
     })?;
@@ -878,6 +928,9 @@ fn pass(open: &Opener, root: &str, exclude: &[String], format: &str, ex: &mut Ex
     left.sort_unstable_by_key(|u| u.seq);
     for up in left {
         note("multipart_not_completed");
+        if parts.left_out(up.seq) {
+            continue;
+        }
         if !up.in_order() {
             note("multipart_parts_out_of_order");
         }
@@ -907,9 +960,17 @@ fn check(root: &str, format: &str) -> Result<String> {
 /// The first pass: the plan of the second and the header.
 fn plan(open: &Opener, root: &str, exclude: &[String], format: &str, ahead: Option<&std::cell::RefCell<export::Ahead>>, replay: bool) -> Result<(export::Plan, Value, Parts)> {
     let mut parts = Parts { replay, ..Default::default() };
-    let mut ex = Exporter::new(root);
-    ex.fans = ahead.map(|_| Default::default());
-    let (n, notes) = pass(open, root, exclude, format, &mut ex, &mut parts, |_| Ok(()))?;
+    let first = |parts: &mut Parts| {
+        let mut ex = Exporter::new(root);
+        ex.fans = ahead.map(|_| Default::default());
+        let read = pass(open, root, exclude, format, &mut ex, parts, |_| Ok(()))?;
+        anyhow::Ok((ex, read))
+    };
+    let (mut ex, (mut n, mut notes)) = first(&mut parts)?;
+    if replay && !parts.copied.is_empty() {
+        // once more, without the uploads it showed to be copies, whose starts come before their parts
+        (ex, (n, notes)) = first(&mut parts)?;
+    }
     parts.fixed = true;
     let (plan, mut header) = ex.finish(root, format, &BTreeMap::new());
     if let Some(a) = ahead {
@@ -1053,6 +1114,7 @@ mod tests {
             assert_eq!(op(m, t, h.clone()), want, "{m} {t}");
         }
         assert_eq!(op("PUT", "/b/k", json!({"x-amz-copy-source": "/b/j"})), "CopyObject");
+        assert_eq!(op("PUT", "/b/k?partNumber=2&uploadId=u", json!({"x-amz-copy-source": "/b/j"})), "CopyObjectPart");
         // virtual-hosted style under an s3. host; a port is not part of the name
         let r = library_request(&lib("GET", "/k/x", Some(206), json!({"host": "data.s3.us-east-1.amazonaws.com:443", "range": "bytes=10-19"}), json!({"content-range": "bytes 10-19/100", "content-length": "10"})), 2).unwrap().unwrap();
         assert_eq!((r.bucket.as_str(), r.key.as_str(), r.offset, r.length, r.size, r.tx, r.host.as_str()), ("data", "k/x", Some(10), Some(10), Some(100), 10, "7/8"));

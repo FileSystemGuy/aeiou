@@ -585,13 +585,18 @@ fn incomplete_of(prog: &str, header: &Value) -> String {
 }
 
 /// The warnings of what an object log's export left out, or cannot name, by its notes.
-fn left_out_of_a_log(notes: &Value) -> String {
+fn left_out_of_a_log(header: &Value) -> String {
+    let notes = &header["notes"];
     let said = [
         (objectlog::MARKERS_LEFT_OUT, "request(s) on directory markers (empty objects whose keys end in `/`) left out: a replay makes, looks at, and deletes none"),
         (objectlog::KEYS_END_IN_SLASH, "request(s) on objects with bytes whose keys end in `/`: a replay names them without it, which are other keys"),
         (objectlog::PARTS_REFUSED, "multipart part(s) refused by the store left out: a replay sends those it took"),
     ];
-    said.iter().filter_map(|(k, what)| notes.get(*k).map(|n| format!("aeiou-trace export: WARNING: {n} {what}\n"))).collect()
+    let copies = notes.get(objectlog::COPIES_LEFT_OUT).map(|n| {
+        let first = header["copied"].as_object().and_then(|m| m.iter().find(|(_, c)| *c == "UploadPartCopy")).map_or(String::new(), |(k, _)| format!(", `{k}` the first by name,"));
+        format!("aeiou-trace export: WARNING: {n} multipart upload(s) with parts the store copied itself (UploadPartCopy){first} left out whole: a replay does not make these objects\n")
+    });
+    said.iter().filter_map(|(k, what)| notes.get(*k).map(|n| format!("aeiou-trace export: WARNING: {n} {what}\n"))).chain(copies).collect()
 }
 
 fn missing_object_root(kind: &str) -> anyhow::Error {
@@ -748,6 +753,9 @@ fn export_cmd(a: ExportArgs) -> Result<()> {
                 if let Some(n) = s.header["notes"].get(objectlog::MARKERS_LEFT_OUT) {
                     return Err(anyhow!("{trace}: nothing to replay under --root {}: {n} request(s) are on directory markers (empty objects whose keys end in `/`), which an export leaves out; {} not written", root.trim_matches('/'), out.display()));
                 }
+                if let Some(n) = s.header["notes"].get(objectlog::COPIES_LEFT_OUT) {
+                    return Err(anyhow!("{trace}: nothing to replay under --root {}: {n} multipart upload(s) have parts the store copied itself (UploadPartCopy), which an export leaves out; {} not written", root.trim_matches('/'), out.display()));
+                }
                 return Err(anyhow!("{trace}: no request under --root {} ({} request(s) read)", root.trim_matches('/'), s.header["requests"].as_u64().unwrap_or(0)));
             }
             s
@@ -781,7 +789,7 @@ fn export_cmd(a: ExportArgs) -> Result<()> {
     if let Some(why) = h["unfilled"].as_array().and_then(|f| aeiou::trace::unfilled(f)) {
         aeiou::eprint_or_drop!("aeiou-trace export: WARNING: the trace {why}, and `aeiou run` refuses this file\n");
     }
-    aeiou::eprint_or_drop!("{}", left_out_of_a_log(&h["notes"]));
+    aeiou::eprint_or_drop!("{}", left_out_of_a_log(h));
     print_out(&format!(
         "{} line(s) on {} lane(s), {} open(s), {} path(s) created under {}; {}\nsha256 {}\n{}",
         h["lines"],

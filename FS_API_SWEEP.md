@@ -344,7 +344,8 @@ work item of its own.
   `a_listing_is_one_readdir_however_many_pages`; three goldens gain the `list_recursive` note
   alone.*
 - **S-34** (B) DeleteObjects (batch), CopyObject, UploadPartCopy are counted, never exported:
-  their unlinks and their targets lost. Copy is S-40's copy op. *Status: open.*
+  their unlinks and their targets lost. Copy is S-40's copy op. *Status: open.* (2027-01-01, RC13: an upload of
+  copied parts was exported as an empty object; it is left out whole, and said.)
 - **S-35** (A) Unchecked, to verify: replicated PUTs (MinIO `trigger`, replication headers)
   counted as client writes; aws-chunked bodies (`X-Amz-Decoded-Content-Length` unread); old
   MinIO `timeToResponse`; S3 access logs not sorted by time. *Status: fixed 2026-11-03 (the

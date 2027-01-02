@@ -206,6 +206,9 @@ pub struct Header {
     /// The prefixes of an object store the trace put a directory's marker at, which a replay does not (RC12).
     #[serde(default)]
     pub marked: BTreeSet<String>,
+    /// The objects a copy inside an object store made, which a replay does not make, each with the request (RC13).
+    #[serde(default)]
+    pub copied: BTreeMap<String, String>,
 }
 
 /// Why a trace whose header lists `unfilled` files cannot be replayed; `None` where it lists none.
@@ -1662,6 +1665,49 @@ fn made_exists(tf: &TraceFile, p: &str, at: &str) -> anyhow::Error {
 /// The note of `mv`'s renames, which an export before 2026-12-31 left out.
 const MV_LEFT_OUT: &str = "not_exported:renameat2:RENAME_NOREPLACE";
 
+/// The first object the trace needs that a copy inside the store had made (`Header::copied`), and that is not
+/// there when it does, or is shorter than what it reads: neither is what the replay finds.
+fn uncopied<'t>(tf: &'t TraceFile, place: &(impl Place + ?Sized)) -> Option<&'t String> {
+    // per such object, the bytes there now, and after each line: none when it is not there
+    let mut have: HashMap<&str, Option<i64>> = HashMap::new();
+    for p in tf.header.copied.keys() {
+        let there = match found(place, p).1 {
+            Ok(f) if tf.inputs.contains(p) => f.map(|f| f.1 as i64),
+            // one the trace makes first, which is absent at its start
+            Ok(_) => None,
+            // what the check of the inputs says
+            Err(_) => continue,
+        };
+        have.insert(p, there);
+    }
+    if have.is_empty() {
+        return None;
+    }
+    for op in tf.lines.iter().flat_map(|l| l.op.members()) {
+        let Some(path) = op.fd().map(|fd| tf.opens[fd].path.as_str()).or(op.paths().next()) else { continue };
+        let Some(now) = have.get_mut(path) else { continue };
+        let lacks = match op {
+            LineOp::Open { ret: Ret::Err(_), .. } | LineOp::Stat { ret: Ret::Err(_), .. } | LineOp::Unlink { ret: Ret::Err(_), .. } => false,
+            LineOp::Open { flags, .. } if flags.contains(&OpenFlag::CREAT) => {
+                *now = Some(0);
+                false
+            }
+            LineOp::Write { offset, ret, .. } => {
+                *now = now.map(|n| n.max(offset.unwrap_or(n).saturating_add(ret.count().max(0))));
+                false
+            }
+            LineOp::Read { offset, ret, .. } => now.is_some_and(|n| ret.count() > 0 && offset.unwrap_or(0).saturating_add(ret.count()) > n),
+            LineOp::Open { .. } | LineOp::Stat { .. } => now.is_none(),
+            LineOp::Unlink { .. } => now.take().is_none(),
+            _ => false,
+        };
+        if lacks {
+            return tf.header.copied.get_key_value(path).map(|k| k.0);
+        }
+    }
+    None
+}
+
 /// `check_root` but for the paths the trace makes, which a clean may remove, and those that are
 /// `going` by another right. The prefixes that are not there, and need not be (`TraceFile::filled`).
 fn check_kept<'t>(tf: &'t TraceFile, place: &(impl Place + ?Sized), creates: bool, going: &dyn Fn(&str) -> bool) -> Result<Vec<&'t String>> {
@@ -1677,6 +1723,10 @@ fn check_kept<'t>(tf: &'t TraceFile, place: &(impl Place + ?Sized), creates: boo
     // neither the inputs nor `creates` are right then
     let mv = tf.header.notes.contains_key(MV_LEFT_OUT);
     let left = if mv { "; or a rename of `mv`'s made it, which this file, of v0.10.3 or before, leaves out: export the trace again".to_string() } else if left.is_empty() { String::new() } else { format!("; or a call the trace file leaves out made it, of {}, and it cannot be replayed", left.join(", ")) };
+    let by_copy = |k: &str| format!("the program made `{k}` by a copy inside the store ({}), which a replay does not make: put that object there, or leave the calls on it out (`aeiou-trace export --exclude`)", tf.header.copied[k]);
+    if let Some(p) = uncopied(tf, place) {
+        bail!("trace `{}`: {} ({}) is not there when the trace comes to it, or is shorter than what it reads: {}", tf.name, p, found(place, p).0, by_copy(p));
+    }
     let mut absent = Vec::new();
     for p in &tf.inputs {
         let (at, r) = found(place, p);
@@ -1685,6 +1735,9 @@ fn check_kept<'t>(tf: &'t TraceFile, place: &(impl Place + ?Sized), creates: boo
             continue;
         }
         let missing = |e: String| {
+            if let Some((k, _)) = tf.header.copied.range(format!("{p}/")..).next().filter(|(k, _)| k.strip_prefix(p.as_str()).is_some_and(|r| r.starts_with('/'))) {
+                return anyhow!("trace `{}`: {} ({at}): {e}: the application's data must be there, and {}", tf.name, p, by_copy(k));
+            }
             // one the trace takes away is missing after a replay, whatever the file leaves out
             let taken = tf.lines.iter().flat_map(|l| l.op.members()).any(|op| matches!(op, LineOp::Rename { path, ret, .. } | LineOp::Unlink { path, ret } | LineOp::Rmdir { path, ret } if !matches!(ret, Ret::Err(_)) && p.strip_prefix(path.as_str()).is_some_and(|r| r.is_empty() || r.starts_with('/'))));
             let took = if taken && !mv { "; the trace renames or removes it, so an earlier replay may have: put the tree back as it was" } else { "" };

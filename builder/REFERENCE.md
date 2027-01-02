@@ -1405,8 +1405,11 @@ of its own, replayed as about N² requests), multipart open at the start, a writ
 its time and its place in the object, the sizes of the parts numbered below it whatever order
 they came in (the sizes learned in the first pass; a failed part a failed write that moves
 nothing, in `metrics` and `digest`; `export` leaves it out, counted under `multipart_parts_refused` and warned of (2027-01-01,
-RC12: the replay's store took it, and the next part, or the same one sent again, was then out of order); a part out of order or taken twice noted `multipart_parts_out_of_order`), the upload
-named by its `uploadId` (an id not seen before the oldest upload of the key not yet named),
+RC12: the replay's store took it, and the next part, or the same one sent again, was then out of order); a part out of order or taken twice noted `multipart_parts_out_of_order`), an upload
+with a part the store copied (`CopyObjectPart`, `REST.COPY.PART`) left out of `export` whole, by a first pass made once
+more when the log has one, counted under `multipart_copies_left_out` and warned of, and the objects such copies and `CopyObject` made in
+the header's `copied` (2027-01-01, RC13: the library's log had each such part as a write of 0 bytes, every log the open and close of an
+empty object, which the replay made); an upload is named by its `uploadId` (an id not seen before the oldest upload of the key not yet named),
 close at completion; an abort a close noted `multipart_aborted` that removes nothing, S3
 keeping the object there, and an upload never completed closed at the log's end on its own
 lane, noted (2026-11-02, `FS_API_SWEEP.md` S-29, S-31, S-32: parts were written in log order,

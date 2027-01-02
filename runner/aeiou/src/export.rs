@@ -406,6 +406,8 @@ pub struct Exporter {
     unfilled: BTreeMap<String, &'static str>,
     /// The prefixes of an object store the trace put a directory's marker at, which no line has (`objectlog.rs`).
     marked: BTreeSet<String>,
+    /// The objects a copy inside the store made, which no line has, each with the request (`objectlog.rs`).
+    copied: BTreeMap<String, &'static str>,
     /// Of `creates`, those such an open made, and of them those opened to append, or shown with bytes
     /// by a trace that does not show all (`bytes_in`), whatever name a rename gave them since: a
     /// person's looks the same, so the header lists them apart.
@@ -502,6 +504,7 @@ impl Exporter {
             fresh: BTreeMap::new(),
             unfilled: BTreeMap::new(),
             marked: BTreeSet::new(),
+            copied: BTreeMap::new(),
             unsure: HashSet::new(),
             absent: HashMap::new(),
             shows_all: false,
@@ -1069,6 +1072,13 @@ impl Exporter {
     pub fn marked(&mut self, path: &str) {
         if let (true, Ok(p)) = (self.first_pass(), self.rel(path.trim_end_matches('/'))) {
             self.marked.insert(p);
+        }
+    }
+
+    /// The store made the object at `path` itself, by the request `call`.
+    pub fn copied(&mut self, path: &str, call: &'static str) {
+        if let (true, Ok(p)) = (self.first_pass(), self.rel(path)) {
+            self.copied.insert(p, call);
         }
     }
 
@@ -1685,6 +1695,9 @@ impl Exporter {
         }
         if !self.marked.is_empty() {
             header["marked"] = json!(self.marked);
+        }
+        if !self.copied.is_empty() {
+            header["copied"] = json!(self.copied);
         }
         if !self.missing.is_empty() {
             header["missing_opens"] = json!(self.missing);

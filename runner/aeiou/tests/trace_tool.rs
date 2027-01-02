@@ -462,6 +462,62 @@ fn a_part_refused_is_left_out_of_a_replay() {
     }
 }
 
+/// An upload whose parts the store copied itself (UploadPartCopy) is left out of a replay whole, its open and
+/// close too, counted and named, in each log's form (RC13: writes of 0 bytes, or an object made empty); what
+/// the program asked stays in `metrics`, which count no write for a copied part.
+#[test]
+fn an_upload_of_copied_parts_is_left_out_of_a_replay() {
+    let owner = "a".repeat(64);
+    let aws = |i: usize, op: &str, key: &str, uri: &str| format!(r#"{owner} b [29/Oct/2026:12:00:{i:02} +0000] 192.0.2.3 - R1 {op} {key} "PUT {uri} HTTP/1.1" 200 - - {} 41 28 "-" "x" - h SigV4 - AuthHeader h TLSv1.2 - - us-east-1"#, if op == "REST.PUT.PART" { "10" } else { "-" });
+    // MinIO's audit log names what a copy read, its bucket too, and what it made in the path alone
+    let minio = |i: usize, api: &str, key: &str, query: Value| json!({"time": format!("2026-10-29T12:00:{i:02}Z"), "requestPath": format!("/b/{key}"), "requestHost": "127.0.0.1:9000", "api": {"name": api, "bucket": if api == "CopyObjectPart" { "other" } else { "b" }, "object": if api == "CopyObjectPart" { "from" } else { key }, "statusCode": 200, "rx": if api == "PutObjectPart" { 10 } else { 0 }, "tx": 0, "timeToResponseInNS": "1000"}, "requestQuery": query, "remotehost": "h"}).to_string();
+    let lib = |i: usize, method: &str, target: &str, n: u32, copy: bool| json!({"start": 1.8e9 + i as f64, "end": 1.8e9 + i as f64 + 0.1, "pid": 7, "tid": 7, "method": method, "target": target, "status": 200, "request": if copy { json!({"content-length": "0", "x-amz-copy-source": "b/r/from"}) } else { json!({"content-length": n.to_string()}) }, "response": {}}).to_string();
+    // two uploads of one key: of copied parts, and of its own; one of both kinds of part; and one never completed
+    for (tag, part, log) in [
+        ("library", "requests_not_exported:CopyObjectPart", vec![
+            json!({"aeiou_requests": 1}).to_string(),
+            lib(1, "POST", "/b/r/m?uploads", 0, false), lib(2, "PUT", "/b/r/m?partNumber=1&uploadId=u", 0, true), lib(3, "PUT", "/b/r/m?partNumber=2&uploadId=u", 0, true), lib(4, "POST", "/b/r/m?uploadId=u", 0, false),
+            lib(5, "POST", "/b/r/m?uploads", 0, false), lib(6, "PUT", "/b/r/m?partNumber=1&uploadId=v", 10, false), lib(7, "POST", "/b/r/m?uploadId=v", 0, false),
+            lib(8, "POST", "/b/r/n?uploads", 0, false), lib(9, "PUT", "/b/r/n?partNumber=1&uploadId=w", 10, false), lib(10, "PUT", "/b/r/n?partNumber=2&uploadId=w", 0, true), lib(11, "POST", "/b/r/n?uploadId=w", 0, false),
+            lib(12, "POST", "/b/r/o?uploads", 0, false), lib(13, "PUT", "/b/r/o?partNumber=1&uploadId=x", 0, true),
+        ]),
+        ("minio", "requests_not_exported:CopyObjectPart", vec![
+            minio(1, "NewMultipartUpload", "r/m", json!({"uploads": ""})), minio(2, "CopyObjectPart", "r/m", json!({"uploadId": "u", "partNumber": "1"})), minio(3, "CopyObjectPart", "r/m", json!({"uploadId": "u", "partNumber": "2"})), minio(4, "CompleteMultipartUpload", "r/m", json!({"uploadId": "u"})),
+            minio(5, "NewMultipartUpload", "r/m", json!({"uploads": ""})), minio(6, "PutObjectPart", "r/m", json!({"uploadId": "v", "partNumber": "1"})), minio(7, "CompleteMultipartUpload", "r/m", json!({"uploadId": "v"})),
+            minio(8, "NewMultipartUpload", "r/n", json!({"uploads": ""})), minio(9, "PutObjectPart", "r/n", json!({"uploadId": "w", "partNumber": "1"})), minio(10, "CopyObjectPart", "r/n", json!({"uploadId": "w", "partNumber": "2"})), minio(11, "CompleteMultipartUpload", "r/n", json!({"uploadId": "w"})),
+            minio(12, "NewMultipartUpload", "r/o", json!({"uploads": ""})), minio(13, "CopyObjectPart", "r/o", json!({"uploadId": "x", "partNumber": "1"})),
+        ]),
+        // the record of a copy's GET side is of what it read, which may be elsewhere; and one that names what it read
+        ("aws", "requests_not_exported:REST.COPY.PART", vec![
+            aws(1, "REST.POST.UPLOADS", "r/m", "/b/r/m?uploads"), aws(2, "REST.COPY.PART", "r/m", "/b/r/m?partNumber=1&uploadId=u"), aws(2, "REST.COPY.PART_GET", "r/from", "/b/r/m?partNumber=1&uploadId=u"), aws(3, "REST.COPY.PART", "r/from", "/r/m?partNumber=2&uploadId=u"), aws(4, "REST.POST.UPLOAD", "r/m", "/b/r/m?uploadId=u"),
+            aws(5, "REST.POST.UPLOADS", "r/m", "/b/r/m?uploads"), aws(6, "REST.PUT.PART", "r/m", "/b/r/m?partNumber=1&uploadId=v"), aws(7, "REST.POST.UPLOAD", "r/m", "/b/r/m?uploadId=v"),
+            aws(8, "REST.POST.UPLOADS", "r/n", "/b/r/n?uploads"), aws(9, "REST.PUT.PART", "r/n", "/b/r/n?partNumber=1&uploadId=w"), aws(10, "REST.COPY.PART", "r/from", "/b/r/from?partNumber=2&uploadId=w"), aws(11, "REST.POST.UPLOAD", "r/n", "/b/r/n?uploadId=w"),
+            aws(12, "REST.POST.UPLOADS", "r/o", "/b/r/o?uploads"), aws(13, "REST.COPY.PART", "r/from", "/b/r/o?partNumber=1&uploadId=x"),
+        ]),
+    ] {
+        let d = tmp(&format!("copied-{tag}"));
+        let (input, only, out) = (d.join("log"), d.join("only"), d.join("t.jsonl"));
+        std::fs::write(&input, log.join("\n") + "\n").unwrap();
+        let o = tool(&["export", s(&input), "--root", "b/r", "-o", s(&out)]);
+        assert!(o.status.success(), "{tag}: {:?}", text(&o));
+        let lines: Vec<Value> = std::fs::read_to_string(&out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let ops: Vec<(&str, &Value)> = lines[1..].iter().map(|e| (e["op"].as_str().unwrap(), &e["ret"])).collect();
+        assert_eq!(ops.iter().map(|o| o.0).collect::<Vec<_>>(), ["open", "write", "close"], "{tag}: {lines:#?}");
+        assert_eq!((ops[1].1, &lines[1]["path"], &lines[0]["creates"]), (&json!(10), &json!("m"), &json!(["m"])), "{tag}: {lines:#?}");
+        let n = &lines[0]["notes"];
+        assert_eq!((&n["multipart_copies_left_out"], &n[part], n.get("multipart_without_start"), &lines[0]["lines"], &lines[0]["opens"]), (&json!(3), &json!(4), None, &json!(3), &json!(1)), "{tag}: {}", lines[0]);
+        let said = text(&o).1;
+        assert!(said.contains("WARNING: 3 multipart upload(s)") && said.contains("`m`"), "{tag}: {said}");
+        let doc: Value = serde_json::from_str(&text(&tool(&["metrics", s(&input), "--root", "b/r"])).0).unwrap();
+        let c = &doc["total"]["counts"];
+        assert_eq!((&c["open"], &c["write"], doc["notes"].get("multipart_copies_left_out")), (&json!(4), &json!(2), None), "{tag}: {doc}");
+        // a log of nothing else says why it exports nothing
+        std::fs::write(&only, log[..log.len().min(if tag == "minio" { 4 } else { 5 })].join("\n") + "\n").unwrap();
+        let o = tool(&["export", s(&only), "--root", "b/r", "-o", s(&d.join("none"))]);
+        assert!(!o.status.success() && text(&o).1.contains("nothing to replay under --root b/r: 1 multipart upload(s)"), "{tag}: {:?}", text(&o));
+    }
+}
+
 /// A key that ends in `/` is a directory's marker until a request shows it with bytes (RC12): an object is not
 /// left out as one, and the log of each kind says which it is, a copy's as before.
 #[test]

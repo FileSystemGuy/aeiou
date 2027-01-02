@@ -40,6 +40,8 @@
 //! And a POSIX AIO append exported at the end of the file, where its metrics have it, not at the
 //! offset the call names (the same day; one case, the offset and `append_positions_resolved` the
 //! only difference).
+//! And an object log's small copy named in the header's `copied` (2027-01-01, RC13; one case, the
+//! key the only difference).
 //! Added by the port, not the Python's: an eBPF capture's `io_uring` records (2026-11-04, brief
 //! item 54 phase 4, `DESIGN_REVIEW.md` §3.98; three cases, each checked by hand against its
 //! input): every record form written out (an open, reads and writes in one enter, a registered

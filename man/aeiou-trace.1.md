@@ -803,7 +803,12 @@ directory it filters (`list_prefix_partial`), and a listing without a delimiter,
 answers with every key below the prefix where the engine lists one level, counted under
 `list_recursive`; a multipart upload an open
 at its start, a write per part (`export` leaves out those the store refused, counted under
-`multipart_parts_refused` and warned of), and a close at its completion. A lane is a client host,
+`multipart_parts_refused` and warned of), and a close at its completion. An upload with a part
+the store copied itself (UploadPartCopy, as `s3.copy` of boto3 sends above 8 MiB) is left out of an `export` whole,
+counted under `multipart_copies_left_out` and warned of; `metrics` and `digest` have its open and its close, and no write for such
+a part. The header's `"copied"` has each object a copy inside the store made, a small CopyObject's too, and a run
+that needs one that is not there, or is shorter than what the trace reads, is refused before it starts: put the object there, or leave
+the calls on it out with `--exclude`. In a MinIO log the object a copy made is named by the entry's `requestPath`, its `object` being the one read. A lane is a client host,
 since the log knows no thread; `--root` is `BUCKET[/PREFIX]`, one, no `s3://` before it, and requests outside it
 are counted and left out, as are the requests with no call of the engine behind them
 (bucket operations, copies), by name under `notes`. The exported trace file of an object
@@ -1384,7 +1389,7 @@ and without a kind the set, not the `within` site beside it. An open item and an
   shown (`truncate -s`, `dd conv=notrunc`, `fallocate -l`), is taken as made and listed, a person's too, which the option then
   removes: replay such a trace on a copy; and, where it renamed what was there before it, `"moved_to"`, those new names,
   which must not exist before a run and are never removed; where an object log's export left out directory markers,
-  `"marked"`, the prefixes they were put at; a trace that writes to, cuts, removes, renames,
+  `"marked"`, the prefixes they were put at; where the store copied objects itself, `"copied"`, each with the request that did; a trace that writes to, cuts, removes, renames,
   or renames over what it did not make does so at each replay, so replay it on a copy, with a copy of what it leads to
   in the place of each symbolic link of yours that leads out of the tree: a run refuses a trace that would change a file through one), then lines `{"lane", "t", "dur", "op", "fd", "path", ...}` with the
   schema's field names and enum words, `t` the call's start in nanoseconds from the
