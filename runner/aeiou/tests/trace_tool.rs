@@ -824,7 +824,7 @@ fn a_captures_trace_is_its_sources_and_carries_its_waivers() {
     std::fs::write(&trace, npz_strace(&paths.iter().map(String::as_str).collect::<Vec<_>>())).unwrap();
     let record = |sha: &str| {
         let rec = serde_json::json!({"aeiou_capture": 1, "source": {"name": "ebpf", "privilege": "cap_bpf,cap_perfmon"}, "waivers": ["fault-around"],
-                                     "trace": {"file": "trace.txt", "sha256": sha}, "command": {"cwd": "/"}});
+                                     "trace": {"file": "trace.txt", "sha256": sha}, "command": {"cwd": "/"}, "conversion": {"links_changed_since_opened": 3}});
         std::fs::write(cap.join("capture.json"), rec.to_string()).unwrap();
     };
     record(&sha256_of(&trace));
@@ -834,9 +834,13 @@ fn a_captures_trace_is_its_sources_and_carries_its_waivers() {
         let doc: Value = serde_json::from_slice(&o.stdout).unwrap();
         assert_eq!((doc["source"].as_str(), doc["metrics"]["source"].as_str()), (Some("ebpf"), Some("ebpf")), "{given}");
         assert_eq!(doc["notes"]["capture"], serde_json::json!({"source": "ebpf", "waived": ["fault-around"]}), "{given}");
+        // RC13: opens that go by a link's name are said
+        let links = |doc: &Value, o: &Output| assert!(doc["notes"]["opens_through_links_changed_since"] == 3 && text(o).1.contains("note: 3 open(s) or chdir(s) through a symbolic link"), "{given}: {}", text(o).1);
+        links(&doc, &o);
         let o = tool(&["metrics", given, "--root", "/d"]);
         let m: Value = serde_json::from_slice(&o.stdout).unwrap();
         assert_eq!(m["source"], "ebpf", "{given}");
+        links(&m, &o);
     }
     let out = d.join("e.json");
     assert_eq!(tool(&["digest", s(&cap), "--root", "/d", "--no-questions", "-o", s(&out)]).status.code(), Some(0));

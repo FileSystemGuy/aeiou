@@ -750,6 +750,11 @@ pub fn unnamed_calls(n: u64) -> String {
     format!("note: {n} read(s) or write(s) on descriptors one process passed to another are not counted. Python's multiprocessing passes its pipes so, and nothing is missing then; if the application itself passes open files between processes, theirs are missing: capture with --source strace to see which.")
 }
 
+/// What a capture, `metrics`, and `digest` say of `Stats`' `links_changed_since_opened`.
+pub fn links_changed(n: u64) -> String {
+    format!("note: {n} open(s) or chdir(s) through a symbolic link that was changed afterwards, or meanwhile: where it led then is not recorded, so the file goes by the link's name (latest/model.pt), and one also opened by its own name counts as two files. --source strace names every file.")
+}
+
 /// The tracepoint a program attaches to.
 fn tracepoint_of(program: &str) -> &str {
     match program {

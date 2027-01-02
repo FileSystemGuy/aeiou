@@ -466,21 +466,36 @@ fn note_incomplete(notes: &mut Value, why: &Option<String>) {
     }
 }
 
-/// The calls that moved data on descriptors an eBPF capture has no name for (`Stats`'s
-/// `calls_unnamed`): a pipe's or a socket's are in no number anyway, a file's should be, and
-/// the trace does not say which they are, so the document does.
+/// What an eBPF capture counted that the trace does not show, so the document does: the calls
+/// that moved data on descriptors it has no name for (`Stats`'s `calls_unnamed`: a pipe's or a
+/// socket's are in no number anyway, a file's should be), and the opens that go by a symbolic
+/// link's name (`links_changed_since_opened`).
 fn note_unnamed(notes: &mut Value, trace: &str, set: Option<&capset::Set>) {
-    let of = |t: &std::path::Path| -> Option<u64> {
+    let of = |t: &std::path::Path| -> Option<[u64; 2]> {
         let rec: Value = serde_json::from_str(&std::fs::read_to_string(t.parent()?.join("capture.json")).ok()?).ok()?;
-        let n = rec["conversion"]["calls_unnamed"].as_u64().filter(|n| *n > 0)?;
+        let n = ["calls_unnamed", "links_changed_since_opened"].map(|k| rec["conversion"][k].as_u64().unwrap_or(0));
+        if n == [0, 0] {
+            return None;
+        }
         capture_of(t.to_str()?, None).map(|_| n)
     };
-    let n: u64 = match set {
-        Some(s) => s.nodes.iter().filter_map(|n| of(&n.trace)).sum(),
-        None => of(std::path::Path::new(trace)).unwrap_or(0),
+    let all: Vec<[u64; 2]> = match set {
+        Some(s) => s.nodes.iter().filter_map(|n| of(&n.trace)).collect(),
+        None => of(std::path::Path::new(trace)).into_iter().collect(),
     };
-    if n > 0 {
-        notes["calls_on_unnamed_descriptors"] = json!(n);
+    for (i, k) in ["calls_on_unnamed_descriptors", LINKS_CHANGED].into_iter().enumerate() {
+        let n: u64 = all.iter().map(|a| a[i]).sum();
+        if n > 0 {
+            notes[k] = json!(n);
+        }
+    }
+}
+
+const LINKS_CHANGED: &str = "opens_through_links_changed_since";
+
+fn say_links_changed(tool: &str, notes: &Value) {
+    if let Some(n) = notes[LINKS_CHANGED].as_u64() {
+        aeiou::eprintln_or_drop!("{tool}: {}", aeiou::ebpf::links_changed(n));
     }
 }
 
@@ -677,6 +692,7 @@ fn metrics(a: MetricsArgs) -> Result<()> {
     if let Some(n) = doc["notes"]["calls_on_unnamed_descriptors"].as_u64() {
         aeiou::eprintln_or_drop!("aeiou-trace metrics: {}", aeiou::ebpf::unnamed_calls(n));
     }
+    say_links_changed("aeiou-trace metrics", &doc["notes"]);
     let held = doc["notes"]["descriptors_without_open"].as_u64().unwrap_or(0);
     if let Some(roots) = doc["notes"][strace::ROOTS_UNMET].as_str() {
         aeiou::eprintln_or_drop!("aeiou-trace metrics: WARNING: no path of the trace is under --root {roots}: nothing is counted of it");
@@ -1029,6 +1045,7 @@ fn digest_cmd(a: DigestArgs) -> Result<()> {
     note_incomplete(&mut doc["notes"], &short);
     note_incomplete(&mut doc["metrics"]["notes"], &short);
     note_unnamed(&mut doc["notes"], &trace, input.set.as_ref());
+    say_links_changed("aeiou-trace digest", &doc["notes"]);
     let report = digest::render(&doc);
     if let Some(out) = &a.out {
         write_out(out, &(serde_json::to_string_pretty(&doc)? + "\n"))?;

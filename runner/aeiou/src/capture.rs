@@ -128,7 +128,7 @@ pub const NOT_SEEN_EBPF: [&str; 4] = [
     "the lengths of vectored AIO requests (IOCB_CMD_PREADV, IOCB_CMD_PWRITEV): their iovec arrays are not copied, the requests are left out of trace.txt and counted (conversion.vectored_aio_left_out)",
     "execve's arguments and environment: not copied (the path is), so no secret in them reaches the trace",
     "the files of the descriptors a recvmsg receives (SCM_RIGHTS), whose calls show no path (the calls that moved data on them: conversion.files_unnamed, calls_unnamed, and maps_unnamed), and which pipe or socket a descriptor is, whose calls show its kind alone",
-    "the paths of descriptors as the kernel named them: they are resolved from the recorded opens, their symbolic links as they are when the capture is converted (an open through a link changed since keeps the link's name, counted, conversion.links_changed_since_opened; one through a link removed since keeps it uncounted)",
+    "the paths of descriptors as the kernel named them: they are resolved from the recorded opens, their symbolic links as the command's own calls made and moved them, and the others as they are when the capture is converted (an open through one of those changed since keeps the link's name, counted, conversion.links_changed_since_opened; one through a link removed since keeps it uncounted)",
 ];
 
 /// The strace source's line, less `-E` and `-o`: `-v` prints arrays whole, but
@@ -2335,6 +2335,9 @@ fn capture(o: Opts, ended: &mut End) -> Result<()> {
     if let Some((_, _, s, _)) = ebpf_rec.as_ref().filter(|r| r.2.calls_unnamed > 0) {
         say(&crate::ebpf::unnamed_calls(s.calls_unnamed));
     }
+    if let Some((_, _, s, _)) = ebpf_rec.as_ref().filter(|r| r.2.links_changed_since_opened > 0) {
+        say(&crate::ebpf::links_changed(s.links_changed_since_opened));
+    }
     say(&format!("written: {}", out.display()));
 
     if let Some(j) = &joined {
@@ -2446,6 +2449,9 @@ fn convert_trace(bin: &Path, trace: &Path, rec: &mut Value) -> Result<()> {
         rec.as_object_mut().expect("a record").remove("incomplete_because");
     } else {
         rec["incomplete_because"] = json!(because);
+    }
+    if stats.links_changed_since_opened > 0 {
+        say(&crate::ebpf::links_changed(stats.links_changed_since_opened));
     }
     say(&format!("written: {} ({} calls)", trace.display(), stats.calls));
     Ok(())

@@ -565,8 +565,12 @@ records in the buffer.
 **Paths** are those of the recorded opens, their symbolic links resolved when the capture is
 converted, after the command has ended: an open through a link is of the file it leads to, as
 under strace, and `--root` on that file's directory finds it (since 2026-12-29: before, it had
-the link's name). A link changed since the open leaves the open the link's name, counted
-(`links_changed_since_opened`), and one removed since does so uncounted.
+the link's name). A link that the command's own calls made or moved (`latest -> step-N`) led where
+they say when the open was made; any other, a directory on the way or the file's own name, where
+it leads at the conversion. One of those changed since, by the command (which link stood before
+its first move is not recorded) or by anyone before a later `--convert`, leaves the open the link's name (`latest/model.pt`), counted
+(`links_changed_since_opened`) and said by `capture`, `metrics`, and `digest`, and one removed since does so uncounted.
+A link changed through `io_uring`, or by another node, is known by its change time alone.
 **Faults on mappings** (`DESIGN_REVIEW.md` §3.98 "Phase 4 step 2"): where the kernel can attach
 programs to functions (BPF trampolines) and its BTF has what they read (`capture.json`'s
 `faults` says whether, and why not; the capture goes on without them), an `fentry` and an
@@ -1311,7 +1315,7 @@ and without a kind the set, not the `within` site beside it. An open item and an
   `files_unnamed`, `calls_unnamed`, and `maps_unnamed` (calls that moved data on descriptors the trace saw no open of, received over a
   socket: those only a file takes, which make the capture incomplete, and reads and writes a pipe takes too, which
   `metrics` and `digest` note as `calls_on_unnamed_descriptors`, `metrics` in a line on stderr too, and maps, shared memory most often, counted here alone), `uring_completions_lost`, `uring_skipped` (reads and writes of files that asked for no completion and posted none, which make the capture incomplete), `uring_skipped_bytes` (what they asked for), `uring_skipped_vectored`, `uring_registrations_unknown`, `uring_files_unknown`,
-  `links_changed_since_opened`, `vectored_aio_left_out`, `array_elements_not_copied`, `aio_completions_lost`, `bytes_not_read`, `error`), and after `--convert`, `converted_again`; `not_seen`, what the source cannot see; `mountstats`, never from a traced
+  `links_changed_since_opened` (which `metrics` and `digest` note as `opens_through_links_changed_since`, and say on stderr), `vectored_aio_left_out`, `array_elements_not_copied`, `aio_completions_lost`, `bytes_not_read`, `error`), and after `--convert`, `converted_again`; `not_seen`, what the source cannot see; `mountstats`, never from a traced
   run; `clock` (the start's state, the end's, and `offset_to_rank_0`, `offset_s` and
   `bound_s`); `checks` (every check's `name`, `node`, `ok`, `waived`, `detail`, of every node
   with several), `waivers`, `changes_at_end`; `trace` (`file`, `bytes`, `sha256`);

@@ -877,6 +877,26 @@ assert os.wait()[1] == 0
     assert!(said.is_empty() && m["notes"].get("calls_on_unnamed_descriptors").is_none(), "{said} {}", m["notes"]);
 }
 
+/// RC13: loads through `latest/`, which the job moves: each of the file it was of then.
+#[test]
+fn loads_through_a_link_the_job_moves_are_of_the_files_then() {
+    let prog = r#"
+import os, sys
+os.chdir(sys.argv[1])
+def load(): return open("latest/m", "rb").read()
+def save(n, d):
+    os.mkdir(f"step{n}"); open(f"step{n}/m", "wb").write(d)
+    os.symlink(f"step{n}", "latest.tmp"); os.replace("latest.tmp", "latest")
+for n in range(1, 4):
+    save(n, b"x" * n); load()
+"#;
+    let (rec, m, said) = of_python("links", prog, &[]);
+    assert_eq!((&rec["complete"], &rec["conversion"]["links_changed_since_opened"]), (&Value::Bool(true), &0.into()), "{}", rec["conversion"]);
+    assert!(said.is_empty(), "{said}");
+    // three files of 1, 2, and 3 bytes, each written and then read whole
+    assert_eq!((&m["total"]["bytes_read"], &m["total"]["reuse_extents"]["read_after_write"]["n"]), (&6.into(), &6.into()), "{}", m["total"]);
+}
+
 #[test]
 fn without_privilege_the_source_check_says_why_and_auto_takes_strace() {
     let t = tmp("unpriv");

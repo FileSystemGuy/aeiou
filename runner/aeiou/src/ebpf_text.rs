@@ -13,7 +13,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
 use std::io::{BufRead, BufReader, BufWriter, Read, Write, Seek};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -654,7 +654,23 @@ fn read_header(r: &mut impl BufRead, bin: &Path) -> Result<Value> {
 /// `bin` (`syscalls.bin`) converted to `out` (`trace.txt`); `first_touch_why`, where faults are
 /// traced, why a first touch may not have faulted, in place of the header's
 /// (`FAULT_AROUND_CHANGED`, which the header, written at the start, cannot know).
+///
+/// Read again where a link the trace changed had been followed before that as it is now: its
+/// change time, by a file server's clock or the kernel's coarse one, said it was the same.
 pub fn convert(bin: &Path, out: &Path, first_touch_why: Option<&str>) -> Result<Stats> {
+    let mut changed = BTreeMap::new();
+    loop {
+        let (stats, more) = convert_with(bin, out, first_touch_why, &changed)?;
+        if more.is_empty() {
+            return Ok(stats);
+        }
+        changed.extend(more);
+    }
+}
+
+/// `convert`, told when the trace last `changed` each link that it must not follow before; and
+/// the links it followed all the same, and when the trace then changed them.
+fn convert_with(bin: &Path, out: &Path, first_touch_why: Option<&str>, changed: &BTreeMap<String, u64>) -> Result<(Stats, BTreeMap<String, u64>)> {
     let mut r = BufReader::with_capacity(8 << 20, std::fs::File::open(bin).with_context(|| bin.display().to_string())?);
     let hdr = read_header(&mut r, bin)?;
     if hdr["arch"].as_str() != Some(crate::ebpf::ARCH) {
@@ -665,6 +681,7 @@ pub fn convert(bin: &Path, out: &Path, first_touch_why: Option<&str>) -> Result<
     if let Some(why) = first_touch_why {
         t.first_touch_unseen = Some(why.to_string());
     }
+    t.changed = changed.clone();
     let mut heap: BinaryHeap<Reverse<(u64, u64, Vec<u8>)>> = BinaryHeap::new();
     let mut seq = 0u64;
     let mut read = 0u64;
@@ -710,10 +727,27 @@ pub fn convert(bin: &Path, out: &Path, first_touch_why: Option<&str>) -> Result<
     t.end()?;
     t.stats.bytes_not_read = records.saturating_sub(read);
     crate::saved::finish(t.w).with_context(|| out.display().to_string())?;
-    Ok(t.stats)
+    t.followed.retain(|_, at| *at > 0);
+    Ok((t.stats, t.followed))
 }
 
-/// The opened names `Text::links` holds at most.
+/// The names at `at` and below it.
+fn names_below<V>(m: &BTreeMap<String, V>, at: &str) -> Vec<String> {
+    let mut v: Vec<String> = m.get_key_value(at).map(|(k, _)| k.clone()).into_iter().collect();
+    // '0' comes after '/'
+    v.extend(m.range(format!("{at}/")..format!("{at}0")).map(|(k, _)| k.clone()));
+    v
+}
+
+/// What is at a name when a call goes through it.
+enum Link {
+    Not,
+    To(String),
+    /// A symbolic link that led the trace does not say where.
+    Unknown,
+}
+
+/// The names `Text::links` holds at most.
 const LINKS: usize = 1 << 16;
 
 /// The CPU of a `GAP` for the records the reader could not write to `syscalls.bin`, any CPU's.
@@ -753,10 +787,18 @@ struct Text<W: Write> {
     /// The line printed last, not yet ended: its thread.
     open: Option<u32>,
     stats: Stats,
-    real: HashMap<String, String>,
-    /// Names opened: what the link there leads to and when the last link on the way was changed
-    /// (nanoseconds of the epoch), or `None` for no link (`opened`).
+    /// Names as they are at the conversion: what the symbolic link there holds and when it was
+    /// changed (nanoseconds of the epoch), or `None` for no link.
     links: HashMap<String, Option<(String, i128)>>,
+    /// The symbolic links the trace made, by their names since: what each holds, or `None` once
+    /// it was removed or moved away, and when that became so (a record's time).
+    trace_links: BTreeMap<String, (Option<String>, u64)>,
+    /// The links followed as they are now, and when the trace changed one after that (0: never);
+    /// and those of the conversion before this one (`convert`).
+    followed: BTreeMap<String, u64>,
+    changed: BTreeMap<String, u64>,
+    /// The time of the return being read.
+    now: u64,
     /// Threads whose end the trace showed, so a later record of theirs is a new thread's.
     gone: HashSet<u32>,
     /// `io_uring`'s layout (the header's `uring.layout`), when its requests were traced; the
@@ -854,8 +896,11 @@ impl<W: Write> Text<W> {
             pending: HashMap::new(),
             open: None,
             stats: Stats::default(),
-            real: HashMap::new(),
             links: HashMap::new(),
+            trace_links: BTreeMap::new(),
+            followed: BTreeMap::new(),
+            changed: BTreeMap::new(),
+            now: 0,
             gone: HashSet::new(),
             uring: hdr["uring"]["layout"].is_object().then(|| hdr["uring"]["layout"].clone()),
             header_due: hdr["uring"]["traced"] == json!(true) || hdr["faults"]["traced"] == json!(true) || hdr["aio"]["traced"] == json!(true) || paio.is_some(),
@@ -1239,6 +1284,7 @@ impl<W: Write> Text<W> {
                 self.stats.posix_aio_served += 1;
             }
         }
+        self.now = h.ts;
         let ret_path = self.apply(h.pid, h.tid, &c, &p, ret, &task, &xblobs);
         if ret > 0 || ret == 0 && c.name == "lseek" {
             match p.unnamed {
@@ -1961,7 +2007,7 @@ impl<W: Write> Text<W> {
                     a.push(format!("file_slot={slot}"));
                 }
                 let resolve = if opcode == IORING_OP_OPENAT2 { u64c(at("open", "resolve")) } else { 0 };
-                let path = str_of(blobs, 0).map(|s| in_root(s, resolve)).and_then(|s| self.resolve(h.pid, h.tid, &task, dfd, &s)).map(|s| self.opened(s, of, h.ts));
+                let path = str_of(blobs, 0).map(|s| in_root(s, resolve)).and_then(|s| self.opened(h.pid, h.tid, &task, dfd, &s, of, h.ts));
                 open = Some((path, of, slot));
             }
             19 => {
@@ -2353,7 +2399,7 @@ impl<W: Write> Text<W> {
                     _ => (a[0], str_of(&p.blobs, 1), blob(&p.blobs, 2).filter(|b| b.len() >= 8).map_or(0, |b| u64_at(b, 0))),
                 };
                 let resolve = if c.name == "openat2" { blob(&p.blobs, 2).filter(|b| b.len() >= 24).map_or(0, |b| u64_at(b, 16)) } else { 0 };
-                let path = path.map(|s| in_root(s, resolve)).and_then(|s| self.resolve(pid, tid, task, dirfd, &s)).map(|s| self.opened(s, flags, p.ts));
+                let path = path.map(|s| in_root(s, resolve)).and_then(|s| self.opened(pid, tid, task, dirfd, &s, flags, p.ts));
                 self.takes(task, ret, Fd { path: path.clone(), cloexec: flags & libc::O_CLOEXEC as u64 != 0, ring: None, gone: false });
                 path
             }
@@ -2407,23 +2453,45 @@ impl<W: Write> Text<W> {
                 None
             }
             "chdir" => {
-                if let Some(d) = str_of(&p.blobs, 0).and_then(|s| self.resolve(pid, tid, task, AT_FDCWD as u64, &s)).map(|s| self.opened(s, 0, p.ts)) {
+                if let Some(d) = str_of(&p.blobs, 0).and_then(|s| self.opened(pid, tid, task, AT_FDCWD as u64, &s, 0, p.ts)) {
                     *task.cwd.borrow_mut() = d;
                 }
                 None
             }
             "rename" | "renameat" | "renameat2" => {
                 let ((d, p1), (e, q)) = if c.name == "rename" { ((AT_FDCWD as u64, 0), (AT_FDCWD as u64, 1)) } else { ((a[0], 1), (a[2], 3)) };
-                let mut at = |d: u64, i: u8| str_of(&p.blobs, i).and_then(|s| self.resolve(pid, tid, task, d, &s));
+                let mut at = |d: u64, i: u8| str_of(&p.blobs, i).and_then(|s| self.resolve(pid, tid, task, d, &s, false, p.ts)).map(|r| r.0);
                 if let (Some(from), Some(to)) = (at(d, p1), at(e, q)) {
                     const EXCHANGE: u64 = 2;
-                    self.renamed(&from, &to, c.name == "renameat2" && a[4] & EXCHANGE != 0);
+                    let exchange = c.name == "renameat2" && a[4] & EXCHANGE != 0;
+                    self.renamed(&from, &to, exchange);
+                    self.links_renamed(&from, &to, exchange);
+                }
+                None
+            }
+            "symlink" | "symlinkat" | "link" | "linkat" => {
+                let (d, i) = match c.name {
+                    "symlink" | "link" => (AT_FDCWD as u64, 1),
+                    "symlinkat" => (a[1], 2),
+                    _ => (a[2], 3),
+                };
+                if let Some((at, _)) = str_of(&p.blobs, i).and_then(|s| self.resolve(pid, tid, task, d, &s, false, p.ts)) {
+                    self.link_changed(&at);
+                    // a hard link may be one to a symbolic link: as it is found now
+                    match str_of(&p.blobs, 0).filter(|_| c.name.starts_with("symlink")) {
+                        Some(to) => self.trace_links.insert(at, (Some(to), self.now)),
+                        None => self.trace_links.remove(&at),
+                    };
                 }
                 None
             }
             "unlink" | "rmdir" | "unlinkat" => {
                 let (d, i) = if c.name == "unlinkat" { (a[0], 1) } else { (AT_FDCWD as u64, 0) };
-                if let Some(at) = str_of(&p.blobs, i).and_then(|s| self.resolve(pid, tid, task, d, &s)) {
+                if let Some((at, _)) = str_of(&p.blobs, i).and_then(|s| self.resolve(pid, tid, task, d, &s, false, p.ts)) {
+                    self.link_changed(&at);
+                    if let Some(l) = self.trace_links.get_mut(&at) {
+                        *l = (None, self.now);
+                    }
                     self.tables().iter().for_each(|t| t.borrow_mut().values_mut().filter(|f| f.path.as_ref() == Some(&at)).for_each(|f| f.gone = true));
                 }
                 None
@@ -2532,11 +2600,37 @@ impl<W: Write> Text<W> {
         }
     }
 
-    /// The path a call names, as `-yy` would print it: absolute, its directories' symbolic
-    /// links resolved as the kernel resolves them (looked up now, on this host; the name's
-    /// own last part kept, a link there an open's to follow, `opened`), `.` and `..` gone; `/proc/self` the traced process's own, and
-    /// nothing under `/proc` looked up (it is the converter's own there).
-    fn resolve(&mut self, pid: u32, tid: u32, task: &Task, dirfd: u64, path: &str) -> Option<String> {
+    /// The symbolic links the trace made that a rename moved, as `renamed` has the descriptors.
+    fn links_renamed(&mut self, from: &str, to: &str, exchange: bool) {
+        if from == to {
+            return;
+        }
+        self.link_changed(from);
+        self.link_changed(to);
+        let mut take = |at: &str| -> Vec<(String, Option<String>)> { names_below(&self.trace_links, at).into_iter().filter_map(|k| self.trace_links.remove(&k).map(|l| (k, l.0))).collect() };
+        let (moved, over) = (take(from), take(to));
+        for (k, l) in &moved {
+            self.trace_links.insert(k.clone(), (None, self.now));
+            self.trace_links.extend(crate::strace::moved(k, from, to).map(|n| (n, (l.clone(), self.now))));
+        }
+        for (k, l) in over.into_iter().filter(|_| exchange) {
+            self.trace_links.extend(crate::strace::moved(&k, to, from).map(|n| (n, (l, self.now))));
+        }
+    }
+
+    /// The trace changed what is at `at`: a link followed there, or below it, was another before.
+    fn link_changed(&mut self, at: &str) {
+        for k in names_below(&self.followed, at) {
+            self.followed.insert(k, self.now);
+        }
+    }
+
+    /// The path a call made at `ts` names, as `-yy` would print it: absolute, its directories'
+    /// symbolic links resolved as the kernel resolved them then (`link`), and with `follow` one
+    /// that is its own last part; `.` and `..` gone; `/proc/self` the traced process's own, and
+    /// nothing under `/proc` looked up (it is the converter's own there). `true` with it where a
+    /// link on the way led the trace does not say where: it has that link's name.
+    fn resolve(&mut self, pid: u32, tid: u32, task: &Task, dirfd: u64, path: &str, follow: bool, ts: u64) -> Option<(String, bool)> {
         let base = if path.starts_with('/') {
             String::new()
         } else if dirfd as i32 as i64 == AT_FDCWD {
@@ -2547,18 +2641,42 @@ impl<W: Write> Text<W> {
         let joined = crate::strace::normpath(&if base.is_empty() { path.to_string() } else { format!("{base}/{path}") });
         let joined = proc_self(&joined, pid, tid);
         if let Some(p) = self.behind_proc(task, pid, tid, &joined) {
-            return Some(p);
+            return Some((p, false));
         }
-        if joined == "/proc" || joined.starts_with("/proc/") {
-            return Some(joined);
+        let in_proc = |p: &str| p == "/proc" || p.starts_with("/proc/");
+        if in_proc(&joined) {
+            return Some((joined, false));
         }
-        let (dir, name) = match joined.rsplit_once('/') {
-            Some(("", n)) => ("/".to_string(), n.to_string()),
-            Some((d, n)) => (d.to_string(), n.to_string()),
-            None => return Some(joined),
-        };
-        let real = self.real_dir(&dir);
-        Some(if name.is_empty() { real } else if real == "/" { format!("/{name}") } else { format!("{real}/{name}") })
+        // the directory it is named from was resolved when it was opened or entered
+        let mut at = base.trim_end_matches('/').to_string();
+        let mut parts: Vec<String> = path.split('/').rev().map(str::to_string).collect();
+        let (mut links, mut unknown) = (0, false);
+        while let Some(c) = parts.pop() {
+            if c.is_empty() || c == "." {
+                continue;
+            }
+            if c == ".." {
+                at.truncate(at.rfind('/').unwrap_or(0));
+                continue;
+            }
+            let next = format!("{at}/{c}");
+            let l = if unknown || links == 40 || in_proc(&next) || parts.is_empty() && !follow { Link::Not } else { self.link(&next, ts) };
+            match l {
+                // one into `/proc`, the converter's own, keeps its name
+                Link::To(to) if !in_proc(&crate::strace::normpath(&if to.starts_with('/') { to.clone() } else { format!("{at}/{to}") })) => {
+                    links += 1;
+                    if to.starts_with('/') {
+                        at.clear();
+                    }
+                    parts.extend(to.split('/').rev().map(str::to_string));
+                }
+                l => {
+                    unknown |= matches!(l, Link::Unknown);
+                    at = next;
+                }
+            }
+        }
+        Some((if at.is_empty() { "/".into() } else { at }, unknown))
     }
 
     /// The file a name under `/proc/PID/fd/N` or `/proc/PID/cwd` leads to: the traced process's
@@ -2581,74 +2699,58 @@ impl<W: Write> Text<W> {
         Some(if below.is_empty() { at } else { crate::strace::normpath(&format!("{at}/{below}")) })
     }
 
-    /// A directory with its symbolic links resolved, as they are now.
-    fn real_dir(&mut self, dir: &str) -> String {
-        match self.real.get(dir) {
-            Some(r) => r.clone(),
-            None => {
-                // of a directory gone or renamed since, the part still there
-                let r = match (std::fs::canonicalize(dir), dir.rsplit_once('/')) {
-                    (Ok(p), _) => p.to_string_lossy().into_owned(),
-                    (Err(_), Some((up, name))) if !up.is_empty() => match self.real_dir(up).as_str() {
-                        "/" => format!("/{name}"),
-                        up => format!("{up}/{name}"),
-                    },
-                    _ => dir.to_string(),
-                };
-                self.real.insert(dir.to_string(), r.clone());
-                r
-            }
-        }
+    /// The file an open that succeeded at `ts` was of, by `resolve`: that a symbolic link there
+    /// leads to, as `-yy` prints it, but where the open follows none; one through a link that led
+    /// the trace does not say where has the link's name, and is counted.
+    fn opened(&mut self, pid: u32, tid: u32, task: &Task, dirfd: u64, path: &str, flags: u64, ts: u64) -> Option<String> {
+        let excl = (libc::O_CREAT | libc::O_EXCL) as u64;
+        let follow = flags & libc::O_NOFOLLOW as u64 == 0 && flags & excl != excl;
+        let (path, unknown) = self.resolve(pid, tid, task, dirfd, path, follow, ts)?;
+        self.stats.links_changed_since_opened += unknown as u64;
+        Some(path)
     }
 
-    /// The file an open that succeeded at `ts` was of, its name `path` resolved (`resolve`): that
-    /// a symbolic link there leads to, as `-yy` prints it, where the link is still the one it was
-    /// (not changed since; a link's change time is the kernel's, and a rename sets it); of a link
-    /// changed since, the name, and counted. An open that follows no link is of its name. The
-    /// links are read after the command has ended, never while it runs.
-    fn opened(&mut self, path: String, flags: u64, ts: u64) -> String {
-        let excl = (libc::O_CREAT | libc::O_EXCL) as u64;
-        if flags & libc::O_NOFOLLOW as u64 != 0 || flags & excl == excl || path.starts_with("/proc/") {
-            return path;
+    /// The symbolic link at `at` when a call was made at `ts`: as the trace made it; or, of one it
+    /// did not, as it is now (read after the command has ended, never while it runs), where it is
+    /// still the one it was: not changed since, by the trace or by its change time (the kernel's,
+    /// and a rename sets it; the kernel's own links in `/sys` have the time they were looked at).
+    fn link(&mut self, at: &str, ts: u64) -> Link {
+        if let Some((to, since)) = self.trace_links.get(at) {
+            // changed while the call was under way: it may have met either
+            return match to {
+                _ if *since > ts || self.changing(at) => Link::Unknown,
+                Some(to) => Link::To(to.clone()),
+                None => Link::Not,
+            };
         }
-        if !self.links.contains_key(&path) {
+        if !self.links.contains_key(at) {
             if self.links.len() >= LINKS {
                 self.links.clear();
             }
-            let l = self.link(&path);
-            self.links.insert(path.clone(), l);
+            use std::os::unix::fs::MetadataExt;
+            let l = std::fs::symlink_metadata(at).ok().filter(|m| m.file_type().is_symlink());
+            let l = l.and_then(|m| Some((std::fs::read_link(at).ok()?.to_string_lossy().into_owned(), m.ctime() as i128 * 1_000_000_000 + m.ctime_nsec() as i128)));
+            self.links.insert(at.to_string(), l);
         }
-        match &self.links[&path] {
-            None => path,
-            Some((to, changed)) if *changed <= ts as i128 + (self.offset * 1e9) as i128 => to.clone(),
-            Some(_) => {
-                self.stats.links_changed_since_opened += 1;
-                path
+        match &self.links[at] {
+            None => Link::Not,
+            Some((to, changed)) if (at.starts_with("/sys/") || *changed <= ts as i128 + (self.offset * 1e9) as i128) && self.changed.get(at).is_none_or(|c| *c <= ts) => {
+                let to = to.clone();
+                self.followed.entry(at.to_string()).or_insert(0);
+                Link::To(to)
             }
+            Some(_) => Link::Unknown,
         }
     }
 
-    /// What the symbolic link at `path` leads to, through every link after it, and when the
-    /// latest changed of them was; `None` for no link, or one into `/proc`, the converter's own.
-    fn link(&mut self, path: &str) -> Option<(String, i128)> {
-        use std::os::unix::fs::MetadataExt;
-        let (mut at, mut changed) = (path.to_string(), None);
-        for _ in 0..40 {
-            let md = match std::fs::symlink_metadata(&at) {
-                Ok(md) if md.file_type().is_symlink() => md,
-                _ => return changed.map(|c| (at, c)),
-            };
-            changed = changed.max(Some(md.ctime() as i128 * 1_000_000_000 + md.ctime_nsec() as i128));
-            let to = std::fs::read_link(&at).ok()?.to_string_lossy().into_owned();
-            let to = crate::strace::normpath(&if to.starts_with('/') { to } else { format!("{}/{to}", at.rsplit_once('/')?.0) });
-            let (dir, name) = to.rsplit_once('/')?;
-            let dir = self.real_dir(if dir.is_empty() { "/" } else { dir });
-            at = if name.is_empty() || dir == "/" { format!("/{name}") } else { format!("{dir}/{name}") };
-            if at == "/proc" || at.starts_with("/proc/") {
-                return None;
-            }
-        }
-        None
+    /// Whether a call under way may be changing the link at `at`, by its name.
+    fn changing(&self, at: &str) -> bool {
+        let name = |p: &str| p.trim_end_matches('/').rsplit('/').next().map(str::to_string);
+        let of = name(at);
+        self.pending.values().any(|p| {
+            let c = self.call(p.nr).map_or("", |c| c.name);
+            matches!(c, "rename" | "renameat" | "renameat2" | "symlink" | "symlinkat" | "unlink" | "unlinkat") && (0..4).any(|i| str_of(&p.blobs, i).is_some_and(|s| name(&s) == of))
+        })
     }
 
     fn ret(&self, c: &Call, ret: i64, path: Option<String>) -> String {
@@ -4034,7 +4136,97 @@ mod tests {
         // opened long before the link there now was made
         let (at, n, _) = read(S, "cache/model", 0);
         assert_eq!((at, n), (p("cache/model"), 1));
+        // and through a linked directory
+        let (at, n, _) = read(S, "dir/blob", 0);
+        assert_eq!((at, n), (p("dir/blob"), 1));
+        // the kernel's own links, whose change time is of when one looked
+        if let Ok(to) = Path::new("/sys/class/net/lo/mtu").canonicalize() {
+            let mut r = exec(1);
+            r.push(enter(S, 10, 10, "openat", [FDCWD, 1, 0, 0, 0, 0], &[(1, STR, b"/sys/class/net/lo/mtu")]));
+            r.push(exit(S + 10, 10, 10, "openat", 7, &[]));
+            let (t, st) = text(&r);
+            assert!(t.contains(&format!("7<{}>", to.display())) && st.links_changed_since_opened == 0, "{t}");
+        }
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// RC13: a link the trace moves (`latest -> step-N`) led where it led when each open was made,
+    /// not where it leads at the conversion: by the trace's own `symlink`s and renames; before
+    /// the first of them, which shows no target, the open has the link's name, counted, whatever
+    /// the link's change time says (a file server's clock may be behind).
+    #[test]
+    fn an_open_through_a_link_the_trace_moves_is_of_where_it_led_then() {
+        let d = std::env::temp_dir().join(format!("aeiou-ebpf-moved-{}", std::process::id()));
+        let _gone = crate::testing::Gone::at(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let d = d.canonicalize().unwrap();
+        for s in 1..=5 {
+            std::fs::create_dir_all(d.join(format!("step{s}"))).unwrap();
+            std::fs::write(d.join(format!("step{s}/m")), "x").unwrap();
+        }
+        // as the command left it
+        std::os::unix::fs::symlink("step3", d.join("latest")).unwrap();
+        let p = |n: &str| d.join(n).to_str().unwrap().to_string();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        // long before the link there now was made, and after it by its server's clock
+        for start in [2 * S, (now + 3600 - 1000) * S] {
+            let mut r = exec(1);
+            let mut ts = start;
+            let mut call = |name: &str, args: [u64; 6], paths: &[(u8, &str)], ret: i64| {
+                ts += 10;
+                let blobs: Vec<(u8, u8, &[u8])> = paths.iter().map(|(a, p)| (*a, STR, p.as_bytes())).collect();
+                r.push(enter(ts, 10, 10, name, args, &blobs));
+                r.push(exit(ts + 5, 10, 10, name, ret, &[]));
+            };
+            let at = [FDCWD, 1, 0, 0, 0, 0];
+            call("openat", at, &[(1, &p("latest/m"))], 20);
+            call("symlink", [1, 2, 0, 0, 0, 0], &[(0, "step2"), (1, &p("latest.tmp"))], 0);
+            call("rename", [1, 2, 0, 0, 0, 0], &[(0, &p("latest.tmp")), (1, &p("latest"))], 0);
+            call("openat", at, &[(1, &p("latest/m"))], 21);
+            call("chdir", [1, 0, 0, 0, 0, 0], &[(0, &p("latest"))], 0);
+            // one that fails moves nothing
+            call("symlinkat", [1, FDCWD, 2, 0, 0, 0], &[(0, "step5"), (2, &p("latest"))], -17);
+            call("openat", at, &[(1, &p("latest/../latest/m"))], 22);
+            call("symlinkat", [1, FDCWD, 2, 0, 0, 0], &[(0, "step3"), (2, &p("CuX"))], 0);
+            call("renameat", [FDCWD, 1, FDCWD, 2, 0, 0], &[(1, &p("CuX")), (3, &p("latest"))], 0);
+            call("openat", at, &[(1, &p("latest/m"))], 23);
+            call("openat", at, &[(1, "m")], 24);
+            // removed and made again; a directory of links renamed; two names exchanged
+            call("unlink", [1, 0, 0, 0, 0, 0], &[(0, &p("latest"))], 0);
+            call("symlink", [1, 2, 0, 0, 0, 0], &[(0, &p("step4")), (1, &p("latest"))], 0);
+            call("openat", at, &[(1, &p("latest/m"))], 25);
+            call("symlink", [1, 2, 0, 0, 0, 0], &[(0, "../step1"), (1, &p("t.tmp/cur"))], 0);
+            call("rename", [1, 2, 0, 0, 0, 0], &[(0, &p("t.tmp")), (1, &p("t"))], 0);
+            call("openat", at, &[(1, &p("t/cur/m"))], 26);
+            call("renameat2", [FDCWD, 1, FDCWD, 2, 2, 0], &[(1, &p("t/cur")), (3, &p("latest"))], 0);
+            call("openat", at, &[(1, &p("t/cur/m"))], 27);
+            // the link as the command left it
+            call("symlink", [1, 2, 0, 0, 0, 0], &[(0, "step3"), (1, &p("n"))], 0);
+            call("rename", [1, 2, 0, 0, 0, 0], &[(0, &p("n")), (1, &p("latest"))], 0);
+            call("openat", at, &[(1, &p("latest/m"))], 28);
+            let (t, st) = text(&r);
+            for (fd, want) in [(20, "latest/m"), (21, "step2/m"), (22, "step2/m"), (23, "step3/m"), (24, "step2/m"), (25, "step4/m"), (26, "step1/m"), (27, "step4/m"), (28, "step3/m")] {
+                assert!(t.contains(&format!(" = {fd}<{}>", p(want))), "{fd} {want}\n{t}");
+            }
+            assert_eq!(st.links_changed_since_opened, 1, "{t}");
+        }
+        // moved by one thread while another opens through it: which it was of is not known
+        for (from, to) in [(S + 40, S + 50), (S + 48, S + 70), (S + 30, S + 70)] {
+            let link = |ts, t: &str| [enter(ts, 10, 10, "symlink", [1, 2, 0, 0, 0, 0], &[(0, STR, t.as_bytes()), (1, STR, p(t).replace("step", "l").as_bytes())]), exit(ts + 1, 10, 10, "symlink", 0, &[])];
+            let mut r = exec(1);
+            r.push(other(FORK, 2, 10, 10, 11, 10, 0));
+            r.extend(link(S, "step1"));
+            r.extend(link(S + 2, "step2"));
+            r.push(enter(from, 10, 10, "rename", [1, 2, 0, 0, 0, 0], &[(0, STR, p("l2").as_bytes()), (1, STR, p("l1").as_bytes())]));
+            r.push(exit(to, 10, 10, "rename", 0, &[]));
+            r.push(enter(S + 45, 10, 11, "openat", [FDCWD, 1, 0, 0, 0, 0], &[(1, STR, p("l1/m").as_bytes())]));
+            r.push(exit(S + 55, 10, 11, "openat", 9, &[]));
+            r.push(enter(S + 80, 10, 11, "openat", [FDCWD, 1, 0, 0, 0, 0], &[(1, STR, p("l1/m").as_bytes())]));
+            r.push(exit(S + 85, 10, 11, "openat", 8, &[]));
+            let (t, st) = text(&r);
+            assert!(t.contains(&format!("9<{}>", p("l1/m"))) && t.contains(&format!("8<{}>", p("step2/m"))), "{t}");
+            assert_eq!(st.links_changed_since_opened, 1, "{t}");
+        }
     }
 
     #[test]
