@@ -372,6 +372,43 @@ fn a_directory_that_becomes_a_file_is_cleaned_at_any_point() {
     }
 }
 
+/// A directory of the person's replaced whole by the trace's own (RC13): a file of it the trace rewrote in
+/// place first is not listed, so the run on the tree as it was is not refused, whose advice removed that
+/// file; nor after two such swaps, or one by way of another name, nor one a rename brought.
+#[test]
+fn a_person_s_directory_the_trace_replaces_is_not_listed_by_what_it_held() {
+    let d = tmpdir("swapped");
+    let file = |p: &str| vec![format!("openat(AT_FDCWD</d>, \"/d/{p}\", O_WRONLY|O_CREAT|O_TRUNC, 0666) = 3</d/{p}>"), format!("close(3</d/{p}>) = 0")];
+    let call = |c: &str| vec![c.to_string() + " = 0"];
+    let new = || [call("mkdir(\"/d/out.new\", 0777)"), file("out.new/m")].concat();
+    let (rm, mv) = ([call("unlink(\"/d/out/s\")"), call("rmdir(\"/d/out\")")].concat(), call("rename(\"/d/out.new\", \"/d/out\")"));
+    let again = [new(), call("unlink(\"/d/out/m\")"), call("rmdir(\"/d/out\")"), mv.clone()].concat();
+    let aside = call("rename(\"/d/out\", \"/d/out.old\")");
+    for (tag, calls) in [
+        ("once", [file("out/s"), new(), rm.clone(), mv.clone()].concat()),
+        ("twice", [file("out/s"), new(), rm.clone(), mv.clone(), again].concat()),
+        ("aside", [file("out/s"), new(), aside, mv.clone()].concat()),
+        // `own` is the trace's, and the person's `out/s` comes to it, where it had made one
+        ("brought", [call("mkdir(\"/d/own\", 0777)"), file("own/s"), call("unlink(\"/d/own/s\")"), call("rename(\"/d/out/s\", \"/d/own/s\")"), file("own/s"), call("unlink(\"/d/own/s\")"), call("rmdir(\"/d/own\")"), new(), call("rename(\"/d/out.new\", \"/d/own\")")].concat()),
+    ] {
+        let text: String = calls.iter().enumerate().map(|(i, c)| format!("7 1700000000.{:06} {c} <0.000010>\n", i * 1000)).collect();
+        let mut out = Vec::new();
+        aeiou::export::strace(&|| Ok(Box::new(text.as_bytes())), "/d", &[], None, &mut out).unwrap();
+        let out = std::str::from_utf8(&out).unwrap();
+        let h: serde_json::Value = serde_json::from_str(out.lines().next().unwrap()).unwrap();
+        let listed: Vec<&str> = h["creates"].as_array().unwrap().iter().map(|p| p.as_str().unwrap()).collect();
+        assert!(!listed.contains(&"out/s") && !listed.contains(&"own/s") && !listed.contains(&"out"), "{tag}: {h}");
+        let p = abstract_with(&d, out, Some(1));
+        let root = d.join(tag);
+        std::fs::create_dir_all(root.join("out")).unwrap();
+        std::fs::write(root.join("out/s"), b"mine").unwrap();
+        let o = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou"))
+            .args(["run", p.to_str().unwrap(), "--replicas", "1", "--root", root.to_str().unwrap(), "--no-drop-caches", "--time-scale", "0"])
+            .env_remove("AEIOU_CONFIG").output().unwrap();
+        assert!(o.status.success(), "{tag}: {}", String::from_utf8_lossy(&o.stderr));
+    }
+}
+
 /// A run that is refused for what is under the root has removed nothing with `--clean-namespaces`,
 /// of this trace's or another's (RC8: the trace's other files went first).
 #[test]

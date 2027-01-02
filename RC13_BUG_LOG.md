@@ -200,3 +200,26 @@ each mending. A fix that moves a published number is not here until the user has
 - **Evidence:** A static client beside boto3: v0.10.9's metrics was silent, each reader now
   names it once. find_library: a warning in v0.10.9's capture, none now. Tests in requests.rs
   and capture_requests.rs.
+
+## 12. `--clean-namespaces` stopped at a name that was a directory and is a file
+
+- **Level:** S2, rare
+- **Where:** `runner/aeiou/src/trace.rs`, `clean()`; `runner/aeiou/src/export.rs`, `renamed()`
+- **Found by:** The replay finder, finding 2
+- **Defect:** What the directory had held is below a file by then, and the removal took "Not a
+  directory" for a failure with part already removed. Where the file came by a rename, the
+  export did not list what the directory had held, so what an interrupted replay left was
+  refused.
+- **Fix:** "Not a directory" is passed over as "not there" is. What the trace made in a
+  directory that its own file or directory then replaced stays listed, unless what replaced it
+  holds anything not the trace's. The second fix: only where the trace had made that directory.
+  The first also kept a person's file that the trace rewrote in place in their own directory,
+  and the advised option removed it.
+- **Evidence:** `a_directory_that_becomes_a_file_is_cleaned_at_any_point` fails before and
+  passes after, a person's file in the directory still refused and nothing removed. The finder's
+  two jobs replayed again, and after an INT and two KILLs each: the program's tree. 240 random
+  programs, each replayed, and those that passed again with the option: the same tallies of
+  results as v0.10.9. `a_person_s_directory_the_trace_replaces_is_not_listed_by_what_it_held`
+  fails on the first fix and passes after the second. 400 random programs that swap directories,
+  each stopped at six points and then run with the option: in the 132 that differed from
+  v0.10.9, no file of the person's that the program keeps was lost, and none is newly listed.

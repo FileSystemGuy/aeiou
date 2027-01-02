@@ -1342,7 +1342,8 @@ impl Exporter {
         let listed = self.creates.contains_key(to);
         // (but what the trace's own, with nothing else in it, replaced, was the trace's, removed by then:
         // a replay stopped before that leaves it, RC13)
-        let whole = here.contains(to) && brought.is_empty();
+        // (RC13: not where that directory was not the trace's, which may have held a person's file of a name listed)
+        let whole = listed && here.contains(to) && brought.is_empty();
         for k in under(&self.creates, to).into_iter().filter(|k| !whole && !here.contains(k.as_str())) {
             self.creates.remove(&k);
         }
