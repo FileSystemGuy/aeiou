@@ -125,6 +125,9 @@ the use case names (`DESIGN_REVIEW.md` §3.78).
   OPT: `--column '(q_proj|k_proj|v_proj|fc1)\.(weight|bias)$|embed_tokens\.weight$' --row '(out_proj|fc2)\.weight$'`
 
   Mistral's `consolidated*.safetensors`: `--column '(wv|w1|w3|tok_embeddings|output)\.weight$' --row '(wo|w2)\.weight$'`
+
+  The table holds each rank's own pieces. On NFS and Lustre vLLM 0.30 also reads every shard whole,
+  once, in 16 MiB `read`s, where the model fits in free memory: those reads are in no table.
   (not `wq` and `wk`, which every rank reads whole to reorder their rows)
 - **--doc** *TEXT*
 

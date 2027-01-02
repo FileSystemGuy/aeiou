@@ -76,6 +76,14 @@ second `stat` of two JSON files, and the probe for an unsharded file are not mod
 files are one size (traced 832, 5,701, and 203 bytes). The loader traced is transformers on CPU,
 not a serving engine (vLLM, TGI).
 
+On NFS and Lustre vLLM 0.30 also reads the shards whole, which is not modeled (read in its source,
+`weight_utils.py`, 2027-01-01; run with the file system's type patched to `nfs`, not on a mount). Where
+`/proc/mounts` says `nfs`, `nfs4`, or `lustre` and the shards are at most 90 % of the free memory, it
+starts eight threads that each open a shard and `read` it in 16 MiB blocks to its end, each shard by one
+rank, beside the ranks' own mapped touches. The application makes these calls, not the kernel or the
+client, so they are the workload's. On other file systems it makes none. A plan of this abstract is
+vLLM's own only where those reads are not made (brief item 104).
+
 Versions: Python 3.12.3, torch 2.14.1+cpu, safetensors 0.8.0, transformers 5.18.0, Linux 6.18.
 
 ```

@@ -354,7 +354,9 @@ several may have been the later one, a hard link gave files second names, or the
 or renamed files through `io_uring`, whose names the trace does not hold (a strace shows no request of a
 ring, so a removal by one is not seen: `not_counted:io_uring_setup` says there was a ring); *label*, `checkpoint` or `output`, which a rewrite or a read
 after the first write decides as `output` and nothing in a trace decides as `checkpoint`,
-with the evidence that supports it listed; and *size*. A *within* site is one open of
+with the evidence that supports it listed (so the saves of a job that starts again and loads one,
+but ends before its next save, are `output` too, and the answer `checkpoint` is refused: an index built
+and then searched looks the same); and *size*. A *within* site is one open of
 eight or more reads in more than one run (an index traversal), or, where the template has
 other opens, every open of it that only reads so, however many, the rest judged apart (a file
 read whole and then at random positions is a set and a within site; `opens` says how many), but

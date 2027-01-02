@@ -2839,6 +2839,21 @@ numbers; the order is this note's.
     woken, after how long, and how much of its context it keeps; then decide whether a branch of a
     session's tree may resume. That would change the generator, and with it both KV abstracts'
     published numbers.
+104. **A model load that reads the shards whole, as vLLM does on NFS and Lustre (found 2027-01-01 in the
+    eleventh review; queued by the user the same day, nothing started).** vLLM 0.30 looks up the file
+    system of the shards, and on `nfs`, `nfs4`, and `lustre`, where they fit in 90 % of the free memory,
+    eight threads also `read` each whole in 16 MiB blocks beside the ranks' mapped touches. These are the
+    application's calls, so by the interposition test (§5) they are the workload's, and `safetensors-load`
+    has none of them: it stays as it is, its README and `aeiou-params(1)` say so. To do: a second
+    version, or case, with them, fitted to a trace of a real engine on GPUs (the B200 kit's host).
+    To decide first, and with care (the user's caution: be very careful in proposing to reach into the
+    application and change what it does): the application chooses its operations by the kind of storage it
+    finds, so two systems under test do not see the same ones. Unlike a choice between system calls and
+    `io_uring`, which carries the same reads by another API, this one adds reads, a whole model of them, and
+    turns on what is under test. Either each behavior is a workload of its own, compared with its like only,
+    or one is fixed for every system by the application's own option
+    (`--safetensors-load-strategy=prefetch`), which then is a run few users of the other file systems have.
+    No choice is made; the WG's to make.
 
 ## 7. Environment
 
