@@ -3535,7 +3535,8 @@ stays inside, a `--root` that is a link itself, a link that is itself renamed or
 directory is removed only once it is empty: one that still holds anything not listed stays, and the run is refused
 by its name; until then all that was in it went too. Whatever refuses the run for what is under the root is looked for
 before the option removes anything (2026-12-31, RC8: the files of `creates` went first, and the run was then refused). A path of `creates`
-that is there and is, by device and inode, what the trace found there under another name (a link of the person's between
+that is there and is, by where its directory's links lead, what the trace found there under another name, or what a link leads to that the trace goes through
+before it makes that (a link of the person's between
 the two: `results -> big/results`, a descriptor's name resolved and a rename's as the program gave it) is refused too, with the option and without (2027-01-01, RC12: the option removed it, a
 person's results, and the run was then refused for its other name). A path of `moved_to` that exists, or one an older
 file lists in `creates` though the trace renames there what was there before the run, is refused with

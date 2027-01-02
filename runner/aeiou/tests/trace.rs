@@ -371,27 +371,55 @@ fn a_file_of_two_names_is_not_removed_by_the_one_the_trace_made() {
     let d = tmpdir("two-names");
     let made = r#"{"lane":0,"op":"open","fd":0,"path":"big/r/f","flags":["WRONLY","CREAT"],"mode":420}"#;
     for (tag, ops, doubt) in [
+        ("through a directory it makes later", r#"{"lane":0,"op":"stat","path":"dir"}
+{"lane":0,"op":"mkdir","path":"big/r/d","mode":493}"#, ""),
         ("renamed", r#"{"lane":0,"op":"rename","path":"r/f","to":"r/f.bak"}"#, ""),
         ("looked at", r#"{"lane":0,"op":"stat","path":"r/f"}"#, ""),
         ("by a link to it", r#"{"lane":0,"op":"stat","path":"last"}"#, ""),
         ("in doubt", r#"{"lane":0,"op":"open","fd":0,"path":"r/f","flags":["WRONLY","CREAT","APPEND"],"mode":420}"#, r#","in_doubt":["r/f"],"in_doubt_sizes":{"r/f":4}"#),
     ] {
-        let p = abstract_with(&d, &format!("{{\"aeiou_trace\":1,\"lanes\":1,\"creates\":[\"big/r/f\",\"out\"]{doubt}}}\n{ops}\n{}\n", if doubt.is_empty() { made } else { "" }), Some(1));
+        let p = abstract_with(&d, &format!("{{\"aeiou_trace\":1,\"lanes\":1,\"creates\":[\"big/r/f\",\"big/r/d\",\"out\"]{doubt}}}\n{ops}\n{}\n", if doubt.is_empty() { made } else { "" }), Some(1));
         let root = d.join(tag);
         std::fs::create_dir_all(root.join("big/r")).unwrap();
         std::fs::write(root.join("big/r/f"), b"mine").unwrap();
         std::os::unix::fs::symlink("big/r", root.join("r")).unwrap();
         std::os::unix::fs::symlink("r/f", root.join("last")).unwrap();
+        std::fs::create_dir_all(root.join("big/r/d")).unwrap();
+        std::os::unix::fs::symlink("big/r/d", root.join("dir")).unwrap();
         for option in [false, true] {
             std::fs::write(root.join("out"), b"left").unwrap();
             let o = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou"))
-                .args(["run", p.to_str().unwrap(), "--replicas", "1", "--root", root.to_str().unwrap(), "--no-drop-caches"])
-                .args(option.then_some("--clean-namespaces")).env_remove("AEIOU_CONFIG").output().unwrap();
+                .args(["run", p.to_str().unwrap(), "--replicas", "1", "--root", if option { "." } else { root.to_str().unwrap() }, "--no-drop-caches"])
+                .current_dir(&root).args(option.then_some("--clean-namespaces")).env_remove("AEIOU_CONFIG").output().unwrap();
             let e = String::from_utf8_lossy(&o.stderr);
-            assert!(!o.status.success() && e.contains("big/r/f") && e.contains("the same file") && !e.contains("or pass --clean"), "{tag} {option}: {e}");
+            assert!(!o.status.success() && e.contains("big/r/") && e.contains("the same file") && !e.contains("or pass --clean"), "{tag} {option}: {e}");
             assert!(root.join("out").exists() && std::fs::read(root.join("big/r/f")).is_ok_and(|b| b == b"mine"), "{tag} {option}: {e}");
         }
     }
+}
+
+/// Two names of one file that lose nothing by the clean are not refused, in place on the program's own tree: a
+/// link the trace only removes, to what it made (`rm latest; ln -s run_1 latest`), and a hard link (RC12).
+#[test]
+fn a_link_the_trace_removes_and_a_hard_link_are_no_second_name() {
+    let d = tmpdir("no-second-name");
+    let p = abstract_with(&d, r#"{"aeiou_trace":1,"lanes":1,"creates":["run_1","run_1/m"]}
+{"lane":0,"op":"stat","path":"best"}
+{"lane":0,"op":"mkdir","path":"run_1","mode":493}
+{"lane":0,"op":"open","fd":0,"path":"run_1/m","flags":["WRONLY","CREAT"],"mode":420}
+{"lane":0,"op":"stat","path":"latest"}
+{"lane":0,"op":"unlink","path":"latest"}
+"#, Some(1));
+    let root = d.join("root");
+    std::fs::create_dir_all(root.join("run_1")).unwrap();
+    std::fs::write(root.join("run_1/m"), b"mine").unwrap();
+    std::fs::hard_link(root.join("run_1/m"), root.join("best")).unwrap();
+    std::os::unix::fs::symlink("run_1", root.join("latest")).unwrap();
+    let o = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou"))
+        .args(["run", p.to_str().unwrap(), "--replicas", "1", "--root", root.to_str().unwrap(), "--no-drop-caches", "--clean-namespaces"])
+        .env_remove("AEIOU_CONFIG").output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(std::fs::read(root.join("best")).unwrap(), b"mine");
 }
 
 /// A file in doubt that the clean removes by another right, another trace of the abstract having made

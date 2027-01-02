@@ -200,3 +200,24 @@ each mending. A fix that moves a published number is not here until the user has
   first kept by a copy or a hard link (with how many it made) is not kept.
 - **Evidence:** trace::a_file_kept_by_a_link_or_a_copy_is_said_not_to_be_kept failed before and
   passes; d.py hardbak prints it.
+
+## 11. --clean-namespaces removed a person's file that the trace also found under another name
+
+- **Level:** S1, rare
+- **Where:** runner/aeiou/src/trace.rs (check_two_names)
+- **Found by:** Round 11, findings/delete.md 2; the mend: reviews/delete.md R1, R2 (the
+  attacker)
+- **Defect:** With `results -> big/results` the export lists big/results/res.csv in `creates`
+  and renames results/res.csv. The clean compared spellings, removed the person's file, and the
+  run was then refused for its other name. Without the option the refusal offered the option.
+- **Fix:** The files of `creates` that are there are compared with the inputs and the files in
+  doubt by where their directories' links lead, before anything is removed, and the run is
+  refused; without the option too, in place of the advice. Mended: af9ae0e5 compared device and
+  inode, and so refused in place what v0.10.8 ran, `rm latest; ln -s run_1 latest` and a hard
+  link to what the trace made. An input that is a link is followed only where the trace goes
+  through it before it makes what it leads to.
+- **Evidence:** trace::a_file_of_two_names_is_not_removed_by_the_one_the_trace_made and
+  trace::a_link_the_trace_removes_and_a_hard_link_are_no_second_name failed before and pass.
+  d.py plink2: the old binary removed the file, the new one leaves the tree untouched. In place
+  with the option: twolatest runs to the program's tree; latest, where v0.10.8 removed run_N and
+  stopped half way, is refused with the tree untouched.
