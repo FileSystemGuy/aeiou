@@ -3575,8 +3575,12 @@ empty file is then removed by the option; none of the three counts in a capture 
 makes at the name that link took, where a replay still has what was there, is in doubt, unless the trace had made or been shown that): absent
 before a run as those of `creates`, never removed for it, and refused as perhaps the person's own (not with the option where that
 empties an output namespace's root it is in, or another trace of the abstract made it). Since 2027-01-02 (RC13) all
-that the trace made is there where a rename or a removal by the name of a symbolic link, which the export leaves out
-(its note `renames_and_removals_through_a_link`), may have taken a person's file of one of these names. Since 2027-01-01 (RC10) an `io_uring` under
+that the trace made is there where a rename or a removal by the name of a symbolic link outside the root, which the export leaves out
+(its note `renames_and_removals_through_a_link`), may have taken a person's file of one of these names; where that name is under the
+root, and so in the export (`renames_and_removals_by_a_link_s_name`), only what is at or below the file's own name, unless a rename by its
+own name may have moved it on. Such a link is known from an open, a working directory, the capture's record, or, for a directory outside
+every root that a call took something in, the disk at the export, which only ever adds doubt, so an export made elsewhere may list as the
+trace's what this one doubts. The refusal names every such path that is there, up to ten. Since 2027-01-01 (RC10) an `io_uring` under
 `strace` is a reason for doubt only where it may have done I/O: a ring the kernel polls (`SQPOLL`) or whose flags the trace does not print,
 or any ring from the first `io_uring_enter` that submits something, whatever it submits, for that is not shown (libuv, in Node and in
 torch's TCPStore, submits `epoll_ctl`s alone unless told otherwise, which its source says and no `strace` does). And where a call showed the

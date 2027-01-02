@@ -822,7 +822,9 @@ turns it off, and the last one on the line wins.
   so a directory it made that holds anything else, and data it renamed (`mv out out.old`), are
   still refused, for you to put back as they were (or, where a file was there before the trace and
   the trace replaced it by a rename, to move aside), as is a file the trace appended to that it may
-  have found there (its header's `in_doubt`), unless it has the size the trace found (`in_doubt_sizes`): remove that one yourself if a replay left it. A replay does to the tree what the program
+  have found there (its header's `in_doubt`), unless it has the size the trace found (`in_doubt_sizes`): remove that one yourself if a replay left it. **One case it cannot tell:** a file of yours that the program renamed or
+  removed by the name of a symbolic link which nothing else in the trace, nor the disk where it was exported, showed to lead there, and then
+  made again by its own name, is taken for the trace's and removed: give the option on a copy of the data, never on the only one. A replay does to the tree what the program
   did: a trace that writes to, cuts, removes, renames, or renames over what it did not make says so before the run
   (and before a dry run), for it writes bytes of its own and makes no hard link, and does not keep what the program first kept by a copy or a link (`ln f f.bak`): so replay it on a copy, or put the tree back before the next. With this option or without, a trace that would change a file through a symbolic link
   that leads out of `--root` (or its endpoint), as a copy made with `cp -a` holds one to the original, is refused before anything is removed: put a copy

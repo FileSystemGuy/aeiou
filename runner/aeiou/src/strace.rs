@@ -147,9 +147,12 @@ pub const LINKED_WRITES: &str = "opens_linked_to_write";
 /// of directory that led out of a root, and the names calls gave that go by such a link's name.
 pub const LINKED_CWD: &str = "directories_linked_out_of_root";
 pub const LINKED_NAMES: &str = "names_through_a_link";
-/// Of those, the renamed and the removed that are under a root by the directory's own name: what was
+/// Of those, the renamed and the removed that are under a root by the directory's own name alone: what was
 /// there before the trace may be what such a call took, so no name is surely the trace's (`export.rs`).
 pub const LINKED_TAKES: &str = "renames_and_removals_through_a_link";
+/// And those under a root by the link's name too, which an export has by that: the names they may
+/// have taken are in doubt (`Exporter::doubt_names`).
+pub const LINKED_KEPT: &str = "renames_and_removals_by_a_link_s_name";
 /// The first of the names, in the key itself.
 const LINKED_FIRST: &str = "first_name_through_a_link:";
 
@@ -161,7 +164,7 @@ pub fn linked(prog: &str, notes: &Value) -> String {
         return String::new();
     }
     let first = notes.as_object().into_iter().flatten().find_map(|(k, _)| k.strip_prefix(LINKED_FIRST)).unwrap_or_default().escape_debug().to_string();
-    let given = format!("that calls gave (mkdir, rename, unlink; `{first}` the first) go by a link's name, not the directory's own, and those calls are left out, or counted under the link's name{}", if takes > 0 { format!("; {takes} of them renamed or removed something, which may have been yours, so --clean-namespaces removes nothing a replay of this trace left") } else { String::new() });
+    let given = format!("that calls gave (mkdir, rename, unlink; `{first}` the first) go, or may go, by a link's name, not the directory's own, and those calls are left out, or counted under the link's name{}", if takes > 0 { format!("; {takes} of those left out renamed or removed something, which may have been yours, so --clean-namespaces removes nothing a replay of this trace left") } else { String::new() });
     let what: Vec<String> = [(out, "by a name under --root led outside it, and the calls on their descriptors are left out"), (into, "by a name outside --root led under it, and the calls by such names (stat, mkdir, rename, unlink) are left out"), (within, "by a name under --root led to another under it, and the calls by such names (stat, rename, unlink) are counted under them, not under the file's")]
         .map(|(n, w)| (n, "open(s)", w))
         .into_iter()
@@ -1363,6 +1366,10 @@ struct Named {
     n: u64,
     takes: u64,
     first: (u64, String),
+    /// The directory is under a root by this name; then, for an export, the names taken, and whether a
+    /// rename moved each.
+    kept: bool,
+    taken: HashMap<String, bool>,
 }
 
 /// Reads `strace` lines and feeds the metrics, the exporter, or both.
@@ -1392,6 +1399,8 @@ pub struct Tracer {
     kernel_dirs: HashMap<i64, BTreeMap<String, ()>>,
     /// Those told: how many, how many took something away, and the first with its place.
     by_link: (u64, u64, Option<(u64, String)>),
+    /// And what those that an export has may have taken, by the directories' own names.
+    taken_by_link: (u64, Vec<(i64, String)>),
     exclude: Vec<String>,
     /// The names under a root that hold a secret, numbered (`redacted`): an export's second pass
     /// has its first's.
@@ -1516,6 +1525,7 @@ impl Tracer {
             calls_named: 0,
             kernel_dirs: HashMap::new(),
             by_link: (0, 0, None),
+            taken_by_link: (0, vec![]),
             exclude: o.exclude.clone(),
             secrets: HashMap::new(),
             cwd: o.cwd.clone(),
@@ -1845,16 +1855,29 @@ impl Tracer {
         }
     }
 
-    /// A call that was done made or took away (`takes`) what it named `path`, by a `relative` name or a whole one.
-    fn by_name(&mut self, tid: i64, path: &str, relative: bool, takes: bool) {
+    /// A call that was done made or took away (`takes`, and moved elsewhere) what it named `path`, by a `relative` name or a whole one.
+    fn by_name(&mut self, tid: i64, path: &str, relative: bool, takes: bool, moves: bool) {
         self.calls_named += 1;
         let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
-        let dirs = self.named_in.entry((node(tid), relative)).or_default();
-        if let Some(e) = dirs.get_mut(dir) {
-            (e.n, e.takes) = (e.n + 1, e.takes + u64::from(takes));
-        } else {
-            dirs.insert(dir.to_string(), Named { n: 1, takes: takes.into(), first: (self.calls_named, name.to_string()) });
+        let key = (node(tid), relative);
+        if !self.named_in.get(&key).is_some_and(|d| d.contains_key(dir)) {
+            let e = Named { n: 0, takes: 0, first: (self.calls_named, name.to_string()), kept: self.root_of(dir).is_some(), taken: HashMap::new() };
+            self.named_in.entry(key).or_default().insert(dir.to_string(), e);
         }
+        let e = self.named_in.get_mut(&key).unwrap().get_mut(dir).unwrap();
+        (e.n, e.takes) = (e.n + 1, e.takes + u64::from(takes));
+        if takes && e.kept && self.export.is_some() {
+            *e.taken.entry(name.to_string()).or_default() |= moves;
+        }
+    }
+
+    /// The path a call names by `arg`, which the trace resolved to `path`: where it is relative to a working
+    /// directory in whose name's place the trace has since made a link, that name (what the directory
+    /// was, a link before, a later call may show: `stands_at`).
+    fn named_by(&self, tid: i64, dir: Option<&str>, arg: &str, path: &str) -> String {
+        let given = c_string(arg).filter(|g| !g.starts_with('/') && dir.is_none_or(|d| d.trim() == "AT_FDCWD"));
+        let cwd = given.as_ref().and_then(|_| self.cwd_of(tid)).filter(|c| self.through(c.clone(), true) != *c);
+        name_key(&cwd.zip(given).map_or(path.to_string(), |(c, g)| join(&c, &g)))
     }
 
     /// The names of `named_in` by the link at `p`, told where they are under a root by either name, each once.
@@ -1875,10 +1898,16 @@ impl Tracer {
                     let f = normpath(&format!("{d}/{}", e.first.1));
                     self.root_of(&f).is_some_and(|r| !self.exclude.iter().any(|g| glob(f[self.real_roots[self.at][r].len()..].trim_start_matches('/'), g)))
                 };
-                let inside = at(&format!("{own}{}", &dir[p.len()..]));
-                if inside || at(&dir) {
+                let real = format!("{own}{}", &dir[p.len()..]);
+                let (inside, beside) = (at(&real), at(&dir));
+                let kept = inside && beside && e.kept;
+                if kept {
+                    self.taken_by_link.0 += e.takes;
+                    self.taken_by_link.1.extend(e.taken.keys().map(|n| (node, normpath(&format!("{real}/{n}")))));
+                }
+                if inside || beside {
                     let t = &mut self.by_link;
-                    (t.0, t.1) = (t.0 + e.n, t.1 + if inside { e.takes } else { 0 });
+                    (t.0, t.1) = (t.0 + e.n, t.1 + if inside && !kept { e.takes } else { 0 });
                     if t.2.as_ref().is_none_or(|f| e.first.0 < f.0) {
                         t.2 = Some((e.first.0, format!("{dir}/{}", e.first.1)));
                     }
@@ -1896,15 +1925,52 @@ impl Tracer {
         }
     }
 
+    /// Where a directory out of every root, in which a call took something, is now by the disk, for an
+    /// export: a link of the program's that no call shows may lead there. It may have led elsewhere then, and the
+    /// disk may be another's, so it says what is in doubt, never what is the trace's.
+    fn links_on_disk(&mut self) {
+        let mut found = vec![];
+        for ((node, _), dirs) in &self.named_in {
+            self.at = self.links.iter().position(|(n, _)| n == node).map_or(0, |k| k + 1);
+            for dir in dirs.iter().filter(|(d, e)| e.takes > 0 && !e.kept && d.starts_with('/')).map(|d| d.0) {
+                let up = std::path::Path::new(dir).ancestors().find_map(|a| Some((a.to_str()?, a.canonicalize().ok()?)));
+                let Some((from, Ok(own))) = up.map(|(a, c)| (a, c.into_os_string().into_string())) else { continue };
+                if from != own && self.root_of(&format!("{own}{}", &dir[from.len()..])).is_some() {
+                    found.push((*node, from.to_string(), own));
+                }
+            }
+        }
+        self.at = 0;
+        for (node, from, own) in found {
+            self.entered.entry(node).or_default().entry(from).or_default().own.get_or_insert(own);
+        }
+    }
+
     /// At the end of the trace: what the links known then led to, the longest name first.
     fn names_through_links(&mut self) {
+        if self.export.is_some() {
+            self.links_on_disk();
+        }
         for (node, links) in std::mem::take(&mut self.entered) {
             let mut links: Vec<_> = links.into_iter().collect();
             links.sort_by_key(|(p, _)| std::cmp::Reverse(p.len()));
             links.iter().for_each(|(p, l)| self.by_link(node, p, l));
         }
         let (names, takes, first) = std::mem::take(&mut self.by_link);
-        for (k, n) in [(LINKED_NAMES, names), (LINKED_WRITES, takes), (LINKED_TAKES, takes)] {
+        let (kept, taken) = std::mem::take(&mut self.taken_by_link);
+        // one that a rename may have moved on, or a directory it was in, is at a name not known here
+        let moved_on = |(node, name): &(i64, String)| std::path::Path::new(name).ancestors().filter_map(|a| a.to_str()?.rsplit_once('/')).any(|(d, n)| [true, false].iter().any(|r| self.named_in.get(&(*node, *r)).and_then(|m| m.get(d)).and_then(|e| e.taken.get(n)).is_some_and(|m| *m)));
+        let all = taken.iter().any(moved_on);
+        let mut names_at = vec![];
+        for (node, name) in &taken {
+            self.at = self.links.iter().position(|(n, _)| n == node).map_or(0, |k| k + 1);
+            names_at.extend(self.under(Some(name)));
+        }
+        self.at = 0;
+        if let Some(ex) = self.export.as_mut() {
+            ex.doubt_names(&names_at, all);
+        }
+        for (k, n) in [(LINKED_NAMES, names), (LINKED_WRITES, takes + kept), (LINKED_TAKES, takes), (LINKED_KEPT, kept)] {
             if n > 0 {
                 self.note(k, n);
             }
@@ -3488,7 +3554,7 @@ impl Tracer {
                     let p = self.resolve(tid, dir, c_string(&a[pi])).map(|p| self.through(p, follows));
                     if let (Some(p), true) = (&p, inst.is_some() && ret >= 0) {
                         // (a trace without `-y`)
-                        self.by_name(tid, p, !a[pi].starts_with("\"/"), false);
+                        self.by_name(tid, p, !a[pi].starts_with("\"/"), false, false);
                     }
                     link = ret < 0 && p.as_deref().is_some_and(|p| self.made_links.contains_key(name_key(p).as_str()));
                     p
@@ -4053,13 +4119,14 @@ impl Tracer {
                 let to = if kind == "rename" { self.rename_paths(tid, name, a).1 } else { None };
                 let takes = matches!(kind, "rename" | "unlink" | "rmdir");
                 let second = a.get(pi + if di.is_some() { 2 } else { 1 });
-                for (p, arg) in path.iter().map(|p| (p, Some(&a[pi]))).chain(to.iter().map(|p| (p, second))) {
-                    let p = name_key(p);
+                let second_dir = a.get(pi + 1).filter(|_| di.is_some()).map(String::as_str);
+                for (k, (p, arg, d)) in path.iter().map(|p| (p, Some(&a[pi]), dir.as_deref())).chain(to.iter().map(|p| (p, second, second_dir))).enumerate() {
+                    let p = self.named_by(tid, d, arg.map_or("", String::as_str), p);
                     if takes {
                         self.link_gone(tid, &p);
                     }
                     if inst.is_some() {
-                        self.by_name(tid, &p, !arg.is_some_and(|a| a.starts_with("\"/")), takes);
+                        self.by_name(tid, &p, !arg.is_some_and(|a| a.starts_with("\"/")), takes, kind == "rename" && k == 0);
                     }
                 }
             }

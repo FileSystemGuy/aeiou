@@ -1656,6 +1656,13 @@ impl Exporter {
     }
 
     /// The end of the first pass: the plan of the second, and the header.
+    /// At the end of the trace: what a rename or a removal by a link's name took may have been a person's
+    /// file at one of `names`, where the trace then made one; `all`: it may have been moved on since.
+    pub fn doubt_names(&mut self, names: &[String], all: bool) {
+        let doubt: Vec<String> = if all { self.creates.keys().cloned().collect() } else { names.iter().filter_map(|n| self.rel(n).ok()).flat_map(|n| under(&self.creates, &n)).collect() };
+        self.in_doubt.extend(doubt.into_iter().map(|k| (k, ())));
+    }
+
     pub fn finish(&self, root: &str, source: &str, source_notes: &BTreeMap<String, u64>) -> (Plan, Value) {
         let mut notes = self.notes.clone();
         let shared: u64 = self.opens.iter().filter(|o| o.multi).map(|o| o.sequential).sum();

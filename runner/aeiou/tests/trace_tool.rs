@@ -3315,6 +3315,13 @@ fn a_file_taken_by_a_link_s_name_is_never_the_trace_s() {
     let (x, _) = exported("made-link", text(&t).as_bytes(), "/m");
     let told = x[0]["notes"]["renames_and_removals_through_a_link"] == 1;
     assert!(told || x.iter().any(|l| l["op"] == "unlink" && l["path"] == "z"), "{x:?}");
+    // and one named by what the link was, before the trace made another there and the directory was shown
+    for by in [&["symlink(\"e2\", \"/r/t\") = 0", "rename(\"/r/t\", \"/r/latest\") = 0"][..], &["unlink(\"/r/latest\") = 0", "symlink(\"e2\", \"/r/latest\") = 0"]] {
+        let t: Vec<String> = ["chdir(\"/r/latest\") = 0"].iter().chain(by).chain(&["rename(\"a\", \"a.old\") = 0", "openat(AT_FDCWD</r/e1>, \"a\", O_WRONLY|O_CREAT|O_TRUNC, 0666) = 3</r/e1/a>", "mkdir(\"/r/k\", 0777) = 0"]).map(|c| format!("7 {c}")).collect();
+        let (x, err) = exported("link-changed", text(&t).as_bytes(), "/r");
+        assert!(x[0]["in_doubt"] == json!(["e1/a"]) && x[0]["creates"] == json!(["k"]), "{}", x[0]);
+        assert!(err.contains("name(s) that calls gave"), "{err}");
+    }
     // the person's file of a tree like the program's is there after the run that refuses it
     let d = tmp("linked-takes-run");
     let (t, x, root) = (d.join("t.txt"), d.join("x.jsonl"), d.join("root"));
@@ -3328,6 +3335,63 @@ fn a_file_taken_by_a_link_s_name_is_never_the_trace_s() {
         let err = String::from_utf8_lossy(&o.stderr).into_owned();
         assert!(!o.status.success() && err.contains("may be your own") && err.contains("by the name of a symbolic link") && !err.contains("or pass --clean"), "{err}");
         assert_eq!(std::fs::read(root.join("in")).unwrap(), b"mine");
+    }
+}
+
+/// What a removal by a link's name under the root took is in the export, so only that name is in doubt, and
+/// what the trace made elsewhere is its own, as where the link is a file's (RC13: all was, and the run said the removal was left
+/// out). Where a rename then moved what was at that name on, all is.
+#[test]
+fn a_file_removed_by_a_link_s_name_under_the_root_leaves_the_rest_the_trace_s() {
+    let text = |l: &[&str]| l.iter().enumerate().map(|(i, c)| format!("7 {} {c} <0.000010>\n", &at_us(i)[3..])).collect::<String>();
+    let made = ["mkdir(\"/r/e3\", 0777) = 0", "openat(AT_FDCWD</h>, \"/r/e3/x\", O_WRONLY|O_CREAT|O_TRUNC, 0666) = 3</r/e3/x>", "close(3</r/e3/x>) = 0"];
+    let open = "openat(AT_FDCWD</h>, \"/r/latest/a\", O_RDONLY) = 4</r/e1/a>";
+    let again = "openat(AT_FDCWD</h>, \"/r/e1/s\", O_WRONLY|O_CREAT|O_TRUNC, 0666) = 3</r/e1/s>";
+    for (tag, calls, creates, doubt) in [
+        ("a directory's link", &[open, "unlink(\"/r/latest/s\") = 0"][..], json!(["e3", "e3/x"]), Value::Null),
+        ("a file's", &["openat(AT_FDCWD</h>, \"/r/sub/a\", O_RDONLY) = 4</r/full/a>", "unlink(\"/r/sub/s\") = 0"], json!(["e3", "e3/x"]), Value::Null),
+        ("made again", &[open, "unlink(\"/r/latest/s\") = 0", again], json!(["e3", "e3/x"]), json!(["e1/s"])),
+        ("below it", &[open, "rename(\"/r/latest/s\", \"/r/latest/t\") = 0", "mkdir(\"/r/e1/s\", 0777) = 0", "mkdir(\"/r/e1/s/u\", 0777) = 0"], json!(["e3", "e3/x"]), json!(["e1/s", "e1/s/u"])),
+        ("moved on", &[open, "rename(\"/r/latest/s\", \"/r/latest/t\") = 0", "rename(\"/r/e1/t\", \"/r/v\") = 0"], json!([]), json!(["e3", "e3/x"])),
+    ] {
+        let t: Vec<&str> = calls.iter().chain(&made).copied().collect();
+        let (x, _) = exported("linked-inside", text(&t).as_bytes(), "/r");
+        assert_eq!((&x[0]["creates"], &x[0]["in_doubt"]), (&creates, &doubt), "{tag}: {}", x[0]);
+        assert!(x[0]["notes"].get("renames_and_removals_through_a_link").is_none(), "{tag}: {}", x[0]);
+    }
+}
+
+/// A link's name only in the rename itself: no call shows it, and the disk does where the export is
+/// made (RC13). Every name in doubt that is there is told at once, up to ten.
+#[test]
+fn a_link_the_trace_does_not_show_is_looked_up_on_the_disk() {
+    let d = tmp("linked-disk");
+    let d = d.canonicalize().unwrap();
+    let (real, link, t, x) = (d.join("real"), d.join("link"), d.join("t.txt"), d.join("x.jsonl"));
+    std::fs::create_dir(&real).unwrap();
+    std::os::unix::fs::symlink("real", &link).unwrap();
+    let (r, l) = (s(&real), s(&link));
+    // (by a directory that is there no more, too)
+    for (gone, files) in [("", 1), ("/gone", 1), ("", 12)] {
+        let mut calls = vec![format!("rename(\"{l}{gone}/f0\", \"{l}{gone}/f0.old\") = 0")];
+        for i in 0..files {
+            calls.push(format!("openat(AT_FDCWD</h>, \"{r}/f{i}\", O_WRONLY|O_CREAT|O_TRUNC, 0666) = 3<{r}/f{i}>"));
+            calls.push(format!("close(3<{r}/f{i}>) = 0"));
+        }
+        std::fs::write(&t, calls.iter().enumerate().map(|(i, c)| format!("7 {} {c} <0.000010>\n", &at_us(i)[3..])).collect::<String>()).unwrap();
+        let o = tool(&["export", s(&t), "--root", r, "-o", s(&x)]);
+        assert!(o.status.success() && String::from_utf8_lossy(&o.stderr).contains("name(s) that calls gave"), "{o:?}");
+        let h: Value = serde_json::from_str(std::fs::read_to_string(&x).unwrap().lines().next().unwrap()).unwrap();
+        assert!(h["creates"] == json!([]) && h["in_doubt"].as_array().unwrap().len() == files, "{h}");
+        std::fs::write(d.join("t.ast.json"), json!({"ast": "0.36", "name": "t", "doc": "t", "params": {}, "datasets": {}, "actors": {"app": {"count": 1, "body": [{"trace": {"file": "x.jsonl", "sha256": sha256_of(&x)}}]}}}).to_string()).unwrap();
+        for i in 0..files {
+            std::fs::write(real.join(format!("f{i}")), b"mine").unwrap();
+        }
+        let o = Command::new(env!("CARGO_BIN_EXE_aeiou")).args(["run", s(&d.join("t.ast.json")), "--replicas", "1", "--no-drop-caches", "--time-scale", "0", "--root", r, "--clean-namespaces"]).env_remove("AEIOU_CONFIG").output().unwrap();
+        let err = String::from_utf8_lossy(&o.stderr).into_owned();
+        let told = (0..files).filter(|i| err.contains(&format!("f{i} ("))).count();
+        assert!(!o.status.success() && told == files.min(10) && err.contains(", and 2 more exist, ") == (files == 12), "{err}");
+        assert!((0..files).all(|i| std::fs::read(real.join(format!("f{i}"))).unwrap() == b"mine"));
     }
 }
 
