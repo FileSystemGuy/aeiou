@@ -1389,7 +1389,10 @@ def test_ctrl_c_ends_the_command_that_is_looked_at_and_b200_sh_at_once(node, sh,
     t0 = time.monotonic()
     os.killpg(p.pid, signal.SIGINT)
     assert p.wait(timeout=100) == 143
-    assert not os.path.exists("/proc/%d" % pid) and time.monotonic() - t0 < 30, time.monotonic() - t0
+    took = time.monotonic() - t0
+    while os.path.exists("/proc/%d" % pid) and time.monotonic() - t0 < took + 5:      # killed, the kernel takes a moment to end it; left alone it sleeps on for 45 s
+        time.sleep(0.01)
+    assert not os.path.exists("/proc/%d" % pid) and took < 30, took
 
 
 def test_a_command_the_phase_starts_as_it_is_interrupted_is_ended_too(node):
