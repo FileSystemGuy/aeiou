@@ -93,6 +93,55 @@ pub fn url(u: &[u8], with: &[u8], put: &mut impl FnMut(&[u8])) {
     }
 }
 
+/// The parameters that sign a URL or say who did, whatever stands beside them: AWS's signature
+/// version 4 and Google's.
+const SIGNS: [&str; 6] = ["x-amz-signature", "x-amz-credential", "x-amz-security-token", "x-amz-s3session-token", "x-goog-signature", "x-goog-credential"];
+/// Whose `Signature` it is, in AWS's version 2, CloudFront's, and Google's: with one of these, or
+/// `Expires`, beside it, the word is no name's own.
+const SIGNERS_IDS: [&str; 3] = ["awsaccesskeyid", "googleaccessid", "key-pair-id"];
+/// What stands beside the `sig` of an Azure SAS: its version, its end, what it permits.
+const SAS: [&str; 3] = ["sv", "se", "sp"];
+
+/// Whether `name`, a parameter's, is `want`, case ignored and its escapes read.
+fn is_named(name: &[u8], want: &str) -> bool {
+    let hex = |c: &u8| (*c as char).to_digit(16);
+    let (mut at, mut left) = (0, want.bytes());
+    while at < name.len() {
+        let c = match name[at..] {
+            [b'%', ref a, ref b, ..] => hex(a).zip(hex(b)).map(|(a, b)| (a * 16 + b) as u8),
+            _ => None,
+        };
+        at += if c.is_some() { 3 } else { 1 };
+        if left.next() != Some(c.unwrap_or(name[at - 1]).to_ascii_lowercase()) {
+            return false;
+        }
+    }
+    left.next().is_none()
+}
+
+/// `n`, a file's name, into `put` piece by piece, the value of each parameter that signs a URL as
+/// `with`: a download is named after its URL, and another file (`doc?key=17`) after what it holds,
+/// so only what the signers' own parameters say is taken, and not a secret's words as in `url`.
+pub fn file_name(n: &[u8], with: &[u8], put: &mut impl FnMut(&[u8])) {
+    let Some(q) = n.iter().position(|&c| c == b'?') else { return put(n) };
+    let params = || n[q + 1..].split(|c| b"?&".contains(c)).filter_map(|p| p.iter().position(|&c| c == b'=').map(|e| &p[..e]));
+    let any = |of: &[&str]| params().any(|p| of.iter().any(|w| is_named(p, w)));
+    let (signed, sas) = (any(&["signature"]) && (any(&SIGNERS_IDS) || any(&["expires"])), any(&SAS));
+    put(&n[..=q]);
+    for param in n[q + 1..].split_inclusive(|c| b"?&".contains(c)) {
+        let (body, end) = if param.ends_with(b"&") || param.ends_with(b"?") { param.split_at(param.len() - 1) } else { (param, &[][..]) };
+        let e = body.iter().position(|&c| c == b'=').unwrap_or(body.len());
+        let is = |of: &[&str]| e < body.len() && of.iter().any(|w| is_named(&body[..e], w));
+        if is(&SIGNS) || signed && (is(&["signature"]) || is(&SIGNERS_IDS)) || sas && is(&["sig"]) {
+            put(&body[..=e]);
+            put(with);
+        } else {
+            put(body);
+        }
+        put(end);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -71,14 +71,14 @@ const UNDER_CACHE: usize = 1 << 20;
 /// `REDACTED-N` in its place, `N` the name's, so no two become one (RC13).
 pub const NAMES_REDACTED: &str = "names_redacted";
 
-/// `name`, one part of a path, with each secret of the query it ends in as a NUL, which no name
+/// `name`, one part of a path, with the value of each parameter that signs a URL as a NUL, which no name
 /// holds; `None` where there is none, or where it was written so already.
 fn secret_in(name: &str) -> Option<String> {
     if !name.contains('?') || name.contains("=REDACTED-") {
         return None;
     }
     let mut out = Vec::with_capacity(name.len());
-    aeiou_interpose::secret::url(name.as_bytes(), b"\0", &mut |p| out.extend_from_slice(p));
+    aeiou_interpose::secret::file_name(name.as_bytes(), b"\0", &mut |p| out.extend_from_slice(p));
     out.contains(&0).then(|| String::from_utf8_lossy(&out).into_owned())
 }
 
@@ -4193,8 +4193,35 @@ mod tests {
             assert_eq!(redacted(n, &mut HashMap::new()), n);
         }
         let mut seen = HashMap::new();
-        assert_eq!(redacted("p?sig=a%2F/q?token=t&b=1", &mut seen), "p?sig=REDACTED-1/q?token=REDACTED-2&b=1");
-        assert_eq!(redacted("z/p?sig=a%2F", &mut seen), "z/p?sig=REDACTED-1");
+        assert_eq!(redacted("p?sv=1&sig=a%2F/q?X-Amz-Signature=t&b=1", &mut seen), "p?sv=1&sig=REDACTED-1/q?X-Amz-Signature=REDACTED-2&b=1");
+        assert_eq!(redacted("z/p?sv=1&sig=a%2F", &mut seen), "z/p?sv=1&sig=REDACTED-1");
+    }
+
+    /// What signs a URL, of AWS's two versions, CloudFront's, Google's two, and Azure's SAS, is taken
+    /// out of a file's name, and a name's own words are not (the attack on RC13's fix: `doc?key=17`
+    /// was, and a replay of the export looked for a file that was not there).
+    #[test]
+    fn only_what_signs_a_url_is_taken_out_of_a_name() {
+        for (name, want) in [
+            ("k?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=A%2F1&X-Amz-Date=2&X-Amz-Expires=60&X-Amz-SignedHeaders=host&X-Amz-Signature=ab", "k?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=R&X-Amz-Date=2&X-Amz-Expires=60&X-Amz-SignedHeaders=host&X-Amz-Signature=R"),
+            ("k?x-amz-security-token=t%2F&versionId=3", "k?x-amz-security-token=R&versionId=3"),
+            ("k?X%2DAmz%2DSignature=ab.1", "k?X%2DAmz%2DSignature=R"),
+            ("k?AWSAccessKeyId=A&Signature=s%3D&x-amz-security-token=t&Expires=17", "k?AWSAccessKeyId=R&Signature=R&x-amz-security-token=R&Expires=17"),
+            ("k?Expires=1&Signature=s&Key-Pair-Id=K", "k?Expires=1&Signature=R&Key-Pair-Id=R"),
+            ("k?Policy=p&Signature=s&Key-Pair-Id=K", "k?Policy=p&Signature=R&Key-Pair-Id=R"),
+            ("k?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=a%40b&X-Goog-Date=2&X-Goog-Expires=9&X-Goog-SignedHeaders=host&X-Goog-Signature=ab", "k?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=R&X-Goog-Date=2&X-Goog-Expires=9&X-Goog-SignedHeaders=host&X-Goog-Signature=R"),
+            ("k?GoogleAccessId=a%40b&Expires=1&Signature=s", "k?GoogleAccessId=R&Expires=1&Signature=R"),
+            ("k?sv=2024-11-04&se=2027-01-02T00%3A00%3A00Z&sr=b&sp=r&sig=a%2Fb%3D", "k?sv=2024-11-04&se=2027-01-02T00%3A00%3A00Z&sr=b&sp=r&sig=R"),
+            ("k?a=1?X-Amz-Signature=ab", "k?a=1?X-Amz-Signature=R"),
+        ] {
+            assert_eq!(redacted(name, &mut HashMap::new()), want.replace("=R", "=REDACTED-1"));
+        }
+        for name in [
+            "index.php?author=3", "doc?key=17", "img?monkey=1", "p?keyword=cat", "q?code=7", "a?b%20c=1", "tokenizer?authorized=1", "r?session=4", "what?", "part?versionId=3", "f?token=ab&b=1",
+            "f?secret=1&password=2", "doc?sig=3", "paper?signature=none", "f?Expires=9", "f?AWSAccessKeyId=A", "f?X-Amz-Date=2&X-Amz-Expires=3", "f?x-amz-meta-key=1", "f?max-keys=1", "s3?next=Signature", "X-Amz-Signature=ab",
+        ] {
+            assert_eq!(redacted(name, &mut HashMap::new()), name);
+        }
     }
 
     #[test]

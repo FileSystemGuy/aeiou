@@ -114,7 +114,7 @@ where the trace has named no working directory (`relative_paths_skipped`; `-y` n
 `AT_FDCWD`, and since 2026-12-30 it is the directory of the calls that print none, `rename("a", "b")`). A byte of a name that is no UTF-8 is written `\xff`, in its hex, so names that differ
 there stay apart; the names are counted (`names_not_utf8`), and a replay that reads such a file
 needs it under the name as written. A name that holds a secret of a URL's (since 2027-01-01: a download that `wget` without `-O` named after a
-presigned URL, `x.tar?...&Signature=...`) is read with `REDACTED-N` for each, `N` the name's own, so two
+presigned URL, `x.tar?...&Signature=...`; only the parameters that sign a URL of AWS's, CloudFront's, Google's, or an Azure SAS's count, so `doc?key=17` stays) is read with `REDACTED-N` for each, `N` the name's own, so two
 names stay two; they are counted (`names_redacted`), and `export` warns, a replay needing such a file so named. The position of a sequential `read` or `write` is tracked per open file
 description from `open`, `lseek`, and the bytes each call moved, shared by `dup`ed
 descriptors, by threads, and across `fork`, and kept whatever the file's name does while it is
