@@ -479,7 +479,7 @@ fn a_missing_input_is_said_to_be_perhaps_a_links() {
 #[test]
 fn a_missing_input_whose_name_held_a_secret_says_to_give_the_file_the_written_name() {
     let d = tmpdir("redacted-name");
-    for (name, want) in [("f?token=REDACTED-1", true), ("f?token=5", false)] {
+    for (name, want) in [("f?token=REDACTED-1", true), ("f%3Ftoken%3DREDACTED-1", true), ("f?token=5", false)] {
         let p = abstract_with(&d, &format!("{{\"aeiou_trace\":1,\"lanes\":1,\"creates\":[]}}\n{{\"lane\":0,\"op\":\"stat\",\"path\":\"{name}\"}}\n"), Some(1));
         let (loaded, _) = leaked(&p, 1);
         let e = aeiou::trace::check_root(loaded.traces.get("t.jsonl").unwrap(), &d, true).unwrap_err().to_string();

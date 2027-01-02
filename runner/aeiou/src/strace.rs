@@ -71,10 +71,20 @@ const UNDER_CACHE: usize = 1 << 20;
 /// `REDACTED-N` in its place, `N` the name's, so no two become one (RC13).
 pub const NAMES_REDACTED: &str = "names_redacted";
 
+/// Whether `name` can be a URL's with a query, the `?` of it as it is, escaped, or wget's `@`.
+fn has_query(name: &str) -> bool {
+    name.bytes().any(|c| b"?%@".contains(&c))
+}
+
+/// Whether `name` has a secret's place written as `redacted` does.
+pub fn is_redacted(name: &str) -> bool {
+    name.match_indices("REDACTED-").any(|(i, _)| ["=", "%3D", "%3d", "%253D", "%253d"].iter().any(|e| name[..i].ends_with(e)))
+}
+
 /// `name`, one part of a path, with the value of each parameter that signs a URL as a NUL, which no name
 /// holds; `None` where there is none, or where it was written so already.
 fn secret_in(name: &str) -> Option<String> {
-    if !name.contains('?') || name.contains("=REDACTED-") {
+    if !has_query(name) || is_redacted(name) {
         return None;
     }
     let mut out = Vec::with_capacity(name.len());
@@ -84,7 +94,7 @@ fn secret_in(name: &str) -> Option<String> {
 
 /// `rel`, a path, without the secrets its names hold; `seen`, those names and their numbers.
 fn redacted(rel: &str, seen: &mut HashMap<String, usize>) -> String {
-    if !rel.contains('?') {
+    if !has_query(rel) {
         return rel.to_string();
     }
     let part = |p: &str| match secret_in(p) {
@@ -101,7 +111,7 @@ fn redacted(rel: &str, seen: &mut HashMap<String, usize>) -> String {
 pub fn names_a_secret(path: &std::path::Path) -> Result<bool> {
     let mut found = false;
     let r = for_each_line(std::io::BufReader::with_capacity(1 << 20, std::fs::File::open(path)?), |line| {
-        found = line.contains('?') && line.split(['"', '<', '>']).any(|t| t.contains('?') && unescape(t).split('/').any(|p| secret_in(p).is_some()));
+        found = has_query(line) && line.split(['"', '<', '>']).any(|t| has_query(t) && unescape(t).split('/').any(|p| secret_in(p).is_some()));
         if found { Err(anyhow!("found")) } else { Ok(()) }
     });
     if found { Ok(true) } else { r.map(|()| false) }
@@ -4233,14 +4243,24 @@ mod tests {
             ("n?url=https%253A%252F%252Fh%252Fk%253Ftoken%253D9f86d081884c7d659a2feaa0c55ad015", "n?url=R"),
             ("f?jwt=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.a1B2c3D4", "f?jwt=R"),
             ("f?id_token=9f86d081884c7d659a2feaa0c55ad015&refresh_token=9f86d081884c7d659a2feaa0c55ad015&session_token=9f86d081884c7d659a2feaa0c55ad015&sessionToken=9f86d081884c7d659a2feaa0c55ad015", "f?id_token=R&refresh_token=R&session_token=R&sessionToken=R"),
+            ("i%3Ftoken%3DZq89f86d081884c7d659a2feaa0c55ad015", "i%3Ftoken%3DR"),
+            ("i%3fa%3d1%26token%3dZq89f86d081884c7d659a2feaa0c55ad015%23top", "i%3fa%3d1%26token%3dR%23top"),
+            ("i%253Ftoken%253D9f86d081884c7d659a2feaa0c55ad015%2526b%253D2", "i%253Ftoken%253DR%2526b%253D2"),
+            ("https%3A%2F%2Fh%2Fk%3FX-Amz-Credential%3DA%252F1%26X-Amz-Date%3D2%26X-Amz-Signature%3D9f86d081884c7d659a2feaa0c55ad015", "https%3A%2F%2Fh%2Fk%3FX-Amz-Credential%3DR%26X-Amz-Date%3D2%26X-Amz-Signature%3DR"),
+            ("i%3Ftoken%3D9f86d081884c7d659a2feaa0c55ad015?v=2", "i%3Ftoken%3DR?v=2"),
+            ("k%3Ftoken=9f86d081884c7d659a2feaa0c55ad015&b=1", "k%3Ftoken=R&b=1"),
+            ("k?a%3D1%26token%3D9f86d081884c7d659a2feaa0c55ad015", "k?a%3D1%26token%3DR"),
+            ("k@X-Amz-Date=2&X-Amz-Signature=9f86d081884c7d659a2feaa0c55ad015", "k@X-Amz-Date=2&X-Amz-Signature=R"),
+            ("a@2x.png@token=9f86d081884c7d659a2feaa0c55ad015", "a@2x.png@token=R"),
             ("k?a=1?X-Amz-Signature=ab", "k?a=1?X-Amz-Signature=R"),
         ] {
-            assert_eq!(redacted(name, &mut HashMap::new()), want.replace("=R", "=REDACTED-1"));
+            assert_eq!(redacted(name, &mut HashMap::new()), want.replace("=R", "=REDACTED-1").replace("DR", "DREDACTED-1").replace("dR", "dREDACTED-1"));
         }
         for name in [
             "index.php?author=3", "doc?key=17", "img?monkey=1", "p?keyword=cat", "q?code=7", "a?b%20c=1", "tokenizer?authorized=1", "r?session=4", "what?", "part?versionId=3", "f?token=ab&b=1",
             "f?secret=1&password=2", "doc?sig=3", "paper?signature=none", "f?Expires=9", "f?AWSAccessKeyId=A", "f?X-Amz-Date=2&X-Amz-Expires=3", "f?x-amz-meta-key=1", "f?max-keys=1", "s3?next=Signature", "X-Amz-Signature=ab",
             "s?a=1;token=5", "h?a=1#token=5", "r?session=20240102T101112Z", "n?url=https%3A%2F%2Fh%2Ftokens%3Fpage%3D2&w=80", "q?filter=token=5",
+            "i%3Ftoken%3D5", "a%3Db", "lr%3D0.001%26seed%3D9f86d081884c7d659a2feaa0c55ad015", "https%3A%2F%2Fh%2Fk%3Fpage%3D2", "img@2x.png", "user@example.org", "m@sha256=9f86d081884c7d659a2feaa0c55ad015", "k@token=5", "100%", "a%3", "i%3Ftoken%3DREDACTED-1", "k%253Fkey%253DREDACTED-2",
             "t?token=5", "w?sp=1&sig=2", "doc?key=1234567890123456789", "doc?key=2026-12-31T00:00:00", "s?key=train-images-0001-of-1024", "s?key=train.part0001.Images.tar", "p?key=international-business-machines", "p?monkey=capuchin",
             "f?versionId=3sL4kqtJlcpXroDTDmJ.rmSpXd3dIbrHY.MTRCxf3vjVBH40Nr8X8gdRQBpUMLUo", "f?etag=9f86d081884c7d659a2feaa0c55ad015",
         ] {

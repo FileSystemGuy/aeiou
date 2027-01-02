@@ -167,29 +167,89 @@ fn is_named(name: &[u8], want: &str) -> bool {
     unescaped(name).map(|c| c.to_ascii_lowercase()).eq(want.bytes())
 }
 
+/// How a name has the `?` of its URL: as it is, escaped (`urllib.parse.quote`, a cache's), escaped
+/// twice, or as an `@` (wget's for Windows).
+#[derive(Clone, Copy)]
+enum Form {
+    Plain,
+    Escaped,
+    Twice,
+    At,
+}
+
+impl Form {
+    fn next(self) -> Option<Form> {
+        match self {
+            Form::Plain => Some(Form::Escaped),
+            Form::Escaped => Some(Form::Twice),
+            Form::Twice => Some(Form::At),
+            Form::At => None,
+        }
+    }
+
+    /// Where the first of `of` stands in `s`, as it is or as this form has it, and its length.
+    fn find(self, s: &[u8], of: &[u8]) -> Option<(usize, usize)> {
+        let hex = |s: &[u8]| std::str::from_utf8(s.get(..2)?).ok().and_then(|h| u8::from_str_radix(h, 16).ok()).filter(|c| of.contains(c));
+        (0..s.len()).find_map(|i| {
+            let n = match self {
+                _ if of.contains(&s[i]) => 1,
+                Form::Escaped | Form::Twice if s[i] == b'%' && hex(&s[i + 1..]).is_some() => 3,
+                Form::Twice if s[i..].starts_with(b"%25") && hex(&s[i + 3..]).is_some() => 5,
+                _ => return None,
+            };
+            Some((i, n))
+        })
+    }
+
+    /// `s` cut before each of `of` but at its beginning: a parameter and what ends it.
+    fn params<'a>(self, mut s: &'a [u8], of: &'a [u8]) -> impl Iterator<Item = (&'a [u8], &'a [u8])> + 'a {
+        std::iter::from_fn(move || {
+            if s.is_empty() {
+                return None;
+            }
+            let (at, n) = self.find(s, of).unwrap_or((s.len(), 0));
+            let (param, end) = (&s[..at], &s[at..at + n]);
+            s = &s[at + n..];
+            Some((param, end))
+        })
+    }
+}
+
 /// `n`, a file's name, into `put` piece by piece, the value of each parameter that signs a URL or
 /// lets its holder in as `with`: a download is named after its URL, and another file (`doc?key=17`)
 /// after what it holds, so a secret's word is not enough, as it is in `url`.
-pub fn file_name(n: &[u8], with: &[u8], put: &mut impl FnMut(&[u8])) {
-    /// What a parameter ends before.
-    const ENDS: &[u8] = b"?&;#";
-    let Some(q) = n.iter().position(|&c| c == b'?') else { return put(n) };
-    let params = || n[q + 1..].split(|c| ENDS.contains(c)).filter_map(|p| p.iter().position(|&c| c == b'=').map(|e| &p[..e]));
-    let any = |of: &[&str]| params().any(|p| of.iter().any(|w| is_named(p, w)));
+pub fn file_name(n: &[u8], with: &[u8], put: &mut dyn FnMut(&[u8])) {
+    name_as(Form::Plain, n, with, put)
+}
+
+fn name_as(form: Form, n: &[u8], with: &[u8], put: &mut dyn FnMut(&[u8])) {
+    let begins: &[u8] = if matches!(form, Form::At) { b"@" } else { b"?" };
+    let (at, len) = form.find(n, begins).unwrap_or((n.len(), 0));
+    match form.next() {
+        Some(next) => name_as(next, &n[..at], with, put),
+        None => put(&n[..at]),
+    }
+    put(&n[at..at + len]);
+    query(form, &n[at + len..], with, put);
+}
+
+fn query(form: Form, q: &[u8], with: &[u8], put: &mut dyn FnMut(&[u8])) {
+    // what a parameter ends before
+    let ends: &[u8] = if matches!(form, Form::At) { b"?&;#@" } else { b"?&;#" };
+    let any = |of: &[&str]| form.params(q, ends).any(|(p, _)| form.find(p, b"=").is_some_and(|(e, _)| of.iter().any(|w| is_named(&p[..e], w))));
     let signed = any(&["signature"]) && (any(&SIGNERS_IDS) || any(&["expires"]));
-    put(&n[..=q]);
-    for param in n[q + 1..].split_inclusive(|c| ENDS.contains(c)) {
-        let (body, end) = if param.last().is_some_and(|c| ENDS.contains(c)) { param.split_at(param.len() - 1) } else { (param, &[][..]) };
-        let secret = body.iter().position(|&c| c == b'=').filter(|&e| {
-            let is = |of: &[&str]| of.iter().any(|w| is_named(&body[..e], w));
-            is(&SIGNS) || signed && (is(&["signature"]) || is(&SIGNERS_IDS)) || (CREDENTIALS.iter().any(|w| ends_with(&body[..e], w)) || nested(&body[e + 1..])) && long(&body[e + 1..])
-        });
-        match secret {
-            Some(e) => {
-                put(&body[..=e]);
-                put(with);
+    for (param, end) in form.params(q, ends) {
+        match (form.find(param, b"="), form.next()) {
+            (Some((e, n)), _) => {
+                let (name, value) = (&param[..e], &param[e + n..]);
+                let is = |of: &[&str]| of.iter().any(|w| is_named(name, w));
+                let secret = is(&SIGNS) || signed && (is(&["signature"]) || is(&SIGNERS_IDS)) || (CREDENTIALS.iter().any(|w| ends_with(name, w)) || nested(value)) && long(value);
+                put(&param[..e + n]);
+                put(if secret { with } else { value });
             }
-            None => put(body),
+            // its `=` escaped, and then what is between the parameters may be too
+            (None, Some(next)) if !matches!(next, Form::At) => query(next, param, with, put),
+            _ => put(param),
         }
         put(end);
     }

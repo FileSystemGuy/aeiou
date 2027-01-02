@@ -130,3 +130,73 @@ each mending. A fix that moves a published number is not here until the user has
   only_the_copied_objects_a_trace_needs_are_looked_up failed. The attacker's jobs, 25, library
   and audit logs: every one v0.10.9 replays is replayed; 20,000 copies and one PUT start in 0.1
   s, as in v0.10.9.
+
+## 8. Requests over a client's own TLS were missing in silence beside ones that were seen
+
+- **Level:** S1, common
+- **Where:** runner/capture-shim/src/lib.rs, runner/interpose/src/capture.rs,
+  runner/aeiou/src/requests.rs, runner/aeiou/src/capture.rs
+- **Found by:** Object review, finding 1
+- **Defect:** v0.10.9 judged a process by whether it showed any request, so boto3's listing hid
+  pyarrow's or obstore's reads over https in the same process, or Java's beside it, and
+  requests.jsonl said complete.
+- **Fix:** The library records a connection's ClientHello and its first data no hooked SSL call
+  wrote, or HTTP/2's beginning; the converter counts such connections by server, and one to the
+  store leaves the requests incomplete, which every reader says. The store is what the endpoints
+  name, by name, by address (an IPv6 socket's too), and by other names at these; another
+  server's is a note.
+- **Evidence:** v0.10.9 on the test's program: complete, 4 requests, no warning. Now incomplete,
+  the peer named; so for obstore and Java over TLS to the store, by name and by IP. boto3,
+  aiohttp, curl, and a Rust client of another server: complete. 40,000 connections convert in
+  0.45 s, 225 MB (v0.10.9 0.37 s, 213 MB). Tests in preload.rs, requests.rs,
+  capture_requests.rs.
+
+## 9. A GET whose client closed the connection early counted the whole object
+
+- **Level:** S1, rare
+- **Where:** runner/capture-shim/src/lib.rs (close, SSL_free), runner/interpose/src/capture.rs,
+  runner/aeiou/src/requests.rs, runner/aeiou/src/objectlog.rs
+- **Found by:** Object review, finding 3
+- **Defect:** v0.10.9 kept only the length the answer states, so five looks of 1000 bytes at a
+  64 MiB object were 320 MiB read.
+- **Fix:** The library writes the bytes it counted at close, where a body is still owed, and at
+  SSL_free; the converter keeps what came of the last answer as `received`, and metrics, digest,
+  and export count it (gets_closed_early). Where the kernel says more left the socket than was
+  counted (splice, a forked child, a system call of the program's own), the stated length stays.
+- **Evidence:** On MinIO, five looks at 64 MiB: 335544320 bytes by v0.10.9, 37735 now over HTTP
+  and 14565 over TLS; 3,000,000 by splice stay whole. 40,000 connections closed early take the
+  application as long as under v0.10.9. Tests in capture_requests.rs, requests.rs, objectlog.rs.
+
+## 10. A file named after a presigned URL, or one with a token, put the secret into the export and the digest
+
+- **Level:** S1, rare
+- **Where:** runner/interpose/src/secret.rs, runner/aeiou/src/strace.rs,
+  runner/aeiou/src/export.rs, runner/aeiou/src/capture.rs, runner/aeiou/src/trace.rs
+- **Found by:** Object review, finding 4
+- **Defect:** v0.10.9 kept the name of a download wget names x.tar?...&Signature=... or
+  install.sh?token=... whole in trace.txt and in all that is made of it, with no warning.
+- **Fix:** Metrics, digest, and export write REDACTED-N for the value of a parameter that signs
+  a URL, or of a credential's that is long and not words and numbers; doc?key=17 stays. One name
+  in, one out. Capture warns that trace.txt, not rewritten, holds such a name
+  (trace.secret_in_a_name), and a replay refused for want of a file so named says what to do.
+- **Evidence:** v0.10.9: three lines of the export had the signature, and no warning; now none
+  has it, nor the tokens of GitHub's, GitLab's, and Civitai's names. doc?key={id}: captured,
+  exported, and replayed, exit 0. Test only_what_lets_its_holder_in_is_taken_out_of_a_name, both
+  lists; trace.rs, capture.rs.
+
+## 11. Metrics, digest, and export said nothing of a process the library had not reached, and capture warned of ones that never connect
+
+- **Level:** S2, rare
+- **Where:** runner/aeiou/src/requests.rs, runner/aeiou/src/objectlog.rs,
+  runner/aeiou/src/capture.rs, runner/aeiou/src/bin/aeiou_trace.rs
+- **Found by:** The adversary's review of the fixes (reviews/shim.md)
+- **Defect:** v0.10.9's capture alone warned of a statically linked client, whose requests are
+  in no requests.jsonl. It warned the same of ldconfig, which Python's ctypes.util.find_library
+  runs, in ordinary jobs.
+- **Fix:** The first line of requests.jsonl has the warning, and each reader gives it once and
+  notes it (processes_not_reached). A process the trace shows opened no connection is recorded
+  (connected: false) and not warned of, nor is ldconfig where the trace cannot tell. complete
+  stays true.
+- **Evidence:** A static client beside boto3: v0.10.9's metrics was silent, each reader now
+  names it once. find_library: a warning in v0.10.9's capture, none now. Tests in requests.rs
+  and capture_requests.rs.
