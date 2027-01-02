@@ -53,6 +53,8 @@ const MP_ABORT: [&str; 2] = ["AbortMultipartUpload", "REST.DELETE.UPLOAD"];
 /// in `/`, which a replay names without it.
 pub const MARKERS_LEFT_OUT: &str = "directory_markers_left_out";
 pub const KEYS_END_IN_SLASH: &str = "keys_end_in_slash";
+/// The note of the parts of an upload that the store refused and the client sent again, left out.
+pub const PARTS_REFUSED: &str = "multipart_parts_refused";
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 fn errno(status: i64) -> &'static str {
@@ -575,6 +577,7 @@ struct Upload {
     oid: usize,
     tid: i64,
     parts: Vec<i64>,
+    refused: HashSet<i64>,
 }
 
 impl Upload {
@@ -602,6 +605,9 @@ fn bind(pending: &mut HashMap<String, VecDeque<Upload>>, bound: &mut HashMap<Str
 #[derive(Default)]
 struct Parts {
     sizes: HashMap<u64, BTreeMap<i64, i64>>,
+    /// The parts refused and sent again, of each upload: the store holds what it took, so a pass that
+    /// is to know of them leaves the refused requests out (`plan` takes the first again where there are any).
+    resent: HashSet<(u64, i64)>,
     fixed: bool,
 }
 
@@ -810,6 +816,16 @@ fn pass(open: &Opener, root: &str, exclude: &[String], format: &str, ex: &mut Ex
                     // each part at its place in the object, after the parts numbered below it,
                     // whatever order they came in (S-29); a part with no number after the last
                     let n = r.part.unwrap_or_else(|| up.parts.iter().max().map_or(1, |m| m + 1));
+                    if err.is_some() {
+                        up.refused.insert(n);
+                    }
+                    if up.refused.contains(&n) && (err.is_none() || up.parts.contains(&n)) {
+                        parts.resent.insert((up.seq, n));
+                    }
+                    if err.is_some() && parts.resent.contains(&(up.seq, n)) {
+                        note(PARTS_REFUSED);
+                        return drain(ex);
+                    }
                     ex.data(when, "write", up.oid, parts.offset(up.seq, n), r.rx, true, r.rx, err);
                     if err.is_none() {
                         up.parts.push(n);
@@ -854,7 +870,7 @@ fn pass(open: &Opener, root: &str, exclude: &[String], format: &str, ex: &mut Ex
             let oid = ex.open(when, &full, "O_WRONLY|O_CREAT|O_TRUNC", Some("644"), err)?;
             if let (None, Some(oid)) = (err, oid) {
                 seq += 1;
-                pending.entry(full).or_default().push_back(Upload { seq, oid, tid, parts: vec![] });
+                pending.entry(full).or_default().push_back(Upload { seq, oid, tid, parts: vec![], refused: HashSet::new() });
             }
         } else {
             note(&format!("requests_not_exported:{op}"));
@@ -895,10 +911,18 @@ fn check(root: &str, format: &str) -> Result<String> {
 
 /// The first pass: the plan of the second and the header.
 fn plan(open: &Opener, root: &str, exclude: &[String], format: &str, ahead: Option<&std::cell::RefCell<export::Ahead>>) -> Result<(export::Plan, Value, Parts)> {
-    let mut ex = Exporter::new(root);
-    ex.fans = ahead.map(|_| Default::default());
     let mut parts = Parts::default();
-    let (n, notes) = pass(open, root, exclude, format, &mut ex, &mut parts, |_| Ok(()))?;
+    let first = |parts: &mut Parts| -> Result<_> {
+        let mut ex = Exporter::new(root);
+        ex.fans = ahead.map(|_| Default::default());
+        let (n, notes) = pass(open, root, exclude, format, &mut ex, parts, |_| Ok(()))?;
+        Ok((ex, n, notes))
+    };
+    let (mut ex, mut n, mut notes) = first(&mut parts)?;
+    if !parts.resent.is_empty() {
+        // that a part is sent again is known only after the refusal
+        (ex, n, notes) = first(&mut parts)?;
+    }
     parts.fixed = true;
     let (plan, mut header) = ex.finish(root, format, &BTreeMap::new());
     if let Some(a) = ahead {

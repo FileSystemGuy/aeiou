@@ -574,6 +574,7 @@ fn left_out_of_a_log(notes: &Value) -> String {
     let said = [
         (objectlog::MARKERS_LEFT_OUT, "request(s) on directory markers (empty objects whose keys end in `/`) left out: a replay makes, looks at, and deletes none"),
         (objectlog::KEYS_END_IN_SLASH, "request(s) on objects with bytes whose keys end in `/`: a replay names them without it, which are other keys"),
+        (objectlog::PARTS_REFUSED, "multipart part(s) refused by the store and sent again left out: a replay sends each part once"),
     ];
     said.iter().filter_map(|(k, what)| notes.get(*k).map(|n| format!("aeiou-trace export: WARNING: {n} {what}\n"))).collect()
 }

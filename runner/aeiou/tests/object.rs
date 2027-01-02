@@ -1451,6 +1451,33 @@ fn a_directory_marker_of_an_object_log_hides_nothing_in_a_replay() {
     }
 }
 
+/// A part the store refused and the client sent again is in the object once, and the replay writes it once
+/// (RC12: it was a write refused and then one at the same place, and the replay, whose store refuses none,
+/// stopped half way for an object written out of order).
+#[test]
+fn a_part_refused_and_sent_again_is_replayed_once() {
+    let m = minio("a_part_refused_and_sent_again_is_replayed_once");
+    let (big, last) = (5i64 << 20, 1000);
+    let requests = [
+        ("POST", "/o/ck?uploads", 200, 0),
+        ("PUT", "/o/ck?partNumber=1&uploadId=u", 503, big),
+        ("PUT", "/o/ck?partNumber=1&uploadId=u", 503, big),
+        ("PUT", "/o/ck?partNumber=1&uploadId=u", 200, big),
+        ("PUT", "/o/ck?partNumber=2&uploadId=u", 503, last),
+        ("PUT", "/o/ck?partNumber=2&uploadId=u", 200, last),
+        ("POST", "/o/ck?uploadId=u", 200, 0),
+    ];
+    for library in [true, false] {
+        let dir = tmpdir(&format!("part-again-{library}"));
+        let (exported, said) = exported_log(&dir, library, &requests);
+        let head: serde_json::Value = serde_json::from_str(exported.lines().next().unwrap()).unwrap();
+        assert_eq!((&head["notes"]["multipart_parts_refused"], head["notes"].get("multipart_parts_out_of_order")), (&serde_json::json!(3), None), "{library}: {head}");
+        assert!(said.contains("WARNING: 3 multipart part(s) refused"), "{library}: {said}");
+        let want = std::collections::BTreeMap::from([("ck".to_string(), (big + last) as u64)]);
+        assert_eq!(run_exported(&m, &dir, &exported, &format!("pa{library}")), [want.clone(), want], "{library}");
+    }
+}
+
 /// A trace replays what the application called, whatever it was, so on a name placed in an
 /// object store it issues what an abstract may not (V18): each is answered the object way,
 /// with the errno its trace line expects. An upload is written in order from 0 (`ESPIPE`

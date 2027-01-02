@@ -1403,7 +1403,9 @@ lists one level, `list_recursive`; 2026-11-02, `FS_API_SWEEP.md` S-33: each page
 of its own, replayed as about N² requests), multipart open at the start, a write per part at
 its time and its place in the object, the sizes of the parts numbered below it whatever order
 they came in (the sizes learned in the first pass; a failed part a failed write that moves
-nothing; a part out of order or retried noted `multipart_parts_out_of_order`), the upload
+nothing, but one whose number the same upload also got through, which is left out, counted under
+`multipart_parts_refused`, and warned of by `export` (2027-01-01, RC12: the replay's store takes the first, and the
+second was then out of order); a part out of order or taken twice noted `multipart_parts_out_of_order`), the upload
 named by its `uploadId` (an id not seen before the oldest upload of the key not yet named),
 close at completion; an abort a close noted `multipart_aborted` that removes nothing, S3
 keeping the object there, and an upload never completed closed at the log's end on its own
