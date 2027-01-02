@@ -2526,9 +2526,17 @@ const MANY_PAIRS: i64 = 40;
 /// the trace does not say.
 const P_ORDERED: f64 = 1e-4;
 
+/// The two commonest steps forward, the smaller ones among equals, and their counts. Of a scan split
+/// by the batch, the step within a batch and the skip to the next.
+fn two_steps(steps: &BTreeMap<i64, i64>) -> ((i64, i64), (i64, i64)) {
+    let most = |but: i64| steps.iter().filter(|(&k, _)| k != but).fold((0i64, 0i64), |best, (&k, &c)| if c > best.1 { (k, c) } else { best });
+    let first = most(0);
+    (first, most(first.0))
+}
+
 /// The verdict of pairs: `sequential` when nine in ten step by one step (`step`, 1 a scan of
-/// the set, more a lane's share of a scan split among lanes), or by one and one other, its `skip`
-/// (a scan split among lanes by the batch), and none goes back, as the steps between shuffled
+/// the set, more a lane's share of a scan split among lanes), or by that and one larger, its `skip`
+/// (a scan split among lanes by the batch, or among ranks and then so, RC13), and none goes back, as the steps between shuffled
 /// blocks of neighbours do (but those `begun_again` counts); undecided where nine in ten step by one
 /// step and some go back, or where
 /// so few skips would all go forward by chance, each as a coin falls (RC9); `other` where a shuffle
@@ -2560,16 +2568,16 @@ fn order_verdict(out: &mut Value, (pairs, asc, one, steps): (i64, i64, i64, BTre
         }
         return;
     }
-    // a batch in a row and a skip over the other workers' (RC9): steps of one and of one other
-    let (skip, m) = steps.iter().filter(|(&k, _)| k > 1).fold((0i64, 0i64), |best, (&k, &c)| if c > best.1 { (k, c) } else { best });
-    if one > 0 && (one + m) as f64 / pairs as f64 >= 0.9 && asc + again(1) == pairs {
-        if 0.5f64.powi((asc - one) as i32) < P_REFUTE {
+    // a batch in a row and a skip over the other workers' (RC9): steps of one, or of the ranks, and of one other
+    let ((step, n), (skip, m)) = two_steps(&steps);
+    if (n + m) as f64 / pairs as f64 >= 0.9 && asc + again(step) == pairs {
+        if 0.5f64.powi((asc - n) as i32) < P_REFUTE {
             out["verdict"] = json!("sequential");
-            out["step"] = json!(1);
-            out["skip"] = json!(skip);
+            out["step"] = json!(step.min(skip));
+            out["skip"] = json!(step.max(skip));
         } else {
             out["verdict"] = json!("undecided");
-            out["settles"] = json!(format!("five or more skips: blocks of neighbours read in a shuffled order go forward at each of {} by chance", asc - one));
+            out["settles"] = json!(format!("five or more skips: blocks of neighbours read in a shuffled order go forward at each of {} by chance", asc - n));
         }
         return;
     }
@@ -2675,10 +2683,10 @@ fn order_by_name(tp: &Template, lanes: &[Vec<u32>], merged: &[Vec<u32>], paths: 
             continue;
         }
         let ranks = ranks_of(&sorted);
-        let (pairs, asc, one, steps) = pair_stats(&own, &ranks);
-        let most = |skip: bool| steps.iter().filter(|(&k, _)| !skip || k > 1).map(|(_, &c)| c).max().unwrap_or(0);
+        let (pairs, asc, _, steps) = pair_stats(&own, &ranks);
+        let ((step, n), (_, m)) = two_steps(&steps);
         // the steps of a scan, or of one that lanes split by the batch
-        let scan = 10 * most(false) >= 9 * pairs || one > 0 && 10 * (one + most(true)) >= 9 * pairs && asc + lanes.iter().map(|l| begun_again(&epochs_of(l), &ranks, 1)).sum::<i64>() == pairs;
+        let scan = 10 * n >= 9 * pairs || 10 * (n + m) >= 9 * pairs && asc + lanes.iter().map(|l| begun_again(&epochs_of(l), &ranks, step)).sum::<i64>() == pairs;
         if pairs >= 8 && scan && (out["verdict"] != "sequential" || asc as f64 / pairs as f64 > out["ascending"].as_f64().unwrap_or(0.0)) {
             let text = order_of(lanes, merged, &ranks);
             if text["verdict"] == "sequential" || out["verdict"] != "sequential" {
@@ -5827,6 +5835,37 @@ mod tests {
             let ids = shuffled((0..9).collect(), &mut numbers(seed));
             let o = first_set(&ids.iter().map(|i| (100, format!("s/{i:04}.bin"))).collect::<Vec<_>>())["order"].clone();
             assert_ne!(o["verdict"], "sequential", "{ids:?}: {o}");
+        }
+    }
+
+    /// RC13: a scan split among ranks and, by the batch, among each rank's workers takes a step of the
+    /// ranks within a batch and a skip between them: `other` where a batch had fewer than ten files of a
+    /// rank, and `sequential` refused.
+    #[test]
+    fn a_scan_split_by_ranks_and_batches_is_sequential() {
+        // the lane and the place in the list of each touch, the lanes side by side
+        let dealt = |n: usize, ranks: usize, workers: usize, batch: usize| -> Vec<(u32, usize)> {
+            (0..n / ranks).flat_map(|k| (0..ranks).map(move |r| ((100 + r * workers + k / batch % workers) as u32, k * ranks + r))).collect()
+        };
+        for (ranks, workers, batch) in [(2, 2, 2), (2, 2, 4), (2, 2, 8), (4, 2, 4), (2, 4, 4), (3, 3, 6)] {
+            let once = dealt(480, ranks, workers, batch);
+            let skip = ranks * (batch * (workers - 1) + 1);
+            let o = first_set(&once.repeat(2).iter().map(|&(l, i)| (l, format!("s/{i:04}.bin"))).collect::<Vec<_>>())["order"].clone();
+            let said = (o["verdict"].as_str(), o["step"].as_u64(), o["skip"].as_u64());
+            assert_eq!(said, (Some("sequential"), Some(ranks as u64), Some(skip as u64)), "{ranks} ranks of {workers} workers, batches of {batch}: {o}");
+            // the names in their order as text
+            let mut names: Vec<String> = (0..480).map(|i| format!("v/img_{i}.npy")).collect();
+            names.sort();
+            let o = first_set(&once.iter().map(|&(l, i)| (l, names[i].clone())).collect::<Vec<_>>())["order"].clone();
+            assert_eq!((o["verdict"].as_str(), o["step"].as_u64(), o["sorted"].as_str()), (Some("sequential"), Some(ranks as u64), Some("text")), "{o}");
+        }
+        // blocks of every second file, the blocks in a shuffled order, and two scans in turn, are none
+        let order = |ids: &[usize]| first_set(&ids.iter().map(|i| (100, format!("s/{i:04}.bin"))).collect::<Vec<_>>())["order"].clone();
+        for seed in 0..40 {
+            for (blocks, of) in [(10, 8), (40, 5), (12, 4), (50, 2)] {
+                let ids: Vec<usize> = shuffled((0..blocks).collect(), &mut numbers(seed)).iter().flat_map(|b| (0..of).map(move |k| b / 2 * 2 * of + b % 2 + 2 * k)).collect();
+                assert_ne!(order(&ids)["verdict"], "sequential", "seed {seed}, {blocks} blocks of {of}: {}", order(&ids));
+            }
         }
     }
 

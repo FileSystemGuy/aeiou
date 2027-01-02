@@ -432,7 +432,7 @@ as text), or, where that shows no scan and the names sorted as text do (`f.10` b
 Python's `sorted` of whole paths or a directory's names at a time give them), that one, `sorted` then `text`; a sort
 by a locale's rules, as `ls` may give it, by time, or by a directory's own order is in neither. So lanes that each scan their share are `sequential`, with the `step` a lane takes
 through the set (1 a scan; more where lanes split one scan; 1 with a `skip` where they split it by
-the batch, each taking some in a row and passing over the others', never going back but to begin
+the batch, or the ranks' step with one where ranks split it and their workers then do, each taking some in a row and passing over the others', never going back but to begin
 again, as a scan resumed midway does, one whose first file an epoch misses, or a rank's share padded
 with the set's first file, or for one file out of its turn: blocks of neighbours read in a shuffled
 order go back otherwise, and are `other`, or undecided where the blocks are long or few, as a scan
