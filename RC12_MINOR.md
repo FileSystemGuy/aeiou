@@ -24,6 +24,19 @@ user meets it, or rare. One that is fixed is struck through, with its commit.
 - S2 rare, object log: a multipart upload with one part refused, not sent again, and aborted is replayed as
   an empty object, so a later GET of the key's older object stops the replay.
 - Exports of object logs made by v0.10.8 or older still hold directory markers: export the log again.
+- S1 rare, a replay on a copy whose link leads out (`RC12_BUG_LOG.md` 12): a file outside is still lost where
+  several instances of one actor (`count: 2`, `--replicas 2`) replay one trace that moves such a link on one tree
+  (12 of 50 runs; to mend: judge it as a trace run again), and where a loop turns ten or more names round (the
+  check looks eight rounds ahead). As in v0.10.8.
+- S1 rare: a copy made by `cp -al` shares its files with the original, and a directory mounted below `--root` is
+  written like any other: a replay changes both. Not looked for; copy with `cp -a`.
+- S2 rare, new: refused, where v0.10.8 ran it: a first trace that moves or removes a link leading out and makes a
+  directory of its name, and a second that writes there; and such a link on a host that runs none of the trace.
+- S2 rare: a job that keeps its checkpoints, or makes a directory, through a link inside the root is refused on
+  every tree: the export has one file under two names. Nothing is lost.
+- S2 rare: in place with `--clean-namespaces`, a person's `latest` that the job moves by `ln -sfn` may be refused,
+  the tree untouched; and at `--time-scale 0` a replay that moves `latest` can stop half way.
+- S2 rare: a trace of `rsync --link-dest` passes the gate and stops half way at a file it had linked.
 
 ## aeiou-trace: capture, metrics, digest
 - Common: one data set whose files lie on both sides of eight reads an open (Parquet files of few and of many
@@ -37,12 +50,25 @@ user meets it, or rare. One that is fixed is struck through, with its commit.
   `keep 8` is refused; the burst rule of `RC8_MINOR.md`.
 - S4: a trace of 20,000 processes one after another takes 14 s for 3 s before.
 - S4: an `undecided` order can carry `sorted: text`.
+- S4 rare, `capture --endpoint`: where `100 Continue` comes in one call, its blank line in the next, and the last
+  answer in small pieces, that answer is missed and the connection's later answers go to the request before
+  theirs (as in v0.10.8; it takes reads of a fixed 23 to 30 bytes, which no client tried makes).
+- S4: a socket closed by `fclose`, `close_range`, or `closefrom` in the middle of an answer's head keeps one of the
+  capture's 64 buffers until its number is connected again; after 64, such heads are cut.
 
 ## aeiou-trace: export and replay
 - S3 rare: a file that another lane makes longer (`tail -f`, sqlite's log) stops a replay under `--posix mmap`,
   and the message blames the storage; the other backends replay it.
 - S3 rare: a log of directory markers only is refused, with the reason; v0.10.8 exported it.
 - S4: the manual page's `marked` holds for markers written, not for those only looked at.
+- S3, runner: `maxrss` counts the peak memory of the program that started `aeiou` too (`ru_maxrss` keeps it over
+  `exec`): 1,012 MiB reported of a run of 11 when a Python program holding 1 GB started it, as a driver in Python
+  would. `VmHWM` of `/proc/self/status` has no such past. It also fails three tests of `tests/object.rs` when started so.
+- S3: the warning of what a hard link or a copy kept names no file, since the export has their number alone.
+- S3: a key another person adds below an output namespace's prefix after the first replay goes with
+  `--clean-namespaces`; aeiou(1) speaks of what earlier runs wrote.
+- S4: the check of links adds 1 to 2 s to a trace of 200,000 to 400,000 lines. Without it, a trace of 400,000
+  lines that makes no directory did not end in 100 s (200,000: 7 s), in v0.10.8 as now; not looked into.
 
 ## Scripts that make parameters
 - S3: `search.py --threads 1 --cache N --cache-mechanism 2` of diskann-search hangs inside diskannpy 0.7.0; the
@@ -57,7 +83,5 @@ user meets it, or rare. One that is fixed is struck through, with its commit.
 - S4: dcp-load's `params.py` ends in a traceback where there is no `.metadata`.
 
 ## Not reached this round
-- A replay with `--clean-namespaces`, and jobs that prune or delete, by hand: a safety check held them for the
-  user's word. The test suite's own cases of them ran.
 - Real NFS, a real AWS log, separate hosts, a GPU, eBPF and root captures, traces of several gigabytes, Lightning
   and the Hugging Face Trainer themselves.
