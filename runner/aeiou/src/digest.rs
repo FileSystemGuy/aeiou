@@ -2724,7 +2724,8 @@ fn size_of(touches: &[&Touch]) -> Value {
 // writes of a template whose writes all come before its reads or after a restore (a checkpoint, an
 // index build: its saves, every field of the name, rewrites, syncs, retention, and whether it is a
 // checkpoint); `restore`, reads before a template's first write of paths it never writes, starting
-// in the trace's first quarter (a load of an earlier checkpoint; later, they are a reader); `within`,
+// in the trace's first quarter (a load of an earlier checkpoint; later, they are a reader), or those
+// of a job started again in the trace, from a save of its own (`resumes_of`, RC12); `within`,
 // one open read at many offsets (an index traversal: reuse, skew, runs), or the opens that do so,
 // which over several files have a set's questions and facts too (RC12). Each kind has its facts
 // (what a person knows about the scale) and its questions. All the writes before all the reads is
@@ -2836,6 +2837,8 @@ struct Part {
     touches: Vec<usize>,
     read_after: bool,
     restored: usize,
+    /// How many starts of a job after its first loaded a save of an earlier one (`resumes_of`).
+    resumed: usize,
     bulk: Option<Value>,
     /// Its opens are judged as a set's: a `set`, and a `within` site over two files or more, which
     /// may be an index of several files or a data set read in passes, some columns of each file
@@ -2852,8 +2855,12 @@ fn is_within(tp: &Template, touches: &[usize]) -> bool {
 
 impl Part {
     fn new(tp: &Template, kind: &'static str, phase: Option<&'static str>, touches: Vec<usize>, read_after: bool, restored: usize) -> Part {
+        Part::of_starts(tp, kind, phase, touches, read_after, restored, 0)
+    }
+
+    fn of_starts(tp: &Template, kind: &'static str, phase: Option<&'static str>, touches: Vec<usize>, read_after: bool, restored: usize, resumed: usize) -> Part {
         let as_set = kind == "set" || kind == "within" && touches.iter().any(|&i| tp.touches[i].path != tp.touches[touches[0]].path);
-        let mut p = Part { tpl: tp.id, kind, phase, touches, read_after, restored, bulk: None, as_set };
+        let mut p = Part { tpl: tp.id, kind, phase, touches, read_after, restored, resumed, bulk: None, as_set };
         if kind == "bulk_write" {
             p.bulk = Some(bulk_of(tp, &p));
         }
@@ -2945,6 +2952,72 @@ fn moving(tp: &Template, touches: &[usize]) -> Vec<usize> {
     touches.iter().copied().filter(|&i| moved(&tp.touches[i]) || empty(&tp.touches[i])).collect()
 }
 
+/// Whether a template written and read is a job's saves, the job started again in the trace (RC12): of
+/// its starts, processes that came once every one of the start before had ended, how many loaded a save
+/// of an earlier start, one or more of them then writing their own; and whether a start that wrote
+/// nothing read more than one save, as an evaluation of them all does. None where anything else shows, as a store's process
+/// started again does: a read after the start's own first write, a path written once it was read, a
+/// save read older than the last two (the last may be cut short), no save ever left unread, unless the
+/// one there was is a file a process, or a hex field of more values than starts, a key's hash.
+fn resumes_of(tp: &Template, w: &[usize], r: &[usize]) -> Option<(usize, bool)> {
+    let (saves, margin) = saves_of(tp, &w.iter().map(|&i| &tp.touches[i]).collect::<Vec<_>>());
+    if tp.untimed && !(tp.seconds && margin >= WHOLE_MARGIN) {
+        return None;
+    }
+    let mut order: Vec<(i64, usize, bool)> = w.iter().map(|&i| (tp.touches[i].t, i, true)).chain(r.iter().map(|&i| (tp.touches[i].t, i, false))).collect();
+    order.sort_unstable();
+    let (mut starts, mut end): (Vec<Vec<(usize, bool)>>, i64) = (vec![], i64::MIN);
+    for (t, i, wrote) in order {
+        if starts.is_empty() || end < told(t, tp.untimed) {
+            starts.push(vec![]);
+        }
+        end = end.max(tp.touches[i].process.1);
+        starts.last_mut().unwrap().push((i, wrote));
+    }
+    if starts.len() < 2 || tp.fields_over(w.iter().map(|&i| tp.touches[i].path)).iter().any(|f| f.hex && f.values.len() > starts.len()) {
+        return None;
+    }
+    let mut saved: HashMap<u32, Vec<usize>> = HashMap::default(); // path -> the saves that wrote it
+    for (k, s) in saves.iter().enumerate() {
+        s.paths.iter().for_each(|p| saved.entry(*p).or_default().push(k));
+    }
+    let (mut read, mut resumed, mut shown, mut others) = (HashSet::<u32>::default(), 0, false, false);
+    for s in &starts {
+        let begun = tp.touches[s[0].0].first;
+        let before = saves.partition_point(|x| x.first < begun);
+        let (mut wrote, mut loaded) = (false, HashSet::<Option<usize>>::default());
+        for &(i, writes) in s {
+            let p = tp.touches[i].path;
+            if writes && read.contains(&p) || !writes && wrote {
+                return None;
+            }
+            wrote |= writes;
+            if !writes {
+                read.insert(p);
+                // the last of the saves before this start that wrote it; None: not the trace's
+                loaded.insert(saved.get(&p).and_then(|k| k.iter().rev().find(|&&k| k < before)).copied());
+            }
+        }
+        let recent = loaded.iter().all(|k| k.is_some_and(|k| k + 2 >= before));
+        if loaded.is_empty() || before == 0 {
+            continue; // the job's first start, or one that found nothing, or a save from before the trace
+        }
+        if !wrote {
+            let several = loaded.len() > 1 || loaded.contains(&None);
+            others |= several;
+            resumed += usize::from(!several);
+            continue;
+        }
+        if !recent {
+            return None;
+        }
+        resumed += 1;
+        let alone = |s: &Save| s.paths.iter().collect::<HashSet<_>>().len() == s.processes.iter().collect::<HashSet<_>>().len();
+        shown |= loaded.len() < before || before == 1 && alone(&saves[0]);
+    }
+    shown.then_some((resumed, others))
+}
+
 /// The sites of a template, in time order. `early` ends the trace's first quarter, within which
 /// a restore's reads start (§3.88, 2026-10-31: an application restoring a checkpoint does its
 /// start-up I/O, reads the model, then the parameters and optimizer state, the checkpoint).
@@ -2987,6 +3060,12 @@ fn parts_of(tp: &Template, early: i64) -> Vec<Part> {
             }
             let mut out = half(tp, "set", "read", r, false, rp.len());
             out.extend(half(tp, "bulk_write", "write", w, false, 0));
+            return out;
+        }
+        if let Some((resumed, others)) = (!both).then(|| resumes_of(tp, &w, &r)).flatten() {
+            let mut out = if others { half(tp, "set", "read", r, false, 0) } else { vec![Part::of_starts(tp, "restore", Some("read"), r, false, 0, resumed)] };
+            out.push(Part::of_starts(tp, "bulk_write", Some("write"), w, false, 0, resumed));
+            out.sort_by_key(|p| p.touches.iter().map(|&i| tp.touches[i].t).min());
             return out;
         }
         return vec![Part::new(tp, "keyed", None, touches, false, 0)];
@@ -3192,6 +3271,9 @@ fn site_of(tp: &Template, part: &Part, facts: &BTreeMap<String, i64>, candidates
         }
         "restore" => {
             s["restore"] = json!({"files": distinct, "bytes": touches.iter().map(|t| t.bytes[0]).sum::<i64>()});
+            if part.resumed > 0 {
+                s["restore"]["resumed"] = json!(part.resumed);
+            }
             s["size"] = size_of(&touches);
             s["projection"] = json!({});
         }
@@ -3409,13 +3491,16 @@ fn a_directory_a_save(tp: &Template, bursts: Vec<Save>) -> Vec<Save> {
 /// one: other files of the deleted file's burst were opened after it closed, and closed before
 /// its deletion (RC5: saves a pause shorter than a save apart, each deleted after the next, were
 /// one burst, and `unsafe`).
-fn retention_of(tp: &Template, saves: &[Save], touches: &[&Touch]) -> Value {
-    let mut save_of: HashMap<u32, i64> = HashMap::default();
+fn retention_of(tp: &Template, saves: &[Save], touches: &[&Touch], resumed: bool) -> Value {
+    // the saves that wrote each path: a removal is the first's, but, of a job started again, which writes
+    // anew what its end cut short, the last's before it (RC12)
+    let mut saves_of_path: HashMap<u32, Vec<i64>> = HashMap::default();
     for (i, sv) in saves.iter().enumerate() {
         for p in &sv.paths {
-            save_of.entry(*p).or_insert(i as i64);
+            saves_of_path.entry(*p).or_default().push(i as i64);
         }
     }
+    let save_of = |p: u32, t: i64| saves_of_path.get(&p).map_or(-1, |k| k.iter().rev().find(|&&k| resumed && saves[k as usize].first <= t).copied().unwrap_or(k[0]));
     let its = |u: &Touch| saves.partition_point(|s| s.first <= u.first) as i64 - 1;
     let ends: Vec<i64> = saves.iter().map(|s| s.last).collect();
     // of each burst its opens as they began, each with the first end of it and those after it
@@ -3442,7 +3527,7 @@ fn retention_of(tp: &Template, saves: &[Save], touches: &[&Touch]) -> Value {
     let (mut deleted, mut unsafe_, mut untold, mut held) = (0u64, 0u64, 0u64, 0usize);
     let mut dead: HashSet<usize> = HashSet::default();
     // when, of which path, of which save, and that file's end
-    let mut removes: Vec<(i64, u32, i64, Option<i64>)> = tp.removes.iter().map(|&(t, p)| (t, p, save_of.get(&p).copied().unwrap_or(-1), closed.get(&p).copied())).collect();
+    let mut removes: Vec<(i64, u32, i64, Option<i64>)> = tp.removes.iter().map(|&(t, p)| (t, p, save_of(p, t), closed.get(&p).copied())).collect();
     removes.extend(tp.gone.iter().map(|&(t, i)| (t, &tp.touches[i])).map(|(t, u)| (t, u.path, its(u), Some(u.last))));
     removes.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| tp.paths[a.1 as usize].cmp(&tp.paths[b.1 as usize])));
     for (t, _, k, end) in removes {
@@ -3587,7 +3672,7 @@ fn bulk_of(tp: &Template, part: &Part) -> Value {
     // it took holds one save, the one before gone only as the next, whole, took its name
     let mine: HashSet<u32> = per_path.keys().copied().collect();
     let over: Vec<(usize, u32)> = tp.over.iter().filter(|(p, _)| mine.contains(p)).map(|(_, to)| *to).collect();
-    let mut retention = retention_of(tp, &saves, &touches);
+    let mut retention = retention_of(tp, &saves, &touches, part.resumed > 0);
     if retention["deleted"] == 0 && !over.is_empty() {
         retention = json!({"verdict": "keeps", "n": 1, "deleted": over.len(), "unsafe": 0});
     } else if untimed && retention["deleted"] != 0 {
@@ -3612,9 +3697,21 @@ fn bulk_of(tp: &Template, part: &Part) -> Value {
         rewrite["settles"] = json!(format!("the application's source: {perhaps} path(s) had half or more of their bytes written again by the one open that made them, a small file's headers filled in, zeros written first, or a save over the last"));
     }
     let (mut against, mut supports): (Vec<String>, Vec<String>) = (vec![], vec![]);
-    if rewritten > 0 {
+    // a job started again writes again what its end cut short, or what came after the save it loaded
+    let (mut by, mut later): (HashMap<u32, i64>, HashSet<u32>) = (HashMap::default(), again.iter().chain(&tp.untracked).copied().collect());
+    for t in &touches {
+        let end = by.entry(t.path).or_insert(i64::MIN);
+        if part.resumed == 0 || (t.rewrote || tp.untracked.contains(&t.path)) && *end >= told(t.t, tp.untimed) {
+            later.remove(&t.path);
+        }
+        *end = (*end).max(t.process.1);
+    }
+    let itself = per_path.iter().filter(|(p, &c)| !later.contains(p) && (again.contains(p) || c > 1 && tp.untracked.contains(p))).count();
+    if itself > 0 {
         rewrite["note"] = json!("a checkpoint is never overwritten: a rewritten path is evidence against one");
-        against.push(format!("{rewritten} path(s) written again: a checkpoint is never overwritten"));
+        against.push(format!("{itself} path(s) written again: a checkpoint is never overwritten"));
+    } else if rewritten > 0 {
+        rewrite["note"] = json!("written again only by the job started again: a save its end cut short, or one after the save it loaded, which is no evidence against a checkpoint");
     }
     if part.read_after {
         against.push("read after its first write: a checkpoint is read only after a failure, in another trace".into());
@@ -3637,7 +3734,10 @@ fn bulk_of(tp: &Template, part: &Part) -> Value {
     if part.restored > 0 {
         supports.push(format!("{} file(s) of it read before its first write and never written: a restore", part.restored));
     }
-    if retention["verdict"] == "keeps" && rewritten == 0 {
+    if part.resumed > 0 {
+        supports.push(format!("{} later start(s) of the job, its processes before ended, read a save of it before any write of their own: a restart", part.resumed));
+    }
+    if retention["verdict"] == "keeps" && itself == 0 {
         supports.push(format!("{STABLE_FIRST} (keeps {})", retention["n"]));
     }
     let label = if !against.is_empty() {
@@ -4557,7 +4657,10 @@ pub fn site_line(s: &Value) -> String {
             s["rewrite"]["rewritten_paths"],
             pct(s["sync"]["fsync_share"].as_f64().unwrap_or(0.0), 0)
         ),
-        "restore" => format!("restore: {} files, {} read before the first write", s["restore"]["files"], bytes_text(s["restore"]["bytes"].as_i64().unwrap_or(0))),
+        "restore" => {
+            let when = s["restore"]["resumed"].as_u64().map_or("before the first write".into(), |n| format!("by {n} later start(s) of the job, before any write of their own"));
+            format!("restore: {} files, {} read {when}", s["restore"]["files"], bytes_text(s["restore"]["bytes"].as_i64().unwrap_or(0)))
+        }
         "metadata" => format!("metadata: {} items, {} removed, no data moved", s["items"], s["lifetime"]["removed"]),
         _ => {
             let line = format!(
@@ -5947,6 +6050,96 @@ mod tests {
         calls.extend([(9.0, 8, "<... clone resumed>) = 12".into()), (9.0, 9, "<... clone resumed>) = 11".into())]);
         let text = traced(&[8], THREAD, calls).replace("unfinished ...> <0.000001>", "unfinished ...>");
         assert_eq!(doc_of_text(&text)["sites"][0]["saves"]["verdict"], "one_writer", "{text}");
+    }
+
+    /// RC12: a job started again in the trace, from its last checkpoint, had its checkpoints digested as
+    /// a keyed store, asked how many keys its cache holds, and `label checkpoint` was refused.
+    #[test]
+    fn a_job_started_again_reads_its_checkpoint_and_goes_on_saving() {
+        type Calls = Vec<(f64, u32, String)>;
+        let file_read = |calls: &mut Calls, pid: u32, t: f64, path: &str| {
+            calls.push((t, pid, format!("openat(AT_FDCWD</d>, \"/d/{path}\", O_RDONLY) = 3</d/{path}>")));
+            calls.push((t + 0.001, pid, format!("read(3</d/{path}>, \"\"..., 4096) = 4096")));
+            calls.push((t + 0.002, pid, format!("close(3</d/{path}>) = 0")));
+        };
+        // what each start does, 100 s apart, its ranks ended 90 s after it began: read these, write these
+        let of = |starts: &[(&[&str], &[&str])], ranks: u32, alive: bool| {
+            let (mut calls, mut pids): (Calls, Vec<u32>) = (vec![], vec![]);
+            for (s, (reads, writes)) in starts.iter().enumerate() {
+                let t = 1.0 + 100.0 * s as f64;
+                for r in 0..ranks {
+                    let (pid, late) = (11 + 10 * s as u32 + r, f64::from(r) * 1e-5);
+                    pids.push(pid);
+                    let name = |f: &str| if ranks > 1 { format!("step-{f}/r{r}.pt") } else { format!("ckpt_{f}.pt") };
+                    reads.iter().enumerate().for_each(|(i, f)| file_read(&mut calls, pid, t + i as f64 + late, &name(f)));
+                    writes.iter().enumerate().for_each(|(i, f)| file_written(&mut calls, pid, t + 40.0 + i as f64 * 5.0 + late, &name(f), 0.01));
+                    if !alive {
+                        calls.push((t + 90.0, pid, "+++ exited with 0 +++".into()));
+                    }
+                }
+            }
+            traced(&pids, FORK, calls).lines().map(|l| if l.contains("+++") { l.trim_end_matches(" <0.000001>").to_string() + "\n" } else { format!("{l}\n") }).collect::<String>()
+        };
+        let sites = |text: &str| -> Vec<Value> { doc_of_text(text)["sites"].as_array().unwrap().clone() };
+        let kinds = |text: &str| -> String { sites(text).iter().map(|s| s["kind"].as_str().unwrap().to_string()).collect::<Vec<_>>().join(" ") };
+        let (one, two): (&[&str], &[&str]) = (&["10", "20", "30", "40", "50"], &["60", "70", "80", "90", "100"]);
+
+        for ranks in [1, 2] {
+            let text = of(&[(&[], one), (&["50"], two)], ranks, false);
+            let s = sites(&text);
+            assert_eq!(kinds(&text), "bulk_write restore", "{s:?}");
+            assert_eq!((&s[0]["saves"]["count"], &s[0]["saves"]["verdict"]), (&json!(10), &json!(if ranks == 1 { "one_writer" } else { "simultaneous" })), "{}", s[0]);
+            assert_eq!((&s[0]["retention"]["verdict"], &s[0]["label"]["verdict"], &s[0]["label"]["refuted"]), (&json!("kept"), &json!("undecided"), &json!({})), "{}", s[0]);
+            assert!(s[0]["label"]["supports"].to_string().contains("a restart"), "{}", s[0]["label"]);
+            assert_eq!(s[1]["restore"], json!({"files": ranks, "bytes": 4096 * ranks, "resumed": 1}));
+            let doc = doc_of_text(&text);
+            let name = doc["templates"][0]["template"].clone();
+            let doc = doc_of_text_answered(&text, &[json!({"template": name, "phase": "write", "question": "label", "answer": "checkpoint"}), json!({"template": name, "phase": "write", "fact": "keep", "value": 10})]);
+            assert_eq!((&doc["rejected"], doc["asserted"].as_array().unwrap().len()), (&json!([]), 2), "{}", doc["rejected"]);
+            assert!(render(&doc).contains("read by 1 later start(s) of the job"), "{}", render(&doc));
+            // the first start's processes there still: not one job started again
+            assert_eq!(kinds(&of(&[(&[], one), (&["50"], two)], ranks, true)), "keyed");
+        }
+        // three starts of one save each, the last loaded; one that loads and does not save
+        assert_eq!(kinds(&of(&[(&[], &["10"]), (&["10"], &["20"]), (&["20"], &["30"]), (&["30"], &[])], 1, false)), "bulk_write restore");
+        // the save its end cut short, or those after the one it loaded, written again: no evidence
+        // against a checkpoint; written twice by one start, or read and then written, it is
+        let s = sites(&of(&[(&[], one), (&["40"], &["50", "60"])], 1, false));
+        assert_eq!((&s[0]["rewrite"]["verdict"], &s[0]["rewrite"]["rewritten_paths"], &s[0]["retention"]["held"], &s[0]["label"]["verdict"]), (&json!("overwrite"), &json!(1), &json!(6), &json!("undecided")), "{}", s[0]);
+        let s = sites(&of(&[(&[], one), (&["40"], &["50", "60", "60"])], 1, false));
+        assert_eq!((&s[0]["kind"], &s[0]["label"]["verdict"]), (&json!("bulk_write"), &json!("output")), "{}", s[0]);
+        assert!(s[0]["label"]["refuted"]["checkpoint"].as_str().unwrap().starts_with("1 path(s)"), "{}", s[0]["label"]);
+        assert_eq!(kinds(&of(&[(&[], one), (&["50"], &["50", "60"])], 1, false)), "keyed");
+        // the same, two kept: the one written anew is one save, and its removal that one's
+        let mut text: Vec<String> = of(&[(&[], one), (&["40"], &["50", "60", "70", "80"])], 1, false).lines().map(|l| format!("{l}\n")).collect();
+        for (pid, t, f) in [(11, 1052.0, "10"), (11, 1057.0, "20"), (21, 1142.0, "30"), (21, 1147.0, "40"), (21, 1152.0, "50"), (21, 1157.0, "60")] {
+            text.push(format!("{pid} {:.6} unlink(\"/d/ckpt_{f}.pt\") = 0 <0.000001>\n", 1_699_999_000.0 + t));
+        }
+        text.sort_by(|a, b| a.split(' ').nth(1).cmp(&b.split(' ').nth(1)));
+        let s = sites(&text.concat());
+        assert_eq!((&s[0]["retention"]["verdict"], &s[0]["retention"]["n"]), (&json!("keeps"), &json!(2)), "{}", s[0]);
+        // an evaluation of them all, after: a reader
+        assert_eq!(kinds(&of(&[(&[], one), (&["50"], two), (&[one, two].concat(), &[])], 1, false)), "bulk_write set");
+
+        // stores whose second process finds what the first made: all of it, an old one, or reading on
+        assert_eq!(kinds(&of(&[(&[], one), (one, two)], 1, false)), "keyed");
+        assert_eq!(kinds(&of(&[(&[], one), (&["10"], two)], 1, false)), "keyed");
+        let mut calls: Calls = vec![];
+        one.iter().enumerate().for_each(|(i, f)| file_written(&mut calls, 11, 1.0 + i as f64, &format!("ckpt_{f}.pt"), 0.01));
+        file_read(&mut calls, 12, 20.0, "ckpt_50.pt");
+        two.iter().enumerate().for_each(|(i, f)| file_written(&mut calls, 12, 21.0 + i as f64, &format!("ckpt_{f}.pt"), 0.01));
+        let served = |more: &[(f64, &str)]| {
+            let mut calls = calls.clone();
+            more.iter().for_each(|(t, f)| file_read(&mut calls, 12, *t, &format!("ckpt_{f}.pt")));
+            traced(&[11, 12], FORK, calls).replacen("12 1700000020.000000 ", "11 1700000010.000000 +++ exited with 0 +++\n12 1700000020.000000 ", 1)
+        };
+        assert_eq!((kinds(&served(&[])), kinds(&served(&[(23.5, "50")])), kinds(&served(&[(30.0, "60")]))), ("bulk_write restore".into(), "keyed".into(), "keyed".into()));
+        // keys that are hashes, whichever the second process reads
+        let hashed = served(&[]).split("ckpt_").map(|p| match p.split_once(".pt") {
+            Some((n, rest)) if n.parse::<u64>().is_ok() => format!("ckpt_{:016x}.pt{rest}", 0x9e37_79b9_7f4a_7c15u64.wrapping_mul(n.parse().unwrap())),
+            _ => p.to_string(),
+        }).collect::<String>();
+        assert_eq!(kinds(&hashed), "keyed");
     }
 
     /// RC8: a save whose files a pause parts was two: rank 0 writes its `rng_state_0.pth` once the
