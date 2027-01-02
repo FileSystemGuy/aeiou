@@ -13,7 +13,9 @@
 //! its response's head arrived; the body's end is not seen), `pid`, `tid` (as the process sees
 //! them), `process` (its number in the log, where two processes had the pid, as in containers), `via` (`ssl` or
 //! `socket`), `fd`, `peer` (from the `connect` that made the socket), `method`, `target`,
-//! `request` (the kept headers, names in lower case), `status`, `response`, and `truncated`
+//! `request` (the kept headers, names in lower case), `status`, `response`, `received` (the bytes of
+//! the body that had come when the client closed the connection, where fewer than the answer's
+//! length says), and `truncated`
 //! when either head was cut short. Responses are paired with requests in order on each
 //! connection, as HTTP/1.1 answers them, a descriptor connected again or an `SSL` given up
 //! another connection after it (`Connections`); an informational one (`100 Continue`) is no request's
@@ -322,6 +324,8 @@ struct Waiting {
     last: Option<Sent>,
     /// Where the message of the last answer ends, by its length.
     answered_to: Option<u64>,
+    /// The request that answer is to, and where its body begins, until the connection is over.
+    begun: Option<(usize, u64)>,
     /// The bytes received when the first of `requests` was sent, where no other then waited: its
     /// answer is past them.
     after: Option<u64>,
@@ -428,6 +432,11 @@ impl Answer {
         ends(&self.place, if none { Some(0) } else { body_length(&self.headers).filter(|_| stated) })
     }
 
+    /// Where its body begins, in the bytes received on its connection.
+    fn body_at(&self) -> Option<u64> {
+        ends(&self.place, Some(0))
+    }
+
     fn to(self, q: &mut Value) {
         q["end"] = json!(seconds(self.time_ns));
         q["status"] = json!(self.status);
@@ -435,6 +444,16 @@ impl Answer {
         q["response"] = Value::Object(self.headers);
         if self.truncated {
             q["truncated"] = json!(true);
+        }
+    }
+}
+
+/// How much of the last answer on the connection `line` came, `received` bytes in all having come on
+/// it when its client gave it up: kept where that is less than the answer's length says.
+fn given_up(line: &mut Waiting, received: Option<u64>, reqs: &mut [Value]) {
+    if let (Some((i, body)), Some(ends), Some(got)) = (line.begun.take(), line.answered_to, received) {
+        if got >= body && got < ends {
+            reqs[i]["received"] = json!(got - body);
         }
     }
 }
@@ -555,7 +574,12 @@ pub fn converted(log: &Path, out: &Path, execs: &[(u32, String)], endpoints: &[S
                 p.exe = exe;
                 p.loaded |= how == rec::LOADED;
             }
-            Record::Ended { at, conn } => conns.ended((at.pid, at.process), rec::VIA_SSL, conn),
+            Record::Ended { at, conn, received } => {
+                let who = (at.pid, at.process);
+                given_up(conns.of(who, rec::VIA_SSL, conn), received, &mut reqs);
+                conns.ended(who, rec::VIA_SSL, conn);
+            }
+            Record::Closed { at, fd, received } => given_up(conns.of((at.pid, at.process), rec::VIA_SOCKET, fd as u64), Some(received), &mut reqs),
             Record::Duplicated { at, fd, new } => {
                 let who = (at.pid, at.process);
                 conns.duplicated(who, fd, new);
@@ -659,6 +683,7 @@ pub fn converted(log: &Path, out: &Path, execs: &[(u32, String)], endpoints: &[S
                     match line.early.pop_front() {
                         Some(a) => {
                             line.answered_to = a.ends(&reqs[sent.no]["method"]);
+                            line.begun = a.body_at().map(|at| (sent.no, at));
                             a.to(&mut reqs[sent.no]);
                         }
                         None => line.wait(Asked::For(sent.no), &place),
@@ -678,6 +703,7 @@ pub fn converted(log: &Path, out: &Path, execs: &[(u32, String)], endpoints: &[S
                     match line.requests.pop_front() {
                         Some(who) => {
                             line.answered_to = a.ends(if let Asked::For(i) = who { &reqs[i]["method"] } else { &Value::Null });
+                            line.begun = if let Asked::For(i) = who { a.body_at().map(|at| (i, at)) } else { None };
                             line.after = line.answered_to.filter(|_| !line.requests.is_empty());
                             match who {
                                 Asked::For(i) => a.to(&mut reqs[i]),
@@ -1225,6 +1251,27 @@ mod tests {
         let mem: &[&str] = &["hello store", "memory store", "data"];
         assert_eq!(unseen("memory", &["https://store"], &[(1, mem), (1, mem), (1, &["hello store", "memory other", "data"])]), (none, vec![]));
         assert_eq!(unseen("mixed", &["https://store"], &[(1, mem), (2, &["hello logs", "memory logs", "data"]), (1, own)]).0, [("store:443".into(), 1, true)]);
+    }
+
+    /// A client that reads the beginning of an object and closes the connection took no more than that
+    /// (RC13: each was counted whole), over HTTP and TLS; what a `HEAD` states never comes, a request
+    /// answered whole before is whole, and another process's close of an inherited socket says nothing.
+    #[test]
+    fn an_answer_s_bytes_are_those_that_came_before_its_connection_was_closed() {
+        let (s, r) = (rec::SENT, rec::RECEIVED);
+        let ok = |n: u32| format!("HTTP/1.1 200 OK\nContent-Length: {n}\n");
+        let closed = |t: u64, got: u64| (rec::CLOSED, t, [3u64.to_ne_bytes(), got.to_ne_bytes()].concat());
+        let got = |q: &[Value]| q.iter().map(|q| q["received"].as_u64()).collect::<Vec<_>>();
+        let (_, q) = converted("early-close", &[connected(1, 3), placed(2, s, 0, 0, 20, "GET /a HTTP/1.1\n"), placed(3, r, 0, 20, 40, &ok(10)), placed(4, s, 20, 50, 20, "GET /b HTTP/1.1\n"), placed(5, r, 50, 40, 40, &ok(1_000_000)), closed(6, 5090), connected(7, 3), placed(8, s, 0, 0, 20, "GET /c HTTP/1.1\n"), placed(9, r, 0, 20, 40, &ok(10)), closed(10, 50)]);
+        assert_eq!(got(&q), [None, Some(5000), None]);
+        let (_, q) = converted("early-head", &[connected(1, 3), placed(2, s, 0, 0, 20, "HEAD /a HTTP/1.1\n"), placed(3, r, 0, 20, 40, &ok(1000)), closed(4, 40)]);
+        assert_eq!(got(&q), [None]);
+        let ssl = |t: u64, dir: u8, text: &str| (rec::PLACED, t, [&rec::head(3, rec::VIA_SSL, dir, false, 99)[..], &rec::Place { at: Some(0), other: Some(0), len: 40 }.bytes(), text.as_bytes()].concat());
+        for (end, want) in [(Some(45u64), Some(5)), (Some(40), Some(0)), (None, None)] {
+            let end = [Some(99u64), end].into_iter().flatten().flat_map(u64::to_ne_bytes).collect();
+            let (_, q) = converted("early-tls", &[connected(1, 3), ssl(2, s, "GET /a HTTP/1.1\n"), ssl(3, r, &ok(1000)), (rec::ENDED, 4, end)]);
+            assert_eq!(got(&q), [want]);
+        }
     }
 
     /// Two containers' processes have one id each in its own namespace: neither takes the other's

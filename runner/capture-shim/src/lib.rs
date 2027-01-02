@@ -432,11 +432,13 @@ mod hooks {
         ssl_slots(ssl).find(|(a, _)| a.compare_exchange(0, ssl, Ordering::AcqRel, Ordering::Relaxed).is_ok()).map(|(_, c)| c)
     }
 
-    fn ssl_over_now(ssl: u64) {
-        if let Some((a, c)) = ssl_slots(ssl).find(|(a, _)| a.load(Ordering::Acquire) == ssl) {
-            c.set(0);
-            a.store(0, Ordering::Release);
-        }
+    /// What was received on it, where that was counted; its slot is free then.
+    fn ssl_over_now(ssl: u64) -> Option<u64> {
+        let (a, c) = ssl_slots(ssl).find(|(a, _)| a.load(Ordering::Acquire) == ssl)?;
+        let got = c.is(rec::RECEIVED);
+        c.set(0);
+        a.store(0, Ordering::Release);
+        got
     }
 
     fn log() -> Option<&'static Log> {
@@ -871,7 +873,15 @@ mod hooks {
         // too; getpid is a call in no traced class
         if is_socket(fd) && libc::getpid() as u32 == PID.load(Ordering::Relaxed) {
             mark(fd, false);
-            drop(on_fd(fd).and_then(|n| n.answer_is(0)));
+            if let Some(n) = on_fd(fd) {
+                drop(n.answer_is(0));
+                let got = n.is(rec::RECEIVED).filter(|_| n.next(rec::RECEIVED).is_some_and(|owed| owed > 0));
+                if let (Some(got), Some(log), Some(_g)) = (got, log(), Guard::enter()) {
+                    let e = errno();
+                    log.append(rec::CLOSED, &[&stamp().bytes(), &(fd as u64).to_ne_bytes(), &got.to_ne_bytes()]);
+                    set_errno(e);
+                }
+            }
         }
         real!(close, fn(c_int) -> c_int).unwrap()(fd)
     }
@@ -1233,8 +1243,9 @@ mod hooks {
         let real = if ssl.is_null() { None } else { ssl_real(4, ssl, caller) };
         let Some(of) = real else { return };
         if let (true, Some(log), Some(_g)) = (of.sure, log(), Guard::enter()) {
-            log.append(rec::ENDED, &[&stamp().bytes(), &(ssl as u64).to_ne_bytes()]);
-            ssl_over_now(ssl as u64);
+            let at = stamp();
+            let got = ssl_over_now(ssl as u64).unwrap_or(u64::MAX);
+            log.append(rec::ENDED, &[&at.bytes(), &(ssl as u64).to_ne_bytes(), &got.to_ne_bytes()]);
         }
         let outer = CALLED.with(|c| c.replace(of.f as usize));
         set_errno(e);

@@ -746,6 +746,41 @@ asyncio.run(read())
     }
 }
 
+/// A program that looks at the beginning of an object and closes the connection, over HTTP and
+/// through a shared libssl, took what it read and not the object (RC13: five looks of 1000 bytes at
+/// an object of 64 MiB were 320 MiB read); one read whole, and one a child's exit closes too, are whole.
+#[test]
+fn an_object_closed_early_counts_what_came_of_it() {
+    let script = r#"import ssl, subprocess
+crt, key = [os.path.join(os.path.dirname(os.path.abspath(__file__)), n) for n in ('c.pem', 'k.pem')]
+subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-subj', '/CN=localhost', '-days', '1', '-keyout', key, '-out', crt], check=True, capture_output=True)
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(crt, key)
+def quiet(c):
+    try: answer(ctx.wrap_socket(c, server_side=True) if c.recv(1, socket.MSG_PEEK) == b'\x16' else c)
+    except OSError: pass
+def serve():
+    while True: threading.Thread(target=quiet, args=(srv.accept()[0],), daemon=True).start()
+threading.Thread(target=serve, daemon=True).start()
+for c in (http.client.HTTPConnection('127.0.0.1', port), http.client.HTTPSConnection('127.0.0.1', port, context=ssl._create_unverified_context())):
+    for name, n in (('whole-100000', None), ('early-4000000', 1000)):
+        c.request('GET', f'/b/{name}'); r = c.getresponse(); r.read(n)
+    r.close(); c.close(); del r
+c = http.client.HTTPConnection('127.0.0.1', port); c.request('GET', '/b/forked-3000000'); r = c.getresponse(); r.read(10)
+if os.fork() == 0: c.sock.close(); r.close(); os._exit(0)
+os.wait(); r.read(); c.close()
+"#;
+    let (d, rec, q, _) = python("early", script, &[]);
+    assert_eq!(q.len(), 5, "{}", rec["requests"]);
+    let received: Vec<Option<u64>> = q.iter().map(|q| q["received"].as_u64()).collect();
+    for (i, n) in received.iter().enumerate() {
+        assert!(if i == 1 || i == 3 { n.is_some_and(|n| (1000..1_000_000).contains(&n)) } else { n.is_none() }, "{received:?}");
+    }
+    let o = Command::new(bin()).args(["metrics", s(&d.join("cap")), "--root", "b"]).output().unwrap();
+    let doc: Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(doc["total"]["bytes_read"].as_u64(), Some(3_200_000 + received.iter().flatten().sum::<u64>()), "{}", err(&o));
+    assert_eq!(doc["notes"]["gets_closed_early"], 2, "{}", doc["notes"]);
+}
+
 /// A capture killed outright keeps its request log, which `--convert` makes `requests.jsonl` of;
 /// until then a reader says so, and a capture still running is not converted under its command.
 #[test]

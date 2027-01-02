@@ -863,7 +863,11 @@ log is an ordinary trace file: the `trace` node runs it against the declared end
   head was cut before it, has 0 bytes and is counted under `sizes_unknown`. A lane is a client thread
   (`pid/tid`, and the process's number in the capture where two processes had the id, as in two
   containers); a request's end is when its response's head arrived, the body's end not seen
-  (`end_is_response_head`).
+  (`end_is_response_head`). A GET's bytes are the length its answer states; where the client closed the connection
+  before they had all come (a look at an object's beginning), those it had taken from the connection (the store may have sent some MB more, which the
+  socket's buffers held and the close dropped),
+  counted under `gets_closed_early` (since 2027-01-01). A connection never closed before its process ended, or
+  closed by another call than `close` (`fclose`, `close_range`), does not show it, and its GET has the whole length.
 
 `--root` names a bucket and no store. Where the requests under it went to several hosts (`Host`, without a bucket in front of it
 and a default port, all of Amazon S3's one), or a MinIO log has those of several deployments (`deploymentid`), their objects of one name are
@@ -1371,7 +1375,8 @@ and without a kind the set, not the `within` site beside it. An open item and an
   `process` (only where two processes had the `pid`, each in its own container),
   `via` (`ssl` or `socket`), `fd` (the socket, learned under an SSL call), `peer` (its
   `connect`'s address), `method`, `target`, `version`, `request` (the kept headers, names in
-  lower case), `status`, `reason`, `response`, `truncated`.
+  lower case), `status`, `reason`, `response`, `received` (since 2027-01-01, the bytes of the body
+  that had come when the client closed the connection, only where the answer states more), `truncated`.
 - `DIR/requests.bin`
 
   The library's log as it was written, cut to what was recorded (whole where the disk has no

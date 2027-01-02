@@ -65,6 +65,9 @@ pub const OVERLAPPING: &str = "requests_overlapping";
 pub const IN_FLIGHT: &str = "requests_in_flight_most";
 /// The note of how many hosts, or MinIO deployments, the requests under the root went to, where several.
 pub const STORES: &str = "stores_or_their_hosts";
+/// The note of the GETs whose client closed the connection before the whole answer came: each has
+/// the bytes that came.
+const CLOSED_EARLY: &str = "gets_closed_early";
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 fn errno(status: i64) -> &'static str {
@@ -360,13 +363,18 @@ fn library_request(doc: &Value, no: usize) -> Result<Option<Request>> {
     };
     let int = |v: Option<&str>| v.and_then(|v| v.trim().parse::<i64>().ok());
     let part = query_value(query, "partNumber").and_then(|v| v.parse().ok()).filter(|n: &i64| *n > 0);
-    let (offset, length, unplaced) = place(resp("content-range"), req("range"), part);
+    let (offset, mut length, mut unplaced) = place(resp("content-range"), req("range"), part);
     let size = resp("content-range").and_then(range_total).or_else(|| if status == 200 && (op == "GetObject" || op == "HeadObject") { int(resp("content-length")) } else { None });
     let start = doc["start"].as_f64();
     let end = doc["end"].as_f64();
     let sent = int(req("x-amz-decoded-content-length")).or(int(req("content-length")));
     // a range answered in chunks has its length where the range says
-    let got = int(resp("content-length")).or(resp("content-range").and(length));
+    let mut got = int(resp("content-length")).or(resp("content-range").and(length));
+    if let Some(n) = doc["received"].as_i64().filter(|_| op == "GetObject") {
+        // the client closed the connection before the rest came
+        (got, length) = (Some(n), length.map(|l| l.min(n)));
+        unplaced = unplaced.or((200..300).contains(&status).then_some(CLOSED_EARLY));
+    }
     let unsized_body = match op.as_str() {
         "PutObject" | "PutObjectPart" => sent.is_none() && (req("transfer-encoding").is_some() || doc["truncated"] == true),
         "GetObject" => got.is_none() && status != 204,
@@ -1068,7 +1076,7 @@ fn plan(open: &Opener, root: &str, exclude: &[String], format: &str, ahead: Opti
         if let Some(why) = said["incomplete_because"].as_array() {
             h.insert(crate::strace::CAPTURE_INCOMPLETE.into(), json!(why.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("; ")));
         }
-        h.entry("end_is_response_head").or_insert(json!("a request's end is when its response's head arrived; the body's end is not seen"));
+        h.entry("end_is_response_head").or_insert(json!("a request's end is when its response's head arrived; the body's end is not seen, and a GET's bytes are those its answer states, or those that came where its client closed the connection before them (gets_closed_early)"));
     } else {
         h.entry("lanes").or_insert(json!("one per client host; the log knows no thread"));
     }
@@ -1219,6 +1227,30 @@ mod tests {
         assert!(library_request(&json!({"target": "/"}), 3).unwrap_err().to_string().contains("line 3: no method"));
         assert!(library_request(&json!({"method": "GET"}), 3).unwrap_err().to_string().contains("line 3: no target"));
         assert_eq!(range_total("bytes 0-1/*"), None);
+    }
+
+    /// RC13: a GET whose client closed the connection early counts, and replays, what came of it.
+    #[test]
+    fn a_get_closed_early_has_the_bytes_that_came() {
+        let cut = |target: &str, status: i64, req: Value, resp: Value, n: i64| {
+            let mut l = lib("GET", target, Some(status), req, resp);
+            l["received"] = json!(n);
+            l
+        };
+        let lines = [
+            json!({"aeiou_requests": 1, "requests": 3}),
+            cut("/bench/a", 200, json!({}), json!({"content-length": "1000000"}), 5000),
+            cut("/bench/a", 206, json!({"range": "bytes=100-999"}), json!({"content-range": "bytes 100-999/1000000", "content-length": "900"}), 300),
+            cut("/bench/a", 200, json!({}), json!({"content-length": "1000000"}), 0),
+        ];
+        let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        let open = || -> std::io::Result<Box<dyn std::io::BufRead>> { Ok(Box::new(std::io::Cursor::new(text.clone().into_bytes()))) };
+        let (doc, _) = metrics(&open, "bench", &[], "aeiou-requests", None).unwrap();
+        assert_eq!((doc["total"]["bytes_read"].as_u64(), doc["notes"][CLOSED_EARLY].as_u64(), doc["notes"].get("ranges_unknown")), (Some(5300), Some(3), None), "{doc}");
+        let mut out = Vec::new();
+        export(&open, "bench", &[], "aeiou-requests", None, &mut out).unwrap();
+        let reads: Vec<Value> = String::from_utf8(out).unwrap().lines().skip(1).map(|l| serde_json::from_str::<Value>(l).unwrap()).filter(|l| l["op"] == "read").collect();
+        assert_eq!(reads.iter().map(|r| (r["offset"].as_i64(), r["len"].as_i64(), r["ret"].as_i64())).collect::<Vec<_>>(), [(None, Some(5000), Some(5000)), (Some(100), Some(300), Some(300)), (None, Some(0), None)], "{reads:?}");
     }
 
     /// RC8's review: the capture's request library tells the process, so uploads by a thread a save are
