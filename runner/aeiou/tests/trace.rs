@@ -822,6 +822,8 @@ fn a_link_that_leads_out_of_the_root_is_not_followed_to_change_what_is_there() {
         ("the link renamed", "", mv("ck", "old") + &on("unlink", "old/a", ""), Some("ck")),
         ("its directory renamed", "", mv("sub", "sub2") + &on("unlink", "sub2/ck/a", ""), Some("sub/ck")),
         ("one that led inside from where it was", "", mv("sub/rel", "rel") + &on("unlink", "rel/a", ""), Some("sub/rel")),
+        ("renamed by another name of its directory", "", mv("in/ck", "in/k") + &on("unlink", "big/k/a", ""), Some("big/ck")),
+        ("renamed, and gone through by another name", "", on("unlink", "in/k/a", ",\"ret\":\"ENOENT\"") + &mv("big/ck", "big/k") + &on("unlink", "in/k/a", ""), Some("big/ck")),
         ("read", "", open("ck/a", "\"RDONLY\"") + read + &on("stat", "ck/a", "") + &open("file", "\"RDWR\"").replace("\"fd\":0", "\"fd\":1") + &read.replace("\"fd\":0", "\"fd\":1"), None),
         ("nothing to change", "", on("mkdir", "ck/d", ",\"ret\":\"EEXIST\"") + &on("unlink", "ck/none", ",\"ret\":\"ENOENT\""), None),
         ("relative, inside", "", on("unlink", "in/a", "") + &on("truncate", "in/b", ",\"len\":1"), None),
@@ -862,6 +864,74 @@ fn a_link_that_leads_out_of_the_root_is_not_followed_to_change_what_is_there() {
     }
 }
 
+/// A link one execution renames is at its new name in the next: of the trace in a loop, of one after it in its
+/// actor, and of another actor's (RC12: the second `unlink prev/a` removed the original's file). One that only
+/// comes before it, and a loop that goes through no such link, run.
+#[test]
+fn a_link_that_leads_out_is_followed_from_one_execution_to_the_next() {
+    let d = tmpdir("leads-out-again");
+    let line = |op: &str, p: &str, more: &str| format!("{{\"lane\":0,\"op\":\"{op}\",\"path\":\"{p}\"{more}}}\n");
+    let head = "{\"aeiou_trace\":1,\"lanes\":1}\n";
+    let (gone, mv) = (line("unlink", "prev/a", ""), line("rename", "latest", ",\"to\":\"prev\""));
+    let files = [("both", gone.clone() + &mv), ("unlinks", gone), ("renames", mv), ("log", line("rename", "latest", ",\"to\":\"old\"") + "{\"lane\":0,\"op\":\"open\",\"fd\":0,\"path\":\"latest\",\"flags\":[\"WRONLY\",\"CREAT\"]}\n")];
+    let node = |f: &str| format!(r#"{{"trace": {{"file": "{f}.jsonl", "sha256": "{}"}}}}"#, sha((head.to_string() + &files.iter().find(|x| x.0 == f).unwrap().1).as_bytes()));
+    let again = |b: String| format!(r#"{{"loop": {{"index": "i", "to": 2, "body": [{b}]}}}}"#);
+    for (tag, bodies, ok) in [
+        ("a loop", vec![again(node("both"))], false),
+        ("once", vec![node("both")], true),
+        ("after it", vec![node("renames") + "," + &node("unlinks")], false),
+        ("before it", vec![node("unlinks") + "," + &node("renames")], true),
+        ("before it, in a loop", vec![again(node("unlinks") + "," + &node("renames"))], false),
+        ("another actor", vec![node("unlinks"), node("renames")], false),
+        ("a loop that renames the link alone", vec![again(node("log"))], true),
+    ] {
+        let (t, root) = (d.join(tag), d.join(tag).join("root"));
+        for (f, ops) in &files {
+            std::fs::create_dir_all(root.join("in")).unwrap();
+            std::fs::write(t.join(f).with_extension("jsonl"), head.to_string() + ops).unwrap();
+        }
+        std::fs::create_dir_all(t.join("else")).unwrap();
+        std::fs::write(t.join("else/a"), b"mine").unwrap();
+        std::fs::write(root.join("in/a"), b"mine").unwrap();
+        std::os::unix::fs::symlink("in", root.join("prev")).unwrap();
+        std::os::unix::fs::symlink(t.join("else"), root.join("latest")).unwrap();
+        let actors: Vec<_> = bodies.iter().enumerate().map(|(i, b)| format!(r#""a{i}": {{"count": 1, "body": [{b}]}}"#)).collect();
+        std::fs::write(t.join("t.ast.json"), format!(r#"{{"ast": "0.36", "name": "again", "doc": "t", "params": {{}}, "datasets": {{}}, "actors": {{{}}}}}"#, actors.join(", "))).unwrap();
+        let o = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou"))
+            .args(["run", t.join("t.ast.json").to_str().unwrap(), "--replicas", "1", "--root", root.to_str().unwrap(), "--no-drop-caches", "--time-scale", "0"])
+            .env_remove("AEIOU_CONFIG").output().unwrap();
+        let e = String::from_utf8_lossy(&o.stderr);
+        assert!(e.contains("leads out of --root") != ok && t.join("else/a").exists(), "{tag}: {e}");
+    }
+}
+
+/// The links are looked at on every host before rank 0 removes anything: one that leads out on host 1 alone
+/// left host 0's tree cleaned, and the refusal said that nothing was changed (RC12).
+#[test]
+fn a_link_that_leads_out_on_one_host_stops_the_clean_of_another() {
+    let d = tmpdir("leads-out-hosts");
+    let p = abstract_with(&d, "{\"aeiou_trace\":1,\"lanes\":1,\"creates\":[\"left\"]}\n{\"lane\":0,\"op\":\"unlink\",\"path\":\"ck/a\"}\n{\"lane\":0,\"op\":\"mkdir\",\"path\":\"left\",\"mode\":493}\n", Some(1));
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let mut hosts = Vec::new();
+    for (rank, to) in [(0, d.join("root0/big")), (1, d.join("else"))] {
+        let root = d.join(format!("root{rank}"));
+        for dir in [&root.join("left"), &to] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(to.join("a"), b"mine").unwrap();
+        std::os::unix::fs::symlink(&to, root.join("ck")).unwrap();
+        let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou"));
+        c.arg("run").arg(&p).args(["--replicas", "2", "--time-scale", "0", "--clean-namespaces", "--no-drop-caches", "--ranks", "2", "--rank", &rank.to_string(), "--coordinator", &format!("127.0.0.1:{port}")]).arg("--root").arg(&root);
+        hosts.push(c.env_remove("AEIOU_CONFIG").stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap());
+    }
+    for (rank, h) in hosts.into_iter().enumerate() {
+        let o = h.wait_with_output().unwrap();
+        let e = String::from_utf8_lossy(&o.stderr);
+        assert!(!o.status.success() && e.contains("leads out of --root"), "rank {rank}: {e}");
+    }
+    assert!(d.join("root0/left").exists() && d.join("root0/big/a").exists() && d.join("else/a").exists());
+}
+
 /// The same below an endpoint, which a link may not lead out of either, but to `--root` (RC12).
 #[test]
 fn a_link_below_an_endpoint_is_held_to_it() {
@@ -882,7 +952,7 @@ fn a_link_below_an_endpoint_is_held_to_it() {
         let loaded = aeiou::load(&t.join("t.ast.json")).unwrap();
         let ends = aeiou::endpoint::Endpoints::parse(&loaded.ast, &[format!("o={}", t.join("out").display())]).unwrap();
         let root = t.join("root");
-        let r = aeiou::trace::check_links(loaded.traces.get("t.jsonl").unwrap(), &(root.as_path(), &ends));
+        let r = aeiou::trace::check_links(&loaded.ast, &loaded.traces.values().collect::<Vec<_>>(), &(root.as_path(), &ends));
         assert!(r.is_ok() == ok && r.as_ref().err().is_none_or(|e| e.to_string().contains("leads out of ")), "{to}: {r:?}");
     }
 }

@@ -826,7 +826,8 @@ turns it off, and the last one on the line wins.
   did: a trace that writes to, cuts, removes, renames, or renames over what it did not make says so before the run
   (and before a dry run), for it writes bytes of its own and makes no hard link, and does not keep what the program first kept by a copy or a link (`ln f f.bak`): so replay it on a copy, or put the tree back before the next. With this option or without, a trace that would change a file through a symbolic link
   that leads out of `--root` (or its endpoint), as a copy made with `cp -a` holds one to the original, is refused before anything is removed: put a copy
-  of what it leads to in the link's place. A directory inside one that is, or
+  of what it leads to in the link's place, or, for the replay to write there, declare a namespace with that directory as its root and give `--endpoint NAME=DIR`, an empty directory there.
+  A copy made of hard links (`cp -al`) is none: what is written in it is written in the original. A directory inside one that is, or
   leads to, the root of this workload's own dataset or input namespace is left alone. A root
   that holds another workload's dataset or state, at any depth, and one with no sign that a
   run has written there (`.aeiou-namespace.json`, or the `.aeiou-namespace.started` a run that

@@ -1061,20 +1061,26 @@ pub fn walk(tf: &TraceFile, base: &[i64], mut f: impl FnMut(Step<'_>) -> Result<
 
 /// Every `trace` node of the AST: `(file, sha256, actor template)`.
 pub fn refs(ast: &Ast) -> Vec<(&str, &str, &str)> {
-    fn body<'a>(nodes: &'a [Node], template: &'a str, out: &mut Vec<(&'a str, &'a str, &'a str)>) {
+    nodes(ast).into_iter().map(|(file, sha, template, _)| (file, sha, template)).collect()
+}
+
+/// `refs`, and whether the node is in a body that may run more than once.
+fn nodes(ast: &Ast) -> Vec<(&str, &str, &str, bool)> {
+    fn body<'a>(nodes: &'a [Node], template: &'a str, again: bool, out: &mut Vec<(&'a str, &'a str, &'a str, bool)>) {
         for n in nodes {
             match n {
-                Node::Trace { file, sha256 } => out.push((file, sha256, template)),
-                Node::Loop { body: b, .. } | Node::Parallel { body: b, .. } | Node::Loader { body: b, .. } | Node::Phase { body: b, .. } | Node::Submit { body: b, .. } | Node::Answered { body: b, .. } | Node::Span { body: b, .. } => body(b, template, out),
+                Node::Trace { file, sha256 } => out.push((file, sha256, template, again)),
+                Node::Loop { body: b, .. } | Node::Parallel { body: b, .. } | Node::Loader { body: b, .. } => body(b, template, true, out),
+                Node::Phase { body: b, .. } | Node::Submit { body: b, .. } | Node::Answered { body: b, .. } | Node::Span { body: b, .. } => body(b, template, again, out),
                 Node::Cond { then, otherwise, .. } => {
-                    body(then, template, out);
+                    body(then, template, again, out);
                     if let Some(o) = otherwise {
-                        body(o, template, out);
+                        body(o, template, again, out);
                     }
                 }
                 Node::Answer { then, otherwise, .. } => {
-                    body(then, template, out);
-                    body(otherwise, template, out);
+                    body(then, template, again, out);
+                    body(otherwise, template, again, out);
                 }
                 _ => {}
             }
@@ -1082,7 +1088,7 @@ pub fn refs(ast: &Ast) -> Vec<(&str, &str, &str)> {
     }
     let mut out = Vec::new();
     for (name, a) in &ast.actors {
-        body(&a.body, name, &mut out);
+        body(&a.body, name, false, &mut out);
     }
     out
 }
@@ -1253,17 +1259,31 @@ fn found(place: &(impl Place + ?Sized), p: &str) -> (String, std::io::Result<Opt
 /// original. Names are walked as they stand at each line (`names`), a link the trace moves at its new one.
 struct Led<'p, P: Place + ?Sized> {
     place: &'p P,
+    /// By the names the links lead to, whichever name a call used.
     names: Names,
+    /// The paths the trace at hand makes (`TraceFile::made`).
+    made: HashSet<&'p str>,
     /// The links the trace removed, by their names before the run.
     gone: HashSet<String>,
-    /// Per directory walked: where it is, and the first link on the way that led out of where the run may change files.
-    dirs: HashMap<String, (PathBuf, Option<(PathBuf, PathBuf)>)>,
-    linked: bool,
+    /// The names it took away and put nothing at since: a later execution's rename of one does nothing.
+    absent: HashSet<String>,
+    /// Per path walked, as a call named it, its last link followed too: where it is, and the first link on the
+    /// way that led out of where the run may change files. Kept until a name it was found by changes.
+    walked: BTreeMap<String, Walked>,
+    /// Per name passed on the way to a path of `walked` and not a part of it, those paths.
+    passed: HashMap<String, Vec<String>>,
     /// Each place a name falls under, by its root: where that is, its links followed.
     bases: HashMap<String, PathBuf>,
 }
 
-impl<P: Place + ?Sized> Led<'_, P> {
+/// Where a walk ended, and the link that led out on the way with where it leads.
+type Walked = (PathBuf, Option<(PathBuf, PathBuf)>);
+
+impl<'p, P: Place + ?Sized> Led<'p, P> {
+    fn new(place: &'p P) -> Self {
+        Led { place, names: Names::default(), made: HashSet::new(), gone: HashSet::new(), absent: HashSet::new(), walked: BTreeMap::new(), passed: HashMap::new(), bases: HashMap::new() }
+    }
+
     /// `p`'s place: the root it falls under, as the trace writes it, and where that is.
     fn base(&mut self, p: &str) -> (String, PathBuf) {
         let (root, dir) = self.place.base(p);
@@ -1273,15 +1293,16 @@ impl<P: Place + ?Sized> Led<'_, P> {
 
     /// What the trace calls `at`, which is below `p`'s place or `--root`; `None` outside both.
     fn name(&mut self, p: &str, at: &Path) -> Option<String> {
-        [self.base(p), self.base("")].into_iter().find_map(|(root, dir)| {
+        [p, ""].into_iter().find_map(|p| {
+            let (root, dir) = self.base(p);
             let rest = at.strip_prefix(&dir).ok()?.to_str()?;
             Some(if root.is_empty() || rest.is_empty() { format!("{root}{rest}") } else { format!("{root}/{rest}") })
         })
     }
 
     /// `to` from the directory `at`, each link on the way followed, the last one's too, and the first that
-    /// led out of `p`'s place.
-    fn walk(&mut self, p: &str, mut at: PathBuf, to: &Path, depth: usize) -> (PathBuf, Option<(PathBuf, PathBuf)>) {
+    /// led out of `p`'s place; for `p`, or a link on the way to it (`depth`).
+    fn walk(&mut self, p: &str, mut at: PathBuf, to: &Path, depth: usize) -> Walked {
         use std::path::Component::*;
         let mut by = None;
         for c in to.components() {
@@ -1299,16 +1320,20 @@ impl<P: Place + ?Sized> Led<'_, P> {
             }
             // on disk it has its name before the run, and what the trace made there is no link
             let disk = match self.name(p, &at) {
-                Some(n) => match self.names.input(&n) {
-                    Some(_) if self.names.in_made(&n) => continue,
-                    Some(was) if was != n => self.place.at(&was),
-                    Some(_) => at.clone(),
-                    None => continue,
-                },
+                Some(n) => {
+                    if n != p {
+                        self.passed.entry(n.clone()).or_default().push(p.to_string());
+                    }
+                    match self.names.input(&n) {
+                        Some(_) if self.names.in_made(&n) => continue,
+                        Some(was) if was != n => self.place.at(&was),
+                        Some(_) => at.clone(),
+                        None => continue,
+                    }
+                }
                 None => at.clone(),
             };
             let Ok(target) = std::fs::read_link(&disk) else { continue };
-            self.linked = true;
             // a loop of links, which the op finds too
             if depth == 40 {
                 continue;
@@ -1322,9 +1347,9 @@ impl<P: Place + ?Sized> Led<'_, P> {
         (at, by)
     }
 
-    /// Where `p`'s directory is, or `p` itself when it is one (`dir`), walked once.
-    fn dir(&mut self, p: &str) -> (PathBuf, Option<(PathBuf, PathBuf)>) {
-        if let Some(d) = self.dirs.get(p) {
+    /// Where `p` leads, walked once.
+    fn leads(&mut self, p: &str) -> Walked {
+        if let Some(d) = self.walked.get(p) {
             return d.clone();
         }
         let (root, base) = self.base(p);
@@ -1332,91 +1357,149 @@ impl<P: Place + ?Sized> Led<'_, P> {
             (base, None)
         } else {
             let (up, n) = p.rsplit_once('/').unwrap_or(("", p));
-            let (at, by) = self.dir(up);
+            let (at, by) = self.leads(up);
             let (at, here) = self.walk(p, at, Path::new(n), 0);
             (at, by.or(here))
         };
-        self.dirs.insert(p.to_string(), d.clone());
+        self.walked.insert(p.to_string(), d.clone());
         d
     }
 
     /// Refuses a change of `p`, by a call that returned `ret` in the trace, that a link leads out of `p`'s
-    /// place. `last`: the call follows a link at `p` itself.
-    fn check(&mut self, tf: &TraceFile, p: &str, last: bool, ret: &Ret) -> Result<()> {
+    /// place; else its name by where it is. `last`: the call follows a link at `p` itself.
+    fn check(&mut self, tf: &TraceFile, p: &str, last: bool, ret: &Ret) -> Result<Option<String>> {
         if self.place.object(p).is_some() || p == self.base(p).0 {
-            return Ok(());
+            return Ok(None);
         }
         let (up, n) = p.rsplit_once('/').unwrap_or(("", p));
-        let (at, by) = self.dir(up);
+        let (mut at, mut by) = self.leads(up);
+        at.push(n);
+        let mut name = self.name(p, &at);
         // a link the trace removed is not followed: the two calls are on one path, so in order
-        let last = last && !self.names.input(p).is_some_and(|was| self.gone.contains(&was));
-        let (at, here) = if last { self.walk(p, at, Path::new(n), 0) } else { (at.join(n), None) };
-        if self.name(p, &at).is_some() {
-            return Ok(());
+        if let Some(was) = name.as_ref().filter(|_| last).and_then(|n| self.names.input(n)).filter(|was| !self.gone.contains(was)) {
+            // nor is any at a path of `creates` by its name before the run: none may be there, or the clean removes it
+            if !self.made.contains(was.as_str()) && !(name.as_ref() == Some(&was) && self.made.contains(p)) {
+                (at, by) = self.leads(p);
+                name = self.name(p, &at);
+            }
+        }
+        if name.is_some() {
+            return Ok(name);
         }
         // one refused then, that what is there refuses again, changes nothing
         if let Ret::Err(e) = ret {
             let there = std::fs::symlink_metadata(&at).is_ok();
             if e.iter().any(|e| e == if there { "EEXIST" } else { "ENOENT" }) {
-                return Ok(());
+                return Ok(None);
             }
         }
-        let (link, to) = by.or(here).unwrap_or_default();
+        let (link, to) = by.unwrap_or_default();
         bail!(
-            "trace `{}`: {p} is {}, which the replay would change, and a link leads out of {} to it: {} is a symbolic link to {}, which a copy of the tree (`cp -a`) holds as it was, so the files behind it are the original's. Nothing was changed. Put a copy of what it leads to in the link's place, or a relative link to somewhere inside (what the trace only reads through such a link may stay as it is)",
+            "trace `{}`: {p} is {}, which the replay would change, and a link leads out of {} to it: {} is a symbolic link to {}. In a copy of the tree (`cp -a`) such a link still leads to the original's files, so the run is refused, with nothing changed yet. Put a copy of what it leads to in the link's place, or a relative link to somewhere inside; or, for the replay to write there, declare a namespace in the abstract with that directory of the trace as its root and give --endpoint NAME=DIR, DIR an empty directory there, where the trace needs nothing that was in it. What the trace only reads through such a link may stay as it is",
             tf.name, at.display(), if self.base(p).0.is_empty() { "--root".to_string() } else { format!("the endpoint of {}", self.base(p).0) }, link.display(), to.display()
         )
     }
 
-    /// Names changed: what was walked through them is walked again.
-    fn changed(&mut self, names: &[&str]) {
-        if self.linked || names.iter().any(|n| self.dirs.contains_key(*n)) {
-            self.dirs.clear();
+    /// The name changed: what was walked by it is walked again when next asked for.
+    fn changed(&mut self, name: &str) {
+        for p in self.passed.remove(name).into_iter().flatten().chain([name.to_string()]) {
+            self.walked.remove(&p);
+            for k in Names::tree(|r| self.walked.range(r).map(|(k, _)| k).collect(), &p) {
+                self.walked.remove(&k);
+            }
         }
+    }
+
+    /// One execution of `tf`, from the names as they stand.
+    fn pass(&mut self, tf: &'p TraceFile) -> Result<()> {
+        self.made = tf.made().map(String::as_str).collect();
+        let changing = |op: &LineOp| matches!(op, LineOp::Write { .. } | LineOp::Ftruncate { .. } | LineOp::Fallocate { .. });
+        let written: HashSet<usize> = tf.lines.iter().flat_map(|l| l.op.members()).filter(|op| changing(op)).filter_map(LineOp::fd).collect();
+        for op in tf.lines.iter().flat_map(|l| l.op.members()) {
+            match op {
+                LineOp::Open { fd, path, flags, ret, .. } if written.contains(fd) || flags.iter().any(|f| matches!(f, OpenFlag::CREAT | OpenFlag::TRUNC)) => {
+                    if let (Some(n), Ret::Int(_)) = (self.check(tf, path, follows(op), ret)?, ret) {
+                        self.absent.remove(&n);
+                    }
+                }
+                LineOp::Truncate { path, ret, .. } => {
+                    self.check(tf, path, true, ret)?;
+                }
+                LineOp::Unlink { path, ret } => {
+                    if let (Some(n), Ret::Int(_)) = (self.check(tf, path, false, ret)?, ret) {
+                        self.gone.extend(self.names.input(&n));
+                        self.absent.insert(n);
+                    }
+                }
+                LineOp::Rmdir { path, ret } => {
+                    self.check(tf, path, false, ret)?;
+                }
+                LineOp::Mkdir { path, ret, .. } => {
+                    if let (Some(n), Ret::Int(_)) = (self.check(tf, path, false, ret)?, ret) {
+                        self.names.make(&n);
+                        self.changed(&n);
+                        self.absent.remove(&n);
+                    }
+                }
+                LineOp::Rename { path, to, ret } => {
+                    let (from, to) = (self.check(tf, path, false, ret)?, self.check(tf, to, false, ret)?);
+                    if let (Some(from), Some(to), Ret::Int(_)) = (from, to, ret) {
+                        if from != to && !self.absent.contains(&from) {
+                            self.names.rename(&from, &to);
+                            self.names.make(&from);
+                            self.changed(&from);
+                            self.changed(&to);
+                            self.absent.remove(&to);
+                            self.absent.insert(from);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
     }
 }
 
-/// Every path the trace changes, and every one `clean` would remove, is below `--root`, or the endpoint of
+/// Whether the op follows a link that is its path's last name.
+fn follows(op: &LineOp) -> bool {
+    match op {
+        LineOp::Open { flags, .. } => !flags.contains(&OpenFlag::NOFOLLOW) && !(flags.contains(&OpenFlag::CREAT) && flags.contains(&OpenFlag::EXCL)),
+        LineOp::Stat { .. } | LineOp::Access { .. } | LineOp::Truncate { .. } => true,
+        _ => false,
+    }
+}
+
+/// Every path a trace changes, and every one `clean` would remove, is below `--root`, or the endpoint of
 /// the name it falls under, by where the file system's links lead and not by its spelling (RC12); refused
 /// by the link that leads out. On every host, before any removes or makes anything.
-pub fn check_links(tf: &TraceFile, place: &(impl Place + ?Sized)) -> Result<()> {
-    let mut led = Led { place, names: Names::default(), gone: HashSet::new(), dirs: HashMap::new(), linked: false, bases: HashMap::new() };
-    // one that is not there is not removed, and is made by a line below
-    for p in tf.made() {
-        led.check(tf, p, false, &Ret::Err(vec!["ENOENT".to_string()]))?;
+pub fn check_links(ast: &Ast, traces: &[&Arc<TraceFile>], place: &(impl Place + ?Sized)) -> Result<()> {
+    for tf in traces {
+        let mut led = Led::new(place);
+        // one that is not there is not removed, and is made by a line below
+        for p in tf.made() {
+            led.check(tf, p, false, &Ret::Err(vec!["ENOENT".to_string()]))?;
+        }
+        led.pass(tf)?;
     }
-    let changing = |op: &LineOp| matches!(op, LineOp::Write { .. } | LineOp::Ftruncate { .. } | LineOp::Fallocate { .. });
-    let written: HashSet<usize> = tf.lines.iter().flat_map(|l| l.op.members()).filter(|op| changing(op)).filter_map(LineOp::fd).collect();
-    for op in tf.lines.iter().flat_map(|l| l.op.members()) {
-        match op {
-            LineOp::Open { fd, path, flags, ret, .. } if written.contains(fd) || flags.iter().any(|f| matches!(f, OpenFlag::CREAT | OpenFlag::TRUNC)) => {
-                led.check(tf, path, !flags.contains(&OpenFlag::NOFOLLOW) && !(flags.contains(&OpenFlag::CREAT) && flags.contains(&OpenFlag::EXCL)), ret)?
+    // a link one execution moves is at its new name for those that may come after it: the trace itself in
+    // a loop, one further on in its actor, and any of another actor
+    let nodes: Vec<_> = nodes(ast).into_iter().filter_map(|(file, _, actor, again)| Some((traces.iter().find(|t| t.name == file)?, actor, again))).collect();
+    for (i, (mover, actor, again)) in nodes.iter().enumerate().filter(|(_, n)| !n.0.brought.is_empty()) {
+        let mut led = Led::new(place);
+        led.pass(mover)?;
+        // until no name moves further
+        for _ in 0..if *again { 8 } else { 0 } {
+            let before = led.names.from.clone();
+            led.pass(mover)?;
+            if led.names.from == before {
+                break;
             }
-            LineOp::Truncate { path, ret, .. } => led.check(tf, path, true, ret)?,
-            LineOp::Unlink { path, ret } => {
-                led.check(tf, path, false, ret)?;
-                if let Ret::Int(_) = ret {
-                    led.gone.extend(led.names.input(path));
-                }
+        }
+        for (j, (tf, a, g)) in nodes.iter().enumerate().skip(i + 1).chain(nodes.iter().enumerate().take(i)) {
+            if j > i || a != actor || *again && *g {
+                led.pass(tf)?;
             }
-            LineOp::Rmdir { path, ret } => led.check(tf, path, false, ret)?,
-            LineOp::Mkdir { path, ret, .. } => {
-                led.check(tf, path, false, ret)?;
-                if let Ret::Int(_) = ret {
-                    led.names.make(path);
-                    led.changed(&[path]);
-                }
-            }
-            LineOp::Rename { path, to, ret } => {
-                led.check(tf, path, false, ret)?;
-                led.check(tf, to, false, ret)?;
-                if matches!(ret, Ret::Int(_)) && path != to {
-                    led.names.rename(path, to);
-                    led.names.make(path);
-                    led.changed(&[path, to]);
-                }
-            }
-            _ => {}
         }
     }
     Ok(())

@@ -3528,7 +3528,9 @@ trace's root is the application's own data, which the runner never empties. Befo
 (2027-01-01, RC12), on every host, the symbolic links under the root are followed for every path the trace changes (an `unlink`,
 `rmdir`, `mkdir`, `truncate`, both names of a `rename`, an open with `CREAT` or `TRUNC` or that is written to) and every path of `creates` that is
 there: one that a link puts outside `--root`, or the endpoint of the name it falls under, is refused, by the link and where it leads. `cp -a` copies a
-person's `ck -> /scratch/ck` as it is, and a replay on the copy removed the original's checkpoints through it. A link the trace renames is followed at its new name; one that
+person's `ck -> /scratch/ck` as it is, and a replay on the copy removed the original's checkpoints through it. A link the trace renames is followed at its new name, by the executions after it too: the trace's own
+next in a loop, one further on in its actor, and any of another actor. With several hosts every host's links are looked at before rank 0 removes anything. For a replay to write where such a link
+leads on purpose, declare a namespace with that directory as its root and give it an `--endpoint`, an empty directory there. A link that
 stays inside, a `--root` that is a link itself, a link that is itself renamed or removed, and reads through any link are not refused. Since 2026-12-31 a listed
 directory is removed only once it is empty: one that still holds anything not listed stays, and the run is refused
 by its name; until then all that was in it went too. Whatever refuses the run for what is under the root is looked for

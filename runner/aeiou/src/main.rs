@@ -2804,8 +2804,12 @@ fn run_connected(
         v.sort_by(|x, y| x.name.cmp(&y.name));
         v
     };
-    for t in &traces {
-        aeiou::trace::check_links(t, &opts)?;
+    let hosts = tcp.map(|tcp| aeiou::datagen::Hosts { tcp, server });
+    let rounds = aeiou::datagen::Rounds::new(hosts.as_ref());
+    if !traces.is_empty() {
+        aeiou::trace::check_links(&loaded.ast, &traces, &opts)?;
+        // and every host's are right before rank 0 removes anything
+        aeiou::state::Talk::round(&rounds, serde_json::json!({}))?;
     }
     // each marked as this run's before it is looked at; given back as it was should the gate not
     // open; before the cold start, so that no directory is warm for them
@@ -2846,8 +2850,6 @@ fn run_connected(
         }
     }
     // after the roots are emptied, so what --clean-namespaces freed counts as free
-    let hosts = tcp.map(|tcp| aeiou::datagen::Hosts { tcp, server });
-    let rounds = aeiou::datagen::Rounds::new(hosts.as_ref());
     space_gate(a, &loaded.ast, model, &opts, &aborted, tcp, &rounds, out, doc)?;
     // the directories rank 0 has made, looked for by every host: one whose storage is another's
     // would write its share there, and the run be called valid (RC6)
