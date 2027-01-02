@@ -4193,15 +4193,16 @@ mod tests {
             assert_eq!(redacted(n, &mut HashMap::new()), n);
         }
         let mut seen = HashMap::new();
-        assert_eq!(redacted("p?sv=1&sig=a%2F/q?X-Amz-Signature=t&b=1", &mut seen), "p?sv=1&sig=REDACTED-1/q?X-Amz-Signature=REDACTED-2&b=1");
-        assert_eq!(redacted("z/p?sv=1&sig=a%2F", &mut seen), "z/p?sv=1&sig=REDACTED-1");
+        assert_eq!(redacted("p?sv=1&sig=aB3%2F5fGh7kLmN9pQ%3D/q?X-Amz-Signature=t&b=1", &mut seen), "p?sv=1&sig=REDACTED-1/q?X-Amz-Signature=REDACTED-2&b=1");
+        assert_eq!(redacted("z/p?sv=1&sig=aB3%2F5fGh7kLmN9pQ%3D", &mut seen), "z/p?sv=1&sig=REDACTED-1");
     }
 
-    /// What signs a URL, of AWS's two versions, CloudFront's, Google's two, and Azure's SAS, is taken
-    /// out of a file's name, and a name's own words are not (the attack on RC13's fix: `doc?key=17`
-    /// was, and a replay of the export looked for a file that was not there).
+    /// What signs a URL, of AWS's two versions, CloudFront's, and Google's two, is taken out of a
+    /// file's name, and so is the long value of a credential's parameter (the attacks on RC13's fix:
+    /// a token of GitHub's, an Azure SAS's `sig`); a name's own words, numbers, and short values are
+    /// not (`doc?key=17` was, and a replay of the export looked for a file that was not there).
     #[test]
-    fn only_what_signs_a_url_is_taken_out_of_a_name() {
+    fn only_what_lets_its_holder_in_is_taken_out_of_a_name() {
         for (name, want) in [
             ("k?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=A%2F1&X-Amz-Date=2&X-Amz-Expires=60&X-Amz-SignedHeaders=host&X-Amz-Signature=ab", "k?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=R&X-Amz-Date=2&X-Amz-Expires=60&X-Amz-SignedHeaders=host&X-Amz-Signature=R"),
             ("k?x-amz-security-token=t%2F&versionId=3", "k?x-amz-security-token=R&versionId=3"),
@@ -4211,7 +4212,21 @@ mod tests {
             ("k?Policy=p&Signature=s&Key-Pair-Id=K", "k?Policy=p&Signature=R&Key-Pair-Id=R"),
             ("k?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=a%40b&X-Goog-Date=2&X-Goog-Expires=9&X-Goog-SignedHeaders=host&X-Goog-Signature=ab", "k?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=R&X-Goog-Date=2&X-Goog-Expires=9&X-Goog-SignedHeaders=host&X-Goog-Signature=R"),
             ("k?GoogleAccessId=a%40b&Expires=1&Signature=s", "k?GoogleAccessId=R&Expires=1&Signature=R"),
-            ("k?sv=2024-11-04&se=2027-01-02T00%3A00%3A00Z&sr=b&sp=r&sig=a%2Fb%3D", "k?sv=2024-11-04&se=2027-01-02T00%3A00%3A00Z&sr=b&sp=r&sig=R"),
+            ("k?sv=2024-11-04&se=2027-01-02T00%3A00%3A00Z&sr=b&sp=r&sig=qWeRtYuIoP1234567890asdfgh%3D", "k?sv=2024-11-04&se=2027-01-02T00%3A00%3A00Z&sr=b&sp=r&sig=R"),
+            ("install.sh?token=GHSAT0AAAAAACX7Q2VJ5B9ZK3M", "install.sh?token=R"),
+            ("1?token=9f86d081884c7d659a2feaa0c55ad015", "1?token=R"),
+            ("1?type=Model&format=SafeTensor&token=9f86d081884c7d659a2feaa0c55ad015.1", "1?type=Model&format=SafeTensor&token=R"),
+            ("f.zip?private_token=9f86d081884c7d659a2feaa0c55ad015", "f.zip?private_token=R"),
+            ("f?access_token=GHSAT0AAAAAACX7Q2VJ5B9ZK3M&b=1", "f?access_token=R&b=1"),
+            ("f?Authorization=4_002a1b_01b2c3_d4e5f6_acct_Zk9Qw", "f?Authorization=R"),
+            ("f?x-oss-signature-version=OSS4-HMAC-SHA256&x-oss-credential=LTAI5tAbCd%2F20270101&x-oss-date=20270101T000000Z&x-oss-signature=9f86d081884c7d659a2feaa0c55ad015", "f?x-oss-signature-version=OSS4-HMAC-SHA256&x-oss-credential=R&x-oss-date=20270101T000000Z&x-oss-signature=R"),
+            ("f?q-sign-algorithm=sha1&q-ak=AKIDa1B2c3D4e5F6g7H8&q-sign-time=1;2&q-signature=9f86d081884c7d659a2feaa0c55ad015", "f?q-sign-algorithm=sha1&q-ak=R&q-sign-time=1;2&q-signature=R"),
+            ("f?X-Tos-Credential=AKLTa1B2c3D4e5F6g7&X-Tos-Security-Token=GHSAT0AAAAAACX7Q2VJ5B9ZK3M&X-Tos-Signature=9f86d081884c7d659a2feaa0c55ad015", "f?X-Tos-Credential=R&X-Tos-Security-Token=R&X-Tos-Signature=R"),
+            ("f?OSSAccessKeyId=LTAI5t&Expires=17&Signature=a1B2c3D4e5F6g7H8%2BiJ%3D", "f?OSSAccessKeyId=LTAI5t&Expires=17&Signature=R"),
+            ("f?api_key=sk-proj-a1B2c3D4e5F6&apiKey=550e8400-e29b-41d4-a716-446655440000", "f?api_key=R&apiKey=R"),
+            ("f?key=AIzaSyA1b2C3d4E5f6G7h8", "f?key=R"),
+            ("f?password=correcthorsebatterystaple&client%5Fsecret=9f86d081884c7d659a2feaa0c55ad015", "f?password=R&client%5Fsecret=R"),
+            ("f?token=QwErTyUiOpAsDfGhJkLz", "f?token=R"),
             ("k?a=1?X-Amz-Signature=ab", "k?a=1?X-Amz-Signature=R"),
         ] {
             assert_eq!(redacted(name, &mut HashMap::new()), want.replace("=R", "=REDACTED-1"));
@@ -4219,6 +4234,8 @@ mod tests {
         for name in [
             "index.php?author=3", "doc?key=17", "img?monkey=1", "p?keyword=cat", "q?code=7", "a?b%20c=1", "tokenizer?authorized=1", "r?session=4", "what?", "part?versionId=3", "f?token=ab&b=1",
             "f?secret=1&password=2", "doc?sig=3", "paper?signature=none", "f?Expires=9", "f?AWSAccessKeyId=A", "f?X-Amz-Date=2&X-Amz-Expires=3", "f?x-amz-meta-key=1", "f?max-keys=1", "s3?next=Signature", "X-Amz-Signature=ab",
+            "t?token=5", "w?sp=1&sig=2", "doc?key=1234567890123456789", "doc?key=2026-12-31T00:00:00", "s?key=train-images-0001-of-1024", "s?key=train.part0001.Images.tar", "p?key=international-business-machines", "p?monkey=capuchin",
+            "f?versionId=3sL4kqtJlcpXroDTDmJ.rmSpXd3dIbrHY.MTRCxf3vjVBH40Nr8X8gdRQBpUMLUo", "f?etag=9f86d081884c7d659a2feaa0c55ad015",
         ] {
             assert_eq!(redacted(name, &mut HashMap::new()), name);
         }

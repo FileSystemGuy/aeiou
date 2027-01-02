@@ -114,8 +114,11 @@ where the trace has named no working directory (`relative_paths_skipped`; `-y` n
 `AT_FDCWD`, and since 2026-12-30 it is the directory of the calls that print none, `rename("a", "b")`). A byte of a name that is no UTF-8 is written `\xff`, in its hex, so names that differ
 there stay apart; the names are counted (`names_not_utf8`), and a replay that reads such a file
 needs it under the name as written. A name that holds a secret of a URL's (since 2027-01-01: a download that `wget` without `-O` named after a
-presigned URL, `x.tar?...&Signature=...`; only the parameters that sign a URL of AWS's, CloudFront's, Google's, or an Azure SAS's count, so `doc?key=17` stays) is read with `REDACTED-N` for each, `N` the name's own, so two
-names stay two; they are counted (`names_redacted`), and `export` warns, a replay needing such a file so named. The position of a sequential `read` or `write` is tracked per open file
+presigned URL, `x.tar?...&Signature=...`, or one with a token, `install.sh?token=...`) is read with `REDACTED-N` for each, `N` the name's own, so two
+names stay two; they are counted (`names_redacted`), and `export` warns. What is taken is the value of a parameter that signs a URL
+(AWS's, CloudFront's, Google's), and of one whose name ends as a credential's does (`token`, `key`, `signature`, `sig`, `authorization`,
+`password`, `secret`, ...) where it is 16 characters or more and not words and numbers alone: `doc?key=17` stays. A replay that reads such a
+file needs it under the name as written, and is refused without it: give it a hard link to the file, or a copy, so named. The position of a sequential `read` or `write` is tracked per open file
 description from `open`, `lseek`, and the bytes each call moved, shared by `dup`ed
 descriptors, by threads, and across `fork`, and kept whatever the file's name does while it is
 open (a rename of it or of a directory above it, an unlink); a file renamed out of the root is
@@ -547,7 +550,7 @@ position (`login X`, `-u USER:X`, `-pX`), under a name that says nothing (an opt
 beginning with `-` after an option, as a bare word after a bare name (`password X`), or before
 its name, is not
 recognized: `--argv none` keeps the program's name alone. A file's name is left in `trace.txt` as it is: where one holds
-what signs a URL the capture warns, `trace.secret_in_a_name` in the record, and the digest and the export
+what signs a URL, or a token, the capture warns, `trace.secret_in_a_name` in the record, and the digest and the export
 write `REDACTED-N` in its place. `--convert DIR` writes `trace.txt` again from `syscalls.bin`
 (and `requests.jsonl` from `requests.bin`). It needs
 root, or the file capabilities `cap_bpf,cap_perfmon` (`cap_sys_admin` before Linux 5.8) granted

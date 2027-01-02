@@ -474,6 +474,19 @@ fn a_missing_input_is_said_to_be_perhaps_a_links() {
     }
 }
 
+/// An input whose name an export wrote without its secret is under its own name on the disk: the
+/// refusal says what to do (RC13).
+#[test]
+fn a_missing_input_whose_name_held_a_secret_says_to_give_the_file_the_written_name() {
+    let d = tmpdir("redacted-name");
+    for (name, want) in [("f?token=REDACTED-1", true), ("f?token=5", false)] {
+        let p = abstract_with(&d, &format!("{{\"aeiou_trace\":1,\"lanes\":1,\"creates\":[]}}\n{{\"lane\":0,\"op\":\"stat\",\"path\":\"{name}\"}}\n"), Some(1));
+        let (loaded, _) = leaked(&p, 1);
+        let e = aeiou::trace::check_root(loaded.traces.get("t.jsonl").unwrap(), &d, true).unwrap_err().to_string();
+        assert!(e.contains("must be under --root") && e.contains("a hard link to the file, or a copy, under the name as written") == want, "{e}");
+    }
+}
+
 /// A trace that takes away what it did not make says so before the dry run and the run, once, with
 /// how many such paths and the first (RC7); one that takes only its own says nothing.
 #[test]
