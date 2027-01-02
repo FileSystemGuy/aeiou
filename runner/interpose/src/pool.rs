@@ -22,6 +22,16 @@ impl Buffer {
     pub fn take() -> Option<Buffer> {
         (0..COUNT).find(|&i| !TAKEN[i].load(Ordering::Relaxed) && !TAKEN[i].swap(true, Ordering::Acquire)).map(Buffer)
     }
+
+    /// Its number, the buffer held on past this call until `kept` has it back.
+    pub fn keep(self) -> usize {
+        std::mem::ManuallyDrop::new(self).0
+    }
+
+    /// The buffer `keep` gave the number of, once.
+    pub fn kept(number: usize) -> Buffer {
+        Buffer(number)
+    }
 }
 
 impl std::ops::Deref for Buffer {
@@ -55,7 +65,9 @@ mod tests {
             b.fill(i as u8);
         }
         assert!(all.iter().enumerate().all(|(i, b)| b.iter().all(|&x| x == i as u8)));
-        all.pop();
+        let n = all.pop().unwrap().keep();
+        assert!(Buffer::take().is_none(), "kept is not given back");
+        assert_eq!(Buffer::kept(n)[0], n as u8);
         assert!(Buffer::take().is_some());
     }
 }

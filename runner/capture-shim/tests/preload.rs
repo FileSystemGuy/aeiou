@@ -405,6 +405,33 @@ return 0; }";
     assert_eq!(alike("closed", body), ["GET /k0 HTTP/1.1", "GET /k1 HTTP/1.1", "GET /kept HTTP/1.1", "GET /k2 HTTP/1.1"]);
 }
 
+/// Requests sent with `Expect`, one after another on a connection, each answer read `k` bytes a
+/// call by each kind of call, its body too: each answer is seen once, be it a last one at once
+/// (200, 403 and 503 with a body that looks like an answer) or a `100` and then a last one. After
+/// each, a `GET` with no `Expect` read whole, then its body, a byte a call, full of answers: that is
+/// not searched. Last, connections closed in the middle of a head, more than there are buffers.
+#[test]
+fn the_answer_to_a_request_that_expects_one_is_seen_in_pieces_of_any_size() {
+    let body = "static ssize_t in(int how, int s, char *b, size_t n) { struct iovec v[2] = {{b, n / 2}, {b + n / 2, n - n / 2}}; struct msghdr m = {.msg_iov = v, .msg_iovlen = 2};\n\
+switch (how) { case 0: return read(s, b, n); case 1: return recv(s, b, n, 0); case 2: return recvfrom(s, b, n, 0, 0, 0); case 3: return readv(s, v, 2); default: return recvmsg(s, &m, 0); } }\n\
+#define OK \"HTTP/1.1 200 OK\\r\\nContent-Length: 0\\r\\n\\r\\n\"\n#define GO \"HTTP/1.1 100 Continue\\r\\n\\r\\n\"\n#define BODY \"HTTP/1.1 299 no\\r\\n\\r\\n\"\n\
+#define PUT \"PUT /k HTTP/1.1\\r\\nHost: h\\r\\nexpect: 100-continue\\r\\nContent-Length: 0\\r\\n\\r\\n\"\n\
+static const char *ans[] = {OK, \"HTTP/1.1 403 Forbidden\\r\\nContent-Length: 19\\r\\n\\r\\n\" BODY, GO OK, GO GO \"HTTP/1.1 503 Slow Down\\r\\nContent-Length: 19\\r\\n\\r\\n\" BODY};\n\
+static int all(int how, int s, int k, int n) { char b[4096]; for (int r; n > 0; n -= r) { r = in(how, s, b, k < n ? k : n); if (r <= 0) return 1; } return 0; }\n\
+int main(void) { start(); int c, s = conn(&c); char z[4096]; if (sizeof BODY != 20) return 9;\n\
+for (int how = 0; how < 5; how++) for (int k = 1; k < 7; k = 2 * k + (k < 2)) for (int i = 0; i < 4; i++) { int n = strlen(ans[i]), g = strlen(\"HTTP/1.1 200 OK\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n\");\n\
+if (send(s, PUT, sizeof PUT - 1, 0) < 0 || send(c, ans[i], n, 0) != n || all(how, s, k, n)) return 1;\n\
+if (send(s, H(\"get\"), 30, 0) != 30 || send(c, \"HTTP/1.1 200 OK\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n\" BODY BODY, g + 38, 0) != g + 38 || all(how, s, g, g) || all(how, s, 1, 38)) return 2; }\n\
+for (int i = 0; i < 200; i++) { int d, t = conn(&d); if (send(t, PUT, sizeof PUT - 1, 0) < 0 || send(d, OK, 9, 0) != 9 || all(0, t, 1, 9)) return 3; if (i % 2) close(t); else dup2(s, t); close(d); }\n\
+if (send(s, PUT, sizeof PUT - 1, 0) < 0 || send(c, \"HTTP/1.1 201 Created\\r\\n\\r\\n\", 24, 0) != 24 || all(0, s, 1, 24)) return 4; puts(\"done\"); return 0; }";
+    let (put, get, ok, go) = ("PUT /k HTTP/1.1", "GET /get HTTP/1.1", "HTTP/1.1 200 OK", "HTTP/1.1 100 Continue");
+    let round = [put, ok, get, ok, put, "HTTP/1.1 403 Forbidden", get, ok, put, go, ok, get, ok, put, go, go, "HTTP/1.1 503 Slow Down", get, ok];
+    let mut want: Vec<String> = round.repeat(15).iter().map(|s| s.to_string()).collect();
+    want.extend(vec![put.to_string(); 201]);
+    want.push("HTTP/1.1 201 Created".into());
+    assert_eq!(alike("expect", body), want);
+}
+
 /// A client that discards each answer's body with `MSG_TRUNC`, which leaves the buffer as it
 /// was, the answer's head in it: no answer more, and the next head is where it is due.
 #[test]

@@ -615,6 +615,73 @@ for name, sent, read in ((b's-5', 99, 1), (b't-6', 99, 65536), (b'u-7', 1, 65536
     assert!(said.contains("WARNING: requests.jsonl: 1 answer(s) whose head was not seen"), "{said}");
 }
 
+/// botocore's way with a PUT sent with `Expect: 100-continue` (`awsrequest.py`): its status line
+/// read from an unbuffered file, a byte a call, and, where that is no `100`, the rest of the
+/// answer from a buffered one. Over HTTP and through a shared libssl, one connection each: an
+/// empty object's 200, a 403 and a 503 before the body, whose own bytes look like an answer, a
+/// `100` and then the answer, and an answer that arrives a byte at a time; every one is its own
+/// request's, a GET's after them too, and the export makes the empty object.
+#[test]
+fn an_answer_botocore_reads_a_byte_at_a_time_is_its_request_s() {
+    let script = r#"import ssl, subprocess
+crt, key = [os.path.join(os.path.dirname(os.path.abspath(__file__)), n) for n in ('c.pem', 'k.pem')]
+subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-subj', '/CN=localhost', '-days', '1', '-keyout', key, '-out', crt], check=True, capture_output=True)
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(crt, key)
+fake = b'HTTP/1.1 299 no\r\n\r\n'
+def serve(c):
+    f = c.makefile('rb')
+    while line := f.readline():
+        target = line.split()[1]; n = 0
+        while (h := f.readline()) != b'\r\n':
+            if h.lower().startswith(b'content-length:'): n = int(h.split(b':')[1])
+        if b'/go' in target: c.sendall(b'HTTP/1.1 100 Continue\r\n\r\n'); f.read(n)
+        if b'/no' in target: r = head(target, target[-3:] + b' No', len(fake)) + fake
+        elif b'/get' in target: r = head(target, n=100000 * len(fake)) + fake * 100000
+        else: r = head(target, n=0)
+        for i in range(0, len(r), 1 if b'slow' in target else len(r)): c.sendall(r[i:i + 1] if b'slow' in target else r)
+def accept():
+    for i in range(2):
+        c = srv.accept()[0]; c.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        serve(ctx.wrap_socket(c, server_side=True) if i else c)
+threading.Thread(target=accept, daemon=True).start()
+for tls in (False, True):
+    s = socket.create_connection(('127.0.0.1', port))
+    if tls: s = ssl._create_unverified_context().wrap_socket(s)
+    for name, body in (('_SUCCESS', b''), ('no-403', b'x' * 50), ('go', b'x' * 50), ('no-503', b'x' * 50), ('slow', b''), ('go-slow', b'x' * 50), ('last', b'')):
+        s.sendall(f'PUT /b/{name}{int(tls)} HTTP/1.1\r\nHost: h\r\nExpect: 100-continue\r\nContent-Length: {len(body)}\r\n\r\n'.replace('no-4031', 'no1-403').replace('no-5031', 'no1-503').replace('no-4030', 'no0-403').replace('no-5030', 'no0-503').encode())
+        raw = s.makefile('rb', 0); line = raw.readline()
+        if b' 100 ' in line:
+            while raw.readline() != b'\r\n': pass
+            s.sendall(body)
+        raw.close(); f = s.makefile('rb')
+        if b' 100 ' in line: f.readline()
+        n = 0
+        while (h := f.readline()) != b'\r\n':
+            if h.startswith(b'Content-Length:'): n = int(h.split(b':')[1])
+        assert len(f.read(n)) == n; f.close()
+    s.sendall(f'GET /b/get{int(tls)} HTTP/1.1\r\nHost: h\r\n\r\n'.encode()); f = s.makefile('rb')
+    while f.readline() != b'\r\n': pass
+    assert len(f.read(100000 * len(fake))) == 100000 * len(fake)
+    f.close(); s.close()
+"#;
+    let (d, rec, q, _) = python("bytewise", script, &[]);
+    let names: Vec<String> = (0..2).flat_map(|t| [format!("/b/_SUCCESS{t}"), format!("/b/no{t}-403"), format!("/b/go{t}"), format!("/b/no{t}-503"), format!("/b/slow{t}"), format!("/b/go-slow{t}"), format!("/b/last{t}"), format!("/b/get{t}")]).collect();
+    let want: Vec<(&str, Option<&str>)> = names.iter().map(|n| (n.as_str(), Some(n.as_str()))).collect();
+    assert_eq!(answers(&q), want, "{}", rec["requests"]);
+    for q in &q {
+        let (t, status) = (q["target"].as_str().unwrap(), q["status"].as_u64().unwrap());
+        assert_eq!(status, if t.ends_with("-403") { 403 } else if t.ends_with("-503") { 503 } else { 200 }, "{q}");
+        assert_eq!((q["truncated"].as_bool(), q["via"].as_str()), (Some(false), Some(if t.ends_with('1') || t.contains('1') { "ssl" } else { "socket" })), "{q}");
+    }
+    let r = &rec["requests"];
+    assert_eq!(["unanswered", "responses_unpaired", "heads_cut", "answers_not_seen", "requests_not_seen"].map(|k| r[k].as_u64()), [Some(0); 5], "{r}");
+    let out = d.join("t.jsonl");
+    let o = Command::new(bin()).args(["export", s(&d.join("cap")), "--root", "b", "-o", s(&out)]).output().unwrap();
+    assert!(o.status.success(), "{}", err(&o));
+    let head: Value = serde_json::from_str(std::fs::read_to_string(&out).unwrap().lines().next().unwrap()).unwrap();
+    assert!(head["creates"].as_array().unwrap().iter().any(|c| c == "_SUCCESS0"), "{head}");
+}
+
 /// A capture killed outright keeps its request log, which `--convert` makes `requests.jsonl` of;
 /// until then a reader says so, and a capture still running is not converted under its command.
 #[test]

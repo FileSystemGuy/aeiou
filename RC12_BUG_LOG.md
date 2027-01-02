@@ -170,3 +170,21 @@ each mending. A fix that moves a published number is not here until the user has
   store started again whose hits are exactly one file, or all of one field's files, is read as a
   restart (4 % of 2,668 random numbered stores), and the label's support says a restart, or a
   step that takes the last one's output.
+
+## 9. An empty object boto3 puts was recorded as unanswered, so a replay never made it
+
+- **Level:** S2, rare
+- **Where:** runner/capture-shim/src/lib.rs (seen, record, Carried.join),
+  runner/interpose/src/pool.rs (keep, kept)
+- **Found by:** Finder delete, finding 4
+- **Defect:** Botocore sends `put_object(Body=b'')` with `Expect: 100-continue` and reads the
+  answer's status line a byte a call; with no 100 before it (an empty body, an early 403 or 503)
+  the capture's library saw no head, so the request stood as unanswered and the export left the
+  key out.
+- **Fix:** After a request with `Expect`, and only then, the library joins the pieces of the
+  answer's head in one of its own buffers until the head is whole; a 100 or 103 leaves the next
+  answer awaited.
+- **Evidence:** Two tests that fail with the old library: the five receive calls a byte and
+  three at a time, and botocore's way over HTTP and TLS with the export. boto3 1.43.123 on
+  MinIO: 404 of 415 requests unanswered before, none after, and the replay made all 405 keys. A
+  64-byte read on a socket costs the same within the noise.

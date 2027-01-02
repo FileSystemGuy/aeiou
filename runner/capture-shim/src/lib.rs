@@ -194,6 +194,23 @@ pub fn body_length(dir: u8, head: &[u8]) -> Option<usize> {
     length
 }
 
+/// Whether the request `head` begins waits for an answer before its body (`Expect`), which
+/// botocore reads a byte a call, the status line of a last answer too.
+pub fn expects(head: &[u8]) -> bool {
+    head[..head.len().min(LOOK)].split(|&c| c == b'\n').skip(1).take_while(|l| !l.trim_ascii().is_empty()).any(|l| l.iter().position(|&c| c == b':').is_some_and(|i| named(&l[..i], &["expect"])))
+}
+
+/// Whether the answer `head` begins is one another follows (100, 103), not a last one.
+pub fn informational(head: &[u8]) -> bool {
+    head.get(9..12).is_some_and(|s| s[0] == b'1' && s != b"101")
+}
+
+/// Whether `data`, all that is here of an answer, may be a status line's beginning.
+pub fn may_go_on(data: &[u8]) -> bool {
+    let n = data.len().min(7);
+    data[..n] == b"HTTP/1."[..n]
+}
+
 #[cfg(not(test))]
 mod hooks {
     use super::*;
@@ -246,12 +263,61 @@ mod hooks {
         /// Where the message of the last head seen ends, 0 when that is not known: the next head
         /// is there, be it in the middle of what a call carries.
         next: [AtomicU64; 2],
+        /// The answer to a request that waits for one (`expects`): 0 when none is due, `DUE`
+        /// before its first byte, then what came of its head, less than all: a buffer's number
+        /// and 2, and above `HELD_BITS` its bytes. Whoever swaps it out has the buffer.
+        answer: AtomicU32,
     }
     const UNKNOWN: u64 = 1 << 63;
+    const DUE: u32 = 1;
+    const HELD_BITS: u32 = 8;
+
+    /// What a call's bytes are to an answer that is due.
+    enum Joined {
+        /// A part of its head, kept.
+        Part,
+        /// The rest of its head, with what came before: the bytes, and how many were before.
+        Head(Buffer, usize, usize),
+        /// Nothing to be joined: looked at by themselves.
+        No,
+    }
 
     impl Carried {
         const fn new() -> Carried {
-            Carried { bytes: [const { AtomicU64::new(0) }; 2], next: [const { AtomicU64::new(0) }; 2] }
+            Carried { bytes: [const { AtomicU64::new(0) }; 2], next: [const { AtomicU64::new(0) }; 2], answer: AtomicU32::new(0) }
+        }
+
+        /// `answer` put to `to`, the buffer it had given back, or returned with its bytes.
+        fn answer_is(&self, to: u32) -> Option<(Buffer, usize)> {
+            let was = self.answer.swap(to, Ordering::AcqRel);
+            (was > DUE).then(|| (Buffer::kept((was & ((1 << HELD_BITS) - 1)) as usize - 2), (was >> HELD_BITS) as usize))
+        }
+
+        /// `data` from `from` on, received while an answer is due: joined to what came of its
+        /// head, until that is whole or `LOOK` bytes.
+        fn join(&self, data: &Data, from: usize) -> Joined {
+            let (mut b, had) = match self.answer_is(0) {
+                Some(held) => held,
+                None => {
+                    // a first line whole in one call needs no joining
+                    let mut first = [0u8; 64];
+                    let n = data.copy(from, &mut first);
+                    if n < data.total() - from || !may_go_on(&first[..n]) || first[..n].contains(&b'\n') {
+                        return Joined::No;
+                    }
+                    let Some(b) = Buffer::take() else { return Joined::No };
+                    (b, 0)
+                }
+            };
+            let n = had + data.copy(from, &mut b[had..]);
+            if !may_go_on(&b[..n]) {
+                return Joined::No;
+            }
+            if n < LOOK && !b[had.saturating_sub(3)..n].windows(4).any(|w| w == b"\r\n\r\n") {
+                drop(self.answer_is((n as u32) << HELD_BITS | (b.keep() as u32 + 2)));
+                return Joined::Part;
+            }
+            Joined::Head(b, n, had)
         }
 
         fn is(&self, dir: u8) -> Option<u64> {
@@ -265,6 +331,7 @@ mod hooks {
         fn set(&self, n: u64) {
             self.bytes.iter().for_each(|c| c.store(n, Ordering::Relaxed));
             self.next.iter().for_each(|c| c.store(0, Ordering::Relaxed));
+            drop(self.answer_is(0));
         }
 
         /// How far into what is carried now the next head is, if it is known.
@@ -402,6 +469,18 @@ mod hooks {
             }
         }
 
+        /// The bytes from `from` on into `out`: how many.
+        fn copy(&self, from: usize, out: &mut [u8]) -> usize {
+            match self {
+                Data::One(d) => {
+                    let n = (d.len() - from).min(out.len());
+                    out[..n].copy_from_slice(&d[from..from + n]);
+                    n
+                }
+                Data::Spread { iov, total, .. } => gathered(iov, from, *total, out),
+            }
+        }
+
         /// Whether a head begins at `from`, by its first bytes: most of a socket's calls carry
         /// bodies, or no HTTP.
         fn begins(&self, dir: u8, from: usize) -> bool {
@@ -464,9 +543,28 @@ mod hooks {
         n
     }
 
+    /// Record the head `head` begins, `place` the bytes the connection carried before it: its
+    /// length, 0 when its end is not here, and where its message ends, counted from its start.
+    /// `due`: it may be the answer a request waits for.
+    fn record(log: &Log, c: &Call, at: &Stamp, head: &[u8], place: Option<u64>, due: bool) -> (usize, Option<usize>) {
+        let other = if c.dir == rec::SENT { c.got } else { c.carried.and_then(|n| n.is(rec::SENT)) };
+        let (n, cut) = measure_head(c.dir, head);
+        let len = head_length(head);
+        let place = rec::Place { at: place, other, len: len as u32 };
+        log.append_with(rec::PLACED, &[&at.bytes(), &rec::head(c.fd, c.via, c.dir, cut, c.conn), &place.bytes()], n, |out| {
+            filter_head(c.dir, head, out);
+        });
+        if let Some(n) = c.carried.filter(|_| if c.dir == rec::SENT { expects(head) } else { due && informational(head) }) {
+            drop(n.answer_is(DUE));
+        }
+        let body = if len == 0 { None } else { body_length(c.dir, &head[..len]) };
+        (len, body.and_then(|b| b.checked_add(len)))
+    }
+
     /// Record each head in `data`: one it begins with, one where the last message ends, and
     /// each that follows one of them, its body stepped over (requests pipelined in one write,
-    /// their answers in one read). What was carried is counted after them: a count another
+    /// their answers in one read); and the answer to a request that waits for it (`expects`),
+    /// in however many calls. What was carried is counted after them: a count another
     /// thread reads covers no head that is not in the log.
     fn seen(c: Call, mut data: Data) {
         let Some(log) = log() else { return };
@@ -476,24 +574,24 @@ mod hooks {
         let mut at = None;
         let mut from = 0;
         while from < total {
-            if !data.begins(c.dir, from) || !starts_head(c.dir, data.at(from)) {
-                match due {
-                    Some(d) if d > from => from = d,
+            let answer = c.carried.filter(|n| c.dir == rec::RECEIVED && n.answer.load(Ordering::Relaxed) != 0);
+            let joined = answer.map_or(Joined::No, |n| n.join(&data, from));
+            // what came of the head before this call is before `from`
+            let (head, had) = match &joined {
+                Joined::Part => break,
+                Joined::Head(b, n, had) => (&b[..*n], *had),
+                Joined::No if data.begins(c.dir, from) && starts_head(c.dir, data.at(from)) => (data.at(from), 0),
+                Joined::No => match due {
+                    Some(d) if d > from => {
+                        from = d;
+                        continue;
+                    }
                     _ => break,
-                }
-                continue;
-            }
+                },
+            };
             let at = at.get_or_insert_with(|| c.at.unwrap_or_else(stamp));
-            let other = if c.dir == rec::SENT { c.got } else { c.carried.and_then(|n| n.is(rec::SENT)) };
-            let head = data.at(from);
-            let (n, cut) = measure_head(c.dir, head);
-            let len = head_length(head);
-            let place = rec::Place { at: before.map(|b| b + from as u64), other, len: len as u32 };
-            log.append_with(rec::PLACED, &[&at.bytes(), &rec::head(c.fd, c.via, c.dir, cut, c.conn), &place.bytes()], n, |out| {
-                filter_head(c.dir, head, out);
-            });
-            let body = if len == 0 { None } else { body_length(c.dir, &head[..len]) };
-            due = body.and_then(|b| b.checked_add(from + len));
+            let (len, ends) = record(log, &c, at, head, before.and_then(|b| (b + from as u64).checked_sub(had as u64)), answer.is_some());
+            due = ends.and_then(|e| e.checked_add(from)).map(|e| e - had);
             if let Some(n) = c.carried {
                 n.next_is(c.dir, due);
             }
@@ -501,7 +599,7 @@ mod hooks {
                 break;
             }
             // right after the head: a body looked at, or, after a HEAD's answer, the next
-            from += len;
+            from += len - had;
         }
         if let Some(n) = c.carried {
             n.add(c.dir, total);
@@ -606,6 +704,7 @@ mod hooks {
         if flags & (libc::MSG_PEEK | libc::MSG_TRUNC) == libc::MSG_TRUNC && r > 0 && is_socket(fd) {
             if let Some(n) = on_fd(fd) {
                 n.add(rec::RECEIVED, r as usize);
+                drop(n.answer_is(0));
             }
         }
         flags & (libc::MSG_PEEK | libc::MSG_TRUNC) == 0
@@ -667,6 +766,7 @@ mod hooks {
         // too; getpid is a call in no traced class
         if is_socket(fd) && libc::getpid() as u32 == PID.load(Ordering::Relaxed) {
             mark(fd, false);
+            drop(on_fd(fd).and_then(|n| n.answer_is(0)));
         }
         real!(close, fn(c_int) -> c_int).unwrap()(fd)
     }
@@ -1109,6 +1209,16 @@ Range: bytes=0-99\r\n\
             assert_eq!((head_length(head), body_length(dir, head)), (head.len(), body), "{}", String::from_utf8_lossy(head));
         }
         assert_eq!(head_length(b"HTTP/1.1 200 OK\r\nETag"), 0);
+    }
+
+    #[test]
+    fn a_request_that_waits_for_an_answer_and_an_answer_another_follows_are_told() {
+        assert!(expects(b"PUT /k HTTP/1.1\r\nHost: h\r\nexpect: 100-continue\r\n\r\n"));
+        assert!(!expects(b"PUT /k?Expect:1 HTTP/1.1\r\nHost: h\r\n\r\nExpect: in the body\r\n"));
+        for (head, more) in [("HTTP/1.1 100 Continue\r\n", true), ("HTTP/1.1 103 Early Hints\r\n", true), ("HTTP/1.1 101 Switching Protocols\r\n", false), ("HTTP/1.1 200 OK\r\n", false), ("HTTP/1.1 ", false)] {
+            assert_eq!(informational(head.as_bytes()), more, "{head}");
+        }
+        assert!(may_go_on(b"") && may_go_on(b"H") && may_go_on(b"HTTP/1.1 20") && !may_go_on(b"h") && !may_go_on(b"HTTP/2"));
     }
 
     #[test]
