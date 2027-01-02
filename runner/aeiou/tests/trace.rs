@@ -363,6 +363,37 @@ fn a_refused_clean_removes_nothing() {
     }
 }
 
+/// A file the trace found there under one name and lists in `creates` under another, a link of the person's
+/// between the two (`results -> big/results`, and `mv results/res.csv results/res.bak; seq 100 > results/res.csv`),
+/// is refused, the option not offered, and not removed with it (RC12).
+#[test]
+fn a_file_of_two_names_is_not_removed_by_the_one_the_trace_made() {
+    let d = tmpdir("two-names");
+    let made = r#"{"lane":0,"op":"open","fd":0,"path":"big/r/f","flags":["WRONLY","CREAT"],"mode":420}"#;
+    for (tag, ops, doubt) in [
+        ("renamed", r#"{"lane":0,"op":"rename","path":"r/f","to":"r/f.bak"}"#, ""),
+        ("looked at", r#"{"lane":0,"op":"stat","path":"r/f"}"#, ""),
+        ("by a link to it", r#"{"lane":0,"op":"stat","path":"last"}"#, ""),
+        ("in doubt", r#"{"lane":0,"op":"open","fd":0,"path":"r/f","flags":["WRONLY","CREAT","APPEND"],"mode":420}"#, r#","in_doubt":["r/f"],"in_doubt_sizes":{"r/f":4}"#),
+    ] {
+        let p = abstract_with(&d, &format!("{{\"aeiou_trace\":1,\"lanes\":1,\"creates\":[\"big/r/f\",\"out\"]{doubt}}}\n{ops}\n{}\n", if doubt.is_empty() { made } else { "" }), Some(1));
+        let root = d.join(tag);
+        std::fs::create_dir_all(root.join("big/r")).unwrap();
+        std::fs::write(root.join("big/r/f"), b"mine").unwrap();
+        std::os::unix::fs::symlink("big/r", root.join("r")).unwrap();
+        std::os::unix::fs::symlink("r/f", root.join("last")).unwrap();
+        for option in [false, true] {
+            std::fs::write(root.join("out"), b"left").unwrap();
+            let o = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou"))
+                .args(["run", p.to_str().unwrap(), "--replicas", "1", "--root", root.to_str().unwrap(), "--no-drop-caches"])
+                .args(option.then_some("--clean-namespaces")).env_remove("AEIOU_CONFIG").output().unwrap();
+            let e = String::from_utf8_lossy(&o.stderr);
+            assert!(!o.status.success() && e.contains("big/r/f") && e.contains("the same file") && !e.contains("or pass --clean"), "{tag} {option}: {e}");
+            assert!(root.join("out").exists() && std::fs::read(root.join("big/r/f")).is_ok_and(|b| b == b"mine"), "{tag} {option}: {e}");
+        }
+    }
+}
+
 /// A file in doubt that the clean removes by another right, another trace of the abstract having made
 /// it or an output namespace's root being emptied, refuses nothing (RC8); one in a dataset below it does.
 #[test]

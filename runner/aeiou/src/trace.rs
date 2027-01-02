@@ -1427,6 +1427,9 @@ pub fn check_links(tf: &TraceFile, place: &(impl Place + ?Sized)) -> Result<()> 
 /// checking them would race that clean.
 pub fn check_root(tf: &TraceFile, place: &(impl Place + ?Sized), creates: bool) -> Result<RootCheck> {
     let absent = check_kept(tf, place, creates, &|_| false)?;
+    if creates {
+        check_two_names(&[tf], place)?;
+    }
     for p in tf.made().filter(|_| creates) {
         if let (at, Ok(Some(_))) = found(place, p) {
             return Err(made_exists(tf, p, &at));
@@ -1470,6 +1473,25 @@ pub fn check_clean(ast: &Ast, traces: &[&Arc<TraceFile>], place: &(impl Place + 
                     return Err(made_exists(tf, p, &dir.display().to_string()));
                 }
             }
+        }
+    }
+    check_two_names(&traces.iter().map(|t| &***t).collect::<Vec<_>>(), place)
+}
+
+/// Refuses a file that is there which a trace makes by one name and one of them found by another, a link
+/// between the two: the clean would remove what the run then lacks, the person's own it may be (RC12).
+fn check_two_names(traces: &[&TraceFile], place: &(impl Place + ?Sized)) -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let id = |m: std::io::Result<std::fs::Metadata>| m.ok().map(|m| (m.dev(), m.ino()));
+    let mut made: HashMap<(u64, u64), &str> = HashMap::new();
+    for p in traces.iter().flat_map(|t| t.made()).filter(|p| place.object(p).is_none()) {
+        made.extend(id(std::fs::symlink_metadata(place.at(p))).map(|i| (i, p.as_str())));
+    }
+    for (tf, p) in traces.iter().flat_map(|t| t.inputs.iter().chain(&t.header.in_doubt).map(move |p| (t, p))).filter(|(_, p)| !made.is_empty() && place.object(p).is_none()) {
+        let at = place.at(p);
+        // itself, and what it leads to where it is a link
+        for q in [id(std::fs::symlink_metadata(&at)), id(std::fs::metadata(&at))].into_iter().flatten().filter_map(|i| made.get(&i)).filter(|q| *q != p) {
+            bail!("trace `{}`: {p} ({}), which the trace found there, and {q}, which it makes, are the same file, by a link between the two names: it may be your own, so nothing was removed, and --clean-namespaces does not remove it. If a replay changed the tree, put it back as it was before the trace; if it is as it was, the trace cannot be replayed with that link: capture it again with a directory (or a file) in the link's place", tf.name, at.display());
         }
     }
     Ok(())

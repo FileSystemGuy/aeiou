@@ -3532,7 +3532,10 @@ person's `ck -> /scratch/ck` as it is, and a replay on the copy removed the orig
 stays inside, a `--root` that is a link itself, a link that is itself renamed or removed, and reads through any link are not refused. Since 2026-12-31 a listed
 directory is removed only once it is empty: one that still holds anything not listed stays, and the run is refused
 by its name; until then all that was in it went too. Whatever refuses the run for what is under the root is looked for
-before the option removes anything (2026-12-31, RC8: the files of `creates` went first, and the run was then refused). A path of `moved_to` that exists, or one an older
+before the option removes anything (2026-12-31, RC8: the files of `creates` went first, and the run was then refused). A path of `creates`
+that is there and is, by device and inode, what the trace found there under another name (a link of the person's between
+the two: `results -> big/results`, a descriptor's name resolved and a rename's as the program gave it) is refused too, with the option and without (2027-01-01, RC12: the option removed it, a
+person's results, and the run was then refused for its other name). A path of `moved_to` that exists, or one an older
 file lists in `creates` though the trace renames there what was there before the run, is refused with
 the option too: after a replay it is the application's data under its new name, and the tree is to be put back as it was
 before a second one. One that was there before the trace, which the application's rename replaced and no call showed,
