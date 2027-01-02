@@ -791,14 +791,24 @@ pub fn converted(log: &Path, out: &Path, execs: &[(u32, String)], endpoints: &[S
     // the connections whose requests only the program saw. One of TLS in memory (Python's asyncio)
     // is a socket that carries TLS and an SSL connection with no descriptor: each such explains
     // one, its own server's where that is told, else any of its process
-    let mut unseen: Vec<&Socket> = socks.iter().filter(|s| s.own_tls && !s.ssl).collect();
+    let mut unseen: Vec<Option<&Socket>> = socks.iter().filter(|s| s.own_tls && !s.ssl).map(Some).collect();
     for by_name in [true, false] {
+        // each process's, by the names it asked for (by none, the second time), in order
+        let mut of: HashMap<(Process, String), VecDeque<usize>> = HashMap::new();
+        for (i, s) in unseen.iter().enumerate().filter_map(|(i, s)| Some((i, (*s)?))) {
+            let names = if by_name { s.to() } else { vec![String::new()] };
+            names.into_iter().for_each(|n| of.entry((s.who, n)).or_default().push_back(i));
+        }
         in_memory.retain(|_, (who, host)| {
-            let is = |s: &Socket| !by_name || s.to().contains(host);
-            let i = line_of(&procs, *who).find_map(|w| unseen.iter().position(|s| s.who == w && is(s)));
-            i.map(|i| unseen.remove(i)).is_none()
+            let name = if by_name { host.as_str() } else { "" };
+            let one = line_of(&procs, *who).find_map(|w| {
+                let left = of.get_mut(&(w, name.to_string()))?;
+                std::iter::from_fn(|| left.pop_front()).find(|i| unseen[*i].is_some())
+            });
+            one.map(|i| unseen[i] = None).is_none()
         });
     }
+    let unseen: Vec<&Socket> = unseen.into_iter().flatten().collect();
     if !unseen.is_empty() {
         let addresses: Vec<String> = anchors.iter().filter_map(|a| a["addresses"].as_array()).flatten().filter_map(|a| a.as_str().map(str::to_string)).collect();
         let proxies = socks.iter().filter(|s| s.tunnel.is_some()).map(|s| s.peer.as_str()).collect();
@@ -1238,7 +1248,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir(&d).unwrap();
         let log = d.join(LOG);
-        create_log(&log, 1 << 16).unwrap();
+        create_log(&log, 1 << 24).unwrap();
         let f = std::fs::OpenOptions::new().read(true).write(true).open(&log).unwrap();
         let l = unsafe { aeiou_interpose::log::Log::map(std::os::fd::AsRawFd::as_raw_fd(&f)) }.unwrap();
         let at = rec::Stamp { time_ns: 1, pid: 5, tid: 6, process: 1 }.bytes();
@@ -1346,6 +1356,16 @@ mod tests {
         is("alias", "https://store", &[(1, seen), (1, &["hello alias", "ssl alias"]), (1, &["hello alias", "data"])], "alias:443", true);
         is("by-address-first", "https://10.0.0.1", &[(1, &["hello alias", "ssl alias"]), (2, &["hello alias", "data"])], "alias:443", true);
         is("proxied-hub", "https://store", &[(9, &["tunnel store:443", "hello store", "ssl store"]), (9, &["tunnel hub:443", "hello hub", "ssl hub"]), (9, &["tunnel hub:443", "hello hub", "data"])], "hub:443", false);
+    }
+
+    /// Many connections with TLS in memory, none of whose sockets has the name their requests ask for,
+    /// are matched in no more than a few looks each (20,000 took a minute).
+    #[test]
+    fn connections_in_memory_are_matched_to_their_sockets_without_a_search() {
+        let t = std::time::Instant::now();
+        let of: Vec<(u8, &[&str])> = vec![(1, &["hello store", "memory other", "data"][..]); 20_000];
+        assert_eq!(unseen("many", &["https://store"], &of), (vec![], vec![]));
+        assert!(t.elapsed().as_secs() < 20, "{:?}", t.elapsed());
     }
 
     /// A client that reads the beginning of an object and closes the connection took no more than that
