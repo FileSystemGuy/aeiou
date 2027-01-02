@@ -859,6 +859,14 @@ log is an ordinary trace file: the `trace` node runs it against the declared end
   containers); a request's end is when its response's head arrived, the body's end not seen
   (`end_is_response_head`).
 
+A limit: a lane has its requests one after another, so those an async client (aiohttp, s3fs, a
+tokio client) has in flight at once on one thread, or the threads and processes of one host in a store's log, become one
+sequential lane, in `digest` and in a replay, whose concurrency is then not the program's. Those that began before an earlier one of their lane
+had ended are counted under `requests_overlapping`, with the most at once under `requests_in_flight_most`, and `digest` and
+`export` warn of them. The count is of what the log shows, and may be low: by the capture's requests a request ends
+with its response's head; in a MinIO log an overlap of under 0.1 ms is not counted, as the store
+stamps an end after the client may have the answer; and an S3 access log, its times whole seconds, is never counted.
+
 A request for a key that is no path below the root (a `..` component, a leading `/`, a NUL) is left out
 and counted under `requests_key_not_a_path`; so are the anchors of a capture (a `HEAD` of a key whose last
 part is `aeiou-anchor-ID-start` or `-end`, "Anchors" below), under `anchors_left_out`, and the requests

@@ -462,6 +462,50 @@ fn a_part_refused_is_left_out_of_a_replay() {
     }
 }
 
+/// Requests in flight at once on one lane are made one after another by a replay and read so by a digest: both
+/// say so, with how many and the most at once (RC13: an aiohttp client's sixteen at a time were one at a time, and
+/// nothing said it). Said only where the log shows it: never of a client whose times touch, nor of whole seconds.
+#[test]
+fn requests_in_flight_at_once_on_one_lane_are_said() {
+    let owner = "a".repeat(64);
+    let lib = |tid: u32, key: &str, start: f64, end: f64| json!({"start": 1.8e9 + start, "end": 1.8e9 + end, "pid": 7, "tid": tid, "method": "GET", "target": format!("/b/{key}"), "status": 200, "request": {}, "response": {"content-length": "9"}}).to_string();
+    let minio = |key: &str, start_us: u64, end_us: u64| json!({"time": format!("2026-10-29T12:00:{:02}.{:06}Z", end_us / 1_000_000, end_us % 1_000_000), "api": {"name": "GetObject", "bucket": "b", "object": key, "statusCode": 200, "rx": 0, "tx": 9, "timeToResponseInNS": ((end_us - start_us) * 1000).to_string()}, "remotehost": "h"}).to_string();
+    let aws = |key: &str, ms: u32| format!(r#"{owner} b [29/Oct/2026:12:00:00 +0000] 192.0.2.3 - R1 REST.GET.OBJECT {key} "GET /b/{key} HTTP/1.1" 200 - 9 9 {ms} 28 "-" "x" - h SigV4 - AuthHeader h TLSv1.2 - - us-east-1"#);
+    let first = json!({"aeiou_requests": 1}).to_string();
+    let mut unanswered = serde_json::from_str::<Value>(&lib(7, "r/gone", 0.0, 9.0)).unwrap();
+    (unanswered["status"], unanswered["end"]) = (Value::Null, Value::Null);
+    for (tag, log, want, lane) in [
+        ("async", vec![first.clone(), lib(7, "r/a", 0.0, 1.0), lib(7, "r/b", 0.1, 0.5), lib(7, "r/c", 0.2, 0.3), lib(7, "r/d", 0.6, 0.7), lib(7, "r/e", 2.0, 2.1), lib(8, "r/f", 0.0, 1.0)], Some((3, 3)), "client thread"),
+        ("async, by their ends", vec![minio("r/c", 2000, 2400), minio("r/b", 1000, 2500), minio("r/a", 0, 3000), minio("r/d", 4000, 5000)], Some((2, 3)), "client host"),
+        ("in turn", vec![first.clone(), lib(7, "r/a", 0.0, 0.1), lib(7, "r/b", 0.1, 0.2), lib(7, "r/c", 0.2 - 4e-7, 0.3), lib(8, "r/d", 0.0, 1.0), lib(7, "other/a", 0.0, 9.0), unanswered.to_string()], None, ""),
+        ("in turn, by a store's clock", vec![minio("r/a", 0, 2000), minio("r/b", 1950, 3000), minio("r/c", 3000, 3010), minio("r/d", 3005, 4000)], None, ""),
+        ("whole seconds", vec![aws("r/a", 900), aws("r/b", 2500), aws("r/c", 10)], None, ""),
+    ] {
+        let d = tmp(&format!("flight {tag}").replace([' ', ',', '\''], "-"));
+        let (input, out) = (d.join("log"), d.join("t.jsonl"));
+        std::fs::write(&input, log.join("\n") + "\n").unwrap();
+        let o = tool(&["export", s(&input), "--root", "b/r", "-o", s(&out)]);
+        assert!(o.status.success(), "{tag}: {:?}", text(&o));
+        let head: Value = serde_json::from_str(std::fs::read_to_string(&out).unwrap().lines().next().unwrap()).unwrap();
+        let of = |n: &Value| n.get("requests_overlapping").map(|k| (k.as_u64().unwrap(), n["requests_in_flight_most"].as_u64().unwrap()));
+        assert_eq!(of(&head["notes"]), want, "{tag}: {head}");
+        let warned = |sub: &str, said: &str| match want {
+            Some((n, most)) => assert!(said.contains(&format!("aeiou-trace {sub}: WARNING: {n} request(s) began before an earlier one of their {lane} had ended, up to {most} at once")), "{tag} {sub}: {said}"),
+            None => assert!(!said.contains("at once"), "{tag} {sub}: {said}"),
+        };
+        warned("export", &text(&o).1);
+        for (input, root) in [(&input, Some("b/r")), (&out, None)] {
+            let o = tool(&[&["digest", s(input), "--no-questions"][..], &root.map_or(vec![], |r| vec!["--root", r])].concat());
+            assert!(o.status.success(), "{tag}: {:?}", text(&o));
+            warned("digest", &text(&o).1);
+            let doc: Value = serde_json::from_str(&text(&o).0).unwrap();
+            assert_eq!(of(&doc["notes"]), want, "{tag}: {doc}");
+        }
+        let doc: Value = serde_json::from_str(&text(&tool(&["metrics", s(&input), "--root", "b/r"])).0).unwrap();
+        assert_eq!(of(&doc["notes"]), want, "{tag}: {doc}");
+    }
+}
+
 /// An upload whose parts the store copied itself (UploadPartCopy) is left out of a replay whole, its open and
 /// close too, counted and named, in each log's form (RC13: writes of 0 bytes, or an object made empty); what
 /// the program asked stays in `metrics`, which count no write for a copied part.

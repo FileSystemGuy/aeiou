@@ -599,6 +599,14 @@ fn left_out_of_a_log(header: &Value) -> String {
     said.iter().filter_map(|(k, what)| notes.get(*k).map(|n| format!("aeiou-trace export: WARNING: {n} {what}\n"))).chain(copies).collect()
 }
 
+/// The warning that requests of one lane were in flight at once, which an exported line has after another.
+fn one_at_a_time(prog: &str, header: &Value) -> String {
+    let notes = &header["notes"];
+    let (Some(n), Some(most)) = (notes[objectlog::OVERLAPPING].as_u64(), notes[objectlog::IN_FLIGHT].as_u64()) else { return String::new() };
+    let (lane, who) = if header["source"] == "aeiou-requests" { ("thread", "an async client") } else { ("host", "its threads, its processes, or an async client, which the log does not tell apart") };
+    format!("{prog}: WARNING: {n} request(s) began before an earlier one of their client {lane} had ended, up to {most} at once ({who}): a lane has them one after another, and so has a replay, whose concurrency is then not the program's\n")
+}
+
 fn missing_object_root(kind: &str) -> anyhow::Error {
     let mut m = Missing::new();
     m.need(false, "--root <BUCKET[/PREFIX]>", "the bucket, and the prefix under it, whose requests count", Some(&format!("needed for an object log ({kind})")));
@@ -790,6 +798,7 @@ fn export_cmd(a: ExportArgs) -> Result<()> {
         aeiou::eprint_or_drop!("aeiou-trace export: WARNING: the trace {why}, and `aeiou run` refuses this file\n");
     }
     aeiou::eprint_or_drop!("{}", left_out_of_a_log(h));
+    aeiou::eprint_or_drop!("{}", one_at_a_time("aeiou-trace export", h));
     print_out(&format!(
         "{} line(s) on {} lane(s), {} open(s), {} path(s) created under {}; {}\nsha256 {}\n{}",
         h["lines"],
@@ -957,6 +966,7 @@ fn digest_cmd(a: DigestArgs) -> Result<()> {
     let mut an = digest::analyze(&opener, &first, a.root.as_deref(), &a.exclude, cwd.as_deref(), &mo).map_err(|e| anyhow!("{trace}: {e:#}"))?;
     aeiou::eprint_or_drop!("{}", strace::linked("aeiou-trace digest", &an.header["notes"]));
     aeiou::eprint_or_drop!("{}", incomplete_of("aeiou-trace digest", &an.header));
+    aeiou::eprint_or_drop!("{}", one_at_a_time("aeiou-trace digest", &an.header));
     if let Some(why) = digest::times_not_told(&an.header) {
         aeiou::eprintln_or_drop!("aeiou-trace digest: WARNING: {why}");
     }

@@ -67,3 +67,17 @@ each mending. A fix that moves a published number is not here until the user has
   that stood already, which is counted; replays of the exports leave the trees strace's do. The
   attacker's program out has its second open right again; 47 other captures convert as with the
   first mend.
+
+## 4. An async client's requests in flight at once were replayed one at a time, unsaid
+
+- **Level:** S1 or S3, common
+- **Where:** runner/aeiou/src/objectlog.rs (in_flight, pass), bin/aeiou_trace.rs (one_at_a_time)
+- **Found by:** w-object finder, round 12
+- **Defect:** A lane is a client thread, or a host in a store's log, and has its requests one
+  after another; nothing said that the program had sixteen at once.
+- **Fix:** Digest and export warn with the count and the most at once (requests_overlapping,
+  requests_in_flight_most); the manual states the limit. Modelling it is left for later, as
+  decided.
+- **Evidence:** requests_in_flight_at_once_on_one_lane_are_said failed before. On the finder's
+  captures: aiohttp 285 of 300, up to 16 at once, its true limit; no warning for any sequential
+  client checked.

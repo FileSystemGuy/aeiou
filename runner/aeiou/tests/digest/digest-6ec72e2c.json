@@ -196,9 +196,11 @@
    "list_recursive": 1,
    "multipart_not_completed": 1,
    "multipart_without_start": 1,
+   "requests_in_flight_most": 2,
    "requests_not_exported:CopyObject": 1,
    "requests_not_exported:GetBucketLocation": 1,
    "requests_outside_root": 2,
+   "requests_overlapping": 1,
    "time_is_response_end": "a MinIO audit entry's time is taken as when the response completed; the request starts timeToResponse earlier"
   },
   "open": [

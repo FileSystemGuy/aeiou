@@ -59,6 +59,10 @@ pub const KEYS_END_IN_SLASH: &str = "keys_end_in_slash";
 pub const PARTS_REFUSED: &str = "multipart_parts_refused";
 /// The note of the uploads with a part the store copied itself (UploadPartCopy), left out whole.
 pub const COPIES_LEFT_OUT: &str = "multipart_copies_left_out";
+/// The notes of the requests that began before an earlier one of their lane had ended, and of the most
+/// at once, of those the log shows so (`in_flight`).
+pub const OVERLAPPING: &str = "requests_overlapping";
+pub const IN_FLIGHT: &str = "requests_in_flight_most";
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 fn errno(status: i64) -> &'static str {
@@ -615,6 +619,22 @@ fn bind(pending: &mut HashMap<String, VecDeque<Upload>>, bound: &mut HashMap<Str
     Some(k)
 }
 
+/// Of one lane's requests, each `(start, end)` in ns: how many began before an earlier one had ended by more
+/// than `slack`, and the most at once.
+fn in_flight(spans: &mut [(i64, i64)], slack: i64) -> (u64, u64) {
+    spans.sort_unstable();
+    let (mut ends, mut n, mut most) = (std::collections::BinaryHeap::new(), 0, 0);
+    for &(start, end) in spans.iter() {
+        while ends.peek().is_some_and(|e: &std::cmp::Reverse<i64>| e.0 <= start) {
+            ends.pop();
+        }
+        n += u64::from(!ends.is_empty());
+        ends.push(std::cmp::Reverse(end - slack));
+        most = most.max(ends.len() as u64);
+    }
+    (n, most)
+}
+
 /// The size of each part of each upload, by its number, the last that succeeded: learned in
 /// the first pass and fixed for the second, which writes each part at the sum of the sizes
 /// below it (S-29).
@@ -663,6 +683,16 @@ fn pass(open: &Opener, root: &str, exclude: &[String], format: &str, ex: &mut Ex
     let mut last: Option<f64> = None;
     // the latest of the records' own times, and the largest step back from it (S-35)
     let (mut latest, mut back) = (None::<f64>, 0.0f64);
+    // per lane, when each request began and ended, in a first pass of a log that has the times: an access
+    // log has whole seconds. A client's stamps are its own, rounded to less than a microsecond; a store's are
+    // made on its side of the answer, the last byte of which the client may have by then
+    let mut spans: HashMap<i64, Vec<(i64, i64)>> = HashMap::new();
+    let slack = match format {
+        _ if parts.fixed => None,
+        "aeiou-requests" => Some(1_000),
+        "minio-audit" => Some(100_000),
+        _ => None,
+    };
     let mut seq = 0u64;
     let mut n = 0u64;
     let mut no = 0usize;
@@ -738,6 +768,9 @@ fn pass(open: &Opener, root: &str, exclude: &[String], format: &str, ex: &mut Ex
         let out = |full: &str| under(full, root) && crate::exclude::matches(full.get(root.len() + 1..).unwrap_or(""), exclude);
         if !r.key.is_empty() && out(&full) {
             return drain(ex);
+        }
+        if let (Some(_), true, true, Some(a), Some(b)) = (slack, r.timed, under(&full, root), r.start, r.end) {
+            spans.entry(tid).or_default().push(((a * 1e9) as i64, (b * 1e9) as i64));
         }
         let err = if (200..300).contains(&r.status) { None } else { Some(errno(r.status)) };
         if r.unsized_body && err.is_none() && !r.key.is_empty() && under(&full, root) {
@@ -937,6 +970,11 @@ fn pass(open: &Opener, root: &str, exclude: &[String], format: &str, ex: &mut Ex
         ex.op((up.tid, last, last), "close", up.oid, None, Value::Null, vec![]);
     }
     drain(ex)?;
+    let flight = spans.values_mut().map(|s| in_flight(s, slack.unwrap_or(0))).fold((0, 0), |a, b| (a.0 + b.0, a.1.max(b.1)));
+    if flight.0 > 0 {
+        notes.insert(OVERLAPPING.into(), flight.0);
+        notes.insert(IN_FLIGHT.into(), flight.1);
+    }
     if back > 0.0 {
         notes.insert("records_out_of_order_max_back_us".into(), (back * 1e6).round() as u64);
     }
