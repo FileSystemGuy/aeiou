@@ -685,8 +685,8 @@ by no `connect` of libc's, nor any of a thread once it has left an SSL call by `
 timeout by signal), nor one sent or answered through OpenSSL's BIO functions, stdio, `sendmmsg`,
 or `io_uring`. A head is seen where one call carries its first line whole, at that call's
 beginning or where a message of a stated length ended (pipelined requests in one write, since
-2026-12-30), and the answer to a request sent with `Expect` in pieces of any size (since
-2027-01-01; botocore reads it a byte at a time, the answer to an empty `put_object` or to a
+2026-12-30), and the answer to a request sent with `Expect` in pieces (since
+2027-01-01, the line of a `100 Continue` and the blank line after it both whole or both in pieces; botocore reads it a byte at a time, the answer to an empty `put_object` or to a
 refused one); any other in smaller pieces is not, and is counted by the bytes that went
 (`requests.answers_not_seen`, its request kept as unanswered, and `requests_not_seen`; a
 warning), the answers after it still their own requests'. A process that connected and showed no head is
