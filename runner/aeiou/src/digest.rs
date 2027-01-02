@@ -2093,11 +2093,6 @@ impl Passes {
         self.p < if self.even() { P_REFUTE } else { P_UNEVEN }
     }
 
-    /// The passes the touches show to be whole.
-    fn whole(&self) -> u64 {
-        if self.least == self.most { self.most } else { self.most - 1 }
-    }
-
     /// Why a draw is refuted, over `d` paths.
     fn why(&self, d: i64) -> String {
         let times = match (self.least == self.most, self.even()) {
@@ -2116,8 +2111,10 @@ fn equal_passes(full: &[Vec<u32>], d: i64) -> bool {
     full.len() >= 2 && full.iter().all(|e| e.len() == full[0].len()) && (d as f64) < 1.5 * full[0].len() as f64
 }
 
-/// The whole passes a set's touches show: the greedy ones, or, where passes overlap, the times
-/// every path was touched.
+/// The whole passes a set's touches show: the greedy ones, or, where those are not a permutation's
+/// as they stand, no more than the times every path was touched: passes that overlap make more greedy
+/// ones, and a path may be touched several times a pass, as files validated on several times an epoch
+/// are beside those trained on (RC12).
 fn passes_shown(paths: &[u32]) -> i64 {
     let epochs = epochs_of(paths);
     let full = full_passes(&epochs);
@@ -2126,8 +2123,7 @@ fn passes_shown(paths: &[u32]) -> i64 {
     if n < 2 || equal_passes(full, d) {
         return n;
     }
-    let ps = Passes::of(paths);
-    if ps.even() || ps.refute_a_draw() { n.min(ps.whole() as i64) } else { n }
+    n.min(Passes::of(paths).least as i64)
 }
 
 /// The corpus a draw with replacement would have been from (RC9), to touch `d` distinct paths in
@@ -6655,6 +6651,51 @@ mod tests {
         assert_eq!(doc["rejected"], json!([]), "300 draws of 40 files are 7.5 passes, and make more greedy ones");
         let s = doc["sites"][0].clone();
         assert_eq!((&s["kind"], &s["selection"]["verdict"]), (&json!("within"), &json!("choose")), "{s}");
+    }
+
+    /// A job that validates several times an epoch, on files beside those it trains on, reads some files
+    /// more often than it makes passes (RC12): the most-read file's count, and the greedy passes', refused
+    /// the true number. What every file was read is shown still.
+    #[test]
+    fn files_read_several_times_a_pass_raise_no_least_number_of_passes() {
+        // `tr` files trained on in each of 3 epochs, `va` validated after each `every` of them, which
+        // the next files read by the other lane may overtake
+        let job = |tr: usize, va: usize, every: usize, seed: u64| {
+            let (r, mut ids) = (&mut numbers(seed), vec![]);
+            for _ in 0..3 {
+                for some in shuffled((0..tr).collect(), r).chunks(every) {
+                    ids.extend(some);
+                    ids.extend(tr..tr + va);
+                }
+            }
+            for b in (3..ids.len() - 1).step_by(7) {
+                ids.swap(b, b + 1);
+            }
+            ids
+        };
+        let whole = |i: &usize| (*i, vec!["pread64({f}, \"\"..., 4096, 0) = 4096".to_string()]);
+        let passes = |n: i64| [json!({"template": "s/{a:04}.bin", "fact": "passes", "value": n})];
+        for (tr, va, every) in [(40, 8, 14), (40, 8, 20), (12, 3, 4), (8, 2, 4), (200, 20, 25)] {
+            for seed in 1..6 {
+                let opens: Vec<_> = job(tr, va, every, seed).iter().map(whole).collect();
+                let (s, rejected) = opened_for(&opens, &passes(3));
+                assert_eq!(rejected, json!([]), "{tr} {va} {every} {seed}: {}", s["facts"]);
+            }
+        }
+        // the files of a `within` site, and a number that no file's reads allow
+        let columns: Vec<i64> = (0..12).map(|k| k % 4 * 12 + k / 4 * 5).collect();
+        let opens: Vec<_> = job(40, 8, 14, 1).iter().map(|&i| (i, columns.clone())).collect();
+        let doc = doc_answered(&opens_at(&opens), &[given("fact", "passes", json!(3), None)]);
+        assert_eq!((&doc["sites"][0]["kind"], &doc["rejected"]), (&json!("within"), &json!([])));
+        let (s, rejected) = opened_for(&job(40, 8, 14, 1).iter().map(whole).collect::<Vec<_>>(), &passes(2));
+        assert_eq!(rejected[0]["why"], "the trace shows 3 full passes over the set; 2 is fewer", "{}", s["facts"]);
+
+        // one file read twice more, as by a look at its shape before each of two runs
+        let r = &mut numbers(2);
+        let mut ids: Vec<usize> = vec![0, 0];
+        ids.extend((0..4).flat_map(|_| shuffled((0..40).collect(), r)));
+        let (s, rejected) = opened_for(&ids.iter().map(whole).collect::<Vec<_>>(), &passes(4));
+        assert_eq!((&rejected, &s["facts"][1]["least"]), (&json!([]), &json!(4)));
     }
 
     /// Files of one to six row groups, of which three columns are read, lie on both sides of eight
