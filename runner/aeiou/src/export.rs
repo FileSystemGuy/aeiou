@@ -401,6 +401,8 @@ pub struct Exporter {
     fresh: BTreeMap<String, usize>,
     /// The files whose bytes the trace reads where only a call no line covers wrote them, by it.
     unfilled: BTreeMap<String, &'static str>,
+    /// The prefixes of an object store the trace put a directory's marker at, which no line has (`objectlog.rs`).
+    marked: BTreeSet<String>,
     /// Of `creates`, those such an open made, and of them those opened to append, or shown with bytes
     /// by a trace that does not show all (`bytes_in`), whatever name a rename gave them since: a
     /// person's looks the same, so the header lists them apart.
@@ -496,6 +498,7 @@ impl Exporter {
             moved_to: Vec::new(),
             fresh: BTreeMap::new(),
             unfilled: BTreeMap::new(),
+            marked: BTreeSet::new(),
             unsure: HashSet::new(),
             absent: HashMap::new(),
             shows_all: false,
@@ -1045,6 +1048,13 @@ impl Exporter {
     /// of the trace's making. Never where the trace may not show what came there since.
     fn was_absent(&self, p: &str) -> bool {
         self.shows_all && !self.renames_left_out() && (self.absent.contains_key(p) || p.match_indices('/').any(|(i, _)| self.own.contains_key(&p[..i])))
+    }
+
+    /// A directory's marker was put at `path`.
+    pub fn marked(&mut self, path: &str) {
+        if let (true, Ok(p)) = (self.first_pass(), self.rel(path.trim_end_matches('/'))) {
+            self.marked.insert(p);
+        }
     }
 
     /// The file at `path`, absolute, is read where only `call`, which no line covers, wrote it.
@@ -1657,6 +1667,9 @@ impl Exporter {
         }
         if !self.unfilled.is_empty() {
             header["unfilled"] = self.unfilled.iter().map(|(p, c)| json!({"path": p, "call": c})).collect();
+        }
+        if !self.marked.is_empty() {
+            header["marked"] = json!(self.marked);
         }
         if !self.missing.is_empty() {
             header["missing_opens"] = json!(self.missing);

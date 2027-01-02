@@ -1357,6 +1357,100 @@ fn a_prefix_only_the_traces_keys_make_is_no_input() {
     }
 }
 
+/// The export of an object log's `requests` under the bucket `b`, with what it said: as the capture's
+/// own (`library`) or as MinIO's audit log, each of a method, a target below the bucket, a status, and the
+/// bytes sent or, of a `GET` or a `HEAD`, the object's.
+fn exported_log(dir: &Path, library: bool, requests: &[(&str, &str, i64, i64)]) -> (String, String) {
+    use serde_json::json;
+    let mut lines = vec![];
+    if library {
+        lines.push(json!({"aeiou_requests": 1, "requests": requests.len()}));
+    }
+    for (i, (method, target, status, n)) in requests.iter().enumerate() {
+        let (path, query) = target.split_once('?').unwrap_or((target, ""));
+        let pairs: serde_json::Map<String, serde_json::Value> = query.split('&').filter(|q| !q.is_empty()).map(|q| q.split_once('=').unwrap_or((q, ""))).map(|(k, v)| (k.to_string(), json!(v))).collect();
+        let sent = if *method == "PUT" { *n } else { 0 };
+        let got = if matches!(*method, "GET" | "HEAD") { *n } else { 0 };
+        lines.push(if library {
+            let t = 1_798_855_367.0 + i as f64 / 100.0;
+            json!({"start": t, "end": t + 0.001, "pid": 7, "tid": 7, "method": method, "target": format!("/b{target}"), "status": status,
+                   "request": {"host": "127.0.0.1:9000", "content-length": sent.to_string()}, "response": {"content-length": got.to_string()}})
+        } else {
+            let api = match (*method, path.is_empty()) {
+                ("GET", true) => "ListObjectsV2",
+                ("GET", _) => "GetObject",
+                ("HEAD", _) => "HeadObject",
+                ("DELETE", _) => "DeleteObject",
+                ("POST", _) if pairs.contains_key("uploads") => "NewMultipartUpload",
+                ("POST", _) => "CompleteMultipartUpload",
+                _ if pairs.contains_key("partNumber") => "PutObjectPart",
+                _ => "PutObject",
+            };
+            json!({"version": "1", "time": format!("2027-01-02T02:02:{:02}.{:02}Z", i / 100, i % 100), "trigger": "incoming", "remotehost": "127.0.0.1", "requestQuery": pairs,
+                   "api": {"name": api, "bucket": "b", "object": path.trim_start_matches('/'), "statusCode": status, "rx": sent, "tx": if *method == "HEAD" { 0 } else { got }, "timeToResponseInNS": "1000000"},
+                   "responseHeader": {"Content-Length": got.to_string()}})
+        });
+    }
+    let (log, out) = (dir.join("requests.log"), dir.join("exported.jsonl"));
+    std::fs::write(&log, lines.iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_aeiou-trace")).args(["export", log.to_str().unwrap(), "--root", "b", "-o", out.to_str().unwrap()]).output().unwrap();
+    ok(&o);
+    (std::fs::read_to_string(out).unwrap(), String::from_utf8_lossy(&o.stderr).to_string())
+}
+
+/// The keys below `o` of `exported`'s run on an empty prefix `at`, with their sizes, under each object API.
+fn run_exported(m: &Minio, dir: &Path, exported: &str, at: &str) -> Vec<std::collections::BTreeMap<String, u64>> {
+    let ast = trace_on_objects(dir, exported);
+    let (a, root) = (ast.to_str().unwrap(), dir.join("root"));
+    let (r, d) = (root.to_str().unwrap(), format!("d=s3://bench/{at}/d"));
+    ok(&aeiou(Some(m), &["datagen", a, "--root", r, "--endpoint", &d, "--endpoint", &format!("o=s3://bench/{at}/made")]));
+    let mut all = vec![];
+    for (s3, posix) in [("blocking", "sync"), ("async", "io_uring")] {
+        let o = format!("o=s3://bench/{at}/{s3}");
+        ok(&aeiou(Some(m), &["run", a, "--replicas", "1", "--root", r, "--endpoint", &d, "--endpoint", &o, "--s3", s3, "--posix", posix, "--object-part-mib", "5", "--time-scale", "0"]));
+        let pre = format!("{at}/{s3}");
+        all.push(objects(m, &pre).into_iter().filter(|(k, _)| !k.contains(".aeiou")).map(|(k, v)| (k, v.0)).collect());
+    }
+    all
+}
+
+/// The markers of directories that pyarrow's writers and consoles put, empty objects with keys that end in
+/// `/`, are left out of an object log's export and said (RC12: a replay put `run/tab/` as `run/tab`, and the
+/// namespace's own as the endpoint's prefix itself, and MinIO then listed nothing below either).
+#[test]
+fn a_directory_marker_of_an_object_log_hides_nothing_in_a_replay() {
+    let m = minio("a_directory_marker_of_an_object_log_hides_nothing_in_a_replay");
+    let requests = [
+        ("HEAD", "/o/tab/", 404, 0),
+        ("PUT", "/o/", 200, 0),
+        ("PUT", "/o/tab/", 200, 0),
+        ("HEAD", "/o/tab/", 200, 0),
+        ("GET", "/o/tab/", 200, 0),
+        ("GET", "?list-type=2&prefix=o/tab/&delimiter=/", 200, 287),
+        ("PUT", "/o/tab/a", 200, 10),
+        ("GET", "?list-type=2&prefix=o/tab/&delimiter=/", 200, 300),
+        ("GET", "/o/tab/a", 200, 10),
+        ("PUT", "/o/gone/", 200, 0),
+        ("GET", "?list-type=2&prefix=o/gone/&delimiter=/", 200, 287),
+        ("DELETE", "/o/gone/", 204, 0),
+    ];
+    for library in [true, false] {
+        let dir = tmpdir(&format!("marker-log-{library}"));
+        let (exported, said) = exported_log(&dir, library, &requests);
+        let head: serde_json::Value = serde_json::from_str(exported.lines().next().unwrap()).unwrap();
+        assert_eq!((&head["creates"], &head["notes"]["directory_markers_left_out"]), (&serde_json::json!(["o/tab/a"]), &serde_json::json!(7)), "{library}: {head}");
+        // a prefix of nothing but its marker is listed in the replay too, and is no data of the application's
+        assert_eq!(head["marked"], serde_json::json!(["o", "o/gone", "o/tab"]), "{library}: {head}");
+        assert!(said.contains("WARNING: 7 request(s) on directory markers"), "{library}: {said}");
+        let want = std::collections::BTreeMap::from([("tab/a".to_string(), 10)]);
+        assert_eq!(run_exported(&m, &dir, &exported, &format!("ml{library}")), [want.clone(), want], "{library}");
+        let all = String::from_utf8_lossy(&curl(&m, &format!("/bench?list-type=2&prefix=ml{library}"), &[]).stdout).to_string();
+        for s3 in ["blocking", "async"] {
+            assert!(!all.contains(&format!("<Key>ml{library}/{s3}</Key>")), "{library}: {all}");
+        }
+    }
+}
+
 /// A trace replays what the application called, whatever it was, so on a name placed in an
 /// object store it issues what an abstract may not (V18): each is answered the object way,
 /// with the errno its trace line expects. An upload is written in order from 0 (`ESPIPE`

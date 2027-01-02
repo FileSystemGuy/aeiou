@@ -1416,7 +1416,12 @@ open's or the stat's `ret`, and a failed completion or abort's as the close's, a
 removing nothing; a GET or HEAD answered 304 Not Modified a stat that succeeded, counted under
 `not_modified` (2026-11-02, `FS_API_SWEEP.md` S-16: it was an `EIO` open, and a failed
 completion a close that succeeded); a capture's own anchors left out and counted under
-`anchors_left_out` (2026-12-30, RC7); requests outside the root, without an engine call behind them,
+`anchors_left_out` (2026-12-30, RC7); a GET, PUT, HEAD, or DELETE of a directory's marker, an empty object whose key
+ends in `/` (pyarrow puts one a directory, a console one a folder), left out, counted under `directory_markers_left_out`, and warned
+of by `export`, each prefix it was put at in the header's `marked`, which a run does not take for an input where the trace only
+lists it (2027-01-01, RC12: a replay put `run/tab/` as `run/tab`, and MinIO then listed nothing below it), and one of a key that
+ends in `/` and that a request of the log so far showed with bytes exported under its name without the `/`, counted under
+`keys_end_in_slash`, and warned of; requests outside the root, without an engine call behind them,
 without a time, or parts without a start are counted under `notes`, as is `ranges_unknown`
 for an access log's partial GET. An access log's key is the one its request line names, by either host style (since
 2027-01-01, RC10; its key field is encoded twice for most operations, and was decoded once: `date%3D2026-01-01/`), else its

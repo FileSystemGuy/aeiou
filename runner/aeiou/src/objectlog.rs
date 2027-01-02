@@ -29,7 +29,7 @@
 //! a lab proxy's log are not read yet (`PROJECT_BRIEF.md` item 49). A log is read in the order
 //! of its lines; records whose own times go back are counted, with the largest step back.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::{BufRead, Write};
 
 use anyhow::{anyhow, bail, Result};
@@ -49,6 +49,10 @@ const MP_NEW: [&str; 2] = ["NewMultipartUpload", "REST.POST.UPLOADS"];
 const MP_PART: [&str; 2] = ["PutObjectPart", "REST.PUT.PART"];
 const MP_DONE: [&str; 2] = ["CompleteMultipartUpload", "REST.POST.UPLOAD"];
 const MP_ABORT: [&str; 2] = ["AbortMultipartUpload", "REST.DELETE.UPLOAD"];
+/// The notes of the requests on directory markers, left out, and on objects of bytes whose keys end
+/// in `/`, which a replay names without it.
+pub const MARKERS_LEFT_OUT: &str = "directory_markers_left_out";
+pub const KEYS_END_IN_SLASH: &str = "keys_end_in_slash";
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 fn errno(status: i64) -> &'static str {
@@ -403,7 +407,7 @@ fn minio_request(doc: &Value, no: usize) -> Result<Request> {
         // an aws-chunked body's rx counts its framing; the object's bytes are the header's (S-35)
         rx: header("X-Amz-Decoded-Content-Length").and_then(|v| v.trim().parse().ok()).unwrap_or_else(|| int_of(api.get("rx"), 0)),
         tx: int_of(api.get("tx"), 0),
-        size: None,
+        size: if HEAD.contains(&name) { doc.get("responseHeader").and_then(|h| h.get("Content-Length")).map(|v| int_of(Some(v), 0)) } else { None },
         start,
         end,
         host,
@@ -624,6 +628,8 @@ fn pass(open: &Opener, root: &str, exclude: &[String], format: &str, ex: &mut Ex
     // oldest first (the id is in the start's response, which no log has), and those named
     let mut pending: HashMap<String, VecDeque<Upload>> = HashMap::new();
     let mut bound: HashMap<String, Upload> = HashMap::new();
+    // the keys that end in `/` a request has shown with bytes: objects, not markers of a directory
+    let mut solid: HashSet<String> = HashSet::new();
     let mut last: Option<f64> = None;
     // the latest of the records' own times, and the largest step back from it (S-35)
     let (mut latest, mut back) = (None::<f64>, 0.0f64);
@@ -708,6 +714,25 @@ fn pass(open: &Opener, root: &str, exclude: &[String], format: &str, ex: &mut Ex
             note("sizes_unknown");
         }
         let op = r.op.as_str();
+        if r.key.ends_with('/') && under(&full, root) {
+            // a directory's marker (pyarrow's, a console's folder): an empty object whose key no path
+            // has, as its last `/` goes (`object.rs`, `key`), so a replay would put another key, one that
+            // hides what is below it on a store that keeps objects as files (RC12)
+            let ok = err.is_none() || r.status == 304;
+            let bytes = MP_NEW.contains(&op) || PUT.contains(&op) && (r.rx > 0 || r.unsized_body) || ok && (GET.contains(&op) && (r.tx > 0 || r.unsized_body) || (GET.contains(&op) || HEAD.contains(&op) || DELETE.contains(&op)) && r.size.is_some_and(|s| s > 0));
+            if bytes {
+                solid.insert(full.clone());
+            }
+            if solid.contains(&full) {
+                note(KEYS_END_IN_SLASH);
+            } else if GET.contains(&op) || PUT.contains(&op) || HEAD.contains(&op) || DELETE.contains(&op) {
+                note(MARKERS_LEFT_OUT);
+                if PUT.contains(&op) && err.is_none() {
+                    ex.marked(&full);
+                }
+                return drain(ex);
+            }
+        }
         if r.status == 304 && (GET.contains(&op) || HEAD.contains(&op)) {
             // Not Modified: the client's copy is current; the object was looked at and none of
             // it read, a stat that succeeded

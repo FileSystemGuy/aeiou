@@ -569,6 +569,15 @@ fn incomplete_of(prog: &str, header: &Value) -> String {
     incomplete(prog, n, missing, "an open was synthesized for each at its first use, its flags its use, its position 0, so its calls are replayed:")
 }
 
+/// The warnings of what an object log's export left out, or cannot name, by its notes.
+fn left_out_of_a_log(notes: &Value) -> String {
+    let said = [
+        (objectlog::MARKERS_LEFT_OUT, "request(s) on directory markers (empty objects whose keys end in `/`) left out: a replay makes, looks at, and deletes none"),
+        (objectlog::KEYS_END_IN_SLASH, "request(s) on objects with bytes whose keys end in `/`: a replay names them without it, which are other keys"),
+    ];
+    said.iter().filter_map(|(k, what)| notes.get(*k).map(|n| format!("aeiou-trace export: WARNING: {n} {what}\n"))).collect()
+}
+
 fn missing_object_root(kind: &str) -> anyhow::Error {
     let mut m = Missing::new();
     m.need(false, "--root <BUCKET[/PREFIX]>", "the bucket, and the prefix under it, whose requests count", Some(&format!("needed for an object log ({kind})")));
@@ -752,6 +761,7 @@ fn export_cmd(a: ExportArgs) -> Result<()> {
     if let Some(why) = h["unfilled"].as_array().and_then(|f| aeiou::trace::unfilled(f)) {
         aeiou::eprint_or_drop!("aeiou-trace export: WARNING: the trace {why}, and `aeiou run` refuses this file\n");
     }
+    aeiou::eprint_or_drop!("{}", left_out_of_a_log(&h["notes"]));
     print_out(&format!(
         "{} line(s) on {} lane(s), {} open(s), {} path(s) created under {}; {}\nsha256 {}\n{}",
         h["lines"],

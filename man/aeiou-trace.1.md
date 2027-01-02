@@ -828,7 +828,11 @@ log is an ordinary trace file: the `trace` node runs it against the declared end
 
 A request for a key that is no path below the root (a `..` component, a leading `/`, a NUL) is left out
 and counted under `requests_key_not_a_path`; so are the anchors of a capture (a `HEAD` of a key whose last
-part is `aeiou-anchor-ID-start` or `-end`, "Anchors" below), under `anchors_left_out`.
+part is `aeiou-anchor-ID-start` or `-end`, "Anchors" below), under `anchors_left_out`, and the requests
+(`GET`, `PUT`, `HEAD`, `DELETE`) on directory markers, the empty objects with keys ending in `/` that pyarrow and
+consoles make, under `directory_markers_left_out`: a replay makes none, since its names are paths, and the
+header's `"marked"` lists where they were put, which a run need not find there. An object of such a
+key that the log shows with bytes is kept, named without the `/`, and counted under `keys_end_in_slash`. `export` warns of both.
 
 A log is read in the order of its lines, which the trace file keeps: a record whose own
 time (MinIO's `time`, S3's `[time]`) is earlier than one before it is counted under

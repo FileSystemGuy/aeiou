@@ -203,6 +203,9 @@ pub struct Header {
     /// The files read where only a call the file leaves out wrote them: `{path, call}` (RC8).
     #[serde(default)]
     pub unfilled: Vec<serde_json::Value>,
+    /// The prefixes of an object store the trace put a directory's marker at, which a replay does not (RC12).
+    #[serde(default)]
+    pub marked: BTreeSet<String>,
 }
 
 /// Why a trace whose header lists `unfilled` files cannot be replayed; `None` where it lists none.
@@ -400,7 +403,7 @@ pub struct TraceFile {
     pub inputs: Vec<String>,
     /// Those of `inputs` the trace only lists, and below which it makes a file and reads, stats, and removes
     /// nothing it did not make: in an object store, where a prefix exists by its keys, its own keys make it
-    /// (RC11). With each, whether it was listed before the first of them.
+    /// (RC11), or its marker of a directory, which a replay does not put (RC12). With each, whether it was listed before the first of them.
     filled: BTreeMap<String, bool>,
     /// The names the trace renames an input to, one the header does not say among them: an export
     /// before 2026-12-31 has it in `creates`.
@@ -506,7 +509,7 @@ impl TraceFile {
                 if seen_input.insert(o.clone()) {
                     if lists && o == p {
                         let made = !Names::tree(|r| names.made.range(r).take(1).collect(), p).is_empty();
-                        filled.insert(o.clone(), (made, made));
+                        filled.insert(o.clone(), (made || self.header.marked.contains(&o), made));
                     }
                     inputs.push(o);
                 }
@@ -1215,7 +1218,7 @@ impl RootCheck {
         if before + after == 0 {
             return None;
         }
-        Some(format!("WARNING: trace `{}` lists {} prefix(es) of an object store that hold nothing now, `{first}` the first, and writes keys of its own below each: {before} listed before its first key there, {after} after. What else each held then the trace does not show, so a replay's listing may be shorter than the program's: put such keys back if there were any\n", self.file, before + after))
+        Some(format!("WARNING: trace `{}` lists {} prefix(es) of an object store that hold nothing now, `{first}` the first, and writes keys of its own, or a directory's marker, which a replay leaves out, below each: {before} listed before its first key there, {after} after. What else each held then the trace does not show, so a replay's listing may be shorter than the program's: put such keys back if there were any\n", self.file, before + after))
     }
 }
 

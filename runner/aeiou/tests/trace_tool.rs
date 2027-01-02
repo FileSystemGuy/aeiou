@@ -426,6 +426,63 @@ fn a_multipart_upload_is_exported_as_the_object_it_makes() {
     assert!(notes.get("multipart_without_start").is_none(), "{notes}");
 }
 
+/// A key that ends in `/` is a directory's marker until a request shows it with bytes (RC12): an object is not
+/// left out as one, and the log of each kind says which it is, a copy's as before.
+#[test]
+fn a_key_that_ends_in_a_slash_is_a_marker_only_where_it_is_empty() {
+    let owner = "a".repeat(64);
+    let aws = |op: &str, key: &str, code: u32, sent: &str, size: &str| format!(r#"{owner} b [29/Oct/2026:12:00:00 +0000] 192.0.2.3 - R1 {op} {key} "GET /b/{key} HTTP/1.1" {code} - {sent} {size} 41 28 "-" "x" - h SigV4 - AuthHeader h TLSv1.2 - - us-east-1"#);
+    let minio = |api: &str, key: &str, code: u32, rx: u32, tx: u32, length: u32| json!({"time": "2026-10-29T12:00:00Z", "api": {"name": api, "bucket": "b", "object": key, "statusCode": code, "rx": rx, "tx": tx, "timeToResponseInNS": "1000"}, "remotehost": "h", "responseHeader": {"Content-Length": length.to_string()}}).to_string();
+    let (gone, kept) = ("directory_markers_left_out", "keys_end_in_slash");
+    for (tag, log, ops, notes) in [
+        (
+            "aws",
+            vec![
+                aws("REST.PUT.OBJECT", "r/d/", 200, "-", "-"),
+                aws("REST.HEAD.OBJECT", "r/d/", 200, "-", "0"),
+                aws("REST.GET.OBJECT", "r/d/", 404, "300", "-"),
+                aws("REST.DELETE.OBJECT", "r/d/", 204, "-", "-"),
+                aws("REST.COPY.OBJECT", "r/d/", 200, "-", "-"),
+                aws("REST.PUT.OBJECT", "r/real/", 200, "-", "7"),
+                aws("REST.DELETE.OBJECT", "r/real/", 204, "-", "-"),
+                aws("REST.PUT.OBJECT", "other/d/", 200, "-", "-"),
+            ],
+            vec!["open", "write", "close", "unlink"],
+            [Some(4), Some(2)],
+        ),
+        (
+            "minio",
+            vec![
+                minio("PutObject", "r/d/", 200, 0, 0, 0),
+                minio("GetObject", "r/d/", 404, 0, 300, 300),
+                minio("GetObject", "r/d/", 304, 0, 0, 0),
+                minio("DeleteObject", "r/d/", 204, 0, 0, 0),
+                minio("CopyObject", "r/d/", 200, 0, 200, 200),
+                minio("HeadObject", "r/real/", 200, 0, 0, 7),
+                minio("GetObject", "r/real/", 200, 0, 7, 7),
+                minio("PutObject", "other/d/", 200, 0, 0, 0),
+            ],
+            vec!["stat", "open", "read", "close"],
+            [Some(4), Some(2)],
+        ),
+        ("none", vec![minio("PutObject", "r/a", 200, 7, 0, 0)], vec!["open", "write", "close"], [None, None]),
+    ] {
+        let d = tmp(&format!("slash-{tag}"));
+        let (input, out) = (d.join("log"), d.join("t.jsonl"));
+        std::fs::write(&input, log.join("\n") + "\n").unwrap();
+        let o = tool(&["export", s(&input), "--root", "b/r", "-o", s(&out)]);
+        assert!(o.status.success(), "{tag}: {:?}", text(&o));
+        let lines: Vec<Value> = std::fs::read_to_string(&out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let n = &lines[0]["notes"];
+        assert_eq!(lines[1..].iter().map(|e| e["op"].as_str().unwrap()).collect::<Vec<_>>(), ops, "{tag}: {lines:#?}");
+        assert_eq!([gone, kept].map(|k| n.get(k).and_then(Value::as_u64)), notes, "{tag}: {n}");
+        let copies = ["requests_not_exported:CopyObject", "requests_not_exported:REST.COPY.OBJECT"].iter().any(|k| n.get(*k) == Some(&json!(1)));
+        assert_eq!((copies, n.get("requests_outside_root").is_some()), (tag != "none", tag != "none"), "{tag}: {n}");
+        let said = text(&o).1;
+        assert_eq!([said.contains("request(s) on directory markers"), said.contains("whose keys end in `/`: a replay names them")], notes.map(|n: Option<u64>| n.is_some()), "{tag}: {said}");
+    }
+}
+
 /// A GET's bytes are where the answer says they are (`FS_API_SWEEP.md` S-30): the response's
 /// `Content-Range` places a suffix range (a Parquet footer), an open range, and a part GET; with
 /// none, the request's `Range` places a range from a start, and a suffix range, a part GET, or a
