@@ -1448,6 +1448,13 @@ fn a_directory_marker_of_an_object_log_hides_nothing_in_a_replay() {
         for s3 in ["blocking", "async"] {
             assert!(!all.contains(&format!("<Key>ml{library}/{s3}</Key>")), "{library}: {all}");
         }
+        // a prefix that holds only a marker below it, listed before that was put and after, or not before
+        let list = ("GET", "?list-type=2&prefix=o/ck/&delimiter=/", 200, 287);
+        for (i, log) in [vec![("PUT", "/o/ck/s1/", 200, 0), list, ("PUT", "/o/w", 200, 5)], vec![list, ("PUT", "/o/ck/a/b/", 200, 0), list, ("PUT", "/o/w", 200, 5)]].into_iter().enumerate() {
+            let dir = tmpdir(&format!("marker-below-{library}-{i}"));
+            let want = std::collections::BTreeMap::from([("w".to_string(), 5)]);
+            assert_eq!(run_exported(&m, &dir, &exported_log(&dir, library, &log).0, &format!("mb{library}{i}")), [want.clone(), want], "{library} {i}");
+        }
     }
 }
 

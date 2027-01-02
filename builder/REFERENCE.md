@@ -1419,7 +1419,7 @@ removing nothing; a GET or HEAD answered 304 Not Modified a stat that succeeded,
 `not_modified` (2026-11-02, `FS_API_SWEEP.md` S-16: it was an `EIO` open, and a failed
 completion a close that succeeded); a capture's own anchors left out and counted under
 `anchors_left_out` (2026-12-30, RC7); a GET, PUT, HEAD, or DELETE of a directory's marker, an empty object whose key
-ends in `/` (pyarrow puts one a directory, a console one a folder), left out, counted under `directory_markers_left_out`, and warned
+ends in `/` (pyarrow puts one a directory, a console one a folder), left out of `export` (`metrics` and `digest` count it as any other), counted under `directory_markers_left_out`, and warned
 of by `export`, each prefix it was put at in the header's `marked`, which a run does not take for an input where the trace only
 lists it (2027-01-01, RC12: a replay put `run/tab/` as `run/tab`, and MinIO then listed nothing below it), and one of a key that
 ends in `/` and that a request of the log so far showed with bytes exported under its name without the `/`, counted under

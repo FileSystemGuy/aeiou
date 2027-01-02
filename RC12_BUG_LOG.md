@@ -89,3 +89,25 @@ each mending. A fix that moves a published number is not here until the user has
   finder's lnsfn, dashln, linkck, mpil, and nodeck captures have no log in doubt and replay to
   the program's tree, and no person's file entered `creates` in any strace capture of the
   finder's but one that the release lists too.
+
+## 5. A replay of pyarrow's directory markers hid the data under them, or was refused
+
+- **Level:** S1, common
+- **Where:** runner/aeiou/src/objectlog.rs (pass), export.rs (marked), trace.rs (Header.marked),
+  bin/aeiou_trace.rs
+- **Found by:** Finder replay, finding 1
+- **Defect:** An empty object with a key ending in `/` was exported as a file, and the object
+  engine's keys have no last `/`: `run/tab/` was put as `run/tab`, `run/` as the endpoint's
+  prefix itself. MinIO then listed nothing below, exit 0; from an audit log the run was refused.
+- **Fix:** A replay's export leaves out the GET, PUT, HEAD, and DELETE of such markers, counted
+  under `directory_markers_left_out` and warned of; a key shown with bytes is kept, counted
+  under `keys_end_in_slash` and warned of. The header's `marked` lets a run list a prefix that
+  held only a marker, there or below it. `metrics` and `digest` count these requests as v0.10.8
+  did, since they say what the program asked. A log of markers alone is refused, and the refusal
+  says why.
+- **Evidence:** a_directory_marker_of_an_object_log_hides_nothing_in_a_replay and
+  a_key_that_ends_in_a_slash_is_a_marker_only_where_it_is_empty fail before and pass after; the
+  finder's pyarrow capture replays from both logs under both APIs with its three parts listed at
+  98021 bytes. The attacker found that 4582a878 alone refused a listed prefix with only a marker
+  below it, which v0.10.8 replays, and had moved the metrics: f5f4288a, with the first test
+  grown and a_directory_marker_is_counted_where_nothing_is_replayed.

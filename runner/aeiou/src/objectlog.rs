@@ -609,6 +609,9 @@ struct Parts {
     /// is to know of them leaves the refused requests out (`plan` takes the first again where there are any).
     resent: HashSet<(u64, i64)>,
     fixed: bool,
+    /// Whether the lines are for a replay, which leaves out what its store would not do as the program's did
+    /// (`MARKERS_LEFT_OUT`); metrics and a digest count what the program asked.
+    replay: bool,
 }
 
 impl Parts {
@@ -720,7 +723,7 @@ fn pass(open: &Opener, root: &str, exclude: &[String], format: &str, ex: &mut Ex
             note("sizes_unknown");
         }
         let op = r.op.as_str();
-        if r.key.ends_with('/') && under(&full, root) {
+        if parts.replay && r.key.ends_with('/') && under(&full, root) {
             // a directory's marker (pyarrow's, a console's folder): an empty object whose key no path
             // has, as its last `/` goes (`object.rs`, `key`), so a replay would put another key, one that
             // hides what is below it on a store that keeps objects as files (RC12)
@@ -910,8 +913,8 @@ fn check(root: &str, format: &str) -> Result<String> {
 }
 
 /// The first pass: the plan of the second and the header.
-fn plan(open: &Opener, root: &str, exclude: &[String], format: &str, ahead: Option<&std::cell::RefCell<export::Ahead>>) -> Result<(export::Plan, Value, Parts)> {
-    let mut parts = Parts::default();
+fn plan(open: &Opener, root: &str, exclude: &[String], format: &str, ahead: Option<&std::cell::RefCell<export::Ahead>>, replay: bool) -> Result<(export::Plan, Value, Parts)> {
+    let mut parts = Parts { replay, ..Default::default() };
     let first = |parts: &mut Parts| -> Result<_> {
         let mut ex = Exporter::new(root);
         ex.fans = ahead.map(|_| Default::default());
@@ -952,10 +955,11 @@ fn plan(open: &Opener, root: &str, exclude: &[String], format: &str, ahead: Opti
     Ok((plan, header, parts))
 }
 
-/// Export an object log under `root` = `BUCKET[/PREFIX]`. `ahead`: as `export::strace_with_metrics`'s.
+/// Export an object log under `root` = `BUCKET[/PREFIX]`. `ahead`: as `export::strace_with_metrics`'s; with it
+/// the lines are a digest's, not a replay's (`Parts::replay`).
 pub fn export(open: &Opener, root: &str, exclude: &[String], format: &str, ahead: Option<&std::cell::RefCell<export::Ahead>>, out: &mut dyn Write) -> Result<Summary> {
     let root = check(root, format)?;
-    let (plan, header, mut parts) = plan(open, &root, exclude, format, ahead)?;
+    let (plan, header, mut parts) = plan(open, &root, exclude, format, ahead, ahead.is_none())?;
     let lines = header["lines"].as_u64().unwrap_or(0) as usize;
     let seen = Seen { lines: header["requests"].as_u64().unwrap_or(0), calls: header["requests"].as_u64().unwrap_or(0) };
     if lines == 0 {
@@ -975,7 +979,7 @@ pub fn export(open: &Opener, root: &str, exclude: &[String], format: &str, ahead
 /// The `aeiou_metrics: 2` document of an object log, and the requests it read.
 pub fn metrics(open: &Opener, root: &str, exclude: &[String], format: &str, block: Option<u64>) -> Result<(Value, u64)> {
     let root = check(root, format)?;
-    let (plan, header, mut parts) = plan(open, &root, exclude, format, None)?;
+    let (plan, header, mut parts) = plan(open, &root, exclude, format, None, false)?;
     let mut fm = export::FileMetrics::new(block);
     let mut ex = Exporter::emitting(&root, plan);
     let mut buf = Vec::new();

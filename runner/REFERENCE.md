@@ -3411,7 +3411,12 @@ back before the second.
   brought that returned only after the trace had renamed that name on is taken to have gone along, in whatever order renames that overlapped may have been done, so the name it went to is the application's data too, or in doubt as the file brought is; one
   that was refused brought nothing (a worker's that lost a job to another). That
   destination is in the header's **`moved_to`** instead (absent when there is none): it must not exist
-  before the run, and `--clean-namespaces` never removes it. The header's **`processes`** (the same day;
+  before the run, and `--clean-namespaces` never removes it. The header's **`marked`** (2027-01-01, RC12; an object log's
+  export, absent when there is none) is each prefix the trace put a directory's marker at, an empty object whose key ends
+  in `/`, as pyarrow and consoles do: no line puts it, since an op's path has no last `/`, and the check before the gate
+  takes a prefix that the trace only lists, with a marker there or below, for none of the application's data. A file exported
+  by v0.10.8 or before has the markers as files, which hide what is below them on a store such as MinIO: export the log again.
+  The header's **`processes`** (the same day;
   absent where every lane is a process of its own that the trace does not show ending) is each lane's
   `[process, its end in the lines' time or null]`, read by `aeiou-trace digest` and not by a run. Nothing is listed at or below a path the
   trace renamed away and had not made: what was there before is not
@@ -3505,7 +3510,7 @@ where that places it, as the run issues it; 2026-10-15, RC1 review): every path 
 reads without creating must exist (but, since 2027-01-01, RC11, a prefix in an object store that it lists, writes a key
 below, and below which it reads, stats, and removes nothing it did not write that the trace file shows (the source of a
 server-side copy and the keys of a bulk delete are not in it), whether it listed it before its first key, as pyarrow's
-writers do, or after: its own keys make it; where such a prefix is not there the run prints a WARNING, for what else it held the trace does not
+writers do, or after: its own keys make it, or its marker of a directory, the header's `marked`; where such a prefix is not there the run prints a WARNING, for what else it held the trace does not
 show, and a replay's listing may be shorter; one with a key that is read, or looked at by a `HEAD`, before or without the trace's writing it is
 refused as missing, and so is one only listed), a regular file with at least the farthest read's end as
 its size (of a read that returned bytes: one that returned 0, past the end, says the file

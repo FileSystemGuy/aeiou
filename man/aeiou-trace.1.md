@@ -832,7 +832,8 @@ and counted under `requests_key_not_a_path`; so are the anchors of a capture (a 
 part is `aeiou-anchor-ID-start` or `-end`, "Anchors" below), under `anchors_left_out`, and the requests
 (`GET`, `PUT`, `HEAD`, `DELETE`) on directory markers, the empty objects with keys ending in `/` that pyarrow and
 consoles make, under `directory_markers_left_out`: a replay makes none, since its names are paths, and the
-header's `"marked"` lists where they were put, which a run need not find there. An object of such a
+header's `"marked"` lists where they were put, which a run need not find there. `metrics` and `digest`, which replay nothing, count them
+as the requests they are. An object of such a
 key that the log shows with bytes is kept, named without the `/`, and counted under `keys_end_in_slash`. `export` warns of both.
 
 A log is read in the order of its lines, which the trace file keeps: a record whose own
@@ -1354,7 +1355,8 @@ and without a kind the set, not the `within` site beside it. An open item and an
   shown: `--source ebpf` shows it. A file opened neither to append nor to truncate, with no size
   shown (`truncate -s`, `dd conv=notrunc`, `fallocate -l`), is taken as made and listed, a person's too, which the option then
   removes: replay such a trace on a copy; and, where it renamed what was there before it, `"moved_to"`, those new names,
-  which must not exist before a run and are never removed; a trace that writes to, cuts, removes, renames,
+  which must not exist before a run and are never removed; where an object log's export left out directory markers,
+  `"marked"`, the prefixes they were put at; a trace that writes to, cuts, removes, renames,
   or renames over what it did not make does so at each replay, so replay it on a copy), then lines `{"lane", "t", "dur", "op", "fd", "path", ...}` with the
   schema's field names and enum words, `t` the call's start in nanoseconds from the
   earliest start of an exported call, `fd` an open id (the ordinal of the `open` line),

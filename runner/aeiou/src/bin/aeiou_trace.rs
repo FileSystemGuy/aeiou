@@ -729,6 +729,9 @@ fn export_cmd(a: ExportArgs) -> Result<()> {
         let summary = if let Some(kind) = objectlog::source_of(&first) {
             let s = objectlog::export(&opener, &root, &a.exclude, kind, None, &mut w).map_err(|e| anyhow!("{trace}: {e:#}"))?;
             if s.lines == 0 {
+                if let Some(n) = s.header["notes"].get(objectlog::MARKERS_LEFT_OUT) {
+                    return Err(anyhow!("{trace}: nothing to replay under --root {}: {n} request(s) are on directory markers (empty objects whose keys end in `/`), which an export leaves out; {} not written", root.trim_matches('/'), out.display()));
+                }
                 return Err(anyhow!("{trace}: no request under --root {} ({} request(s) read)", root.trim_matches('/'), s.header["requests"].as_u64().unwrap_or(0)));
             }
             s

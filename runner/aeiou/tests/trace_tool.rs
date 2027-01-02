@@ -515,6 +515,28 @@ fn a_key_that_ends_in_a_slash_is_a_marker_only_where_it_is_empty() {
     }
 }
 
+/// The requests only a replay's export leaves out, on directory markers, are in the numbers of `metrics` and
+/// `digest`, for the program made them (RC12); and a log of nothing else says why it exports nothing.
+#[test]
+fn a_directory_marker_is_counted_where_nothing_is_replayed() {
+    let entry = |i: usize, api: &str, key: &str, rx: u32| json!({"time": format!("2026-10-29T12:00:0{i}Z"), "api": {"name": api, "bucket": "b", "object": key, "statusCode": 200, "rx": rx, "tx": 0, "timeToResponseInNS": "1000"}, "remotehost": "h"}).to_string() + "\n";
+    let d = tmp("markers-counted");
+    let (log, only, out) = (d.join("log"), d.join("only"), d.join("t.jsonl"));
+    let markers = entry(1, "PutObject", "r/d/", 0) + &entry(2, "HeadObject", "r/d/", 0);
+    std::fs::write(&only, &markers).unwrap();
+    std::fs::write(&log, markers + &entry(3, "PutObject", "r/d/a", 7)).unwrap();
+    let o = tool(&["metrics", s(&log), "--root", "b/r"]);
+    let doc: Value = serde_json::from_str(&text(&o).0).unwrap_or_else(|e| panic!("{e}: {:?}", text(&o)));
+    assert_eq!((&doc["total"]["counts"]["open"], &doc["total"]["counts"]["stat"], doc["notes"].get("directory_markers_left_out")), (&json!(2), &json!(1), None), "{doc}");
+    let o = tool(&["digest", s(&log), "--root", "b/r"]);
+    let doc: Value = serde_json::from_str(&text(&o).0).unwrap_or_else(|e| panic!("{e}: {:?}", text(&o)));
+    assert_eq!((&doc["metrics"]["total"]["counts"]["open"], &doc["metrics"]["total"]["counts"]["stat"]), (&json!(2), &json!(1)), "{doc}");
+    let o = tool(&["export", s(&only), "--root", "b/r", "-o", s(&out)]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(text(&o).1.contains("nothing to replay under --root b/r: 2 request(s) are on directory markers"), "{:?}", text(&o));
+    assert!(!out.exists());
+}
+
 /// A GET's bytes are where the answer says they are (`FS_API_SWEEP.md` S-30): the response's
 /// `Content-Range` places a suffix range (a Parquet footer), an open range, and a part GET; with
 /// none, the request's `Range` places a range from a start, and a suffix range, a part GET, or a
