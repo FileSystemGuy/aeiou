@@ -1272,7 +1272,8 @@ its `epochs`, `selection`, `order`, `shares`, `size`, and projection from, gives
 says so (`asked_both_ways`), since an index of several files and a training set read some columns a file look alike; pooled over its opens: `within_of` gives reuse, span, sequential runs, `skew` against a uniform
 spread's top-tenth share, ~~0.1 (1 + 1.75 / sqrt(reads per offset))~~ since 2026-12-30 (RC5)
 that of the offsets there are, from the counts a uniform spread gives them, `skewed` where it
-gives such a share less than 5 % of the time and `uniform` where a spread whose hottest tenth
+gives such a share less than 5 % of the time (and, since 2027-01-01, RC13, that tenth has 1.5 times the even
+share of the bytes too: 16 read at one offset before each lookup, SQLite's change counter, are no hot set) and `uniform` where a spread whose hottest tenth
 takes half of the reads would look so less than 5 % of the time, and the two verdicts no
 trace decides, `memory` and `dependency`). A trace with no times, or whole seconds
 (`times_not_told`, from the header's notes `lines_without_timestamps` and, of an strace's own

@@ -627,6 +627,9 @@ struct Within {
     /// The moves at the commonest tenth of its offsets, and how many offsets that is.
     top: u64,
     tenth: u64,
+    /// The bytes those moves moved, and all did (RC13): of the offsets moved at as often as the last
+    /// of that tenth, their part of what those moved.
+    weight: (f64, f64),
     /// The mean and the variance of those moves under a uniform spread over its offsets.
     even: (f64, f64),
     /// Of the offsets of its span, at the spacing they have, the mean and the variance of how
@@ -647,9 +650,14 @@ struct Within {
 impl Within {
     fn of(data: &Data) -> Within {
         let (n, d) = (data.n, data.counts.len() as u64);
-        let mut counts: Vec<u64> = data.counts.values().copied().collect();
+        let mut counts: Vec<u64> = data.counts.values().map(|c| c.0).collect();
         let top = 1.max((counts.len() as f64 / 10.0).ceil() as usize);
         counts.sort_unstable_by(|a, b| b.cmp(a));
+        let least = counts.get(top - 1).copied().unwrap_or(0);
+        let of_those = |f: &dyn Fn(u64) -> bool| data.counts.values().filter(|c| f(c.0)).fold((0, 0), |(k, b), c| (k + 1, b + c.1));
+        let (more, alike) = (of_those(&|c| c > least), of_those(&|c| c == least));
+        let part = (top as i64 - more.0) as f64 / alike.0.max(1) as f64;
+        let weight = (more.1 as f64 + part * alike.1 as f64, data.moved as f64);
         let first = data.counts.keys().min().copied().unwrap_or(0);
         let (last, apart) = data.counts.keys().fold((first, 0), |(m, g), &o| (m.max(o), gcd(g, (o - first).unsigned_abs())));
         let of = (last - first).unsigned_abs() as f64 / apart.max(1) as f64 + 1.0;
@@ -660,7 +668,7 @@ impl Within {
         let mut h = Fx::default();
         at.iter().for_each(|&o| h.write_u64(o as u64));
         let strewn = times > 4.0 * SCAN_TIMES && 5 * data.back >= 2 * data.runs;
-        Within { n, distinct: d, top: counts.iter().take(top).sum(), tenth: top as u64, even: top_if_even(n, d, top as u64), met: met_if_skewed(n, of), span: data.span.unwrap_or(0), onward, strewn, runs: data.run_hist.clone(), places: (h.finish(), last) }
+        Within { n, distinct: d, top: counts.iter().take(top).sum(), tenth: top as u64, weight, even: top_if_even(n, d, top as u64), met: met_if_skewed(n, of), span: data.span.unwrap_or(0), onward, strewn, runs: data.run_hist.clone(), places: (h.finish(), last) }
     }
 
     /// Of an open that moved `bytes` of a file of `size`: it was read whole, three quarters of it, and
@@ -967,7 +975,8 @@ struct Data {
     runs: u64,
     cur: u64,
     run_hist: LogHist,
-    counts: HashMap<i64, u64>,
+    /// At each offset its moves, and the bytes they moved.
+    counts: HashMap<i64, (u64, i64)>,
     span: Option<i64>,
     /// Its first runs that moved bytes, start and end: all of them, in an open that is no
     /// `within` site's.
@@ -1011,7 +1020,8 @@ impl Data {
         }
         self.end = Some(off + moved);
         self.span = Some(self.span.map_or(off + moved, |s| s.max(off + moved)));
-        *self.counts.entry(off).or_insert(0) += 1;
+        let c = self.counts.entry(off).or_insert((0, 0));
+        *c = (c.0 + 1, c.1 + moved);
     }
 
     /// The class and the number of sequential runs.
@@ -3911,6 +3921,7 @@ fn within_of(touches: &[&Touch]) -> Value {
     let (n, d) = (ws.iter().map(|w| w.n).sum::<u64>(), ws.iter().map(|w| w.distinct).sum::<u64>());
     let share = ws.iter().map(|w| w.top).sum::<u64>() as f64 / n as f64;
     let sum = |f: &dyn Fn(&Within) -> f64| ws.iter().map(|w| f(w)).sum::<f64>();
+    let weight = sum(&|w| w.weight.0) / sum(&|w| w.weight.1).max(1.0);
     let even = (sum(&|w| w.even.0), sum(&|w| w.even.1));
     let uniform = even.0 / n as f64;
     let span = ws.iter().map(|w| w.span).max().unwrap_or(0);
@@ -3935,6 +3946,8 @@ fn within_of(touches: &[&Touch]) -> Value {
     let as_even = (2.0 * by_share.min(by_met)).min(1.0);
     if n < 50 {
         undecided(&mut skew, format!("50 or more reads ({n} seen): the share the top tenth of the offsets takes against a uniform spread's"));
+    } else if share >= 1.5 * uniform && above(top, even) < P_REFUTE && weight < 1.5 * uniform {
+        undecided(&mut skew, format!("the application's source: the top tenth of the offsets took {share:.2} of the reads and {weight:.2} of the bytes, as where a few bytes are read before each record (SQLite's change counter, a header), which says nothing of how the records are spread"));
     } else if share >= 1.5 * uniform && above(top, even) < P_REFUTE {
         skew["verdict"] = json!("skewed");
         skew["settles"] = json!("decided");
@@ -5618,6 +5631,36 @@ mod tests {
             }
             let v: Vec<usize> = (0..4000).map(|_| if r(2) == 0 { r(100) } else { r(1000) }).collect();
             assert_eq!(skew_of(&v)["verdict"], "skewed", "seed {seed}: {}", skew_of(&v));
+        }
+    }
+
+    /// RC13: a few bytes read before each record, as SQLite reads 16 at offset 24 to see whether its file
+    /// changed, were the hot tenth of even lookups: `skewed`, decided, and `uniform` refused.
+    #[test]
+    fn a_small_read_before_each_record_is_no_hot_set() {
+        let skew = |at: &[usize], head: Option<(usize, usize)>| -> Value {
+            let mut calls = vec![(100, "openat(AT_FDCWD</d>, \"/d/f\", O_RDONLY) = 3</d/f>".to_string())];
+            let read = |off: usize, len: usize| (100, format!("pread64(3</d/f>, \"x\"..., {len}, {off}) = {len}"));
+            calls.extend(at.iter().flat_map(|p| head.map(|(o, l)| read(o, l)).into_iter().chain([read(4096 * p, 4096)])));
+            calls.push((100, "close(3</d/f>) = 0".to_string()));
+            sites_of_calls(&calls).iter().find(|s| s["kind"] == "within").unwrap()["skew"].clone()
+        };
+        for seed in 0..10 {
+            let r = &mut numbers(seed + 9);
+            for (n, d) in [(4000, 3000), (4000, 300), (1000, 20_000)] {
+                let v: Vec<usize> = (0..n).map(|_| 1 + r(d)).collect();
+                let s = skew(&v, Some((24, 16)));
+                assert_eq!(s["verdict"], "undecided", "seed {seed}, {n} even reads of {d} pages: {s}");
+                assert!(s["settles"].as_str().unwrap().contains("of the bytes"), "{s}");
+            }
+            // a tenth of the pages taking half of the lookups is one still, with the small read and without
+            let v: Vec<usize> = (0..4000).map(|_| 1 + if r(2) == 0 { r(300) } else { r(3000) }).collect();
+            for head in [None, Some((24, 16))] {
+                assert_eq!(skew(&v, head)["verdict"], "skewed", "seed {seed}: {}", skew(&v, head));
+            }
+            // and so is a page as large as the others read before each
+            let v: Vec<usize> = (0..4000).map(|_| 1 + r(3000)).collect();
+            assert_eq!(skew(&v, Some((0, 4096)))["verdict"], "skewed", "{}", skew(&v, Some((0, 4096))));
         }
     }
 

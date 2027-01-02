@@ -296,3 +296,18 @@ each mending. A fix that moves a published number is not here until the user has
 - **Evidence:** Test an_order_kept_from_pass_to_pass_is_no_new_evidence, failing before. 133
   generated shapes and 54 real programs, v0.10.9 against the fix: every refused truth is taken,
   no right verdict is refused.
+
+## 16. Even lookups by key in an SQLite file were called skewed, and `uniform` was refused
+
+- **Level:** S1, common
+- **Where:** runner/aeiou/src/digest.rs, within_of, Within::of
+- **Found by:** The digest finder, with Python's sqlite3
+- **Defect:** SQLite reads 16 bytes at offset 24 before each transaction; that one offset was
+  nearly half of the reads, so the hottest tenth was.
+- **Fix:** `skewed` asks that the hottest tenth of the offsets have its share of the bytes too;
+  else the skew is undecided and the line gives both shares. A small hot index beside large
+  records is now asked.
+- **Evidence:** Test a_small_read_before_each_record_is_no_hot_set, failing before; 3 real
+  SQLite programs take `uniform`; hot keys behind the same small read are `skewed` still only
+  where the hot set reaches the file: SQLite's own cache takes the hot pages of one connection,
+  and then the skew is undecided.

@@ -391,7 +391,8 @@ where files of one template lie on both sides of eight reads (Parquet files of o
 many others are the set beside it, where the two share no file, each site's passes and files then its own. Of a *within* site it gives
 the reads, the distinct offsets (each open's own) and the share that revisit one, the span read, the sequential runs, *skew* (the top
 tenth of the offsets' share of the reads against a uniform spread's; undecided under fifty
-reads, and where a uniform spread would show such a share, or one whose hottest tenth takes half
+reads, where that tenth has no such share of the bytes, as the few that SQLite reads before each
+lookup have not, and where a uniform spread would show such a share, or one whose hottest tenth takes half
 of the reads would look as even, 5 % of the time or more), and two verdicts no trace decides, *memory* (does the file fit at scale) and
 *dependency* (does each offset depend on the last read). For a set, its
 *selection* verdict says what the sequence of paths decides between a permutation pass
