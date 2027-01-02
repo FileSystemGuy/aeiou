@@ -2143,6 +2143,11 @@ fn capture(o: Opts, ended: &mut End) -> Result<()> {
             std::thread::sleep(Duration::from_millis(10));
         }
     }
+    // one that ended the command (a terminal's reaches both at once) and was not read above, the
+    // command reaped first: there is no one left to pass it on to
+    for (sig, _) in caught().into_iter().filter(|(sig, _)| ENDS.contains(sig)) {
+        interrupted.get_or_insert_with(|| signal_name(sig));
+    }
     // WRITING
     if !crate::signals::at_start().ignored(libc::SIGQUIT) {
         unsafe { libc::signal(libc::SIGQUIT, libc::SIG_DFL) };

@@ -418,6 +418,54 @@ fn every_signal_sent_to_the_tool_reaches_the_command() {
     the_signals_sent_to_the_tool_reach_the_command(Path::new(bin()), "strace");
 }
 
+/// Ctrl-C reaches the command and the tool at once, and a command that ends at once is as a rule
+/// reaped before the tool looks at its signals: the record says SIGINT all the same (RC13). The
+/// tool is held stopped while the command ends, so that order is certain.
+#[test]
+fn a_ctrl_c_the_command_ends_at_once_by_is_in_the_record() {
+    use std::io::Write;
+    use std::os::fd::{AsRawFd, FromRawFd};
+    use std::os::unix::process::CommandExt;
+    let d = tmp("ctrl-c");
+    let root = d.join("data");
+    std::fs::create_dir(&root).unwrap();
+    let state = |pid: i32| std::fs::read_to_string(format!("/proc/{pid}/stat")).ok().and_then(|t| t.rsplit(") ").next().and_then(|r| r.chars().next()));
+    for i in 0..3 {
+        let (out, ready) = (d.join(format!("cap-{i}")), d.join(format!("ready-{i}")));
+        let (mut master, slave) = unsafe {
+            let (mut m, mut s) = (0, 0);
+            assert_eq!(libc::openpty(&mut m, &mut s, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()), 0);
+            libc::fcntl(m, libc::F_SETFD, libc::FD_CLOEXEC);
+            (std::fs::File::from_raw_fd(m), std::fs::File::from_raw_fd(s))
+        };
+        let tty = slave.as_raw_fd();
+        let script = format!("trap 'exit 0' INT; echo $PPID > {}; while :; do sleep 0.01; done", s(&ready));
+        let mut c = Command::new(bin());
+        c.args(["capture", "--source", "strace", "--root", s(&root), "-o", s(&out)]).args(WAIVE).args(["--", "sh", "-c", &script]);
+        c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+        unsafe {
+            c.pre_exec(move || {
+                if libc::setsid() < 0 || libc::ioctl(tty, libc::TIOCSCTTY as _, 0) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            })
+        };
+        let child = c.spawn().unwrap();
+        wait_for("the command never started", 60, || std::fs::read_to_string(&ready).is_ok_and(|t| t.ends_with('\n')));
+        let strace: i32 = std::fs::read_to_string(&ready).unwrap().trim().parse().unwrap();
+        let tool = child.id() as i32;
+        unsafe { libc::kill(tool, libc::SIGSTOP) };
+        wait_for("the tool did not stop", 20, || state(tool) == Some('T'));
+        master.write_all(b"\x03").unwrap();
+        wait_for("the command did not end", 60, || state(strace) == Some('Z'));
+        unsafe { libc::kill(tool, libc::SIGCONT) };
+        let o = child.wait_with_output().unwrap();
+        let rec = record(&out);
+        assert_eq!((&rec["interrupted"], &rec["exit"]), (&serde_json::json!("SIGINT"), &serde_json::json!({"status": 0})), "{i}: {}", text(&o).1);
+    }
+}
+
 /// A signal before the command starts (here, while an anchor waits on an endpoint that never
 /// answers) ends the tool: nothing is started, and the directory can be given again (RC2
 /// review, C12).

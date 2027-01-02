@@ -1,0 +1,29 @@
+# Release-candidate 13 review: bug log
+
+Append-only. One entry per bug, written only once its fix is verified (a test that fails
+without the fix and passes with it, or the command output before and after), and committed and
+pushed together with that fix.
+The twelfth round of the big polishing step, started on v0.10.9 (2027-01-01), after rounds
+1 to 11 (`RC2_BUG_LOG.md` to `RC12_BUG_LOG.md`). Its scope is round 11's, since that round found seven
+bugs there that an ordinary user would have met, the trace tools and the scripts that turn an
+application's data into parameters, and, by the user's word, trace collection. Levels and reach are those of `RC6_BUG_LOG.md`: S1 (wrong
+results, lost data, or a secret in a file that is shared) and S2 (a crash, a hang, or a valid run
+refused) are fixed and stand here; S3 and S4 are only listed, in `RC13_MINOR.md`. Every fix was
+attacked before its push by an agent that neither found the bug nor wrote the fix, and again after
+each mending. A fix that moves a published number is not here until the user has accepted it.
+
+## 1. `capture.json` said `interrupted: null` after most Ctrl-Cs
+
+- **Level:** S1, common
+- **Where:** `runner/aeiou/src/capture.rs`, `capture()`, after the wait loop
+- **Found by:** The strace finder, finding 1
+- **Defect:** A terminal's signal reaches the command and the tool at once; the wait loop left
+  at the command's end before it read the signals caught, so the record said null. No reader of
+  the suite uses the field. With several ranks on one terminal the unread signal then ended the
+  wait for the other ranks, and `capture-set.json` was incomplete.
+- **Fix:** The signals caught are read once more after the loop, for both sources; there is no
+  one left to pass them on to.
+- **Evidence:** By hand on a pty: 20 of 30 records null before, 0 of 40 after; two ranks, 12
+  Ctrl-Cs: 8 sets incomplete before, 0 after.
+  `a_ctrl_c_the_command_ends_at_once_by_is_in_the_record` fails before and passes after. The
+  eBPF source's path, the same lines, was read and not run.
