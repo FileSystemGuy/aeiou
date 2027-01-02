@@ -747,6 +747,102 @@ fn a_path_outside_root_is_refused_at_load_and_nothing_outside_is_touched() {
     assert_eq!(std::fs::read(d.join("outside/victimdir/keep")).unwrap(), b"precious");
 }
 
+/// What a trace changes is under `--root` by where the file system puts it, not by its spelling (RC12): a
+/// person's `ck -> /scratch/ck`, copied with the tree, led a replay on the copy to the original's files. Each
+/// of these is refused before anything is removed, with the option and without, and the link named; what
+/// is only read through such a link, or done to the link itself, runs.
+#[test]
+fn a_link_that_leads_out_of_the_root_is_not_followed_to_change_what_is_there() {
+    use std::os::unix::fs::symlink;
+    let d = tmpdir("leads-out");
+    let open = |p: &str, flags: &str| format!("{{\"lane\":0,\"op\":\"open\",\"fd\":0,\"path\":\"{p}\",\"flags\":[{flags}]}}\n");
+    let write = "{\"lane\":0,\"op\":\"write\",\"fd\":0,\"offset\":0,\"len\":2,\"ret\":2}\n";
+    let read = "{\"lane\":0,\"op\":\"read\",\"fd\":0,\"offset\":0,\"len\":4,\"ret\":4}\n";
+    let on = |op: &str, p: &str, more: &str| format!("{{\"lane\":0,\"op\":\"{op}\",\"path\":\"{p}\"{more}}}\n");
+    let mv = |p: &str, to: &str| on("rename", p, &format!(",\"to\":\"{to}\""));
+    for (tag, creates, ops, link) in [
+        ("unlink", "", on("unlink", "ck/a", ""), Some("ck")),
+        ("unlink refused then", "", on("unlink", "ck/a", ",\"ret\":\"EACCES\""), Some("ck")),
+        ("rmdir", "", on("rmdir", "ck/d", ""), Some("ck")),
+        ("rename from", "", mv("ck/a", "b"), Some("ck")),
+        ("rename to", "", mv("own", "ck/b"), Some("ck")),
+        ("mkdir", "", on("mkdir", "ck/new", ",\"mode\":493"), Some("ck")),
+        ("truncate", "", on("truncate", "file", ",\"len\":1"), Some("file")),
+        ("open that creates", "", open("ck/new", "\"WRONLY\",\"CREAT\""), Some("ck")),
+        ("open that makes what a link names", "", open("none", "\"WRONLY\",\"CREAT\""), Some("none")),
+        ("open that cuts", "", open("file", "\"WRONLY\",\"TRUNC\""), Some("file")),
+        ("open written to", "", open("file", "\"RDWR\"") + write, Some("file")),
+        ("made before", "\"ck/a\"", on("stat", "own", ""), Some("ck")),
+        ("a relative link", "", on("unlink", "up/a", ""), Some("up")),
+        ("through one that stays inside", "", on("unlink", "sub/in/ck/a", ""), Some("big/ck")),
+        ("the link renamed", "", mv("ck", "old") + &on("unlink", "old/a", ""), Some("ck")),
+        ("its directory renamed", "", mv("sub", "sub2") + &on("unlink", "sub2/ck/a", ""), Some("sub/ck")),
+        ("one that led inside from where it was", "", mv("sub/rel", "rel") + &on("unlink", "rel/a", ""), Some("sub/rel")),
+        ("read", "", open("ck/a", "\"RDONLY\"") + read + &on("stat", "ck/a", "") + &open("file", "\"RDWR\"").replace("\"fd\":0", "\"fd\":1") + &read.replace("\"fd\":0", "\"fd\":1"), None),
+        ("nothing to change", "", on("mkdir", "ck/d", ",\"ret\":\"EEXIST\"") + &on("unlink", "ck/none", ",\"ret\":\"ENOENT\""), None),
+        ("relative, inside", "", on("unlink", "in/a", "") + &on("truncate", "in/b", ",\"len\":1"), None),
+        ("absolute, inside", "", on("unlink", "abs/a", ""), None),
+        ("the link itself", "", mv("ck", "old") + &on("unlink", "old", ""), None),
+        ("a link moved aside and its name made anew", "", mv("file", "file.1") + &open("file", "\"WRONLY\",\"CREAT\"") + write, None),
+        ("a link removed and its name made anew", "", on("unlink", "file", "") + &open("file", "\"WRONLY\",\"CREAT\"") + write, None),
+        ("a directory in the link's place", "\"ck/new\"", on("unlink", "ck", "") + &on("mkdir", "ck", ",\"mode\":493") + &open("ck/new", "\"WRONLY\",\"CREAT\"") + &on("unlink", "ck/new", ""), None),
+        ("not there yet", "", on("mkdir", "n", ",\"mode\":493") + &on("mkdir", "n/m", ",\"mode\":493") + &open("n/m/f", "\"WRONLY\",\"CREAT\""), None),
+    ] {
+        for option in [false, true] {
+            let t = d.join(format!("{tag} {option}"));
+            let (real, root, out) = (t.join("real"), t.join("root"), t.join("else"));
+            for dir in ["big", "sub/big"] {
+                std::fs::create_dir_all(real.join(dir)).unwrap();
+            }
+            std::fs::create_dir_all(out.join("d")).unwrap();
+            std::fs::create_dir_all(t.join("big")).unwrap();
+            for f in [real.join("big/a"), real.join("big/b"), real.join("own"), out.join("a"), t.join("big/a")] {
+                std::fs::write(f, b"mine").unwrap();
+            }
+            // --root is a link itself
+            symlink("real", &root).unwrap();
+            for (link, to) in [("ck", out.clone()), ("file", out.join("a")), ("none", out.join("none")), ("abs", root.join("big")), ("sub/ck", out.clone()), ("big/ck", out.clone()), ("in", "big".into()), ("sub/in", "../in".into()), ("sub/rel", "../big".into()), ("up", "../else".into())] {
+                symlink(to, real.join(link)).unwrap();
+            }
+            let p = abstract_with(&t, &format!("{{\"aeiou_trace\":1,\"lanes\":1,\"creates\":[{creates}]}}\n{ops}"), Some(1));
+            let o = std::process::Command::new(env!("CARGO_BIN_EXE_aeiou"))
+                .args(["run", p.to_str().unwrap(), "--replicas", "1", "--root", root.to_str().unwrap(), "--no-drop-caches", "--time-scale", "0"])
+                .args(option.then_some("--clean-namespaces")).env_remove("AEIOU_CONFIG").output().unwrap();
+            let e = String::from_utf8_lossy(&o.stderr);
+            assert_eq!(o.status.success(), link.is_none(), "{tag} {option}: {e}");
+            assert!(link.is_none_or(|l| e.contains(&format!("/{l} is a symbolic link to ")) && e.contains("leads out of --root")), "{tag} {option}: {e}");
+            let all: Vec<_> = [&out, &t.join("big")].iter().flat_map(|d| std::fs::read_dir(d).unwrap()).map(|e| e.unwrap().file_name()).collect();
+            assert_eq!(all.len(), 3, "{tag} {option}: {all:?}");
+            assert_eq!(std::fs::read(out.join("a")).unwrap(), b"mine", "{tag} {option}");
+        }
+    }
+}
+
+/// The same below an endpoint, which a link may not lead out of either, but to `--root` (RC12).
+#[test]
+fn a_link_below_an_endpoint_is_held_to_it() {
+    use std::os::unix::fs::symlink;
+    let d = tmpdir("leads-out-endpoint");
+    for (to, ok) in [("out/real", true), ("root/real", true), ("else", false)] {
+        let t = d.join(to.replace('/', "-"));
+        let lines = "{\"aeiou_trace\":1,\"lanes\":1}\n{\"lane\":0,\"op\":\"unlink\",\"path\":\"o/ck/a\"}\n";
+        for p in ["out/real", "root/real", "else"] {
+            std::fs::create_dir_all(t.join(p)).unwrap();
+            std::fs::write(t.join(p).join("a"), b"mine").unwrap();
+        }
+        symlink(t.join(to), t.join("out/ck")).unwrap();
+        std::fs::write(t.join("t.jsonl"), lines).unwrap();
+        let ast = format!(r#"{{"ast": "0.36", "name": "ep", "doc": "t", "params": {{}}, "datasets": {{}}, "namespaces": {{"o": {{"pattern": "o/f{{k}}", "fields": {{"k": "int"}}, "size": "as_written", "seed": 1}}}},
+             "actors": {{"app": {{"count": 1, "body": [{{"trace": {{"file": "t.jsonl", "sha256": "{}"}}}}]}}}}}}"#, sha(lines.as_bytes()));
+        std::fs::write(t.join("t.ast.json"), ast).unwrap();
+        let loaded = aeiou::load(&t.join("t.ast.json")).unwrap();
+        let ends = aeiou::endpoint::Endpoints::parse(&loaded.ast, &[format!("o={}", t.join("out").display())]).unwrap();
+        let root = t.join("root");
+        let r = aeiou::trace::check_links(loaded.traces.get("t.jsonl").unwrap(), &(root.as_path(), &ends));
+        assert!(r.is_ok() == ok && r.as_ref().err().is_none_or(|e| e.to_string().contains("leads out of ")), "{to}: {r:?}");
+    }
+}
+
 /// Several hosts with `--clean-namespaces` and a path the trace creates left by an earlier
 /// run: only rank 0 removes it, so only rank 0 may check it absent, after its clean; a check
 /// on another host raced that clean and failed the run at random. Made deterministic here:

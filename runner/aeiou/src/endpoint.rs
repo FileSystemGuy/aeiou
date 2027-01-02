@@ -25,6 +25,10 @@ use crate::payload;
 /// root with its endpoints.
 pub trait Place {
     fn at(&self, rel: &str) -> PathBuf;
+    /// The root a path falls under, and where that is: `--root`, whose own is empty, or an endpoint's.
+    fn base(&self, _rel: &str) -> (String, PathBuf) {
+        (String::new(), self.at(""))
+    }
     /// The store and the key below its prefix, for a path placed in an object store.
     fn object(&self, _rel: &str) -> Option<(Arc<Store>, String)> {
         None
@@ -46,6 +50,9 @@ impl Place for PathBuf {
 impl Place for (&Path, &Endpoints) {
     fn at(&self, rel: &str) -> PathBuf {
         self.1.path(self.0, rel)
+    }
+    fn base(&self, rel: &str) -> (String, PathBuf) {
+        self.1.base(self.0, rel)
     }
     fn object(&self, rel: &str) -> Option<(Arc<Store>, String)> {
         self.1.object(rel)
@@ -264,6 +271,11 @@ impl Endpoints {
 
     pub fn placed(&self) -> &[Placed] {
         &self.placed
+    }
+
+    /// The root `rel` falls under, and where that is (`Place::base`).
+    pub fn base(&self, root: &Path, rel: &str) -> (String, PathBuf) {
+        self.placement(rel).map_or_else(|| (String::new(), root.to_path_buf()), |p| (p.root.clone(), p.dir.clone()))
     }
 
     /// Where the path `rel` (relative to `--root`, as the abstract names it) lives.

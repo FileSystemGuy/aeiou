@@ -2804,6 +2804,9 @@ fn run_connected(
         v.sort_by(|x, y| x.name.cmp(&y.name));
         v
     };
+    for t in &traces {
+        aeiou::trace::check_links(t, &opts)?;
+    }
     // each marked as this run's before it is looked at; given back as it was should the gate not
     // open; before the cold start, so that no directory is warm for them
     let marks = std::cell::RefCell::new(run::Marks::default());

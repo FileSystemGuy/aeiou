@@ -3428,7 +3428,7 @@ refuses it before the gate when its sha256 is not the node's. Open ids must be o
 use before its open is refused. Every path, in an op or in `creates`, must stay under the
 root: an absolute path, a `..` component, or an empty path is refused with its line number
 (2026-10-14, RC1 review), so nothing the trace opens, changes, or `--clean-namespaces`
-removes is outside `--root`. The root itself (`.`) may be read (opened without `CREAT` or
+removes is outside `--root` by its name, nor, since 2027-01-01 (RC12), by a symbolic link ("Before the gate", below). The root itself (`.`) may be read (opened without `CREAT` or
 `TRUNC`, listed, stat'ed), never changed. The file's shape is checked too, each refusal with
 its line number (2026-10-14, RC1 review): a `submit` holds one or more positioned reads and
 writes and nothing else (no nested `submit`); a length is not negative; `t` and `dur` are not
@@ -3524,7 +3524,12 @@ it was (2026-12-29); every path in `creates` must not exist, which rank
 check would race that clean; 2026-10-14, RC1 review). `--clean-namespaces`
 (rank 0, with the namespaces) removes the `creates` set, ~~last first~~ what is in a directory before the
 directory, and nothing else: a
-trace's root is the application's own data, which the runner never empties. Since 2026-12-31 a listed
+trace's root is the application's own data, which the runner never empties. Before it
+(2027-01-01, RC12), on every host, the symbolic links under the root are followed for every path the trace changes (an `unlink`,
+`rmdir`, `mkdir`, `truncate`, both names of a `rename`, an open with `CREAT` or `TRUNC` or that is written to) and every path of `creates` that is
+there: one that a link puts outside `--root`, or the endpoint of the name it falls under, is refused, by the link and where it leads. `cp -a` copies a
+person's `ck -> /scratch/ck` as it is, and a replay on the copy removed the original's checkpoints through it. A link the trace renames is followed at its new name; one that
+stays inside, a `--root` that is a link itself, a link that is itself renamed or removed, and reads through any link are not refused. Since 2026-12-31 a listed
 directory is removed only once it is empty: one that still holds anything not listed stays, and the run is refused
 by its name; until then all that was in it went too. Whatever refuses the run for what is under the root is looked for
 before the option removes anything (2026-12-31, RC8: the files of `creates` went first, and the run was then refused). A path of `moved_to` that exists, or one an older

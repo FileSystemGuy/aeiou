@@ -1374,7 +1374,8 @@ and without a kind the set, not the `within` site beside it. An open item and an
   removes: replay such a trace on a copy; and, where it renamed what was there before it, `"moved_to"`, those new names,
   which must not exist before a run and are never removed; where an object log's export left out directory markers,
   `"marked"`, the prefixes they were put at; a trace that writes to, cuts, removes, renames,
-  or renames over what it did not make does so at each replay, so replay it on a copy), then lines `{"lane", "t", "dur", "op", "fd", "path", ...}` with the
+  or renames over what it did not make does so at each replay, so replay it on a copy, with a copy of what it leads to
+  in the place of each symbolic link of yours that leads out of the tree: a run refuses a trace that would change a file through one), then lines `{"lane", "t", "dur", "op", "fd", "path", ...}` with the
   schema's field names and enum words, `t` the call's start in nanoseconds from the
   earliest start of an exported call, `fd` an open id (the ordinal of the `open` line),
   `ret` the traced result (a count, or an errno name that becomes the op's `expect`), and

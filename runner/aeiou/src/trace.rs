@@ -1245,6 +1245,180 @@ fn found(place: &(impl Place + ?Sized), p: &str) -> (String, std::io::Result<Opt
     (full.display().to_string(), r)
 }
 
+/// Where the file system puts what a trace changes, its symbolic links followed (RC12): under `--root`
+/// the links are the person's, for a replay makes none, and one copied with its tree still leads to the
+/// original. Names are walked as they stand at each line (`names`), a link the trace moves at its new one.
+struct Led<'p, P: Place + ?Sized> {
+    place: &'p P,
+    names: Names,
+    /// The links the trace removed, by their names before the run.
+    gone: HashSet<String>,
+    /// Per directory walked: where it is, and the first link on the way that led out of where the run may change files.
+    dirs: HashMap<String, (PathBuf, Option<(PathBuf, PathBuf)>)>,
+    linked: bool,
+    /// Each place a name falls under, by its root: where that is, its links followed.
+    bases: HashMap<String, PathBuf>,
+}
+
+impl<P: Place + ?Sized> Led<'_, P> {
+    /// `p`'s place: the root it falls under, as the trace writes it, and where that is.
+    fn base(&mut self, p: &str) -> (String, PathBuf) {
+        let (root, dir) = self.place.base(p);
+        let dir = self.bases.entry(root.clone()).or_insert_with(|| crate::endpoint::resolved(&dir)).clone();
+        (root, dir)
+    }
+
+    /// What the trace calls `at`, which is below `p`'s place or `--root`; `None` outside both.
+    fn name(&mut self, p: &str, at: &Path) -> Option<String> {
+        [self.base(p), self.base("")].into_iter().find_map(|(root, dir)| {
+            let rest = at.strip_prefix(&dir).ok()?.to_str()?;
+            Some(if root.is_empty() || rest.is_empty() { format!("{root}{rest}") } else { format!("{root}/{rest}") })
+        })
+    }
+
+    /// `to` from the directory `at`, each link on the way followed, the last one's too, and the first that
+    /// led out of `p`'s place.
+    fn walk(&mut self, p: &str, mut at: PathBuf, to: &Path, depth: usize) -> (PathBuf, Option<(PathBuf, PathBuf)>) {
+        use std::path::Component::*;
+        let mut by = None;
+        for c in to.components() {
+            match c {
+                Normal(n) => at.push(n),
+                ParentDir => {
+                    at.pop();
+                    continue;
+                }
+                RootDir => {
+                    at = PathBuf::from("/");
+                    continue;
+                }
+                _ => continue,
+            }
+            // on disk it has its name before the run, and what the trace made there is no link
+            let disk = match self.name(p, &at) {
+                Some(n) => match self.names.input(&n) {
+                    Some(_) if self.names.in_made(&n) => continue,
+                    Some(was) if was != n => self.place.at(&was),
+                    Some(_) => at.clone(),
+                    None => continue,
+                },
+                None => at.clone(),
+            };
+            let Ok(target) = std::fs::read_link(&disk) else { continue };
+            self.linked = true;
+            // a loop of links, which the op finds too
+            if depth == 40 {
+                continue;
+            }
+            at.pop();
+            at = self.walk(p, at, &target, depth + 1).0;
+            if by.is_none() && self.name(p, &at).is_none() {
+                by = Some((disk, target));
+            }
+        }
+        (at, by)
+    }
+
+    /// Where `p`'s directory is, or `p` itself when it is one (`dir`), walked once.
+    fn dir(&mut self, p: &str) -> (PathBuf, Option<(PathBuf, PathBuf)>) {
+        if let Some(d) = self.dirs.get(p) {
+            return d.clone();
+        }
+        let (root, base) = self.base(p);
+        let d = if p == root || p.is_empty() {
+            (base, None)
+        } else {
+            let (up, n) = p.rsplit_once('/').unwrap_or(("", p));
+            let (at, by) = self.dir(up);
+            let (at, here) = self.walk(p, at, Path::new(n), 0);
+            (at, by.or(here))
+        };
+        self.dirs.insert(p.to_string(), d.clone());
+        d
+    }
+
+    /// Refuses a change of `p`, by a call that returned `ret` in the trace, that a link leads out of `p`'s
+    /// place. `last`: the call follows a link at `p` itself.
+    fn check(&mut self, tf: &TraceFile, p: &str, last: bool, ret: &Ret) -> Result<()> {
+        if self.place.object(p).is_some() || p == self.base(p).0 {
+            return Ok(());
+        }
+        let (up, n) = p.rsplit_once('/').unwrap_or(("", p));
+        let (at, by) = self.dir(up);
+        // a link the trace removed is not followed: the two calls are on one path, so in order
+        let last = last && !self.names.input(p).is_some_and(|was| self.gone.contains(&was));
+        let (at, here) = if last { self.walk(p, at, Path::new(n), 0) } else { (at.join(n), None) };
+        if self.name(p, &at).is_some() {
+            return Ok(());
+        }
+        // one refused then, that what is there refuses again, changes nothing
+        if let Ret::Err(e) = ret {
+            let there = std::fs::symlink_metadata(&at).is_ok();
+            if e.iter().any(|e| e == if there { "EEXIST" } else { "ENOENT" }) {
+                return Ok(());
+            }
+        }
+        let (link, to) = by.or(here).unwrap_or_default();
+        bail!(
+            "trace `{}`: {p} is {}, which the replay would change, and a link leads out of {} to it: {} is a symbolic link to {}, which a copy of the tree (`cp -a`) holds as it was, so the files behind it are the original's. Nothing was changed. Put a copy of what it leads to in the link's place, or a relative link to somewhere inside (what the trace only reads through such a link may stay as it is)",
+            tf.name, at.display(), if self.base(p).0.is_empty() { "--root".to_string() } else { format!("the endpoint of {}", self.base(p).0) }, link.display(), to.display()
+        )
+    }
+
+    /// Names changed: what was walked through them is walked again.
+    fn changed(&mut self, names: &[&str]) {
+        if self.linked || names.iter().any(|n| self.dirs.contains_key(*n)) {
+            self.dirs.clear();
+        }
+    }
+}
+
+/// Every path the trace changes, and every one `clean` would remove, is below `--root`, or the endpoint of
+/// the name it falls under, by where the file system's links lead and not by its spelling (RC12); refused
+/// by the link that leads out. On every host, before any removes or makes anything.
+pub fn check_links(tf: &TraceFile, place: &(impl Place + ?Sized)) -> Result<()> {
+    let mut led = Led { place, names: Names::default(), gone: HashSet::new(), dirs: HashMap::new(), linked: false, bases: HashMap::new() };
+    // one that is not there is not removed, and is made by a line below
+    for p in tf.made() {
+        led.check(tf, p, false, &Ret::Err(vec!["ENOENT".to_string()]))?;
+    }
+    let changing = |op: &LineOp| matches!(op, LineOp::Write { .. } | LineOp::Ftruncate { .. } | LineOp::Fallocate { .. });
+    let written: HashSet<usize> = tf.lines.iter().flat_map(|l| l.op.members()).filter(|op| changing(op)).filter_map(LineOp::fd).collect();
+    for op in tf.lines.iter().flat_map(|l| l.op.members()) {
+        match op {
+            LineOp::Open { fd, path, flags, ret, .. } if written.contains(fd) || flags.iter().any(|f| matches!(f, OpenFlag::CREAT | OpenFlag::TRUNC)) => {
+                led.check(tf, path, !flags.contains(&OpenFlag::NOFOLLOW) && !(flags.contains(&OpenFlag::CREAT) && flags.contains(&OpenFlag::EXCL)), ret)?
+            }
+            LineOp::Truncate { path, ret, .. } => led.check(tf, path, true, ret)?,
+            LineOp::Unlink { path, ret } => {
+                led.check(tf, path, false, ret)?;
+                if let Ret::Int(_) = ret {
+                    led.gone.extend(led.names.input(path));
+                }
+            }
+            LineOp::Rmdir { path, ret } => led.check(tf, path, false, ret)?,
+            LineOp::Mkdir { path, ret, .. } => {
+                led.check(tf, path, false, ret)?;
+                if let Ret::Int(_) = ret {
+                    led.names.make(path);
+                    led.changed(&[path]);
+                }
+            }
+            LineOp::Rename { path, to, ret } => {
+                led.check(tf, path, false, ret)?;
+                led.check(tf, to, false, ret)?;
+                if matches!(ret, Ret::Int(_)) && path != to {
+                    led.names.rename(path, to);
+                    led.names.make(path);
+                    led.changed(&[path, to]);
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// Every path the trace reads without creating must exist with at least the farthest read's
 /// extent; with `creates`, every path it creates must not exist (after `--clean-namespaces`
 /// removed them). Each is looked for where the run issues it (`place`: `--root`, or the

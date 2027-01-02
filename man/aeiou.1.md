@@ -824,7 +824,9 @@ turns it off, and the last one on the line wins.
   the trace replaced it by a rename, to move aside), as is a file the trace appended to that it may
   have found there (its header's `in_doubt`), unless it has the size the trace found (`in_doubt_sizes`): remove that one yourself if a replay left it. A replay does to the tree what the program
   did: a trace that writes to, cuts, removes, renames, or renames over what it did not make says so before the run
-  (and before a dry run), so replay it on a copy, or put the tree back before the next. A directory inside one that is, or
+  (and before a dry run), so replay it on a copy, or put the tree back before the next. With this option or without, a trace that would change a file through a symbolic link
+  that leads out of `--root` (or its endpoint), as a copy made with `cp -a` holds one to the original, is refused before anything is removed: put a copy
+  of what it leads to in the link's place. A directory inside one that is, or
   leads to, the root of this workload's own dataset or input namespace is left alone. A root
   that holds another workload's dataset or state, at any depth, and one with no sign that a
   run has written there (`.aeiou-namespace.json`, or the `.aeiou-namespace.started` a run that

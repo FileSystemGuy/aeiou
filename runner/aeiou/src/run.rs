@@ -317,6 +317,9 @@ impl Place for RunOpts {
     fn at(&self, rel: &str) -> PathBuf {
         self.path(rel)
     }
+    fn base(&self, rel: &str) -> (String, PathBuf) {
+        self.endpoints.base(&self.root, rel)
+    }
     fn object(&self, rel: &str) -> Option<(Arc<crate::object::Store>, String)> {
         self.endpoints.object(rel)
     }
