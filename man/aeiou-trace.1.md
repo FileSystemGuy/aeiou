@@ -436,7 +436,7 @@ through the set (1 a scan; more where lanes split one scan; 1 with a `skip` wher
 the batch, or the ranks' step with one where ranks split it and their workers then do, each taking some in a row and passing over the others', never going back but to begin
 again, as a scan resumed midway does, one whose first file an epoch misses, or a rank's share padded
 with the set's first file, or for one file out of its turn: blocks of neighbours read in a shuffled
-order go back otherwise, and are `other`, or undecided where the blocks are long or few, as a scan
+order, or rounds over folders, the first file of each and then the second, go back otherwise, and are `other`, or undecided where the blocks are long or few, as a scan
 of three pieces or more out of their order is). A step taken again in a later
 pass, from the same file to the same, is no new evidence: where only such steps tell an order from a shuffle (a
 validation split shuffled once and read so in each epoch, a sort the trace does not show), it is `undecided`; the lanes' interleaving, the

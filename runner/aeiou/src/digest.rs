@@ -2610,9 +2610,15 @@ fn order_verdict(out: &mut Value, (pairs, asc, one, steps): (i64, i64, i64, BTre
 /// its first, each to within a step, and then up to where it had begun, as a scan begun again inside
 /// a pass does (resumed midway, a first file missing in an epoch, files opened twice); or from or to
 /// one path alone, out of its turn (a rank's share padded with the set's first file). Blocks of
-/// neighbours in a shuffled order take others.
-fn begun_again(passes: &[Vec<u32>], ranks: &HashMap<u32, i64>, step: i64) -> i64 {
-    let all: Vec<i64> = passes.iter().flatten().map(|p| ranks[p]).collect();
+/// neighbours in a shuffled order take others. A climb from the beginning to the end that another
+/// follows from another file (RC13) is a scan begun again only where the set was, a path of the second
+/// read before by some lane (threads whose shares move from pass to pass). Where no lane had read
+/// any, the scan goes on to other files: rounds over folders, the first file of each and then the
+/// second, or every other file and then the rest. `at` is where each touch lies among the set's, and
+/// `first_read` where each path's first does.
+fn begun_again(passes: &[Vec<u32>], at: &[usize], ranks: &HashMap<u32, i64>, first_read: &HashMap<u32, usize>, step: i64) -> i64 {
+    let of: Vec<u32> = passes.concat();
+    let all: Vec<i64> = of.iter().map(|p| ranks[p]).collect();
     let (Some(lo), Some(hi)) = (all.iter().min(), all.iter().max()) else { return 0 };
     // where the climb each touch is in began, and where it ends
     let (mut from, mut to) = (all.clone(), all.clone());
@@ -2628,11 +2634,13 @@ fn begun_again(passes: &[Vec<u32>], ranks: &HashMap<u32, i64>, step: i64) -> i64
     }
     let next = |i: usize| i + 1 < all.len() && (1..=step).contains(&(all[i + 1] - all[i]));
     let alone = |i: usize| !next(i) && !(i > 0 && next(i - 1));
+    let end = |i: usize| (i + 1..all.len()).find(|&j| all[j] < all[j - 1]).unwrap_or(all.len());
     let (mut n, mut first) = (0, 0);
     for e in passes {
         for i in first + 1..first + e.len() {
             let (a, b) = (all[i - 1], all[i]);
             let round = hi - a < step && b - lo < step && to[i] + step >= from[i - 1];
+            let round = round && (from[i - 1] - lo >= step || from[i - 1] == b || (i..end(i)).any(|j| first_read[&of[j]] < at[i]));
             n += i64::from(b < a && (round || alone(i - 1) || alone(i)));
         }
         first += e.len();
@@ -2654,9 +2662,9 @@ fn first_steps(passes: &[Vec<u32>]) -> Vec<Vec<Vec<u32>>> {
 /// The chance that shuffles made the passes is taken twice, the second time over their steps taken
 /// for the first time alone (`first_steps`, RC13): a pass in the order of the one before is no
 /// shuffle of its own, and no evidence of its own.
-fn order_of(lanes: &[Vec<u32>], merged: &[Vec<u32>], ranks: &HashMap<u32, i64>) -> Value {
+fn order_of(lanes: &[Vec<u32>], at: &[Vec<usize>], merged: &[Vec<u32>], ranks: &HashMap<u32, i64>, first_read: &HashMap<u32, usize>) -> Value {
     let by_lane: Vec<Vec<Vec<u32>>> = lanes.iter().map(|l| epochs_of(l)).collect();
-    let again = |step: i64| by_lane.iter().map(|e| begun_again(e, ranks, step)).sum();
+    let again = |step: i64| by_lane.iter().zip(at).map(|(e, at)| begun_again(e, at, ranks, first_read, step)).sum();
     let own = by_lane.concat();
     let mut out = json!({});
     let ranked = |v: &[Vec<u32>], anew: bool| {
@@ -2666,7 +2674,8 @@ fn order_of(lanes: &[Vec<u32>], merged: &[Vec<u32>], ranks: &HashMap<u32, i64>) 
     order_verdict(&mut out, pair_stats(&own, ranks), again, |anew| ranked(&own, anew));
     out["lanes"] = json!(lanes.len());
     let mut m = json!({});
-    order_verdict(&mut m, pair_stats(merged, ranks), |step| begun_again(merged, ranks, step), |anew| ranked(merged, anew));
+    let all: Vec<usize> = (0..merged.iter().map(Vec::len).sum()).collect();
+    order_verdict(&mut m, pair_stats(merged, ranks), |step| begun_again(merged, &all, ranks, first_read, step), |anew| ranked(merged, anew));
     for k in ["settles", "note"] {
         m.as_object_mut().unwrap().remove(k);
     }
@@ -2679,12 +2688,14 @@ fn order_of(lanes: &[Vec<u32>], merged: &[Vec<u32>], ranks: &HashMap<u32, i64>) 
 /// directory's in turn as `ImageFolder` and a sorted `os.walk` do (`f.10` before `f.2`), then said
 /// (`sorted`). The text is taken only where its steps are a scan's and the numbers' are not, or go back
 /// more often: an order that is no scan is judged by the numbers alone, and no shuffle twice.
-fn order_by_name(tp: &Template, lanes: &[Vec<u32>], merged: &[Vec<u32>], paths: &[u32]) -> Value {
+fn order_by_name(tp: &Template, lanes: &[Vec<u32>], at: &[Vec<usize>], merged: &[Vec<u32>], paths: &[u32]) -> Value {
     let names = |p: &u32| tp.paths[*p as usize].as_str();
     let mut sorted: Vec<u32> = paths.iter().copied().collect::<HashSet<_>>().into_iter().collect();
     sorted.sort_by(|a, b| natural_cmp(names(a), names(b)));
     let ranks_of = |sorted: &[u32]| -> HashMap<u32, i64> { sorted.iter().enumerate().map(|(i, &p)| (p, i as i64)).collect() };
-    let mut out = order_of(lanes, merged, &ranks_of(&sorted));
+    let mut first_read: HashMap<u32, usize> = HashMap::default();
+    paths.iter().enumerate().for_each(|(i, &p)| _ = first_read.entry(p).or_insert(i));
+    let mut out = order_of(lanes, at, merged, &ranks_of(&sorted), &first_read);
     let own: Vec<Vec<u32>> = lanes.iter().flat_map(|l| epochs_of(l)).collect();
     let mut seen = vec![sorted.clone()];
     for dirs in [false, true] {
@@ -2696,9 +2707,9 @@ fn order_by_name(tp: &Template, lanes: &[Vec<u32>], merged: &[Vec<u32>], paths: 
         let (pairs, asc, _, steps) = pair_stats(&own, &ranks);
         let ((step, n), (_, m)) = two_steps(&steps);
         // the steps of a scan, or of one that lanes split by the batch
-        let scan = 10 * n >= 9 * pairs || 10 * (n + m) >= 9 * pairs && asc + lanes.iter().map(|l| begun_again(&epochs_of(l), &ranks, step)).sum::<i64>() == pairs;
+        let scan = 10 * n >= 9 * pairs || 10 * (n + m) >= 9 * pairs && asc + lanes.iter().zip(at).map(|(l, at)| begun_again(&epochs_of(l), at, &ranks, &first_read, step)).sum::<i64>() == pairs;
         if pairs >= 8 && scan && (out["verdict"] != "sequential" || asc as f64 / pairs as f64 > out["ascending"].as_f64().unwrap_or(0.0)) {
-            let text = order_of(lanes, merged, &ranks);
+            let text = order_of(lanes, at, merged, &ranks, &first_read);
             if text["verdict"] == "sequential" || out["verdict"] != "sequential" {
                 out = text;
                 out["sorted"] = json!("text");
@@ -3291,16 +3302,18 @@ fn span_of(touches: &[&Touch]) -> i64 {
 #[allow(clippy::too_many_arguments)]
 fn as_a_set(s: &mut Value, within: bool, tp: &Template, touches: &[&Touch], paths: &[u32], facts: &BTreeMap<String, i64>, candidates: Option<i64>, epochs: i64, notes: &mut BTreeMap<String, Value>) {
     let epochs_seen = epochs_of(paths);
-    // each lane's paths in time order, the lanes in the order they first touched the set
+    // each lane's paths in time order, and where among the set's touches, the lanes in the order they first touched the set
     let mut lane_of: Vec<i64> = vec![];
-    let mut by_lane: HashMap<i64, Vec<u32>> = HashMap::default();
-    for (t, &p) in touches.iter().zip(paths) {
-        by_lane.entry(t.lane).or_insert_with(|| {
+    let mut by_lane: HashMap<i64, (Vec<u32>, Vec<usize>)> = HashMap::default();
+    for (i, (t, &p)) in touches.iter().zip(paths).enumerate() {
+        let l = by_lane.entry(t.lane).or_insert_with(|| {
             lane_of.push(t.lane);
-            vec![]
-        }).push(p);
+            Default::default()
+        });
+        l.0.push(p);
+        l.1.push(i);
     }
-    let lanes: Vec<Vec<u32>> = lane_of.iter().map(|l| by_lane.remove(l).unwrap()).collect();
+    let (lanes, at): (Vec<Vec<u32>>, Vec<Vec<usize>>) = lane_of.iter().map(|l| by_lane.remove(l).unwrap()).unzip();
     let c = facts.get("candidates").copied().or(candidates);
     s["epochs"] = json!(epochs_seen.iter().map(Vec::len).collect::<Vec<_>>());
     s["selection"] = selection_of(paths, &epochs_seen, lanes.len(), c, notes, tp.id);
@@ -3314,7 +3327,7 @@ fn as_a_set(s: &mut Value, within: bool, tp: &Template, touches: &[&Touch], path
         s["selection"] = json!({"verdict": "undecided", "consistent": ["consume"], "consume": {"epoch": d}, "refuted": {"choose": format!("{what}: {why}")},
             "settles": "the application's sampler: what is read whole for each record of it comes again in one pass over the records"});
     }
-    s["order"] = order_by_name(tp, &lanes, &epochs_seen, paths);
+    s["order"] = order_by_name(tp, &lanes, &at, &epochs_seen, paths);
     s["shares"] = shares_of(&lanes);
     s["size"] = size_of(touches);
     (s["projection"]["candidates"], s["projection"]["passes"]) = (json!(c), json!(facts.get("passes").copied().unwrap_or(epochs)));
@@ -5909,6 +5922,33 @@ mod tests {
                 let ids: Vec<usize> = shuffled((0..blocks).collect(), &mut numbers(seed)).iter().flat_map(|b| (0..of).map(move |k| b / 2 * 2 * of + b % 2 + 2 * k)).collect();
                 assert_ne!(order(&ids)["verdict"], "sequential", "seed {seed}, {blocks} blocks of {of}: {}", order(&ids));
             }
+        }
+    }
+
+    /// RC13: rounds over equal folders, the first file of each and then the second, go back once a round
+    /// from the last folder to the first, which a step as long as a folder took for the scan begun again.
+    #[test]
+    fn rounds_over_folders_are_no_scan() {
+        let order = |reads: &[(u32, String)]| first_set(reads)["order"].clone();
+        for (folders, files, workers, batch) in [(12, 50, 1, 1), (16, 25, 1, 1), (100, 3, 1, 1), (12, 100, 4, 4), (20, 20, 2, 2), (24, 50, 4, 8)] {
+            let round: Vec<String> = (0..files).flat_map(|i| (0..folders).map(move |f| format!("c{f:03}/{i:04}.bin"))).collect();
+            let reads: Vec<(u32, String)> = (0..2u32).flat_map(|e| round.iter().enumerate().map(move |(k, p)| (100 + 10 * e + (k / batch % workers) as u32, p.clone()))).collect();
+            let one = reads.iter().map(|(_, p)| (100, p.clone())).collect::<Vec<_>>();
+            for r in [&reads, &one] {
+                let o = order(r);
+                assert!(o["verdict"] == "other" || o["verdict"] == "undecided", "{folders} folders of {files}, {workers} workers: {o}");
+            }
+        }
+        // every other file and then the rest, by one process
+        let halves: Vec<(u32, String)> = (0..2).flat_map(|_| (0..200).step_by(2).chain((1..200).step_by(2))).map(|i| (100, format!("s/{i:04}.bin"))).collect();
+        assert_eq!(order(&halves)["verdict"], "undecided", "{}", order(&halves));
+        // four threads that go on dealing where the pass before ended are each a scan, begun again with the set
+        let threads: Vec<(u32, String)> = (0..8 * 103).map(|i| (100 + i as u32 % 4, format!("s/{:04}.bin", i % 103))).collect();
+        // and a scan whose first file one pass misses, by two ranks
+        let missed: Vec<(u32, String)> = (1..100).chain(0..100).chain(0..100).enumerate().map(|(k, i)| (100 + k as u32 % 2, format!("s/{i:04}.bin"))).collect();
+        assert_eq!(order(&missed)["verdict"], "sequential", "{}", order(&missed));
+        for t in [&threads[..], &threads[34..]] {
+            assert_eq!((order(t)["verdict"].as_str(), order(t)["step"].as_i64()), (Some("sequential"), Some(4)), "{}", order(t));
         }
     }
 
