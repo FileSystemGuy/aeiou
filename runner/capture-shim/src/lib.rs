@@ -441,6 +441,35 @@ mod hooks {
         got
     }
 
+    /// The bytes that the kernel says were received on the TCP connection `fd`, and of them those
+    /// taken from it, by whatever call and process: at least so many, what comes between the two
+    /// questions being none of these. `None` of another socket. Both are async-signal-safe.
+    fn taken(fd: c_int) -> Option<(u64, u64)> {
+        // tcp_info's tcpi_bytes_received (Linux 4.1), its seventeenth 8 bytes
+        const AT: usize = 16;
+        let (mut info, mut len, mut waits) = ([0u64; AT + 1], std::mem::size_of::<[u64; AT + 1]>() as socklen_t, 0 as c_int);
+        let whole = len;
+        let r = unsafe { libc::getsockopt(fd, libc::IPPROTO_TCP, libc::TCP_INFO, info.as_mut_ptr().cast(), &mut len) };
+        if r != 0 || len < whole || unsafe { libc::ioctl(fd, libc::FIONREAD, &mut waits) } != 0 {
+            return None;
+        }
+        Some((info[AT], info[AT].saturating_sub(waits.max(0) as u64)))
+    }
+
+    /// Whether the count `n` of what was received on the socket `fd` is all that left it: none by
+    /// `splice`, a system call of the program's own, `io_uring`, stdio, or another process that has
+    /// the socket. Where the kernel does not say, it is not known to be.
+    fn all_counted(fd: c_int, n: u64) -> bool {
+        // the other side's end counts as a byte
+        taken(fd).is_some_and(|(came, left)| came >= n && left <= n + 1)
+    }
+
+    /// Whether more left the socket `fd` than the `n` bytes an SSL connection on it gave can have
+    /// been in TLS, its handshake, and a record read ahead: a forked child's, or kernel TLS's.
+    fn more_left(fd: c_int, n: u64) -> bool {
+        is_socket(fd) && taken(fd).is_some_and(|(_, left)| left > n + n / 8 + (64 << 10))
+    }
+
     fn log() -> Option<&'static Log> {
         unsafe { LOG.load(Ordering::Acquire).as_ref() }
     }
@@ -878,7 +907,9 @@ mod hooks {
                 let got = n.is(rec::RECEIVED).filter(|_| n.next(rec::RECEIVED).is_some_and(|owed| owed > 0));
                 if let (Some(got), Some(log), Some(_g)) = (got, log(), Guard::enter()) {
                     let e = errno();
-                    log.append(rec::CLOSED, &[&stamp().bytes(), &(fd as u64).to_ne_bytes(), &got.to_ne_bytes()]);
+                    if all_counted(fd, got) {
+                        log.append(rec::CLOSED, &[&stamp().bytes(), &(fd as u64).to_ne_bytes(), &got.to_ne_bytes()]);
+                    }
                     set_errno(e);
                 }
             }
@@ -1168,6 +1199,12 @@ mod hooks {
                 -1 if starts_head(dir, data) || data.starts_with(HTTP2) => ssl_fd(of, ssl),
                 fd => fd,
             };
+            // no HTTP client reads first: a connection whose slot `ssl_free` gave up reads on
+            if dir == rec::RECEIVED && carried.is_some_and(|c| (c.is(rec::SENT), c.is(rec::RECEIVED)) == (Some(0), Some(0))) {
+                if let Some(log) = log() {
+                    log.append(rec::ENDED, &[&stamp().bytes(), &(ssl as u64).to_ne_bytes(), &rec::READ_ON.to_ne_bytes()]);
+                }
+            }
             seen(Call { via: rec::VIA_SSL, dir, fd, conn: ssl as u64, at: (dir == rec::SENT).then_some(before), got, carried }, Data::One(data));
             set_errno(e);
         }
@@ -1244,7 +1281,8 @@ mod hooks {
         let Some(of) = real else { return };
         if let (true, Some(log), Some(_g)) = (of.sure, log(), Guard::enter()) {
             let at = stamp();
-            let got = ssl_over_now(ssl as u64).unwrap_or(u64::MAX);
+            let owed = ssl_slots(ssl as u64).find(|(a, _)| a.load(Ordering::Acquire) == ssl as u64).and_then(|(_, c)| c.next(rec::RECEIVED)).is_some_and(|n| n > 0);
+            let got = ssl_over_now(ssl as u64).filter(|n| !owed || !more_left(ssl_fd(&of, ssl), *n)).unwrap_or(u64::MAX);
             log.append(rec::ENDED, &[&at.bytes(), &(ssl as u64).to_ne_bytes(), &got.to_ne_bytes()]);
         }
         let outer = CALLED.with(|c| c.replace(of.f as usize));

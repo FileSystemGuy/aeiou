@@ -872,7 +872,9 @@ log is an ordinary trace file: the `trace` node runs it against the declared end
   containers); a request's end is when its response's head arrived, the body's end not seen
   (`end_is_response_head`). A GET's bytes are the length its answer states; where the client closed the connection
   before they had all come (a look at an object's beginning), those it had taken from the connection (the store may have sent some MB more, which the
-  socket's buffers held and the close dropped),
+  socket's buffers held and the close dropped; only where the kernel's count of what left the socket agrees, so a body
+  taken by `splice`, `io_uring`, stdio, a system call of the program's own, or a forked child has the whole length; so has
+  one on a socket that is not TCP),
   counted under `gets_closed_early` (since 2027-01-01). A connection never closed before its process ended, or
   closed by another call than `close` (`fclose`, `close_range`), does not show it, and its GET has the whole length.
 

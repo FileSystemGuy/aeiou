@@ -9,7 +9,7 @@ pub const CONNECT: u16 = 2;
 pub const HEAD: u16 = 3;
 /// An SSL connection given up (`SSL_free`), before its address can be another's (since
 /// 2026-12-29). Its payload after the stamp is its address and, since 2027-01-01, the bytes it had
-/// received (all ones where not counted), 8 bytes each.
+/// received (all ones where not counted), 8 bytes each; or `READ_ON`.
 pub const ENDED: u16 = 4;
 /// A connected socket's descriptor duplicated (`dup`, `dup2`, `dup3`, `fcntl`; since
 /// 2026-12-29). Its payload after the stamp is the descriptor and the new one, 4 bytes each.
@@ -25,6 +25,10 @@ pub const TLS: u16 = 7;
 /// A socket closed before the last answer on it had all come (since 2027-01-01): its payload
 /// after the stamp is the descriptor, 8 bytes, and the bytes received on it, 8 bytes.
 pub const CLOSED: u16 = 8;
+
+/// In an `ENDED` record's place of the bytes: the connection an earlier one ended reads on, by a
+/// reference of its own (`SSL_up_ref`), so what had come then was not all its program took.
+pub const READ_ON: u64 = u64::MAX - 1;
 
 /// What a `TLS` record tells of: the handshake's first message, or the first record of data that
 /// is no handshake's end, a request then, or HTTP/2's beginning.

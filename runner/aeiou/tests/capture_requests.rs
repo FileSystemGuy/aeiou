@@ -794,6 +794,59 @@ os.wait(); r.read(); c.close()
     assert_eq!(doc["notes"]["gets_closed_early"], 2, "{}", doc["notes"]);
 }
 
+/// A body taken where the library sees no call, by `splice` or by a system call of the program's own,
+/// or by a forked child (the attack on RC13's fix: 324 bytes of 3,000,000), leaves its GET the
+/// length its answer states, as does one over TLS, and one read on by a second reference to an `SSL`; what is read and closed beside them is still cut.
+#[test]
+fn a_body_that_left_unseen_keeps_the_length_its_answer_states() {
+    let script = r#"import ctypes, platform, ssl, subprocess
+crt, key = [os.path.join(os.path.dirname(os.path.abspath(__file__)), n) for n in ('c.pem', 'k.pem')]
+subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-subj', '/CN=localhost', '-days', '1', '-keyout', key, '-out', crt], check=True, capture_output=True)
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(crt, key)
+def quiet(c):
+    try: answer(ctx.wrap_socket(c, server_side=True) if c.recv(1, socket.MSG_PEEK) == b'\x16' else c)
+    except OSError: pass
+def serve():
+    while True: threading.Thread(target=quiet, args=(srv.accept()[0],), daemon=True).start()
+threading.Thread(target=serve, daemon=True).start()
+libc = ctypes.CDLL(None, use_errno=True); buf = ctypes.create_string_buffer(65536)
+READ = {'x86_64': 0, 'aarch64': 63}[platform.machine()]
+def splice(s, n):
+    k = ctypes.c_ssize_t(libc.splice(s.fileno(), None, w, None, ctypes.c_size_t(min(n, 65536)), 0)).value
+    os.read(r, 65536); return k
+def own(s, n): return libc.syscall(READ, s.fileno(), buf, ctypes.c_size_t(min(n, 65536)))
+def child(s, n):
+    if os.fork() == 0:
+        while n: n -= len(s.recv(min(n, 65536)))
+        os._exit(0)
+    os.wait(); return n
+def little(s, n): s.recv(1000); return n
+r, w = os.pipe()
+for name, tls, take in (('splice', 0, splice), ('syscall', 0, own), ('child', 0, child), ('tlschild', 1, child), ('little', 0, little), ('tlslittle', 1, little)):
+    s = socket.create_connection(('127.0.0.1', port))
+    if tls: s = ssl._create_unverified_context().wrap_socket(s)
+    s.sendall(f'GET /b/{name}-3000000 HTTP/1.1\r\nHost: h\r\n\r\n'.encode())
+    left = 3000000 - len(s.recv(900).split(b'\r\n\r\n', 1)[1])
+    while left:
+        k = take(s, left); assert k > 0, (name, k, ctypes.get_errno()); left -= k
+    s.close()
+# through the process's own names, where the library's are first
+ctypes.CDLL(ssl._ssl.__file__, mode=ctypes.RTLD_GLOBAL); so = ctypes.CDLL([l.split()[-1] for l in open('/proc/self/maps') if 'libssl' in l][0], mode=ctypes.RTLD_GLOBAL); g = ctypes.CDLL(None)
+for f in ('TLS_client_method', 'SSL_CTX_new', 'SSL_new'): getattr(g, f).restype = ctypes.c_void_p
+s = socket.create_connection(('127.0.0.1', port)); p = ctypes.c_void_p
+c = p(g.SSL_new(p(g.SSL_CTX_new(p(g.TLS_client_method())))))
+g.SSL_set_fd(c, s.fileno()); assert g.SSL_connect(c) == 1
+m = b'GET /b/upref-3000000 HTTP/1.1\r\nHost: h\r\n\r\n'; assert g.SSL_write(c, m, len(m)) == len(m)
+k = g.SSL_read(c, buf, 900); left = 3000000 - len(buf.raw[:k].split(b'\r\n\r\n', 1)[1])
+g.SSL_up_ref(c); g.SSL_free(c)
+while left: k = g.SSL_read(c, buf, min(left, 65536)); assert k > 0; left -= k
+g.SSL_free(c); s.close()
+"#;
+    let (_d, rec, q, _) = python("unseen-body", script, &[]);
+    let received: Vec<(&str, bool)> = q.iter().map(|q| (q["target"].as_str().unwrap(), q["received"].is_u64())).collect();
+    assert_eq!(received, [("/b/splice-3000000", false), ("/b/syscall-3000000", false), ("/b/child-3000000", false), ("/b/tlschild-3000000", false), ("/b/little-3000000", true), ("/b/tlslittle-3000000", true), ("/b/upref-3000000", false)], "{}", rec["requests"]);
+}
+
 /// A capture killed outright keeps its request log, which `--convert` makes `requests.jsonl` of;
 /// until then a reader says so, and a capture still running is not converted under its command.
 #[test]

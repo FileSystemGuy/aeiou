@@ -39,7 +39,7 @@ pub const DEFAULT_BUFFER: u64 = 256 << 20;
 pub const NOT_SEEN: &str = "object-store requests of clients the library does not reach: TLS inside the program (python-build-standalone's Python, the AWS CRT's s2n, rustls, the JVM), Go's clients (no libc), HTTP/2, a static or setuid binary, and a process whose environment drops LD_PRELOAD (processes.not_reached names those it saw start); and, in a process it reaches, requests on a socket connected before an exec or received from another process, or connected by a call other than libc's connect, those of a thread after it left an SSL call by siglongjmp, those sent or answered through OpenSSL's BIO functions, stdio, sendmmsg, or io_uring, and a head whose first line does not come whole in one call (but the answer to a request sent with Expect), or neither begins one nor follows a message of a stated length (requests.answers_not_seen, requests_not_seen, responses_unpaired, and connections_not_seen count what shows of these)";
 
 /// The calls of the library's own that the trace shows, outside every `--root`.
-pub const VISIBLE: &str = "each process's start opens, maps, and closes requests.bin (openat, fstat, mmap, close), and the dynamic loader opens and maps libaeiou_capture.so: both outside every --root, so no reader counts them";
+pub const VISIBLE: &str = "each process's start opens, maps, and closes requests.bin (openat, fstat, mmap, close), and the dynamic loader opens and maps libaeiou_capture.so: both outside every --root, so no reader counts them; and where a connection is closed before its answer has all come, a getsockopt (TCP_INFO) and an ioctl (FIONREAD) of that socket come before the close";
 
 /// The library of the running binary: a build tree's (`target/release/deps/`, where a test
 /// build leaves it, else `target/release/`), else the release's `lib/` beside its `bin/`; an
@@ -488,13 +488,15 @@ impl Answer {
 }
 
 /// How much of the last answer on the connection `line` came, `received` bytes in all having come on
-/// it when its client gave it up: kept where that is less than the answer's length says.
-fn given_up(line: &mut Waiting, received: Option<u64>, reqs: &mut [Value]) {
-    if let (Some((i, body)), Some(ends), Some(got)) = (line.begun.take(), line.answered_to, received) {
-        if got >= body && got < ends {
-            reqs[i]["received"] = json!(got - body);
-        }
+/// it when its client gave it up: kept where that is less than the answer's length says, and the
+/// request returned.
+fn given_up(line: &mut Waiting, received: Option<u64>, reqs: &mut [Value]) -> Option<usize> {
+    let ((i, body), ends, got) = (line.begun.take()?, line.answered_to?, received?);
+    if got < body || got >= ends {
+        return None;
     }
+    reqs[i]["received"] = json!(got - body);
+    Some(i)
 }
 
 impl Connections {
@@ -591,6 +593,8 @@ pub fn converted(log: &Path, out: &Path, execs: &[(u32, String)], endpoints: &[S
     // the SSL connections with no descriptor that sent a request: whose, and the server's name
     let mut in_memory: BTreeMap<usize, (Process, String)> = BTreeMap::new();
     let mut conns = Connections::default();
+    // the request whose answer an SSL connection's end cut short, until another has its address
+    let mut gave_up: HashMap<(Process, u64), usize> = HashMap::new();
     // every program begun with the library, by its process's id
     let mut loaded: Vec<(u32, String)> = Vec::new();
     let mut reqs: Vec<Value> = Vec::new();
@@ -614,12 +618,22 @@ pub fn converted(log: &Path, out: &Path, execs: &[(u32, String)], endpoints: &[S
                 p.exe = exe;
                 p.loaded |= how == rec::LOADED;
             }
+            Record::Ended { at, conn, received: Some(rec::READ_ON) } => {
+                if let Some(i) = gave_up.remove(&((at.pid, at.process), conn)) {
+                    reqs[i].as_object_mut().unwrap().remove("received");
+                }
+            }
             Record::Ended { at, conn, received } => {
                 let who = (at.pid, at.process);
-                given_up(conns.of(who, rec::VIA_SSL, conn), received, &mut reqs);
+                match given_up(conns.of(who, rec::VIA_SSL, conn), received, &mut reqs) {
+                    Some(i) => gave_up.insert((who, conn), i),
+                    None => gave_up.remove(&(who, conn)),
+                };
                 conns.ended(who, rec::VIA_SSL, conn);
             }
-            Record::Closed { at, fd, received } => given_up(conns.of((at.pid, at.process), rec::VIA_SOCKET, fd as u64), Some(received), &mut reqs),
+            Record::Closed { at, fd, received } => {
+                given_up(conns.of((at.pid, at.process), rec::VIA_SOCKET, fd as u64), Some(received), &mut reqs);
+            }
             Record::Duplicated { at, fd, new } => {
                 let who = (at.pid, at.process);
                 conns.duplicated(who, fd, new);
@@ -1385,6 +1399,13 @@ mod tests {
         for (end, want) in [(Some(45u64), Some(5)), (Some(40), Some(0)), (None, None)] {
             let end = [Some(99u64), end].into_iter().flatten().flat_map(u64::to_ne_bytes).collect();
             let (_, q) = converted("early-tls", &[connected(1, 3), ssl(2, s, "GET /a HTTP/1.1\n"), ssl(3, r, &ok(1000)), (rec::ENDED, 4, end)]);
+            assert_eq!(got(&q), [want]);
+        }
+        // one of two references given up, and read on by the other; not where another took its address
+        let end = |t: u64, n: u64| (rec::ENDED, t, [99u64, n].into_iter().flat_map(u64::to_ne_bytes).collect::<Vec<u8>>());
+        let cut = || vec![connected(1, 3), ssl(2, s, "GET /a HTTP/1.1\n"), ssl(3, r, &ok(1000)), end(4, 45)];
+        for (more, want) in [(vec![end(5, rec::READ_ON)], None), (vec![end(5, 0), end(6, rec::READ_ON)], Some(5))] {
+            let (_, q) = converted("read-on", &[cut(), more].concat());
             assert_eq!(got(&q), [want]);
         }
     }
