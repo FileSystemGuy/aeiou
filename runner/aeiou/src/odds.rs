@@ -130,24 +130,39 @@ fn turns(m: usize) -> Vec<f64> {
 /// The least chance, under a shuffle of each of these passes, of the pairs that ascend, of the
 /// turns, and of the commonest step, up or down, taken as often: a scan either way, scans in
 /// turn, blocks, and a walk from both ends each make one of them small. A pass is a list of
-/// ranks, no two the same; its steps are counted among its own.
-pub(crate) fn p_shuffled(passes: &[Vec<i64>]) -> f64 {
+/// ranks, no two the same, in one piece or cut where a step is not to be counted (RC13); its steps
+/// are counted among its own.
+pub(crate) fn p_shuffled(passes: &[Vec<Vec<i64>>]) -> f64 {
     let (mut up, mut turned, mut steps) = (0usize, 0usize, std::collections::HashMap::<i64, u64>::new());
-    let mut lens = vec![];
-    for p in passes.iter().filter(|p| p.len() >= 2) {
+    // the pieces' lengths; each pass's, and the part of its steps that is counted
+    let (mut lens, mut whole) = (vec![], vec![]);
+    for pieces in passes {
+        let p = pieces.concat();
         let mut own: Vec<usize> = (0..p.len()).collect();
         own.sort_unstable_by_key(|&i| p[i]);
         let mut rank = vec![0i64; p.len()];
         for (r, &i) in own.iter().enumerate() {
             rank[i] = r as i64;
         }
-        let deltas: Vec<i64> = rank.windows(2).map(|w| w[1] - w[0]).collect();
-        up += deltas.iter().filter(|&&s| s > 0).count();
-        turned += deltas.windows(2).filter(|w| (w[0] > 0) != (w[1] > 0)).count();
-        for s in deltas {
-            *steps.entry(s).or_insert(0) += 1;
+        let (mut rest, mut counted) = (&rank[..], 0);
+        for piece in pieces {
+            let (own, next) = rest.split_at(piece.len());
+            rest = next;
+            if own.len() < 2 {
+                continue;
+            }
+            let deltas: Vec<i64> = own.windows(2).map(|w| w[1] - w[0]).collect();
+            up += deltas.iter().filter(|&&s| s > 0).count();
+            turned += deltas.windows(2).filter(|w| (w[0] > 0) != (w[1] > 0)).count();
+            counted += deltas.len();
+            for s in deltas {
+                *steps.entry(s).or_insert(0) += 1;
+            }
+            lens.push(own.len());
         }
-        lens.push(p.len());
+        if counted > 0 {
+            whole.push((p.len(), counted as f64 / (p.len() - 1) as f64));
+        }
     }
     if lens.is_empty() {
         return 1.0;
@@ -169,14 +184,14 @@ pub(crate) fn p_shuffled(passes: &[Vec<i64>]) -> f64 {
     let p_step = if c < 3 {
         1.0
     } else {
-        lens.sort_unstable();
-        let most = *lens.last().unwrap();
-        // the passes longer than s: how many, and the sum of 1/m over them
-        let (mut n, mut inv, mut i) = (lens.len() as f64, lens.iter().map(|&m| 1.0 / m as f64).sum::<f64>(), 0);
+        whole.sort_unstable_by_key(|w| w.0);
+        let most = whole.last().unwrap().0;
+        // the passes longer than s: how many, and the sum of 1/m over them, each by its counted part
+        let (mut n, mut inv, mut i) = (whole.iter().map(|w| w.1).sum::<f64>(), whole.iter().map(|w| w.1 / w.0 as f64).sum::<f64>(), 0);
         let mut sum = 0.0;
         for s in 1..most {
-            while lens[i] <= s {
-                (n, inv, i) = (n - 1.0, inv - 1.0 / lens[i] as f64, i + 1);
+            while whole[i].0 <= s {
+                (n, inv, i) = (n - whole[i].1, inv - whole[i].1 / whole[i].0 as f64, i + 1);
             }
             sum += 2.0 * poisson_from(n - s as f64 * inv, c);
             if sum >= 1.0 {

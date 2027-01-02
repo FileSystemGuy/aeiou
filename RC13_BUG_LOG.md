@@ -280,3 +280,19 @@ each mending. A fix that moves a published number is not here until the user has
   The attacker's 32 link jobs by three names: no file lost by the option with a new export, but
   for `ch_rot_rplus`, which the plain replay overwrites too, warned of, and, since the third
   fix, `wh_rot_realopen` and `wh_rot_realcd`, the case not closed.
+
+## 15. A validation split's order, the same each epoch, was decided to be no shuffle once the trace was long enough, and the true answer was refused
+
+- **Level:** S1, common
+- **Where:** runner/aeiou/src/digest.rs, order_verdict, order_of, first_steps; odds.rs,
+  p_shuffled
+- **Found by:** The digest finder, on real DataLoader traces of a random_split folder
+- **Defect:** The same file after the same file was counted as new evidence in each epoch, so a
+  step seemed to repeat and the order was `other`; `permuted` was refused. Three epochs of the
+  same job were `permuted`.
+- **Fix:** The order is `other` only where the steps no earlier pass had taken show it alone;
+  where only the repeats do, it is undecided and asked. So `other` is lost for small sets read
+  many times and for a fixed order by size.
+- **Evidence:** Test an_order_kept_from_pass_to_pass_is_no_new_evidence, failing before. 133
+  generated shapes and 54 real programs, v0.10.9 against the fix: every refused truth is taken,
+  no right verdict is refused.

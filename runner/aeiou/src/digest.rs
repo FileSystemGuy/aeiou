@@ -2533,10 +2533,11 @@ const P_ORDERED: f64 = 1e-4;
 /// step and some go back, or where
 /// so few skips would all go forward by chance, each as a coin falls (RC9); `other` where a shuffle
 /// all but never makes the ascents, the turns, or the commonest step they have (`p_shuffled`, less than
-/// `P_ORDERED`); `permuted` where it does so `P_REFUTE` of the time or more, or the pairs are
+/// `P_ORDERED`), steps an earlier pass had already left out (RC13), undecided where it is so by those
+/// alone; `permuted` where it does so `P_REFUTE` of the time or more, or the pairs are
 /// more than `MANY_PAIRS`; else undecided (RC5: until then a share of ascents near a half was a
 /// shuffle, as two scans in turn have, and any share was near it below ten pairs).
-fn order_verdict(out: &mut Value, (pairs, asc, one, steps): (i64, i64, i64, BTreeMap<i64, i64>), again: impl Fn(i64) -> i64, p: impl FnOnce() -> f64) {
+fn order_verdict(out: &mut Value, (pairs, asc, one, steps): (i64, i64, i64, BTreeMap<i64, i64>), again: impl Fn(i64) -> i64, p: impl Fn(bool) -> f64) {
     let ratio = |x: i64| if pairs > 0 { json!(x as f64 / pairs as f64) } else { Value::Null };
     out["pairs"] = json!(pairs);
     out["ascending"] = ratio(asc);
@@ -2572,15 +2573,18 @@ fn order_verdict(out: &mut Value, (pairs, asc, one, steps): (i64, i64, i64, BTre
         }
         return;
     }
-    let p = p();
-    if p < P_ORDERED {
+    let all = p(false);
+    if all < P_ORDERED && p(true) >= P_ORDERED {
+        out["verdict"] = json!("undecided");
+        out["settles"] = json!("the application's source: the same files follow one another pass after pass, as they do in an order shuffled once and kept (a validation split's, a shuffle of one seed) and in a sort the trace does not show");
+    } else if all < P_ORDERED {
         out["verdict"] = json!("other");
         out["note"] = json!("neither a scan (steps of one) nor a permutation (its ascents, its turns, or a step it repeats are not a shuffle's): interleaved scans, or a sort the trace does not show");
-    } else if p >= P_REFUTE || pairs > MANY_PAIRS {
+    } else if all >= P_REFUTE || pairs > MANY_PAIRS {
         out["verdict"] = json!("permuted");
     } else {
         out["verdict"] = json!("undecided");
-        out["settles"] = json!(format!("more than {MANY_PAIRS} consecutive touches within the passes: a shuffle makes ascents, turns, or a repeated step like these with probability {}", fmt_g(p, 2)));
+        out["settles"] = json!(format!("more than {MANY_PAIRS} consecutive touches within the passes: a shuffle makes ascents, turns, or a repeated step like these with probability {}", fmt_g(all, 2)));
     }
 }
 
@@ -2618,20 +2622,33 @@ fn begun_again(passes: &[Vec<u32>], ranks: &HashMap<u32, i64>, step: i64) -> i64
     n
 }
 
+/// The passes, each cut at every step that an earlier one took, from the same path to the same (RC13).
+fn first_steps(passes: &[Vec<u32>]) -> Vec<Vec<Vec<u32>>> {
+    let mut seen = HashSet::default();
+    passes.iter().map(|e| e.chunk_by(|&a, &b| seen.insert((a, b))).map(<[u32]>::to_vec).collect()).collect()
+}
+
 /// A set's order (G24, 2026-12-17): each lane's, over the lane's own passes (a pass ends where
 /// the lane touches a path again), so lanes that each scan their share read as the scans they
 /// are; the lanes' interleaving, the merged passes' order, is the run's, shown as `merged` and
 /// never the verdict.
+///
+/// The chance that shuffles made the passes is taken twice, the second time over their steps taken
+/// for the first time alone (`first_steps`, RC13): a pass in the order of the one before is no
+/// shuffle of its own, and no evidence of its own.
 fn order_of(lanes: &[Vec<u32>], merged: &[Vec<u32>], ranks: &HashMap<u32, i64>) -> Value {
     let by_lane: Vec<Vec<Vec<u32>>> = lanes.iter().map(|l| epochs_of(l)).collect();
     let again = |step: i64| by_lane.iter().map(|e| begun_again(e, ranks, step)).sum();
     let own = by_lane.concat();
     let mut out = json!({});
-    let ranked = |v: &[Vec<u32>]| p_shuffled(&v.iter().map(|e| e.iter().map(|p| ranks[p]).collect()).collect::<Vec<_>>());
-    order_verdict(&mut out, pair_stats(&own, ranks), again, || ranked(&own));
+    let ranked = |v: &[Vec<u32>], anew: bool| {
+        let passes = if anew { first_steps(v) } else { v.iter().map(|e| vec![e.clone()]).collect() };
+        p_shuffled(&passes.iter().map(|e| e.iter().map(|c| c.iter().map(|p| ranks[p]).collect()).collect()).collect::<Vec<_>>())
+    };
+    order_verdict(&mut out, pair_stats(&own, ranks), again, |anew| ranked(&own, anew));
     out["lanes"] = json!(lanes.len());
     let mut m = json!({});
-    order_verdict(&mut m, pair_stats(merged, ranks), |step| begun_again(merged, ranks, step), || ranked(merged));
+    order_verdict(&mut m, pair_stats(merged, ranks), |step| begun_again(merged, ranks, step), |anew| ranked(merged, anew));
     for k in ["settles", "note"] {
         m.as_object_mut().unwrap().remove(k);
     }
@@ -5528,6 +5545,36 @@ mod tests {
             assert!(of.get("other").copied().unwrap_or(0) <= 2 && !of.contains_key("sequential"), "{n} files shuffled: {of:?}");
             assert!(of["permuted"] >= if n >= 41 { 198 } else { 150 }, "{n} files shuffled: {of:?}");
         }
+    }
+
+    /// RC13: an order shuffled once and read so in every pass, a validation split's after each epoch, was
+    /// counted as new evidence each time: `other` once the trace was long enough, and `permuted` refused.
+    #[test]
+    fn an_order_kept_from_pass_to_pass_is_no_new_evidence() {
+        let order = |ids: &[usize]| first_set(&ids.iter().map(|i| (100, format!("s/{i:04}.bin"))).collect::<Vec<_>>())["order"].clone();
+        for seed in 0..40 {
+            let r = &mut numbers(seed + 1);
+            let all = shuffled((0..240).collect(), r);
+            let (val, train) = all.split_at(48);
+            for epochs in [3, 10, 30] {
+                let ids: Vec<usize> = (0..epochs).flat_map(|_| [shuffled(train.to_vec(), r), val.to_vec()].concat()).collect();
+                let (split, fixed) = (order(&ids), order(&val.repeat(epochs)));
+                for o in [&split, &fixed] {
+                    assert!(o["verdict"] == "permuted" || o["verdict"] == "undecided", "seed {seed}, {epochs} epochs: {o}");
+                }
+            }
+        }
+        // what one pass shows is shown still, however often it comes again
+        let two: Vec<usize> = (0..50).flat_map(|i| [i, 50 + i]).collect();
+        let down: Vec<usize> = (0..50).rev().collect();
+        for passes in [1, 10] {
+            assert_eq!(order(&two.repeat(passes))["verdict"], "other", "{passes} passes of two scans in turn");
+            assert_eq!(order(&down.repeat(passes))["verdict"], "other", "{passes} passes back");
+        }
+        // and what only the repeats show is asked, never `permuted`: pairs of files, the pairs shuffled
+        let r = &mut numbers(3);
+        let pairs: Vec<usize> = (0..10).flat_map(|_| shuffled((0..6).collect(), r)).flat_map(|b| [2 * b, 2 * b + 1]).collect();
+        assert_eq!(order(&pairs)["verdict"], "undecided", "{}", order(&pairs));
     }
 
     /// One open's reads of a file, at these blocks.
