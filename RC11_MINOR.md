@@ -34,8 +34,8 @@ user meets it, or rare. One that is fixed is struck through, with its commit.
   benchmark run?" before its note, which is only in the report, has been seen.~~ Built 2027-01-01, RC12.
 - S3 common: `rsync -a`: each temporary name `.NAME.XXXXXX` is a template of its own, so the copy is no bulk
   write, and the site of the final names says "no data moved".
-- S3 rare: a job that resumes and goes on saving in one trace, with no rename to a final name, has its
-  checkpoints `keyed` or `output` (read from the rule, not run).
+- ~~S3 rare: a job that resumes and goes on saving in one trace, with no rename to a final name, has its
+  checkpoints `keyed` or `output` (read from the rule, not run).~~ Common, run, and S1: fixed 2027-01-01, `RC12_BUG_LOG.md` 8.
 - S4: the extension `.h5` is taken for a field, `samples-{a:05}.h{b}`.
 
 ## aeiou-trace: export and replay
