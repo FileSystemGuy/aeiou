@@ -1221,6 +1221,17 @@ fn sha256_file(p: &Path) -> Result<(u64, String)> {
     Ok((n, h.finalize().iter().map(|b| format!("{b:02x}")).collect()))
 }
 
+/// The record's `trace`, of the trace.txt written, and whether a file it names has a secret in its
+/// name, which is said: the trace is as its source wrote it, and that name its owner's alone.
+fn trace_record(trace: &Path) -> Result<Value> {
+    let (bytes, sha) = sha256_file(trace)?;
+    let secret = crate::strace::names_a_secret(trace)?;
+    if secret {
+        say("WARNING: trace.txt names a file whose name holds a secret of a URL's, as wget without -O names a download from a presigned one: until that expires, who reads the name can fetch the object. Do not share this directory as it is; send the trace's digest or export, which write REDACTED in its place");
+    }
+    Ok(json!({"file": "trace.txt", "bytes": bytes, "sha256": sha, "secret_in_a_name": secret}))
+}
+
 fn write_json(path: &Path, v: &Value) -> Result<()> {
     let tmp = path.with_extension("json.tmp");
     let r = crate::saved::write(&tmp, serde_json::to_string_pretty(v)? + "\n").with_context(|| tmp.display().to_string());
@@ -2232,7 +2243,7 @@ fn capture(o: Opts, ended: &mut End) -> Result<()> {
         changes.push(json!(format!("the clock was {} and is {}", if clock_start == Some(true) { "synchronized" } else { "not synchronized" }, if clock_end["synchronized"] == true { "synchronized" } else { "not synchronized" })));
     }
 
-    let (bytes, sha) = sha256_file(&trace)?;
+    let traced = trace_record(&trace)?;
     let environment: serde_json::Map<String, Value> = ENVIRONMENT.iter().filter_map(|k| std::env::var(k).ok().map(|v| (k.to_string(), json!(v)))).collect();
     let mut clock = json!({
         "start": checks.iter().find(|c| c.name == "clock").map(|c| c.detail.clone()),
@@ -2314,7 +2325,7 @@ fn capture(o: Opts, ended: &mut End) -> Result<()> {
         "checks": checks.iter().map(Check::json).collect::<Vec<_>>(),
         "waivers": waivers,
         "changes_at_end": changes,
-        "trace": {"file": "trace.txt", "bytes": bytes, "sha256": sha},
+        "trace": traced,
     });
     if !because.is_empty() {
         rec["incomplete_because"] = json!(because);
@@ -2447,8 +2458,7 @@ fn convert_trace(bin: &Path, trace: &Path, rec: &mut Value) -> Result<()> {
     // start passed where the end was taken: the end is taken only then)
     let why = first_touch_why(rec["faults"]["first_touch_observed"].as_bool().map(|o| o || rec["faults"]["first_touch_at_end"].is_boolean()), rec["faults"]["first_touch_at_end"].as_bool());
     let stats = crate::ebpf_text::convert(bin, trace, why)?;
-    let (bytes, sha) = sha256_file(trace)?;
-    rec["trace"] = json!({"file": "trace.txt", "bytes": bytes, "sha256": sha});
+    rec["trace"] = trace_record(trace)?;
     rec["conversion"] = stats.json();
     let mut because = if rec["in_progress"].is_object() { vec![DID_NOT_FINISH.to_string()] } else { vec![] };
     because.extend(crate::ebpf::incomplete_because(&rec["losses"], &rec["conversion"]));

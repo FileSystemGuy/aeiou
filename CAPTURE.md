@@ -235,7 +235,10 @@ begins with `-` after an option (`--token -X`); a bare word after a bare name
 (`configure set aws_secret_access_key X`, a netrc's `password X`); one before its name
 (`{"value": "X", "name": "HF_TOKEN"}`); a second string of an expression that no `+` joins
 (`token = 'a' if x else 'X'`); and in YAML, one on the lines below its name, unless as
-`value: X`. Capture those with
+`value: X`. And `trace.txt` keeps the names of files as they are: one that `wget URL` without `-O` named after a
+presigned URL, `x.tar?...&Signature=...`, opens the object until it expires. The capture warns of such a
+name; then send the trace's digest or its export, which write `REDACTED-1` in its place, and not the
+directory. Capture those with
 `--argv none`, and the record keeps the program's name alone. Look at `capture.json` before you send it. A trace you took by hand
 with another line may print all of these, and `aeiou-trace metrics` and `digest` warn when it
 does: send its digest, not the trace.

@@ -113,7 +113,9 @@ out, noted by name; after an `fchdir` to one, relative paths are left out too, a
 where the trace has named no working directory (`relative_paths_skipped`; `-y` names it at
 `AT_FDCWD`, and since 2026-12-30 it is the directory of the calls that print none, `rename("a", "b")`). A byte of a name that is no UTF-8 is written `\xff`, in its hex, so names that differ
 there stay apart; the names are counted (`names_not_utf8`), and a replay that reads such a file
-needs it under the name as written. The position of a sequential `read` or `write` is tracked per open file
+needs it under the name as written. A name that holds a secret of a URL's (since 2027-01-01: a download that `wget` without `-O` named after a
+presigned URL, `x.tar?...&Signature=...`) is read with `REDACTED-N` for each, `N` the name's own, so two
+names stay two; they are counted (`names_redacted`), and `export` warns, a replay needing such a file so named. The position of a sequential `read` or `write` is tracked per open file
 description from `open`, `lseek`, and the bytes each call moved, shared by `dup`ed
 descriptors, by threads, and across `fork`, and kept whatever the file's name does while it is
 open (a rename of it or of a directory above it, an unlink); a file renamed out of the root is
@@ -544,7 +546,9 @@ its closing bracket, and a `"name": "HF_TOKEN", "value": "X"` in its value. A se
 position (`login X`, `-u USER:X`, `-pX`), under a name that says nothing (an option `pat`),
 beginning with `-` after an option, as a bare word after a bare name (`password X`), or before
 its name, is not
-recognized: `--argv none` keeps the program's name alone. `--convert DIR` writes `trace.txt` again from `syscalls.bin`
+recognized: `--argv none` keeps the program's name alone. A file's name is left in `trace.txt` as it is: where one holds
+what signs a URL the capture warns, `trace.secret_in_a_name` in the record, and the digest and the export
+write `REDACTED-N` in its place. `--convert DIR` writes `trace.txt` again from `syscalls.bin`
 (and `requests.jsonl` from `requests.bin`). It needs
 root, or the file capabilities `cap_bpf,cap_perfmon` (`cap_sys_admin` before Linux 5.8) granted
 once by an administrator on a node-local copy of `aeiou-trace` (`setcap
@@ -1351,7 +1355,7 @@ and without a kind the set, not the `within` site beside it. An open item and an
   `links_changed_since_opened` (which `metrics` and `digest` note as `opens_through_links_changed_since`, and say on stderr), `vectored_aio_left_out`, `array_elements_not_copied`, `aio_completions_lost`, `bytes_not_read`, `error`), and after `--convert`, `converted_again`; `not_seen`, what the source cannot see; `mountstats`, never from a traced
   run; `clock` (the start's state, the end's, and `offset_to_rank_0`, `offset_s` and
   `bound_s`); `checks` (every check's `name`, `node`, `ok`, `waived`, `detail`, of every node
-  with several), `waivers`, `changes_at_end`; `trace` (`file`, `bytes`, `sha256`);
+  with several), `waivers`, `changes_at_end`; `trace` (`file`, `bytes`, `sha256`, and `secret_in_a_name`, whether a file's name in it holds what signs a URL);
   `requests` (`source`, `shim` or `none`, and `why` when none; with the library: `library`,
   its `path` and `sha256`; `file`; `requests`, `answered`, `unanswered`,
   `responses_unpaired`, `heads_cut`, `heads_in_bodies`,

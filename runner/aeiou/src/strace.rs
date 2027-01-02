@@ -66,6 +66,47 @@ const DATA_CALLS: [&str; 16] = ["read", "write", "pread64", "pwrite64", "readv",
 pub const SECRETS: &str = "this trace prints execve's arguments and environment, or the bytes calls read and wrote, where a password, a token, or a key can be: keep it to yourself and send its digest, or trace again with aeiou-trace capture or the man page's line (-e verbose=!execve,execveat -s 0)";
 const UNDER_CACHE: usize = 1 << 20;
 
+/// The note of the names under a root that hold a secret of a URL's (a download named after a
+/// presigned one, `x.tar?Signature=...`, which opens the object until it expires), each written with
+/// `REDACTED-N` in its place, `N` the name's, so no two become one (RC13).
+pub const NAMES_REDACTED: &str = "names_redacted";
+
+/// `name`, one part of a path, with each secret of the query it ends in as a NUL, which no name
+/// holds; `None` where there is none, or where it was written so already.
+fn secret_in(name: &str) -> Option<String> {
+    if !name.contains('?') || name.contains("=REDACTED-") {
+        return None;
+    }
+    let mut out = Vec::with_capacity(name.len());
+    aeiou_interpose::secret::url(name.as_bytes(), b"\0", &mut |p| out.extend_from_slice(p));
+    out.contains(&0).then(|| String::from_utf8_lossy(&out).into_owned())
+}
+
+/// `rel`, a path, without the secrets its names hold; `seen`, those names and their numbers.
+fn redacted(rel: &str, seen: &mut HashMap<String, usize>) -> String {
+    if !rel.contains('?') {
+        return rel.to_string();
+    }
+    let part = |p: &str| match secret_in(p) {
+        Some(s) => {
+            let n = seen.len() + 1;
+            s.replace('\0', &format!("REDACTED-{}", seen.entry(p.to_string()).or_insert(n)))
+        }
+        None => p.to_string(),
+    };
+    rel.split('/').map(part).collect::<Vec<_>>().join("/")
+}
+
+/// Whether the trace at `path` names a file with such a secret, under a root or not.
+pub fn names_a_secret(path: &std::path::Path) -> Result<bool> {
+    let mut found = false;
+    let r = for_each_line(std::io::BufReader::with_capacity(1 << 20, std::fs::File::open(path)?), |line| {
+        found = line.contains('?') && line.split(['"', '<', '>']).any(|t| t.contains('?') && unescape(t).split('/').any(|p| secret_in(p).is_some()));
+        if found { Err(anyhow!("found")) } else { Ok(()) }
+    });
+    if found { Ok(true) } else { r.map(|()| false) }
+}
+
 /// What the metrics and the exporter are told about a trace.
 #[derive(Debug, Clone, Default)]
 pub struct Opts {
@@ -1298,6 +1339,9 @@ pub struct Tracer {
     /// Of each root, whether a link below it, and not its own name, led an open out of it.
     below: Vec<bool>,
     exclude: Vec<String>,
+    /// The names under a root that hold a secret, numbered (`redacted`): an export's second pass
+    /// has its first's.
+    pub secrets: HashMap<String, usize>,
     cwd: Option<String>,
     instance_roots: Vec<i64>,
     pub chain_gap: Option<f64>,
@@ -1412,6 +1456,7 @@ impl Tracer {
             below: vec![false; o.roots.len()],
             own: vec![false; o.roots.len()],
             exclude: o.exclude.clone(),
+            secrets: HashMap::new(),
             cwd: o.cwd.clone(),
             instance_roots: o.instance_roots.clone(),
             chain_gap: o.chain_gap_us.map(|us| us / 1e6),
@@ -1600,16 +1645,21 @@ impl Tracer {
         }
         let p = self.real(path);
         let mut out = None;
+        let secrets = self.secrets.len();
         let roots = &self.real_roots[self.at];
         if let Some(r) = roots.iter().position(|r| is_under(&p, r)) {
             let rel = p[roots[r].len()..].trim_start_matches('/');
             if !self.exclude.iter().any(|g| glob(rel, g)) {
+                let rel = redacted(rel, &mut self.secrets);
                 // by the name the root was given
                 out = Some(if rel.is_empty() { self.roots[r].clone() } else { format!("{}/{rel}", self.roots[r].trim_end_matches('/')) });
             }
             for (met, other) in self.met.iter_mut().zip(roots) {
                 *met |= *other == roots[r];
             }
+        }
+        if self.secrets.len() > secrets {
+            self.note(NAMES_REDACTED, (self.secrets.len() - secrets) as u64);
         }
         if self.under_cache[self.at].len() < UNDER_CACHE {
             self.under_cache[self.at].insert(path.to_string(), out.clone());
@@ -4113,6 +4163,38 @@ mod tests {
         assert_eq!((links(&json!({})), links(&json!({"roots": [{"path": "d", "resolved": "/r"}]}))), (vec![], vec![]));
         // a record that says two links lead to one another ends all the same
         real("/x/a", &links(&json!({"roots": [{"path": "/x", "resolved": "/y"}, {"path": "/y", "resolved": "/x"}]})));
+    }
+
+    /// RC13: a download named after its presigned URL put a signature that opened the object into the
+    /// export and the digest. One name in, one name out, in every spelling of the trace's.
+    #[test]
+    fn a_name_that_holds_a_url_s_secret_is_written_without_it() {
+        let text = (1..=3).map(|i| {
+            let n = format!("x.tar?AWSAccessKeyId=AKIA{i}&Signature=SIG{i}%3D&Expires=17");
+            format!("10 {i}.000000 openat(AT_FDCWD</data>, \"{n}\", O_WRONLY|O_CREAT|O_TRUNC, 0666) = 3</data/{n}> <0.000010>\n10 {i}.100000 write(3</data/{n}>, \"\"..., 100) = 100 <0.000010>\n10 {i}.200000 close(3</data/{n}>) = 0 <0.000010>\n10 {i}.300000 rename(\"{n}\", \"d{i}?a=b\") = 0 <0.000010>\n")
+        }).collect::<String>();
+        let open = || -> std::io::Result<Box<dyn BufRead>> { Ok(Box::new(std::io::Cursor::new(text.clone().into_bytes()))) };
+        let mut out = Vec::new();
+        let o = Opts { roots: vec!["/data".into()], ..Default::default() };
+        let (s, doc) = crate::export::strace_with_metrics(&open, "/data", &[], None, &[], Some(&o), None, None, &mut out).unwrap();
+        let out = String::from_utf8(out).unwrap();
+        for secret in ["SIG", "AKIA"] {
+            assert!(!out.contains(secret) && !doc.as_ref().unwrap().to_string().contains(secret), "{out}");
+        }
+        let name = |i: usize| format!("x.tar?AWSAccessKeyId=REDACTED-{i}&Signature=REDACTED-{i}&Expires=17");
+        let lines: Vec<Value> = out.lines().skip(1).map(|l| serde_json::from_str(l).unwrap()).collect();
+        let of = |op: &str| lines.iter().filter(|l| l["op"] == op).map(|l| l["path"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!((of("open"), of("rename")), ((1..=3).map(name).collect(), (1..=3).map(name).collect()));
+        assert_eq!(s.header["notes"][NAMES_REDACTED], 3, "{}", s.header);
+        assert_eq!(doc.unwrap()["notes"][NAMES_REDACTED], 3);
+        assert_eq!(s.header["notes"].get("opens_synthesized"), None, "{}", s.header);
+        // a name with a query that signs nothing is the file's own, and one written so stays
+        for n in ["a?versionId=3&partNumber=2", "a#key=1", "k?Signature=REDACTED-2", "?", ""] {
+            assert_eq!(redacted(n, &mut HashMap::new()), n);
+        }
+        let mut seen = HashMap::new();
+        assert_eq!(redacted("p?sig=a%2F/q?token=t&b=1", &mut seen), "p?sig=REDACTED-1/q?token=REDACTED-2&b=1");
+        assert_eq!(redacted("z/p?sig=a%2F", &mut seen), "z/p?sig=REDACTED-1");
     }
 
     #[test]

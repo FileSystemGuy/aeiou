@@ -240,6 +240,49 @@ fn no_secret_reaches_a_strace_capture_and_argv_none_keeps_the_program_alone() {
     assert!(!std::fs::read_to_string(out.join("capture.json")).unwrap().contains("f00d"));
 }
 
+/// RC13: `wget URL` without `-O` names the download after the presigned URL, and the trace, its export,
+/// and its digest had a signature that opened the object. The capture warns of the trace and changes
+/// nothing in it; what is made of it holds no such name, and two such files stay two.
+#[test]
+fn a_file_named_after_a_presigned_url_is_warned_of_and_its_signature_is_in_no_digest_or_export() {
+    let d = tmp("presigned");
+    let root = d.join("data");
+    std::fs::create_dir(&root).unwrap();
+    let of = |name: &str, command: &str| {
+        let out = d.join(name);
+        let mut args = vec!["--root", s(&root), "-o", s(&out)];
+        args.extend(WAIVE);
+        args.extend(["--", "sh", "-c", command]);
+        let o = Command::new(bin()).arg("capture").args(&args).current_dir(&root).output().unwrap();
+        assert_eq!(o.status.code(), Some(0), "{}", text(&o).1);
+        (out, text(&o).1)
+    };
+    let (out, err) = of("plain", "echo x > 'a.tar?versionId=3'; cat a.tar*");
+    assert!(!err.contains("WARNING: trace.txt"), "{err}");
+    assert_eq!(record(&out)["trace"]["secret_in_a_name"], false);
+    let (out, err) = of("cap", "for i in 1 2; do f=\"b.tar?X-Amz-Credential=CRED%2F$i&X-Amz-Expires=60&X-Amz-Signature=f00d$i\"; echo x > \"$f\"; cat \"$f\"; done > /dev/null");
+    assert!(err.contains("WARNING: trace.txt names a file whose name holds a secret") && !err.contains("f00d") && !err.contains("CRED"), "{err}");
+    let trace = std::fs::read_to_string(out.join("trace.txt")).unwrap();
+    assert!(trace.contains("X-Amz-Signature=f00d1"));
+    let rec = record(&out);
+    assert_eq!((&rec["trace"]["secret_in_a_name"], rec["trace"]["sha256"].as_str()), (&Value::Bool(true), Some(sha256(&out.join("trace.txt")).as_str())));
+    for (tool, extra) in [("export", vec!["-o", "x.jsonl"]), ("metrics", vec![]), ("digest", vec!["--paths", "-o", "d.json"])] {
+        let o = Command::new(bin()).args([tool, s(&out), "--root", s(&root)]).args(&extra).current_dir(&*d).stdin(Stdio::null()).output().unwrap();
+        let (stdout, stderr) = text(&o);
+        assert_eq!(o.status.code(), Some(0), "{tool}: {stderr}");
+        let files: String = ["x.jsonl", "d.json"].iter().filter_map(|f| std::fs::read_to_string(d.join(f)).ok()).collect();
+        for sec in ["f00d", "CRED"] {
+            assert!(!format!("{stdout}{stderr}{files}").contains(sec), "{tool}: {sec}");
+        }
+        assert_eq!(tool == "export", stderr.contains("2 name(s) hold a secret of a URL's"), "{tool}: {stderr}");
+    }
+    let x = std::fs::read_to_string(d.join("x.jsonl")).unwrap();
+    for i in 1..=2 {
+        let opens = x.lines().filter(|l| l.contains("\"op\":\"open\"") && l.contains(&format!("X-Amz-Signature=REDACTED-{i}\""))).count();
+        assert_eq!(opens, 2, "{x}");
+    }
+}
+
 #[test]
 fn a_failed_check_starts_nothing_and_a_waiver_by_name_lets_it_run() {
     let d = tmp("checks");

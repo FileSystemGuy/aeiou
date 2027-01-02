@@ -616,6 +616,11 @@ fn several_stores(prog: &str, header: &Value) -> String {
     format!("{prog}: WARNING: the requests under --root went to {} {what} ({named}): their objects of one name are read as one{may}; for one of them alone, give a log of its lines (and the log's first, in a capture's requests.jsonl)\n", stores.len())
 }
 
+/// The warning of the names an export writes without the secret they hold (`strace::NAMES_REDACTED`).
+fn names_redacted(notes: &Value) -> String {
+    notes.get(strace::NAMES_REDACTED).map_or(String::new(), |n| format!("aeiou-trace export: WARNING: {n} name(s) hold a secret of a URL's (a download named after a presigned one), written as REDACTED-N in the trace file: a replay that reads such a file needs it under the name as written\n"))
+}
+
 fn missing_object_root(kind: &str) -> anyhow::Error {
     let mut m = Missing::new();
     m.need(false, "--root <BUCKET[/PREFIX]>", "the bucket, and the prefix under it, whose requests count", Some(&format!("needed for an object log ({kind})")));
@@ -812,6 +817,7 @@ fn export_cmd(a: ExportArgs) -> Result<()> {
     aeiou::eprint_or_drop!("{}", left_out_of_a_log(h));
     aeiou::eprint_or_drop!("{}", one_at_a_time("aeiou-trace export", h));
     aeiou::eprint_or_drop!("{}", several_stores("aeiou-trace export", h));
+    aeiou::eprint_or_drop!("{}", names_redacted(&h["notes"]));
     print_out(&format!(
         "{} line(s) on {} lane(s), {} open(s), {} path(s) created under {}; {}\nsha256 {}\n{}",
         h["lines"],

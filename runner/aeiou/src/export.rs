@@ -1824,8 +1824,10 @@ pub fn strace_with_metrics(open: &Opener, root: &str, exclude: &[String], cwd: O
     if let Some(a) = ahead {
         a.replace(t.export.as_mut().unwrap().ahead());
     }
+    let secrets = std::mem::take(&mut t.secrets);
     let sha256 = write_file(out, &header, |write| {
         let mut t = Tracer::new(&o, false, Some(Exporter::emitting(&root, plan)));
+        t.secrets = secrets;
         for_each_line(open()?, |line| {
             t.seen.lines += 1;
             t.line(line);
