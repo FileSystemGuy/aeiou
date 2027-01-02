@@ -1076,6 +1076,9 @@ fn plan(open: &Opener, root: &str, exclude: &[String], format: &str, ahead: Opti
         if let Some(why) = said["incomplete_because"].as_array() {
             h.insert(crate::strace::CAPTURE_INCOMPLETE.into(), json!(why.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("; ")));
         }
+        if said["processes_not_reached"].is_string() {
+            h.insert("processes_not_reached".into(), said["processes_not_reached"].clone());
+        }
         h.entry("end_is_response_head").or_insert(json!("a request's end is when its response's head arrived; the body's end is not seen, and a GET's bytes are those its answer states, or those that came where its client closed the connection before them (gets_closed_early)"));
     } else {
         h.entry("lanes").or_insert(json!("one per client host; the log knows no thread"));

@@ -154,6 +154,14 @@ pub fn connections_not_seen(r: &Value, store: bool) -> Option<String> {
     })
 }
 
+/// The processes the trace saw begin that the library did not: a line for the person, or none. Any
+/// small static tool is one, so they leave the requests no less `complete`.
+pub fn not_reached_by(r: &Value) -> Option<String> {
+    let missed = r["processes"]["not_reached"].as_array().filter(|m| !m.is_empty())?;
+    let names: Vec<String> = missed.iter().map(|p| format!("{} (pid {})", p["exe"].as_str().unwrap_or("?"), p["pid"])).collect();
+    Some(format!("{} process(es) began without the library (LD_PRELOAD dropped from its environment, or a static or setuid binary); their requests are not in {FILE}: {}", missed.len(), names.join(", ")))
+}
+
 /// Why the requests a capture recorded are not all there, by the conversion's account of them
 /// (`capture.json`'s `requests`, whose keys an older capture has too); none when they are.
 pub fn incomplete_because(r: &Value) -> Vec<String> {
@@ -765,32 +773,6 @@ pub fn converted(log: &Path, out: &Path, execs: &[(u32, String)], endpoints: &[S
         unseen.iter().for_each(|s| *by.entry((s.who, s.to().swap_remove(0), store.has(s))).or_default() += 1);
         counts["connections_not_seen"] = by.iter().map(|((who, peer, store), n)| json!({"pid": who.0, "exe": procs.get(who).map(|p| &p.exe), "peer": peer, "connections": n, "store": store})).collect();
     }
-    let because = incomplete_because(&counts);
-    let tmp = out.with_extension("jsonl.tmp");
-    let write = || -> Result<()> {
-        let mut w = std::io::BufWriter::new(std::fs::File::create(&tmp).with_context(|| tmp.display().to_string())?);
-        let mut head = json!({
-            "aeiou_requests": 1,
-            "clock": "CLOCK_REALTIME, seconds",
-            "source": LIBRARY,
-            "times": "start: the request's head was sent; end: the response's head arrived (the body's end is not seen)",
-            "requests": reqs.len(),
-        });
-        // the file may leave its capture.json: what its readers must be told is in it
-        if !because.is_empty() {
-            head["incomplete_because"] = json!(because);
-        }
-        writeln!(w, "{head}")?;
-        for q in &reqs {
-            writeln!(w, "{q}")?;
-        }
-        crate::saved::finish(w).with_context(|| tmp.display().to_string())?;
-        std::fs::rename(&tmp, out).with_context(|| out.display().to_string())
-    };
-    write().inspect_err(|_| {
-        let _ = std::fs::remove_file(&tmp);
-    })?;
-
     // every exec the trace saw is a program the library should have loaded in: known by its id
     // and its path, by its path alone in a PID namespace, whose ids are not the trace's, or by its
     // id alone, its path another way written
@@ -806,6 +788,36 @@ pub fn converted(log: &Path, out: &Path, execs: &[(u32, String)], endpoints: &[S
     } else {
         missed_execs.iter().map(|(pid, path)| json!({"pid": pid, "exe": path})).collect()
     };
+    let missed = not_reached_by(&json!({"processes": {"not_reached": not_reached}}));
+    let because = incomplete_because(&counts);
+    let tmp = out.with_extension("jsonl.tmp");
+    let write = || -> Result<()> {
+        let mut w = std::io::BufWriter::new(std::fs::File::create(&tmp).with_context(|| tmp.display().to_string())?);
+        let mut head = json!({
+            "aeiou_requests": 1,
+            "clock": "CLOCK_REALTIME, seconds",
+            "source": LIBRARY,
+            "times": "start: the request's head was sent; end: the response's head arrived (the body's end is not seen)",
+            "requests": reqs.len(),
+        });
+        // the file may leave its capture.json: what its readers must be told is in it
+        if !because.is_empty() {
+            head["incomplete_because"] = json!(because);
+        }
+        if let Some(w) = &missed {
+            head["processes_not_reached"] = json!(w);
+        }
+        writeln!(w, "{head}")?;
+        for q in &reqs {
+            writeln!(w, "{q}")?;
+        }
+        crate::saved::finish(w).with_context(|| tmp.display().to_string())?;
+        std::fs::rename(&tmp, out).with_context(|| out.display().to_string())
+    };
+    write().inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })?;
+
     let silent: Vec<Value> = procs.iter().filter(|(_, p)| p.heads == 0 && !p.peers.is_empty()).map(|((pid, _), p)| json!({"pid": pid, "exe": p.exe, "peers": p.peers})).collect();
     counts["file"] = json!(FILE);
     counts["complete"] = json!(because.is_empty());
@@ -1053,6 +1065,9 @@ mod tests {
         let text = std::fs::read_to_string(d.join(FILE)).unwrap();
         let q: Value = serde_json::from_str(text.lines().nth(1).unwrap()).unwrap();
         assert_eq!((q["peer"].as_str(), q["truncated"].as_bool()), (Some("unix"), Some(true)), "{q}");
+        // the file says of itself which process it has nothing of, and is no less whole for it
+        let head: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+        assert!(head["processes_not_reached"].as_str().is_some_and(|w| w.starts_with("1 process(es) began without the library") && w.ends_with("/static (pid 8)")), "{head}");
         std::fs::remove_dir_all(&d).unwrap();
     }
 

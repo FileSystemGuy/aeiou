@@ -437,6 +437,9 @@ fn capture_incomplete(trace: &str, set: Option<&capset::Set>) -> Option<String> 
         None => {
             let rec: Value = serde_json::from_str(&std::fs::read_to_string(path.parent()?.join("capture.json")).ok()?).ok()?;
             if path.file_name()? == aeiou::requests::FILE {
+                if let Some(w) = aeiou::requests::not_reached_by(&rec["requests"]) {
+                    aeiou::eprintln_or_drop!("WARNING: {trace}: {w}");
+                }
                 (aeiou::requests::incomplete_because(&rec["requests"]), "its requests")
             } else {
                 let why = capset::incomplete_because(&rec);

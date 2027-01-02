@@ -2398,10 +2398,8 @@ fn say_requests(r: &Value) {
     if let Some(w) = crate::requests::not_followed(&r) {
         say(&format!("WARNING: {}: {w}", crate::requests::FILE));
     }
-    let missed = r["processes"]["not_reached"].as_array().cloned().unwrap_or_default();
-    if !missed.is_empty() {
-        let names: Vec<String> = missed.iter().map(|p| format!("{} (pid {})", p["exe"].as_str().unwrap_or("?"), p["pid"])).collect();
-        say(&format!("WARNING: {} process(es) began without the library (LD_PRELOAD dropped from its environment, or a static or setuid binary); their requests are not in {}: {}", missed.len(), crate::requests::FILE, names.join(", ")));
+    if let Some(w) = crate::requests::not_reached_by(r) {
+        say(&format!("WARNING: {w}"));
     }
     if let Some(w) = crate::requests::connections_not_seen(r, true) {
         say(&format!("WARNING: {}: {w}", crate::requests::FILE));

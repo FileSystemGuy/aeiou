@@ -713,7 +713,8 @@ larger `--requests-buffer`). Requests lost to it, or not seen as above, leave
 `requests.complete` false with `requests.incomplete_because` saying why (since 2026-12-30), and
 so says the first line of `requests.jsonl`; `complete` is the trace's alone. `metrics` and
 `digest` repeat it as a warning and in their documents (`notes.capture_incomplete`), `export` in
-its header, and `compare` of either side. Not implemented yet: joining the requests to the system calls
+its header, and `compare` of either side. The processes not reached leave `complete` as it is (any small static tool is one),
+and these three repeat that warning too, in `notes.processes_not_reached` and as the first line of `requests.jsonl` has it. Not implemented yet: joining the requests to the system calls
 under them, and replaying them as an object namespace (brief items 49 and 61).
 
 **Anchors.** For each `--endpoint` given as an `http://` or `https://` URL, the tool sends an

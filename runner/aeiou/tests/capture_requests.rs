@@ -266,7 +266,20 @@ fn a_full_log_counts_what_it_dropped_and_a_process_the_library_missed_is_named()
     assert_eq!(missed.len(), 1, "{missed:?}");
     assert!(missed[0]["exe"].as_str().unwrap().ends_with("/true"), "{missed:?}");
     assert!(err(&o).contains("WARNING: 1 process(es) began without the library"), "{}", err(&o));
-    assert_eq!(r["requests"], 1, "{r}");
+    assert_eq!((r["requests"].as_u64(), r["complete"].as_bool()), (Some(1), Some(true)), "{r}");
+    // and so does every reader, whose document leaves the capture's directory; the root path's object
+    // is no request of a bucket's, so a log of one is put there
+    let q = out.join("requests.jsonl");
+    let text = std::fs::read_to_string(&q).unwrap().replace("\"target\":\"/\"", "\"target\":\"/b/k\"");
+    std::fs::write(&q, text).unwrap();
+    for (cmd, notes) in [("metrics", "/notes"), ("export", "/notes"), ("digest", "/metrics/notes")] {
+        let f = d.join(cmd);
+        let o = Command::new(bin()).args([cmd, s(&q), "--root", "b", "-o", s(&f)]).stdin(Stdio::null()).output().unwrap();
+        assert!(o.status.success() && err(&o).contains("WARNING: ") && err(&o).contains("1 process(es) began without the library"), "{cmd}: {}", err(&o));
+        let text = std::fs::read_to_string(&f).unwrap();
+        let doc: Value = serde_json::from_str(if cmd == "export" { text.lines().next().unwrap() } else { &text }).unwrap();
+        assert!(doc.pointer(notes).unwrap()["processes_not_reached"].as_str().is_some_and(|w| w.contains("/true")), "{cmd}: {doc}");
+    }
 }
 
 /// The log's blocks are reserved before the command starts, so a full disk can never reach the
