@@ -569,6 +569,44 @@ def test_a_case_that_is_no_record_is_refused_in_one_line(tmp_path, capsys, text,
     assert f"case.toml: {why}" in err and err.count("\n") == 1, err
 
 
+RUN = '[[run]]\nast = "toy"\nparams = "job.params.json"\n'
+
+
+@pytest.mark.parametrize("text, why", [
+    (RUN + '[[constraints]]\nexpr = "param.batch <= 2"\n', "`constraints` is read by nothing: a case's constraints are [[constraint]] tables"),
+    ('constraints = ["param.batch <= 2"]\n' + RUN, "`constraints` is read by nothing"),
+    (RUN + '[[constrain]]\nexpr = "param.batch <= 2"\n', "`constrain` is read by nothing"),
+    (RUN + '[Constraint]\nexpr = "param.batch <= 2"\n', "`Constraint` is read by nothing"),
+    (RUN + '[[runs]]\nast = "other"\n', "`runs` is read by nothing: a case's runs are [[run]] tables"),
+    ('[[run]]\nast = "toy"\nparms = "job.params.json"\n', "`parms` in a [[run]] is read by nothing"),
+    (RUN + 'accelerator = "h100"\n', "`accelerator` in a [[run]] is read by nothing: a run is `ast` and `params`, and an attribute of the case stands above the first [[run]]"),
+])
+def test_what_a_case_says_and_no_lock_would_hold_is_refused(tmp_path, capsys, text, why):
+    """RC12: `[[constraints]]` for `[[constraint]]` made a lock without the criterion, and a run that
+    should not pass did; a `[[run]]`'s misspelled `params` made one of the abstract's defaults."""
+    from aeiou import params
+    case = _tree(tmp_path, {"job.params.json": {"params": {"batch": {"default": 4}, "step_time": {"default": 5}}}})
+    (case / "case.toml").write_text(text, encoding="utf-8")
+    capsys.readouterr()
+    assert params.main(["lock", str(case)]) == 1
+    err = capsys.readouterr().err
+    assert f"case.toml: {why}" in err and err.count("\n") == 1, err
+    assert not (case / lock.LOCK_FILE).exists()
+    # and `aeiou-build`, which makes the lock again, says so rather than pass the case over
+    (case / lock.LOCK_FILE).write_text("{}", encoding="utf-8")
+    assert cli.main([str(case.parents[1] / "toy.py")]) != 0
+    assert why in capsys.readouterr().err
+
+
+def test_a_cases_own_attributes_are_its_own(tmp_path):
+    """What the catalog's vocabulary does not have is no error of a lock: a case may be a user's own."""
+    case = _tree(tmp_path, {"job.params.json": {"params": {"batch": {"default": 4}, "step_time": {"default": 5}}}})
+    (case / "case.toml").write_text(RUN, encoding="utf-8")
+    want = _lock(case)
+    (case / "case.toml").write_text('owner = "me"\nruns = 5\ntags = ["a"]\n' + RUN + '[site]\nname = "x"\n[[seen]]\non = 2027-01-01\n', encoding="utf-8")
+    assert _lock(case) == want
+
+
 @pytest.mark.parametrize("text, why", [(b"\xe9", "not UTF-8 (byte 0xe9 at offset 0)"), (b"[" * 100_000, "nested too deeply")], ids=["latin1", "deep"])
 def test_an_abstract_or_a_set_that_cannot_be_read_is_refused_by_name(tmp_path, capsys, text, why):
     from aeiou import params

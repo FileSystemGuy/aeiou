@@ -171,6 +171,9 @@ the abstract reads none of those shapes.
   relative to the case). The fragments of one run combine by **agreement**, in any order:
   two that set a name to different entries are refused, both named. A fragment may replace
   the abstract's default or require a value; nothing replaces a lock.
+  Any other key in a `[[run]]` is refused, an attribute of the case written below it among
+  them (in TOML it is then the run's), and so are constraints or runs under another name
+  (`[[constraints]]`, `[[runs]]`): nothing would read them.
 - **--rules** *FILE*
 
   A benchmark's rules file (`schema/rules.schema.json`): it names no parameter. Its

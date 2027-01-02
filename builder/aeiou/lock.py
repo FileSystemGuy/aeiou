@@ -279,6 +279,23 @@ def read_case_constraints(case_dir) -> list[dict]:
     return out
 
 
+def check_case_keys(case_dir) -> None:
+    """Refuses what a `case.toml` says where nothing reads it, so that the lock would go without it
+    in silence: a constraint or a run under another name than `[[constraint]]` or `[[run]]`, and a
+    `[[run]]`'s key but `ast` and `params`. Any other key of the top level is the case's own (the
+    catalog, `aeiou-catalog check`, holds the committed ones to its vocabulary)."""
+    f = pathlib.Path(case_dir) / "case.toml"
+    for k, v in record(f, tomllib.loads).items():
+        tables = [t for t in (v if isinstance(v, list) else [v]) if isinstance(t, dict)]
+        if k != "constraint" and v and (k.lower() == "constraints" or any("expr" in t for t in tables)):
+            raise BuildError(f"{f}: `{k}` is read by nothing: a case's constraints are [[constraint]] tables, each `expr`, `doc`, and `invalid`")
+        if k.lower() in ("run", "runs") and k != "run" and tables:
+            raise BuildError(f"{f}: `{k}` is read by nothing: a case's runs are [[run]] tables, each `ast` and `params`")
+        for extra in sorted({x for t in tables for x in t} - {"ast", "params"}) if k == "run" else []:
+            raise BuildError(f"{f}: `{extra}` in a [[run]] is read by nothing: a run is `ast` and `params`, and an attribute of the case "
+                             "stands above the first [[run]]")
+
+
 def _numeric(decl: dict) -> bool:
     if "default" not in decl:
         return decl.get("kind") in ("int", "float")
@@ -495,6 +512,7 @@ def make_lock(case_dir, *, workloads, rules=None) -> dict:
     # resolved: the mechanism and the name are read off its path, which `.` or `cases/NAME` do not spell
     case_dir, workloads = pathlib.Path(case_dir).resolve(), pathlib.Path(workloads)
     mechanism = case_dir.parent.parent
+    check_case_keys(case_dir)
     asts, found = [], []
     for r in read_case(case_dir):
         ast_path = mechanism / f"{r['ast']}.ast.json"
