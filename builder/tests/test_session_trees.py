@@ -205,6 +205,73 @@ def test_the_main_prefix_is_a_length_that_stands_out(tmp_path, kit, sessions, pr
     assert "--main-prefix" in r.stdout and ("--main-prefix N, 0 for none" in r.stdout) == bool(prefix) and ("--main-prefix 52 if" in r.stdout) == ("kept 52" in said)
 
 
+def _cut_to(*lengths, first=60, pad=0):
+    """A session's main-agent prompts, each keeping a length of `lengths` of the one before it and ending in blocks of its own; `first`, the
+    first prompt's blocks; `pad`, 1 for a first request of another kind (a title's), of 5 blocks."""
+    own = iter(range(10**6)); new = lambda n: [next(own) for _ in range(n)]
+    h, v = new(first), [new(5)] * pad
+    v.append(h)
+    for n in lengths:
+        h = h + new(max(0, n + 2 - len(h)))             # what the conversation grew by before the cut
+        v += [h, h[:n] + new(20)]
+        h = v[-1]
+    return [(-1, {"hash_ids": h, "model": "m"}) for h in v]
+
+
+def _rag(prefix, turns, docs=20, pad=0):
+    """A chat whose every prompt is the system prompt (`prefix` blocks), the history (`turns`, each turn's blocks), and this turn's documents, which
+    the next prompt does not keep; the documents' blocks end each prompt."""
+    own = iter(range(10**6)); new = lambda n: [next(own) for _ in range(n)]
+    h, v = new(prefix), [new(5)] * pad
+    for n in turns:
+        v.append(h + new(docs))
+        h = h + new(n)
+    return [(-1, {"hash_ids": h, "model": "m"}) for h in v]
+
+
+_SHORT = [_rag(46, (2 + i % 2, 2, 3)) for i in range(12)]                     # 46 in all 12, then 48 or 49 in 6 each
+_EDITS = [_cut_to(70 + 3 * i, 90 + 5 * i) for i in range(20)]                 # an edited message keeps a length of its own
+
+
+@pytest.mark.parametrize("shared, taken, sessions", [
+    # a system prompt, its blocks known, that the cuts show
+    (46, 46, _SHORT),                                                         # RC12: 0 until then, as 48 had half the sessions of 46
+    (46, 46, [_rag(46, (2,) * 6) for _ in range(12)]),                        # lengths all alike: 46, 48, 50, 52, and 54 in all 12
+    (46, 46, _SHORT + _EDITS),                                                # in 12 of 32 sessions, among chats with edits
+    (46, 46, [_rag(46, (2 + i % 2, 2, 3), docs=4) for i in range(12)]),       # documents shorter than the history becomes
+    (46, 46, [_rag(46, (2 + i % 2, 2, 3), pad=1) for i in range(12)]),        # a title asked first
+    (46, 46, [_rag(46, (4 + i, 9)) for i in range(12)]),                      # answers of many lengths: v0.10.8 had it
+    (10, 10, [_cut_to(10)] * 8),                                              # v0.10.7 had it, RC11's first rule not
+    (10, 10, [_cut_to(10)] * 8 + _EDITS),
+    (10, 10, [_cut_to(10, pad=1)] * 8),
+    (10, 10, [_cut_to(10)] * 8 + [_cut_to(*[52] * 15)]),                      # one user's retries beside it
+    (500, 500, [_cut_to(500, first=560)] * 9 + [_cut_to(*[620] * 60, first=625), _cut_to(620, first=625)]),         # a project's own 120 after it, in 2 sessions
+    (511, 511, [_cut_to(*[511] * 133, *[590] * 18, first=620), _cut_to(511, 50, 50, first=620)]                     # the corpus's: 134 cuts in 2 sessions
+     + [_cut_to(n, first=700) for n in [682, 82] * 5 + [451, 537, 577] * 4] + [_cut_to(701 + i, first=700) for i in range(291)]),
+    # nothing shared, or nothing that shows it: 0, and the line says how to state one
+    (0, 0, _EDITS), (0, 0, _EDITS + [_cut_to(*[52] * 15)]), (0, 0, [_cut_to()] * 20),
+    (0, 0, [_rag(0, (16,) * n) for n in range(2, 9)]),                        # no system prompt, turns all of one length: their own first turn is no prefix
+    (0, 0, [_cut_to((500, 200)[i % 2], first=560) for i in range(20)]),       # two prompts, half and half
+    (10, 0, [_cut_to(10)] * 3),                                               # under 4 sessions
+    (10, 0, [_cut_to(10 + i, first=60) for i in range(20)]),                  # a compaction that keeps some of the conversation too
+    (46, 0, [(lambda v: v[:1] + [(-1, {"hash_ids": [10**7 + i], "model": "m"})] + v[1:])(_rag(46, (2 + i % 2, 2, 3))) for i in range(12)]),  # a title asked after turn 1: no cut to 46 left
+    # what no rule on ids that are each session's own can tell: the line says it is a judgement, and --main-prefix states another
+    (0, 500, [_cut_to(500, 500, first=520)] * 20),                            # a document of one size a session, asked about again and again
+    (46, 56, [_rag(56, (2 + i % 2, 2, 3)) for i in range(12)]),               # 10 blocks of a user's own after the 46, in every session
+    (500, 620, [_cut_to(620, first=640)] * 9 + [_cut_to(500, first=560)] * 3),      # most sessions one project's
+    (300, 40, [_cut_to(40, 300, first=320)] * 20),                            # every session's tools change once at 40, and it goes back to the new 300: 40 is shared, and short
+    (8, 72, [_cut_to(72)] * 4 + [_cut_to()] * 60),                            # one edited session resumed under 4 ids
+])
+def test_the_main_prefix_of_every_shape_known(kit, shared, taken, sessions):
+    """The shapes of two rounds' reviews, `shared` the truth of each: the rule was changed three times and each change lost a shape an earlier one
+    had right, so a change is held to them all. RC12: a RAG chat's second prompt keeps the system prompt and its third that and a turn, and with
+    short turns the third's length had over a third of the sessions, so that the prompt 191 of 191 sessions went back to "did not stand out"."""
+    agentx, kept = kit("agentx"), {}
+    for s in sessions:
+        agentx.cuts(s, kept)
+    assert agentx.most_kept(kept) == taken, agentx.prefix_said(kept)
+
+
 def test_a_main_prefix_given_is_the_fit_s_and_the_trace_s(tmp_path, kit):
     """`--main-prefix`: a prompt really shared that too few cuts show is stated by hand, kept in the fit, and given to `heldout.py --trace` the same."""
     r, f = _fit(tmp_path, [_cutting(1, 10), _cutting(2)], "--main-prefix", 10)

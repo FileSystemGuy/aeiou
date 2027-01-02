@@ -1028,8 +1028,9 @@ over all its sessions (`blocks: "trace"`, the corpus's `hash_id_scope: "global"`
 sessions share the kit keeps at most the prefix their main agents go back to when they cut a prompt and their sub-agents'
 common one; written as `"session"` (`"local"`), it is fitted, and anything else they share is planned as each session's own.
 The main agents' prefix is the length their cuts keep, when one stands out (since 2027-01-01: in at least 4 sessions, or
-by at least 50 cuts in 2, and 3 times the next length's; the corpus's 511 blocks have 134 cuts in 2 sessions, the next 19), else
-none: one edited message keeps a length too. `trees.py fit` prints which, and a prompt really shared that too few cuts show is
+by at least 50 cuts in 2, and 3 times the next length's; the corpus's 511 blocks have 134 cuts in 2 sessions, the next 19), the
+sessions counted whole and then only those whose first prompt begins with the blocks kept (a chat that drops each turn's documents goes back to its
+system prompt, then to that and a turn, which its first prompt has not), else none: one edited message keeps a length too. `trees.py fit` prints which, and a prompt really shared that too few cuts show is
 stated with `--main-prefix BLOCKS`, to `fit` and alike to `heldout.py` (`point --trace`, `replay`, `check`), `agentx.py`, and
 `replay_agentx.py`. `trees.generate` is the reference
 generator: one tree whole, its events drawn. `kit/heldout.py` reads the corpus as the common trace

@@ -191,25 +191,30 @@ def shared_prefix(flat, per, model=None, pooled=False):
 
 def cuts(flat, kept):
     """Adds to `kept`, a dict, the length each main-agent prompt of a session keeps of the previous one of its
-    model when it cuts it, in blocks: the length's list gets one number, this session's cuts that keep it."""
-    last, here = {}, collections.Counter()
+    model when it cuts it, in blocks: the length's list gets one pair, this session's cuts that keep it, and whether what one
+    kept starts the session's first prompt that long (`main_prefix`), as what all sessions share does."""
+    last, here, starts = {}, collections.Counter(), set()
     for g, r in flat:
         if g >= 0:
             continue
         h, p = r["hash_ids"], last.get(r["model"])
         if p is not None and 0 < common(p, h) < len(p) - 1:
-            here[common(p, h)] += 1
+            k = common(p, h)
+            here[k] += 1
+            if k not in starts and main_prefix(flat, k, r["model"]) == h[:k]:
+                starts.add(k)
         last[r["model"]] = h
     for k, n in here.items():
-        kept.setdefault(k, []).append(n)
+        kept.setdefault(k, []).append((n, k in starts))
 
 
 SESSIONS, CUTS, AHEAD = 4, 50, 3                 # a length is the sessions' prefix when so many sessions cut to it, or so many cuts (of 2 sessions at least), so many times the next length's
 
 
 def most_cut(kept, by=0):
-    """The lengths of `kept` as (cuts, sessions, blocks), the most cuts first, or the most sessions (`by` 1), and two of none after them."""
-    return sorted(((sum(v), len(v), k) for k, v in kept.items()), key=lambda x: (x[by], x[1 - by], x[2]), reverse=True) + [(0, 0, 0)] * 2
+    """The lengths of `kept` as (cuts, sessions, sessions whose first prompt it starts, blocks), the most cuts first, or the most of
+    the one at `by`, and two of none after them."""
+    return sorted(((sum(n for n, _ in v), len(v), sum(s for _, s in v), k) for k, v in kept.items()), key=lambda x: (x[by], *x), reverse=True) + [(0, 0, 0, 0)] * 2
 
 
 def most_kept(kept):
@@ -217,29 +222,33 @@ def most_kept(kept):
     one of their model when they cut it (a restart keeps its tools and system prompt, an edited message a length of its
     own), when it stands out, or else the one the most cuts keep, when it stands out as the 062126 build's 511 blocks do
     (32,704 tokens, in 134 cuts of 2 sessions, no other length above 19), else 0 (RC11; until then the commonest was
-    taken whatever its count, one cut's included). `SESSIONS`, `CUTS`, and `AHEAD` say what stands out."""
-    c, s = most_cut(kept), most_cut(kept, 1)
-    if s[0][1] >= max(SESSIONS, AHEAD * s[1][1]):        # first: a few sessions' many restarts do not overrule what the most sessions show
-        return s[0][2]
-    return c[0][2] if c[0][0] >= max(CUTS, AHEAD * c[1][0]) and c[0][1] >= 2 else 0
+    taken whatever its count, one cut's included). `SESSIONS`, `CUTS`, and `AHEAD` say what stands out. A length that does not
+    among all the sessions may among those whose first prompt it starts (RC12): a chat whose documents are not kept goes back to
+    its system prompt, and then to that and its first turn, which its first prompt does not have."""
+    for by in (1, 2):                                    # sessions first: a few sessions' many restarts do not overrule what the most sessions show
+        s = most_cut(kept, by)
+        if s[0][by] >= max(SESSIONS, AHEAD * s[1][by]):
+            return s[0][-1]
+    c = most_cut(kept)
+    return c[0][-1] if c[0][0] >= max(CUTS, AHEAD * c[1][0]) and c[0][1] >= 2 else 0
 
 
 def prefix_said(kept, given=None, longest=None):
     """A line on the main prefix taken: from which cuts, or that none stood out and how to state one; `given`, one stated by
     hand, and `longest`, the trace's longest main-agent prompt, which it may pass."""
     blocks = most_kept(kept) if given is None else given
-    n = next((x for x in most_cut(kept) if x[2] == blocks), None) if blocks else most_cut(kept, 1)[0]
-    of = "%%d of the %d cuts, in %%d sessions, kept %%d blocks" % sum(sum(v) for v in kept.values())
+    n = next((x for x in most_cut(kept) if x[-1] == blocks), None) if blocks else most_cut(kept, 1)[0]
+    of = "%%d of the %d cuts, in %%d sessions, kept %%d blocks" % sum(n for v in kept.values() for n, _ in v)
     if given is not None:
         if blocks and longest is not None and blocks > longest:
             return "main prefix %d blocks, given, is longer than every prompt (the longest %d): no session has it, each one's first prompt is its own" % (blocks, longest)
         return "main prefix %d blocks, given: %s" % (blocks, "shared by every session with a prompt that long" if blocks else "each session's first prompt is its own")
     if blocks:
-        return "main prefix %d blocks, taken as shared by every session (%s); if it is not, give --main-prefix N, 0 for none" % (blocks, of % n)
+        return "main prefix %d blocks, taken as shared by every session (%s); if it is not, give --main-prefix N, 0 for none" % (blocks, of % (*n[:2], n[-1]))
     if not kept:
         return "main prefix 0 blocks: no main agent cut its prompt, so nothing shows one; each session's first prompt is planned as its own. If they share one, give --main-prefix BLOCKS"
     return ("main prefix 0 blocks: no length stands out (at most %s); each session's first prompt is planned as its own. "
-            "If they share one, give its blocks, --main-prefix %d if it is that one" % (of % n, n[2]))
+            "If they share one, give its blocks, --main-prefix %d if it is that one" % (of % (*n[:2], n[-1]), n[-1]))
 
 
 def longest_main(flat):

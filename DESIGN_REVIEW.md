@@ -3959,7 +3959,7 @@ cuts the previous one, 134 times in the corpus against at most 19 for any other 
 (`agentx.main_blocks`); 80 % of main-agent prompts begin with their session's first 511
 blocks, the rest after a tool set changed. (2027-01-01: that length is taken only when it stands
 out so, by at least 50 cuts in 2 sessions, or when at least 4 sessions cut to it, each 3 times the next
-length's, else the prefix is 0 or `--main-prefix`'s; one edited message in a trace of another source had been taken for it.) Three more parameters, each found by a fit that
+length's, the sessions counted whole and then only those whose first prompt begins with the blocks kept, else the prefix is 0 or `--main-prefix`'s; one edited message in a trace of another source had been taken for it.) Three more parameters, each found by a fit that
 failed without it, each drawn after every existing draw and defaulting to the old
 behaviour (so every committed parameter file keeps its fingerprints; the three ASTs'
 hashes re-recorded):
