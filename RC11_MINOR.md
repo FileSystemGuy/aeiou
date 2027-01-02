@@ -7,12 +7,12 @@ parameters only, for the user to pick from, with the S1 and S2 left on purpose, 
 user meets it, or rare. One that is fixed is struck through, with its commit.
 
 ## S1 and S2, left with the reason
-- S1 common, `digest`: a training set of which each open reads many places but not the whole file in its
+- ~~S1 common, `digest`: a training set of which each open reads many places but not the whole file in its
   order is still a `within` site, as in v0.10.7, and its true selection and passes are refused: a few
   columns of Parquet files, whole Parquet files of many column chunks read on threads, `.h5` files of many
   datasets, zip members read shuffled, LZW TIFFs, `torch.load(mmap=True)`. Since this round the site's note
   says that selection, order, and epochs are not asked. The cure proposed is a design change, for the
-  user: a `within` site over two files or more answers the set's questions beside its own.
+  user: a `within` site over two files or more answers the set's questions beside its own.~~ Built 2027-01-01, RC12.
 - S1 rare, `digest`: near the half of the rule of `RC11_BUG_LOG.md` 3, two captures of one program can get
   different verdicts (`iter_batches` of 10 columns in 3 row groups: a set in 4 runs of 13, and exact
   then), and `compare` of them says DIFFERENT.
@@ -30,8 +30,8 @@ user meets it, or rare. One that is fixed is struck through, with its commit.
 - S2, an object log with a multipart upload whose parts came out of order is refused (V18, a stated limit).
 
 ## aeiou-trace: capture, metrics, digest
-- S3 common: on a terminal the interview asks a `within` site over many files "How many queries will the
-  benchmark run?" before its note, which is only in the report, has been seen.
+- ~~S3 common: on a terminal the interview asks a `within` site over many files "How many queries will the
+  benchmark run?" before its note, which is only in the report, has been seen.~~ Built 2027-01-01, RC12.
 - S3 common: `rsync -a`: each temporary name `.NAME.XXXXXX` is a template of its own, so the copy is no bulk
   write, and the site of the final names says "no data moved".
 - S3 rare: a job that resumes and goes on saving in one trace, with no rename to a final name, has its

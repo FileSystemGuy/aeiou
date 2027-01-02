@@ -33,7 +33,8 @@ hyphenated. Inside:
   `answer` in the digest's own vocabulary (facts `candidates`, `passes`, `keys`, `requests`,
   `size`, `keep`, `writers`, `values:<field>`; questions `selection`, `size`, `order`, `origin`,
   `reuse`, `skew`, `memory`, `dependency`, `label`, each with its two candidates, see
-  `aeiou-trace(1)`), a `note`, the `source` and `confidence`, and an optional
+  `aeiou-trace(1)`), an optional `kind` (`set` or `within`) where the template's reads may be two sites that
+  both have what it answers, a `note`, the `source` and `confidence`, and an optional
   `when = { option = "...", choice = "..." }`.
 
 The digest picks the record whose range contains the version the person names (`3`, `3.0`, and

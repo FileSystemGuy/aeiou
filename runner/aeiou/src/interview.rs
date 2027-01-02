@@ -10,7 +10,7 @@ use anyhow::{anyhow, Result};
 use serde_json::{json, Map, Value};
 
 use crate::applications::Records;
-use crate::digest::{pct, py, site_line, site_name, Analysis, Opts, UNKNOWN};
+use crate::digest::{item_name, kind_if_two, pct, py, site_line, site_name, Analysis, Opts, UNKNOWN};
 
 pub const ANSWERS_FORMAT: u64 = 1;
 
@@ -101,9 +101,14 @@ fn choose(io: &mut dyn Console, prompt: &str, n: usize) -> Option<usize> {
     }
 }
 
-fn with_phase(mut a: Map<String, Value>, phase: &Value) -> Value {
+/// An answer with the phase of the site it is of, and its kind where the phase has two sites that
+/// have what it answers.
+fn with_site(mut a: Map<String, Value>, phase: &Value, kind: Option<Value>) -> Value {
     if !phase.is_null() {
         a.insert("phase".into(), phase.clone());
+    }
+    if let Some(k) = kind {
+        a.insert("kind".into(), k);
     }
     Value::Object(a)
 }
@@ -255,6 +260,9 @@ pub fn interview(an: &Analysis, io: &mut dyn Console, o: &Opts, by: &str, at: &s
         let name = py(&doc["templates"][s["template"].as_u64().unwrap() as usize]["template"]);
         io.say("");
         io.say(&format!("site {}  {name}: {}", site_name(&s["template"], &s["phase"]), site_line(s)));
+        if let Some(n) = s["note"].as_str().filter(|_| s["kind"] == "within" && s.get("selection").is_some()) {
+            io.say(&format!("  note: {n}"));
+        }
         for f in s["facts"].as_array().unwrap() {
             io.say(&format!("  {}", py(&f["ask"])));
             loop {
@@ -272,7 +280,8 @@ pub fn interview(an: &Analysis, io: &mut dyn Console, o: &Opts, by: &str, at: &s
                     continue;
                 }
                 let a: Map<String, Value> = [("template".to_string(), json!(name)), ("fact".to_string(), f["name"].clone()), ("value".to_string(), json!(v))].into_iter().collect();
-                answers.push(with_phase(a, &s["phase"]));
+                let has = |o: &Value| o["facts"].as_array().is_some_and(|fs| fs.iter().any(|g| g["name"] == f["name"]));
+                answers.push(with_site(a, &s["phase"], kind_if_two(sites, s, &has)));
                 break;
             }
         }
@@ -284,7 +293,7 @@ pub fn interview(an: &Analysis, io: &mut dyn Console, o: &Opts, by: &str, at: &s
         let name = py(&doc["templates"][it["site"].as_u64().unwrap() as usize]["template"]);
         let cands: Vec<String> = it["candidates"].as_array().unwrap().iter().map(py).collect();
         io.say("");
-        io.say(&format!("site {}  {name}: {}; {} undecided", site_name(&it["site"], &phase), site_line(s), py(&it["question"])));
+        io.say(&format!("site {}  {name}: {}; {} undecided", item_name(it), site_line(s), py(&it["question"])));
         io.say(&format!("  {}", py(&it["ask"])));
         for (i, c) in cands.iter().enumerate() {
             io.say(&format!("    {}. {c}: {}", i + 1, label(c)));
@@ -317,7 +326,7 @@ pub fn interview(an: &Analysis, io: &mut dyn Console, o: &Opts, by: &str, at: &s
         };
         let ans = cands.get(n - 1).cloned().unwrap_or_else(|| UNKNOWN.to_string());
         let a: Map<String, Value> = [("template".to_string(), json!(name)), ("question".to_string(), it["question"].clone()), ("answer".to_string(), json!(ans))].into_iter().collect();
-        answers.push(with_phase(a, &phase));
+        answers.push(with_site(a, &phase, it.get("kind").cloned()));
         let Some(note) = io.ask("how do you know? (Enter to skip): ") else { finish!() };
         if !note.trim().is_empty() {
             answers.last_mut().unwrap()["note"] = json!(note.trim());

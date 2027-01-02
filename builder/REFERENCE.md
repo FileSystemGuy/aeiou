@@ -1256,8 +1256,10 @@ so, however many, apart from the set's other opens (`reads_apart`), but, since 2
 that read their file whole as a loader does, which stay the set's, all or none: `Within::whole`, three quarters or more
 of the most any open spans of it, as a restore's few reads back to an offset, and not `strewn` (over the file 20 times or
 more and back at two runs in five), in three in four of the files read at many places, where half or more of them are
-`onward` (the file gone over `SCAN_TIMES`, 5, times at most, or under a third of the runs going back); its `note`, over
-two files or more, says that it is not asked which file is opened next (`files_not_asked`); pooled over its opens: `within_of` gives reuse, span, sequential runs, `skew` against a uniform
+`onward` (the file gone over `SCAN_TIMES`, 5, times at most, or under a third of the runs going back); over
+two files or more, since 2027-01-01 (RC12), judged as a set too (`Part::as_set`): `as_a_set`, the one function a `set` site has
+its `epochs`, `selection`, `order`, `shares`, `size`, and projection from, gives it the same beside its own, and its `note`
+says so (`asked_both_ways`), since an index of several files and a training set read some columns a file look alike; pooled over its opens: `within_of` gives reuse, span, sequential runs, `skew` against a uniform
 spread's top-tenth share, ~~0.1 (1 + 1.75 / sqrt(reads per offset))~~ since 2026-12-30 (RC5)
 that of the offsets there are, from the counts a uniform spread gives them, `skewed` where it
 gives such a share less than 5 % of the time and `uniform` where a spread whose hottest tenth
@@ -1271,12 +1273,16 @@ where every burst is told from the next by `WHOLE_MARGIN` (5 s) or more: then on
 lanes began together is. `facts_of` names each part's facts
 (`candidates` and `passes`; `keys` and `requests`; `values:<field>` per int field not
 constant, `passes`, `keep`, and `writers` for one writer; none for a restore; `size`
-and `requests`), `fact_check` holds each to the part, `questions_of` a site's questions
+and `requests`, with `candidates` and `passes` for a `within` part over two files or more, whose `passes` have a least
+number only where its files are no draw and three in four of the opens that come back to a file read it from the same places, `come_back_alike`: a search
+of every shard at each query makes passes, as many as its queries, and where three in four of its opens go onward through the file and come back to few offsets, as the same queries run twice do not; the places are those of every read of an open, in any order, `places_of`), `fact_check` holds each to the part, `questions_of` a site's questions
 (`QUESTIONS_OF`), `verdict_of` the verdict a question is about, `candidates_of` a
 question's candidates, `site_name` a site as `0` or `0/write`, and `site_line` the one line
 of evidence the interview and the report show per kind. An answer names a `phase` to reach
 one site of a split template, else it answers each site of the template that has its fact
-or question. A site's `projection` holds its kind's facts, given or None, and which were
+or question; and a `kind` (`set`, `within`) where one phase has two sites that do, which the interview writes and an open
+item and an `asserted` entry carry only there (`kind_if_two`). Without a kind it is not for a `within` site that has the
+question or fact as a set does, where another site has it (`meant`), so an answers file of before RC12 means what it did. A site's `projection` holds its kind's facts, given or None, and which were
 asserted. `tests/test_digest.py` holds each kind to constructed traces (`calls_strace`,
 whose entries may place an open in time and unlink a path).
 
@@ -1354,7 +1360,8 @@ both are digests, is new (§3.89's design, built as designed): templates paired 
 `--pair A=B` (a template in one pair, else refused), then identical text, then shape (fields' kinds and widths, and the kinds of site) where
 one template of each side has it; per pair the fields, per site and phase its kind and every
 verdict (a side's undecided verdict not compared, its owner's asserted answer compared in its
-place and labelled an assertion), the op kinds, the kinds of its `space` where either side
+place and labelled an assertion; where a set stands against a `within` site, the site different and the
+verdicts both have compared, since 2027-01-01, RC12), the op kinds, the kinds of its `space` where either side
 has one (2026-11-02: truncating opens, of a path written before, `truncate`, `ftruncate`, to
 length 0, `fallocate` by mode; never their counts), the motifs, and the peak of lanes at once (the
 phases on the template as intervals of their lanes); lanes shown, not judged. B's own I/O is

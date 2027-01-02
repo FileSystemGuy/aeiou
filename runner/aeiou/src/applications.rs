@@ -51,6 +51,8 @@ pub struct Assert {
     pub confidence: String,
     /// The option and the choice it holds under.
     pub when: Option<(String, String)>,
+    /// The kind of the site it is of, where the template's opens may be two (`set`, `within`).
+    pub kind: Option<String>,
 }
 
 pub struct Record {
@@ -102,6 +104,9 @@ impl Record {
                         e.insert("question".into(), json!(q));
                         e.insert("answer".into(), json!(ans));
                     }
+                }
+                if let Some(k) = &a.kind {
+                    e.insert("kind".into(), json!(k));
                 }
                 if let Some(n) = &a.note {
                     e.insert("note".into(), json!(n));
@@ -557,6 +562,11 @@ fn record(display: &str, stem: &str, path: &str, r: &toml::Table, spots: &[Strin
             problems.push(format!("{path}: assert {n}: confidence must be {conf_words}"));
             ok = false;
         }
+        let site = a.get("kind").and_then(toml::Value::as_str).filter(|k| ["set", "within"].contains(k)).map(str::to_string);
+        if a.contains_key("kind") && site.is_none() {
+            problems.push(format!("{path}: assert {n}: kind must be one of set, within"));
+            ok = false;
+        }
         let mut when = None;
         if let Some(w) = a.get("when") {
             let (opt, choice) = (w.get("option"), w.get("choice"));
@@ -576,7 +586,7 @@ fn record(display: &str, stem: &str, path: &str, r: &toml::Table, spots: &[Strin
             let note = a.get("note").and_then(toml::Value::as_str).filter(|n| !n.is_empty()).map(str::to_string);
             let source = a.get("source").and_then(toml::Value::as_str).unwrap_or("").to_string();
             let confidence = a.get("confidence").and_then(toml::Value::as_str).unwrap_or("").to_string();
-            asserts.push(Assert { template: template.into(), claim, note, source, confidence, when });
+            asserts.push(Assert { template: template.into(), claim, note, source, confidence, when, kind: site });
         }
     }
     ok.then(|| Record {

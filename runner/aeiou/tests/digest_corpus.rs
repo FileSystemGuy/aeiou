@@ -256,3 +256,44 @@ fn every_golden_interview_is_reproduced() {
         assert!(doc == w["document"], "{name}: the document differs from the golden {}", first_difference(&doc, &w["document"]));
     }
 }
+
+/// A set and a `within` site over the same files in one phase (RC12): the interview says the
+/// `within` site's note before it asks anything of it, asks each site what it has, and writes the
+/// `kind` where both have it, so that the answers file replayed makes the same document.
+#[test]
+fn an_interview_of_two_sites_of_a_phase_says_which_is_asked() {
+    let (mut text, mut t) = (String::new(), 1_700_000_000.0f64);
+    let mut call = |c: String| {
+        text += &format!("100 {t:.6} {c} <0.000010>\n");
+        t += 0.001;
+    };
+    for reads in [1, 16] {
+        for i in 0..4 {
+            let p = format!("/d/s/{i:04}.bin");
+            call(format!("openat(AT_FDCWD</d>, \"{p}\", O_RDONLY) = 3<{p}>"));
+            for k in 0..reads {
+                call(format!("pread64(3<{p}>, \"x\"..., {n}, {}) = {n}", k * 7 % 16 * 4096, n = 65536 / reads));
+            }
+            call(format!("close(3<{p}>) = 0"));
+        }
+    }
+    let first = format!("{}\n", text.lines().next().unwrap());
+    let opener = || -> std::io::Result<Box<dyn BufRead + '_>> { Ok(Box::new(text.as_bytes())) };
+    let an = digest::analyze(&opener, &first, Some("/d"), &[], None, &Default::default()).unwrap();
+    let o = digest::Opts { epochs: 1, candidates: None, paths: false };
+    // the set's two facts, the within site's four, and then every question's first answer
+    let facts = ["100", "3", "", "50", "200", "4"];
+    let lines = facts.iter().copied().chain(["1", ""].into_iter().cycle().take(40)).map(String::from).collect();
+    let mut io = Scripted { lines, said: vec![], asked: vec![] };
+    let (doc, answers) = interview::interview(&an, &mut io, &o, "tester", "2027-01-01", None, None);
+    assert_eq!(doc["sites"].as_array().unwrap().iter().map(|s| s["kind"].as_str().unwrap()).collect::<Vec<_>>(), ["set", "within"]);
+    let at = |what: &str| io.said.iter().position(|l| l.contains(what)).unwrap_or_else(|| panic!("{what}: {:?}", io.said));
+    assert!(at("note: 4 files, each opened 1 time(s), asked both as a search") < at("How many queries will the benchmark run, where"), "{:?}", io.said);
+    assert!(io.said.iter().any(|l| l.contains("site 0 (within)") && l.ends_with("; selection undecided")), "{:?}", io.said);
+    let projected = |i: usize| (doc["sites"][i]["projection"]["candidates"].as_i64(), doc["sites"][i]["projection"]["passes"].as_i64());
+    assert_eq!((projected(0), projected(1)), ((Some(100), Some(3)), (Some(200), Some(4))));
+    let kinds = |name: &str| answers.iter().filter(|a| a["fact"] == name || a["question"] == name).map(|a| a["kind"].as_str().unwrap_or("-")).collect::<Vec<_>>();
+    assert_eq!((kinds("candidates"), kinds("selection"), kinds("requests"), kinds("memory")), (vec!["set", "within"], vec!["set", "within"], vec!["-"], vec!["-"]), "{answers:?}");
+    assert_eq!((&doc["open"], &doc["rejected"]), (&json!([]), &json!([])));
+    assert_eq!(an.document(&o, &answers, Some("tester"), Some("2027-01-01"), &Value::Null), doc);
+}

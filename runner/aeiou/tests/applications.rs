@@ -299,6 +299,7 @@ fn records_are_refused_with_every_problem_named() {
         ("pytorch-dcp/2.14.toml", "question = \"size\"\nanswer = \"per-path\"", "fact = \"passes\"\nvalue = 0", "assert 1: value must be a whole number of at least 1"),
         ("pytorch-dcp/2.14.toml", "question = \"size\"\nanswer = \"per-path\"", "fact = \"sizes\"\nvalue = 4", "assert 1: fact must be one of candidates, passes"),
         ("pytorch-dcp/2.14.toml", "question = \"size\"\nanswer = \"per-path\"", "extra = \"nothing\"", "assert 1: either fact and value or question and answer"),
+        ("pytorch-dcp/2.14.toml", "question = \"size\"", "kind = \"keyed\"\nquestion = \"size\"", "assert 1: kind must be one of set, within"),
         ("pytorch-dcp/2.14.toml", "read = \"2026-10-29\"\n", "", "read is required"),
         ("pytorch-dcp/2.14.toml", "sources = [", "sources = \"x\"\nold = [", "sources must be a non-empty list of strings"),
         ("pytorch-dcp/2.14.toml", "name = \"sync_files\"\n", "", "option 2: name and question are required"),
@@ -389,4 +390,15 @@ fn assertions_and_blind_spots_of_a_record() {
     assert_eq!(spots.iter().map(|s| (s["kind"].as_str().unwrap(), s.get("option").and_then(Value::as_str))).collect::<Vec<_>>(), [("object", None), ("mmap", Some("mmap_vector_field"))]);
     assert!(spots[1]["note"].as_str().unwrap().starts_with("the application maps its files"));
     assert_eq!(milvus.provenance(), "Milvus 3.0 record, read 2026-10-29");
+}
+
+/// An assertion may name the kind of the site it is of (RC12), where a template's reads are two.
+#[test]
+fn an_assertion_names_the_kind_of_its_site() {
+    let (_d, t) = tree("kind");
+    edit(&t.join("pytorch-dcp/2.14.toml"), "question = \"size\"", "kind = \"within\"\nquestion = \"size\"");
+    let r = applications::load(&t).unwrap();
+    let got = r.apps["pytorch-dcp"].records[0].assertions(&Map::new(), &each(&["ckpt/__0_0.distcp"]));
+    assert_eq!(got.iter().map(|a| a.get("kind").cloned()).collect::<Vec<_>>()[0], Some(json!("within")), "{got:?}");
+    assert!(got[1..].iter().all(|a| a.get("kind").is_none()), "{got:?}");
 }

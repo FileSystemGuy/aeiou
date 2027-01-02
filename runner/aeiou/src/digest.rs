@@ -18,7 +18,8 @@
 //!   sequence with repeats collapsed (`read+`, `(lseek read)+`); a phase is a run of units of one
 //!   motif on one template, with the repeat counts and the think time between units.
 //! - **sites** of six kinds (`set`, `keyed`, `bulk_write`, `restore`, `within`, `metadata`), each with its
-//!   verdicts, the facts a person can give about it at scale, and the bounds the trace sets on them.
+//!   verdicts, the facts a person can give about it at scale, and the bounds the trace sets on them;
+//!   a `within` site over two files or more has a set's too (2027-01-01, RC12).
 //! - **open**: every undecided verdict as a question in the application's terms, ranked.
 //! - **metrics**: the `aeiou_metrics: 2` numbers over the same calls (`export::FileMetrics`).
 //!
@@ -638,6 +639,9 @@ struct Within {
     /// jumps in five or more.
     strewn: bool,
     runs: LogHist,
+    /// Where all its reads began, whatever their order, and the last (RC12): `BeganAt` is of an
+    /// open's first few runs, which Arrow's threads read in another order at each open.
+    places: (u64, i64),
 }
 
 impl Within {
@@ -651,15 +655,24 @@ impl Within {
         let of = (last - first).unsigned_abs() as f64 / apart.max(1) as f64 + 1.0;
         let times = data.travel / data.span.unwrap_or(0).max(1) as f64;
         let onward = times <= SCAN_TIMES || 3 * data.back < data.runs;
+        let mut at: Vec<i64> = data.counts.keys().copied().collect();
+        at.sort_unstable();
+        let mut h = Fx::default();
+        at.iter().for_each(|&o| h.write_u64(o as u64));
         let strewn = times > 4.0 * SCAN_TIMES && 5 * data.back >= 2 * data.runs;
-        Within { n, distinct: d, top: counts.iter().take(top).sum(), tenth: top as u64, even: top_if_even(n, d, top as u64), met: met_if_skewed(n, of), span: data.span.unwrap_or(0), onward, strewn, runs: data.run_hist.clone() }
+        Within { n, distinct: d, top: counts.iter().take(top).sum(), tenth: top as u64, even: top_if_even(n, d, top as u64), met: met_if_skewed(n, of), span: data.span.unwrap_or(0), onward, strewn, runs: data.run_hist.clone(), places: (h.finish(), last) }
     }
 
     /// Of an open that moved `bytes` of a file of `size`: it was read whole, three quarters of it, and
     /// it came back to an offset three times at most (a zip's directory, `torch.load`) or at under
     /// a quarter of its reads (DCP, at a sixth), as no search does (RC9).
     fn whole(&self, bytes: i64, size: i64) -> bool {
-        4 * bytes >= 3 * size && (self.n - self.distinct <= 3 || 4 * (self.n - self.distinct) < self.n)
+        4 * bytes >= 3 * size && self.few_again()
+    }
+
+    /// It came back to an offset three times at most, or at under a quarter of its reads.
+    fn few_again(&self) -> bool {
+        self.n - self.distinct <= 3 || 4 * (self.n - self.distinct) < self.n
     }
 }
 
@@ -2309,32 +2322,61 @@ struct Parts {
     blocks: bool,
 }
 
+/// Where an open's reads began, and the last: a set's by `BeganAt`, a `within` site's by every read.
+fn places_of(t: &Touch, within: bool) -> (u64, i64) {
+    t.within.as_ref().filter(|_| within).map_or((t.began_at.offsets, t.began_at.last), |w| w.places)
+}
+
+/// Whether the opens that come back to a file of a `within` site read it from the places its first
+/// open did, three in four of them (RC12), as passes over a data set do and the queries of a search
+/// do not. The same queries run twice do too, and show no passes: a search's opens go back and forth
+/// over the file or come back to its offsets, so three in four must do neither.
+fn come_back_alike(touches: &[&Touch]) -> bool {
+    let read_through = touches.iter().filter(|t| t.within.as_ref().is_some_and(|w| w.onward && w.few_again())).count();
+    if 4 * read_through < 3 * touches.len() {
+        return false;
+    }
+    let mut first: HashMap<u32, u64> = HashMap::default();
+    let (mut back, mut alike) = (0, 0);
+    for t in touches {
+        let at = places_of(t, true).0;
+        match first.get(&t.path) {
+            Some(was) => (back, alike) = (back + 1, alike + usize::from(*was == at)),
+            None => {
+                first.insert(t.path, at);
+            }
+        }
+    }
+    4 * alike >= 3 * back
+}
+
 /// The parts of its files a set read (RC10), or None where each open of a path read it from the
 /// same places: a path touched again for another part, as a loader that opens a shard for each
 /// record touches it, is not the sample touched again. Where a file is opened several times in a
 /// row, its header by an open of its own say, a lane's opens of it in a row are one read of it.
-fn parts_read(touches: &[&Touch]) -> Option<Parts> {
+fn parts_read(touches: &[&Touch], within: bool) -> Option<Parts> {
     let mapped: HashSet<u32> = touches.iter().filter(|t| t.mapped).map(|t| t.path).collect();
     let mut first: HashMap<u32, u64> = HashMap::default();
-    if mapped.is_empty() && touches.iter().all(|t| *first.entry(t.path).or_insert(t.began_at.offsets) == t.began_at.offsets) {
+    if mapped.is_empty() && touches.iter().all(|t| *first.entry(t.path).or_insert(places_of(t, within).0) == places_of(t, within).0) {
         return None;
     }
     let (mut reads, mut last): (Vec<(u32, Vec<u64>, i64, i64)>, HashMap<i64, usize>) = (vec![], HashMap::default());
     for t in touches {
+        let (offsets, end) = places_of(t, within);
         match last.get(&t.lane) {
             Some(&i) if reads[i].0 == t.path => {
-                reads[i].1.push(t.began_at.offsets);
-                reads[i].3 = reads[i].3.max(t.began_at.last);
+                reads[i].1.push(offsets);
+                reads[i].3 = reads[i].3.max(end);
             }
             _ => {
                 last.insert(t.lane, reads.len());
-                reads.push((t.path, vec![t.began_at.offsets], t.lane, t.began_at.last));
+                reads.push((t.path, vec![offsets], t.lane, end));
             }
         }
     }
     // one file's opens are all in a row, whatever they are for
     if touches.len() * 2 < reads.len() * 3 || touches.iter().all(|t| t.path == touches[0].path) {
-        reads = touches.iter().map(|t| (t.path, vec![t.began_at.offsets], t.lane, t.began_at.last)).collect();
+        reads = touches.iter().map(|t| { let (offsets, end) = places_of(t, within); (t.path, vec![offsets], t.lane, end) }).collect();
     }
     for r in &mut reads {
         r.1.sort_unstable();
@@ -2687,7 +2729,8 @@ fn size_of(touches: &[&Touch]) -> Value {
 // index build: its saves, every field of the name, rewrites, syncs, retention, and whether it is a
 // checkpoint); `restore`, reads before a template's first write of paths it never writes, starting
 // in the trace's first quarter (a load of an earlier checkpoint; later, they are a reader); `within`,
-// one open read at many offsets (an index traversal: reuse, skew, runs). Each kind has its facts
+// one open read at many offsets (an index traversal: reuse, skew, runs), or the opens that do so,
+// which over several files have a set's questions and facts too (RC12). Each kind has its facts
 // (what a person knows about the scale) and its questions. All the writes before all the reads is
 // two phases, a bulk write and a reader; a trace is otherwise one phase (finding phases within it
 // is brief item 51).
@@ -2710,6 +2753,8 @@ fn fact_ask(name: &str) -> &'static str {
 
 const BULK_PASSES: &str = "How many times will the benchmark write this kind of file (checkpoints, builds)?";
 const WITHIN_REQUESTS: &str = "How many queries will the benchmark run?";
+/// The same of a site that may be a data set as well (`Part::as_set`).
+const WITHIN_SET_REQUESTS: &str = "How many queries will the benchmark run, where its files are searched as an index is? Enter where nothing queries them.";
 
 fn ask(q: &str) -> &'static str {
     match q {
@@ -2745,8 +2790,11 @@ pub fn candidates_of(q: &str) -> Option<[&'static str; 2]> {
     })
 }
 
-pub(crate) fn questions_of(kind: &str) -> &'static [&'static str] {
+/// The questions of a site of `kind`; a `within` site that is judged `as_set` too has a set's
+/// after its own.
+fn questions_of(kind: &str, as_set: bool) -> &'static [&'static str] {
     match kind {
+        "within" if as_set => &["skew", "memory", "dependency", "selection", "size", "order"],
         "set" => &["selection", "size", "order"],
         "keyed" => &["origin", "reuse", "size"],
         "bulk_write" => &["label", "size"],
@@ -2754,6 +2802,18 @@ pub(crate) fn questions_of(kind: &str) -> &'static [&'static str] {
         "metadata" => &[],
         _ => &["skew", "memory", "dependency"],
     }
+}
+
+/// The questions of a document's site.
+fn site_questions(s: &Value) -> &'static [&'static str] {
+    questions_of(s["kind"].as_str().unwrap_or(""), s.get("selection").is_some())
+}
+
+/// The kind of site `s`, where another site of its template and phase `has` what an answer names
+/// too (a set and a `within` over several files, RC12): an item or an answer then says which.
+pub(crate) fn kind_if_two(sites: &[Value], s: &Value, has: &dyn Fn(&Value) -> bool) -> Option<Value> {
+    let two = sites.iter().filter(|o| o["template"] == s["template"] && o["phase"] == s["phase"] && has(o)).count() > 1;
+    two.then(|| s["kind"].clone())
 }
 
 fn at_scale(q: &str) -> &'static str {
@@ -2781,6 +2841,10 @@ struct Part {
     read_after: bool,
     restored: usize,
     bulk: Option<Value>,
+    /// Its opens are judged as a set's: a `set`, and a `within` site over two files or more, which
+    /// may be an index of several files or a data set read in passes, some columns of each file
+    /// say (RC12). Which file is opened and where in it the reads fall are two questions.
+    as_set: bool,
 }
 
 fn is_within(tp: &Template, touches: &[usize]) -> bool {
@@ -2792,7 +2856,8 @@ fn is_within(tp: &Template, touches: &[usize]) -> bool {
 
 impl Part {
     fn new(tp: &Template, kind: &'static str, phase: Option<&'static str>, touches: Vec<usize>, read_after: bool, restored: usize) -> Part {
-        let mut p = Part { tpl: tp.id, kind, phase, touches, read_after, restored, bulk: None };
+        let as_set = kind == "set" || kind == "within" && touches.iter().any(|&i| tp.touches[i].path != tp.touches[touches[0]].path);
+        let mut p = Part { tpl: tp.id, kind, phase, touches, read_after, restored, bulk: None, as_set };
         if kind == "bulk_write" {
             p.bulk = Some(bulk_of(tp, &p));
         }
@@ -2806,6 +2871,23 @@ impl Part {
     fn touches<'a>(&self, tp: &'a Template) -> Vec<&'a Touch> {
         self.touches.iter().map(|&i| &tp.touches[i]).collect()
     }
+
+    fn asks(&self, q: &str) -> bool {
+        questions_of(self.kind, self.as_set).contains(&q)
+    }
+
+    fn has_fact(&self, name: &str) -> bool {
+        facts_of(self).iter().any(|(n, _)| n == name)
+    }
+}
+
+/// Of the sites that have the question or the fact an answer names, those it means: where it names
+/// no kind, one that had it before a `within` site had a `set`'s (RC12), if there is one, so that
+/// an answers file of before means what it did.
+fn meant<'p>(having: Vec<&'p Part>, a: &Value) -> Vec<&'p Part> {
+    let newly = |p: &Part| p.kind == "within" && if a.get("fact").is_some() { a["fact"] == "candidates" || a["fact"] == "passes" } else { a["question"] == "selection" || a["question"] == "size" || a["question"] == "order" };
+    let before: Vec<&Part> = having.iter().copied().filter(|p| !newly(p)).collect();
+    if a.get("kind").is_some() || before.is_empty() { having } else { before }
 }
 
 fn half(tp: &Template, kind: &'static str, phase: &'static str, touches: Vec<usize>, read_after: bool, restored: usize) -> Vec<Part> {
@@ -2949,6 +3031,7 @@ fn facts_of(part: &Part) -> Vec<(String, String)> {
             }
             out
         }
+        "within" if part.as_set => vec![f("size"), ("requests".into(), WITHIN_SET_REQUESTS.into()), f("candidates"), f("passes")],
         "within" => vec![f("size"), ("requests".into(), WITHIN_REQUESTS.into())],
         "metadata" => vec![f("items")],
         _ => vec![],
@@ -2966,15 +3049,22 @@ fn fact_bound(tp: &Template, part: &Part, fact: &str) -> Option<(i64, String)> {
             let d = part.paths(tp).collect::<HashSet<_>>().len() as i64;
             Some((d, format!("the trace touched {d} distinct {} of this template", if fact == "candidates" { "paths" } else { "keys" })))
         }
-        "passes" if part.kind == "set" => {
+        // a search that goes through its shards at every query shows passes, and as many at scale as
+        // it then has queries
+        "passes" if part.kind == "within" && !come_back_alike(&part.touches(tp)) => None,
+        "passes" if part.as_set => {
             let paths: Vec<u32> = part.paths(tp).collect();
             let (mut n, d) = (passes_shown(&paths), paths.iter().collect::<HashSet<_>>().len());
             // files opened again for other parts of them, or for another record of the same: passes
             // that are no permutation's are the parts', where those are shown to be passes
             let touches = part.touches(tp);
             let lanes = touches.iter().map(|t| t.lane).collect::<HashSet<_>>().len();
-            if n >= 2 && (d == 1 || selection_of(&paths, &epochs_of(&paths), lanes, None, &mut BTreeMap::new(), 0)["verdict"] != "consume") {
-                if let Some(parts) = parts_read(&touches) {
+            let files = selection_of(&paths, &epochs_of(&paths), lanes, None, &mut BTreeMap::new(), 0);
+            if part.kind == "within" && files["verdict"] == "choose" {
+                return None; // shards or files taken at random: no passes to count (RC12)
+            }
+            if n >= 2 && (d == 1 || files["verdict"] != "consume") {
+                if let Some(parts) = parts_read(&touches, part.kind == "within") {
                     let (by, ids) = parts.judged(lanes);
                     if by["verdict"] != "consume" {
                         return None;
@@ -3029,6 +3119,43 @@ fn span_of(touches: &[&Touch]) -> i64 {
     touches.iter().filter(|t| t.ndata > 0).map(|t| t.span).max().unwrap_or(0)
 }
 
+/// What a site's opens show of the files opened, one after another: the verdicts, the passes, and
+/// the projection a `set` has, and a `within` site over several files beside its own.
+#[allow(clippy::too_many_arguments)]
+fn as_a_set(s: &mut Value, within: bool, tp: &Template, touches: &[&Touch], paths: &[u32], facts: &BTreeMap<String, i64>, candidates: Option<i64>, epochs: i64, notes: &mut BTreeMap<String, Value>) {
+    let epochs_seen = epochs_of(paths);
+    let mut sorted: Vec<u32> = paths.iter().copied().collect::<HashSet<_>>().into_iter().collect();
+    sorted.sort_by(|a, b| natural_cmp(&tp.paths[*a as usize], &tp.paths[*b as usize]));
+    let ranks: HashMap<u32, i64> = sorted.iter().enumerate().map(|(i, &p)| (p, i as i64)).collect();
+    // each lane's paths in time order, the lanes in the order they first touched the set
+    let mut lane_of: Vec<i64> = vec![];
+    let mut by_lane: HashMap<i64, Vec<u32>> = HashMap::default();
+    for (t, &p) in touches.iter().zip(paths) {
+        by_lane.entry(t.lane).or_insert_with(|| {
+            lane_of.push(t.lane);
+            vec![]
+        }).push(p);
+    }
+    let lanes: Vec<Vec<u32>> = lane_of.iter().map(|l| by_lane.remove(l).unwrap()).collect();
+    let c = facts.get("candidates").copied().or(candidates);
+    s["epochs"] = json!(epochs_seen.iter().map(Vec::len).collect::<Vec<_>>());
+    s["selection"] = selection_of(paths, &epochs_seen, lanes.len(), c, notes, tp.id);
+    let (draw, d) = (s["selection"]["verdict"] == "choose", sorted.len());
+    let parts = if draw || d == 1 && s["selection"]["verdict"] == "consume" && !come_to_once(touches) { parts_read(touches, within) } else { None };
+    if let Some(parts) = &parts {
+        s["selection"] = selection_by_parts(s["selection"].take(), d, parts, lanes.len());
+    }
+    if let Some(why) = alike_but_a_few(parts.as_ref().map_or(paths, |p| &p.ids)).filter(|_| draw && s["selection"]["verdict"] == "choose") {
+        let what = if parts.is_some() { "parts of its files" } else { "paths" };
+        s["selection"] = json!({"verdict": "undecided", "consistent": ["consume"], "consume": {"epoch": d}, "refuted": {"choose": format!("{what}: {why}")},
+            "settles": "the application's sampler: what is read whole for each record of it comes again in one pass over the records"});
+    }
+    s["order"] = order_of(&lanes, &epochs_seen, &ranks);
+    s["shares"] = shares_of(&lanes);
+    s["size"] = size_of(touches);
+    (s["projection"]["candidates"], s["projection"]["passes"]) = (json!(c), json!(facts.get("passes").copied().unwrap_or(epochs)));
+}
+
 /// A site: its kind's verdicts, its facts with the bounds the trace sets, and its `projection`,
 /// the facts at scale (`--candidates` and `--epochs` for a set, else what the owner asserted)
 /// with which were asserted.
@@ -3041,37 +3168,7 @@ fn site_of(tp: &Template, part: &Part, facts: &BTreeMap<String, i64>, candidates
     let fact = |n: &str| facts.get(n).map_or(Value::Null, |v| json!(v));
     match part.kind {
         "set" => {
-            let epochs_seen = epochs_of(&paths);
-            let mut sorted: Vec<u32> = paths.iter().copied().collect::<HashSet<_>>().into_iter().collect();
-            sorted.sort_by(|a, b| natural_cmp(&tp.paths[*a as usize], &tp.paths[*b as usize]));
-            let ranks: HashMap<u32, i64> = sorted.iter().enumerate().map(|(i, &p)| (p, i as i64)).collect();
-            // each lane's paths in time order, the lanes in the order they first touched the set
-            let mut lane_of: Vec<i64> = vec![];
-            let mut by_lane: HashMap<i64, Vec<u32>> = HashMap::default();
-            for (t, &p) in touches.iter().zip(&paths) {
-                by_lane.entry(t.lane).or_insert_with(|| {
-                    lane_of.push(t.lane);
-                    vec![]
-                }).push(p);
-            }
-            let lanes: Vec<Vec<u32>> = lane_of.iter().map(|l| by_lane.remove(l).unwrap()).collect();
-            let c = facts.get("candidates").copied().or(candidates);
-            s["epochs"] = json!(epochs_seen.iter().map(Vec::len).collect::<Vec<_>>());
-            s["selection"] = selection_of(&paths, &epochs_seen, lanes.len(), c, notes, tp.id);
-            let (draw, d) = (s["selection"]["verdict"] == "choose", paths.iter().collect::<HashSet<_>>().len());
-            let parts = if draw || d == 1 && s["selection"]["verdict"] == "consume" && !come_to_once(&touches) { parts_read(&touches) } else { None };
-            if let Some(parts) = &parts {
-                s["selection"] = selection_by_parts(s["selection"].take(), d, parts, lanes.len());
-            }
-            if let Some(why) = alike_but_a_few(parts.as_ref().map_or(&paths, |p| &p.ids)).filter(|_| draw && s["selection"]["verdict"] == "choose") {
-                let what = if parts.is_some() { "parts of its files" } else { "paths" };
-                s["selection"] = json!({"verdict": "undecided", "consistent": ["consume"], "consume": {"epoch": d}, "refuted": {"choose": format!("{what}: {why}")},
-                    "settles": "the application's sampler: what is read whole for each record of it comes again in one pass over the records"});
-            }
-            s["order"] = order_of(&lanes, &epochs_seen, &ranks);
-            s["shares"] = shares_of(&lanes);
-            s["size"] = size_of(&touches);
-            s["projection"] = json!({"candidates": c, "passes": facts.get("passes").copied().unwrap_or(epochs)});
+            as_a_set(&mut s, part.kind == "within", tp, &touches, &paths, facts, candidates, epochs, notes);
             if hex_name && part.phase.is_none() {
                 s["note"] = json!("names with a hex field, read and never written: a keyed store written elsewhere fits it as well");
             }
@@ -3112,10 +3209,12 @@ fn site_of(tp: &Template, part: &Part, facts: &BTreeMap<String, i64>, candidates
             if part.restored > 0 {
                 s["note"] = json!("read before this template's first write: a restore, of a part of the file as one rank's of a checkpoint is, or begun after the trace's first quarter, fits it as well as a search");
             }
-            if let Some(n) = files_not_asked(&paths) {
-                s["note"] = json!(s["note"].as_str().map_or(n.clone(), |was| format!("{was}; {n}")));
-            }
             s["projection"] = json!({"size": fact("size"), "requests": fact("requests")});
+            if part.as_set {
+                let n = asked_both_ways(&paths);
+                s["note"] = json!(s["note"].as_str().map_or(n.clone(), |was| format!("{was}; {n}")));
+                as_a_set(&mut s, part.kind == "within", tp, &touches, &paths, facts, candidates, epochs, notes);
+            }
         }
     }
     s["projection"]["asserted"] = json!(facts.keys().collect::<Vec<_>>());
@@ -3618,14 +3717,14 @@ fn metadata_of(tp: &Template) -> Value {
     })
 }
 
-/// What a `within` site over several files is not asked, said beside what it is (RC11): an index of
-/// several files is searched so, and a training set's are read so, some columns of each.
-fn files_not_asked(paths: &[u32]) -> Option<String> {
+/// Why a `within` site over several files has a search's questions and a set's (RC12): an index of
+/// several files is read so, and so is a training set, some columns of each file.
+fn asked_both_ways(paths: &[u32]) -> String {
     let mut opens: HashMap<u32, u64> = HashMap::default();
     paths.iter().for_each(|p| *opens.entry(*p).or_insert(0) += 1);
-    let (least, most) = (opens.values().min()?, opens.values().max()?);
+    let (least, most) = (opens.values().min().unwrap_or(&0), opens.values().max().unwrap_or(&0));
     let times = if least == most { format!("{most}") } else { format!("{least} to {most}") };
-    (opens.len() >= 2).then(|| format!("{} files, each opened {times} time(s): this site says where in its files the reads fall, and is asked nothing of which file is opened next (selection, order, epochs); where the files are a data set read in passes, as a training set's are, describe that by hand", opens.len()))
+    format!("{} files, each opened {times} time(s), asked both as a search of them (skew, memory, dependency, requests) and as a data set read in passes (selection, order, size, candidates, passes): answer what applies, and don't know to the rest", opens.len())
 }
 
 /// Reuse and skew of the offsets one open read, and the sequential runs.
@@ -3685,19 +3784,19 @@ fn within_of(touches: &[&Touch]) -> Value {
 /// set's selection the share of the set a draw never reads at the site's passes (its
 /// `projection`, a fact the owner gave, else `--epochs`); zero, with what differs said, for the rest.
 /// The index of the site an open item asks of: its template and phase, and of the sites there
-/// (a set and a `within` since G20) the one whose kind has the question.
+/// (a set and a `within` since G20) the one of the `kind` it names, or that has the question.
 pub(crate) fn asking(sites: &[Value], it: &Value) -> usize {
     let q = it["question"].as_str().unwrap_or("");
     sites
         .iter()
-        .position(|s| s["template"] == it["site"] && s["phase"] == *it.get("phase").unwrap_or(&Value::Null) && questions_of(s["kind"].as_str().unwrap_or("")).contains(&q))
+        .position(|s| s["template"] == it["site"] && s["phase"] == *it.get("phase").unwrap_or(&Value::Null) && it.get("kind").is_none_or(|k| *k == s["kind"]) && site_questions(s).contains(&q))
         .unwrap()
 }
 
 fn open_of(sites: &[Value], epochs: i64) -> Vec<Value> {
     let mut items = Vec::new();
     for s in sites {
-        for q in questions_of(s["kind"].as_str().unwrap()) {
+        for q in site_questions(s) {
             let v = &s[*q];
             if v["verdict"] != "undecided" {
                 continue;
@@ -3705,6 +3804,9 @@ fn open_of(sites: &[Value], epochs: i64) -> Vec<Value> {
             let mut it = json!({"site": s["template"], "question": q, "candidates": candidates_of(q).unwrap(), "settles": v["settles"], "divergence": 0.0, "ask": ask(q)});
             if !s["phase"].is_null() {
                 it["phase"] = s["phase"].clone();
+            }
+            if let Some(k) = kind_if_two(sites, s, &|o| site_questions(o).contains(q)) {
+                it["kind"] = k;
             }
             let e = s["projection"].get("passes").and_then(Value::as_i64).filter(|&p| p != 0).unwrap_or(epochs);
             if *q == "selection" {
@@ -4235,6 +4337,10 @@ impl Analysis {
             if let Some(p) = part.phase {
                 e.insert("phase".into(), json!(p));
             }
+            let name = a[kind].as_str().unwrap_or("");
+            if self.parts[part.tpl].iter().filter(|p| p.phase == part.phase && if kind == "fact" { p.has_fact(name) } else { p.asks(name) }).count() > 1 {
+                e.insert("kind".into(), json!(part.kind));
+            }
             if let Some(n) = truthy(a.get("note")) {
                 e.insert("note".into(), n);
             }
@@ -4269,10 +4375,18 @@ impl Analysis {
                 }
                 ps = named;
             }
+            if let Some(k) = a.get("kind") {
+                let named: Vec<&Part> = ps.iter().copied().filter(|p| k.as_str() == Some(p.kind)).collect();
+                if named.is_empty() {
+                    reject(&mut rejected, i, format!("no such kind here: {}", ps.iter().map(|p| p.kind).collect::<Vec<_>>().join(", ")));
+                    continue;
+                }
+                ps = named;
+            }
             if let Some(fact) = a.get("fact") {
                 let name = fact.as_str().unwrap_or("\0");
                 let v = a.get("value");
-                let having: Vec<&Part> = ps.iter().copied().filter(|p| facts_of(p).iter().any(|(n, _)| n == name)).collect();
+                let having: Vec<&Part> = meant(ps.iter().copied().filter(|p| p.has_fact(name)).collect(), a);
                 if having.is_empty() {
                     let names: Vec<String> = facts_of(ps[0]).into_iter().map(|(n, _)| n).collect();
                     reject(&mut rejected, i, format!("no such fact for a {} site: {}", ps[0].kind, if names.is_empty() { "none".into() } else { names.join(", ") }));
@@ -4306,6 +4420,13 @@ impl Analysis {
             for p in ps {
                 let tp = &self.d.by_id[tid];
                 let mut s = site_of(tp, p, facts.get(&(tid, p.phase, p.kind)).unwrap_or(&empty), o.candidates, o.epochs, &mut notes);
+                // one data set whose files lie on both sides of `WITHIN_MIN_READS` is two sites (RC12)
+                if let Some(other) = ps.iter().find(|q| p.kind == "within" && p.as_set && q.kind == "set" && q.phase == p.phase) {
+                    let (mine, its): (HashSet<u32>, HashSet<u32>) = (p.paths(tp).collect(), other.paths(tp).collect());
+                    if mine.is_disjoint(&its) {
+                        s["note"] = json!(format!("{}; {} other file(s) of the template are the set beside it, which may be of the same data set: its files are then both sites'", s["note"].as_str().unwrap_or(""), its.len()));
+                    }
+                }
                 // files written here, or brought here, under another name (RC8): no writer elsewhere
                 let of: HashSet<u32> = if tp.from.is_empty() { HashSet::default() } else { p.paths(tp).collect() };
                 let mut renamed: BTreeMap<(bool, usize), usize> = BTreeMap::new();
@@ -4326,9 +4447,9 @@ impl Analysis {
             let a = &answers[i];
             let q = a["question"].as_str().unwrap_or("\0");
             let ans = a.get("answer").cloned().unwrap_or(Value::Null);
-            let having: Vec<(&Part, usize)> = ps.iter().filter(|p| questions_of(p.kind).contains(&q)).map(|p| (*p, index_of(&sites, p.tpl, p.phase, p.kind))).collect();
+            let having: Vec<(&Part, usize)> = meant(ps.iter().copied().filter(|p| p.asks(q)).collect(), a).into_iter().map(|p| (p, index_of(&sites, p.tpl, p.phase, p.kind))).collect();
             if having.is_empty() {
-                reject(&mut rejected, i, format!("no such question for a {} site: {}", ps[0].kind, questions_of(ps[0].kind).join(", ")));
+                reject(&mut rejected, i, format!("no such question for a {} site: {}", ps[0].kind, questions_of(ps[0].kind, ps[0].as_set).join(", ")));
                 continue;
             }
             let cands = candidates_of(q).unwrap();
@@ -4417,6 +4538,13 @@ pub fn site_name(site: &Value, phase: &Value) -> String {
     }
 }
 
+/// The same of an open item or an answer, with the kind it names where two sites of one phase have
+/// its question or fact.
+pub fn item_name(it: &Value) -> String {
+    let name = site_name(&it["site"], it.get("phase").unwrap_or(&Value::Null));
+    it.get("kind").and_then(Value::as_str).map_or(name.clone(), |k| format!("{name} ({k})"))
+}
+
 /// One line of evidence about a site, by kind.
 pub fn site_line(s: &Value) -> String {
     let f2 = |v: &Value| format!("{:.2}", v.as_f64().unwrap_or(0.0));
@@ -4435,13 +4563,24 @@ pub fn site_line(s: &Value) -> String {
         ),
         "restore" => format!("restore: {} files, {} read before the first write", s["restore"]["files"], bytes_text(s["restore"]["bytes"].as_i64().unwrap_or(0))),
         "metadata" => format!("metadata: {} items, {} removed, no data moved", s["items"], s["lifetime"]["removed"]),
-        _ => format!(
-            "within one open: {} reads at {} offsets over {}, top tenth {}",
-            s["reads"],
-            s["distinct_offsets"],
-            bytes_text(s["span"].as_i64().unwrap_or(0)),
-            f2(&s["skew"]["top_10pct_share"])
-        ),
+        _ => {
+            let line = format!(
+                "within one open: {} reads at {} offsets over {}, top tenth {}",
+                s["reads"],
+                s["distinct_offsets"],
+                bytes_text(s["span"].as_i64().unwrap_or(0)),
+                f2(&s["skew"]["top_10pct_share"])
+            );
+            match s["epochs"].as_array() {
+                // a search's passes may be as many as its opens
+                Some(e) => {
+                    let n = |x: Option<u64>| x.unwrap_or(0);
+                    let passes = if e.len() <= 12 { format!("passes {}", py(&s["epochs"])) } else { format!("{} passes of {} to {}", e.len(), n(e.iter().filter_map(Value::as_u64).min()), n(e.iter().filter_map(Value::as_u64).max())) };
+                    format!("{line}; {} opens of {} files, {passes}", s["touches"], s["distinct"])
+                }
+                None => line,
+            }
+        }
     }
 }
 
@@ -4468,6 +4607,52 @@ fn size_line(z: &Value) -> String {
         line += &format!("; settles: {}", py(&z["settles"]));
     }
     line + &asserted_text(z)
+}
+
+/// What a set's opens show of the files opened, and a `within` site's over several files.
+fn set_lines(s: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    let sel = &s["selection"];
+    let mut line = format!("    selection: {}", py(&sel["verdict"]));
+    if sel["verdict"] == "undecided" {
+        let cons: Vec<String> = sel["consistent"].as_array().into_iter().flatten().map(py).collect();
+        line += &format!(" - {}", cons.join(" or "));
+        if let Some(n) = sel.get("candidates_for_choose") {
+            line += &format!(" (a draw needs a corpus of at least {n})");
+        }
+    }
+    for (k, why) in sel["refuted"].as_object().into_iter().flatten() {
+        line += &format!("; {k} refuted: {}", py(why));
+    }
+    if let Some(st) = sel.get("settles").and_then(Value::as_str).filter(|s| !s.is_empty() && *s != "decided") {
+        line += &format!("; settles: {st}");
+    }
+    out.push(line + &asserted_text(sel));
+    let o = &s["order"];
+    let mut line = format!("    order: {}", py(&o["verdict"]));
+    if o["pairs"].as_i64().unwrap_or(0) != 0 {
+        line += &format!(" (ascending {:.2} of {} pairs, step of one {:.2})", o["ascending"].as_f64().unwrap_or(0.0), o["pairs"], o["step_of_one"].as_f64().unwrap_or(0.0));
+    }
+    if let Some(k) = o.get("step").and_then(Value::as_i64).filter(|&k| k != 1) {
+        line += &format!(", a step of {k}");
+    }
+    if let Some(k) = o.get("skip").and_then(Value::as_i64) {
+        line += &format!(", in runs a step of {k} apart");
+    }
+    // a lane's order over several lanes (G24): the lanes' interleaving beside it, the run's
+    if let Some(n) = o.get("lanes").and_then(Value::as_i64).filter(|&n| n > 1) {
+        line += &format!("; each lane's, over {n} lanes (merged, the run's interleaving: {})", py(&o["merged"]["verdict"]));
+    }
+    if let Some(n) = o.get("note").and_then(Value::as_str).filter(|n| !n.is_empty()) {
+        line += &format!("; {n}");
+    }
+    out.push(line + &asserted_text(o));
+    let sh = &s["shares"];
+    if sh["lanes"].as_i64().unwrap_or(0) > 1 {
+        let t: Vec<String> = sh["touches"].as_array().map(|a| a.iter().map(|x| x.to_string()).collect()).unwrap_or_default();
+        out.push(format!("    shares: {} over {} lanes (touches a lane {}, which the run may split)", py(&sh["verdict"]), sh["lanes"], t.join(", ")));
+    }
+    out
 }
 
 fn kind_lines(s: &Value) -> Vec<String> {
@@ -4553,6 +4738,9 @@ fn kind_lines(s: &Value) -> Vec<String> {
             out.push(format!("    reuse: {:.2} of the reads revisit an offset; runs p50 {} max {}", s["reuse_share"].as_f64().unwrap_or(0.0), p50(&s["runs"]), s["runs"]["max"]));
             for q in ["skew", "memory", "dependency"] {
                 out.push(verdict_line(q, &s[q]));
+            }
+            if s.get("selection").is_some() {
+                out.extend(set_lines(s));
             }
             if let Some(n) = s["note"].as_str() {
                 out.push(format!("    note: {n}"));
@@ -4722,46 +4910,7 @@ pub fn render(doc: &Value) -> String {
             out.extend(kind_lines(s));
             continue;
         }
-        let sel = &s["selection"];
-        let mut line = format!("    selection: {}", py(&sel["verdict"]));
-        if sel["verdict"] == "undecided" {
-            let cons: Vec<String> = sel["consistent"].as_array().into_iter().flatten().map(py).collect();
-            line += &format!(" - {}", cons.join(" or "));
-            if let Some(n) = sel.get("candidates_for_choose") {
-                line += &format!(" (a draw needs a corpus of at least {n})");
-            }
-        }
-        for (k, why) in sel["refuted"].as_object().into_iter().flatten() {
-            line += &format!("; {k} refuted: {}", py(why));
-        }
-        if let Some(st) = sel.get("settles").and_then(Value::as_str).filter(|s| !s.is_empty() && *s != "decided") {
-            line += &format!("; settles: {st}");
-        }
-        out.push(line + &asserted_text(sel));
-        let o = &s["order"];
-        let mut line = format!("    order: {}", py(&o["verdict"]));
-        if o["pairs"].as_i64().unwrap_or(0) != 0 {
-            line += &format!(" (ascending {:.2} of {} pairs, step of one {:.2})", o["ascending"].as_f64().unwrap_or(0.0), o["pairs"], o["step_of_one"].as_f64().unwrap_or(0.0));
-        }
-        if let Some(k) = o.get("step").and_then(Value::as_i64).filter(|&k| k != 1) {
-            line += &format!(", a step of {k}");
-        }
-        if let Some(k) = o.get("skip").and_then(Value::as_i64) {
-            line += &format!(", in runs a step of {k} apart");
-        }
-        // a lane's order over several lanes (G24): the lanes' interleaving beside it, the run's
-        if let Some(n) = o.get("lanes").and_then(Value::as_i64).filter(|&n| n > 1) {
-            line += &format!("; each lane's, over {n} lanes (merged, the run's interleaving: {})", py(&o["merged"]["verdict"]));
-        }
-        if let Some(n) = o.get("note").and_then(Value::as_str).filter(|n| !n.is_empty()) {
-            line += &format!("; {n}");
-        }
-        out.push(line + &asserted_text(o));
-        let sh = &s["shares"];
-        if sh["lanes"].as_i64().unwrap_or(0) > 1 {
-            let t: Vec<String> = sh["touches"].as_array().map(|a| a.iter().map(|x| x.to_string()).collect()).unwrap_or_default();
-            out.push(format!("    shares: {} over {} lanes (touches a lane {}, which the run may split)", py(&sh["verdict"]), sh["lanes"], t.join(", ")));
-        }
+        out.extend(set_lines(s));
         out.push(size_line(&s["size"]));
     }
     let pr = &doc["projection"];
@@ -4778,7 +4927,7 @@ pub fn render(doc: &Value) -> String {
         let mut line = format!(
             "  {}. site {} {}: {}; divergence {:.3}",
             it["rank"],
-            site_name(&it["site"], it.get("phase").unwrap_or(&Value::Null)),
+            item_name(it),
             py(&it["question"]),
             cands.join(" | "),
             it["divergence"].as_f64().unwrap_or(0.0)
@@ -4832,7 +4981,7 @@ pub fn render(doc: &Value) -> String {
         out.push("asserted:".into());
         for a in &asserted {
             let (kind, value) = if a.get("fact").is_some() { ("fact", &a["value"]) } else { ("question", &a["answer"]) };
-            let mut line = format!("  site {} {}: {}", site_name(&a["site"], a.get("phase").unwrap_or(&Value::Null)), py(&a[kind]), py(value));
+            let mut line = format!("  site {} {}: {}", item_name(a), py(&a[kind]), py(value));
             if let Some(n) = a.get("note").and_then(Value::as_str).filter(|n| !n.is_empty()) {
                 line += &format!(" ({n})");
             }
@@ -4844,6 +4993,7 @@ pub fn render(doc: &Value) -> String {
         let get = |r: &Value, k: &str| py(r.get(k).unwrap_or(&Value::Null));
         for r in &rejected {
             let what = if r.get("fact").is_some() { format!("{} {}", get(r, "fact"), get(r, "value")) } else { format!("{} {}", get(r, "question"), get(r, "answer")) };
+            let what = r.get("kind").and_then(Value::as_str).map_or(what.clone(), |k| format!("({k}) {what}"));
             out.push(format!("  {} {what}: {}", get(r, "template"), get(r, "why")));
         }
     }
@@ -6423,25 +6573,190 @@ mod tests {
         assert_eq!(of(true), [("set".to_string(), 40), ("within".to_string(), 40)]);
     }
 
-    /// A `within` site over several files says what it is not asked of them
-    /// (RC11), and one over a file does not.
+    /// Opens of `s/{file}.bin` by one process, each of 4 KiB reads at the blocks given.
+    fn opens_at(opens: &[(usize, Vec<i64>)]) -> Vec<(u32, String)> {
+        let mut calls = vec![];
+        for (i, blocks) in opens {
+            let p = format!("/d/s/{i:04}.bin");
+            calls.push((100, format!("openat(AT_FDCWD</d>, \"{p}\", O_RDONLY) = 3<{p}>")));
+            calls.extend(blocks.iter().map(|b| (100, format!("pread64(3<{p}>, \"x\"..., 4096, {}) = 4096", b * 4096))));
+            calls.push((100, format!("close(3<{p}>) = 0")));
+        }
+        calls
+    }
+
+    /// An answer of `a` (`fact` or `question`, its name, and its value) for `s/{a:04}.bin`, and the
+    /// kind it names.
+    fn given(what: &str, name: &str, v: Value, kind: Option<&str>) -> Value {
+        let mut a = json!({"template": "s/{a:04}.bin", what: name, if what == "fact" { "value" } else { "answer" }: v, "by": "tester"});
+        if let Some(k) = kind {
+            a["kind"] = json!(k);
+        }
+        a
+    }
+
+    /// A training set of which each open reads some parts of its file, as some columns of a Parquet
+    /// file are read, is a `within` site, and has a set's passes, verdicts, questions, and facts
+    /// beside its own (RC12): its true answers were refused. Over one file nothing is new.
     #[test]
-    fn a_within_site_of_several_files_says_what_it_is_not_asked() {
+    fn a_within_site_of_several_files_has_a_sets_questions_too() {
+        // three columns of twelve in four row groups, a column at a time, the files shuffled each epoch
+        let columns: Vec<i64> = (0..12).map(|k| k % 4 * 12 + k / 4 * 5).collect();
         let of = |files: usize| {
-            let mut calls = vec![];
-            for i in 0..2 * files {
-                let p = format!("/d/s/{:04}.bin", i % files);
-                calls.push((100, format!("openat(AT_FDCWD</d>, \"{p}\", O_RDONLY) = 3<{p}>")));
-                calls.extend((0..12).map(|k| (100, format!("pread64(3<{p}>, \"x\"..., 4096, {}) = 4096", k * 5 % 12 * 1_000_000))));
-                calls.push((100, format!("close(3<{p}>) = 0")));
-            }
-            doc_of_calls(&calls)
+            let r = &mut numbers(3);
+            opens_at(&(0..2).flat_map(|_| shuffled((0..files).collect(), r)).map(|i| (i, columns.clone())).collect::<Vec<_>>())
         };
-        let doc = of(5);
-        assert!(doc["sites"][0]["note"].as_str().unwrap().starts_with("5 files, each opened 2 time(s): "), "{}", doc["sites"][0]);
-        assert!(render(&doc).contains("5 files, each opened 2 time(s): "), "{}", render(&doc));
-        let one = of(1);
-        assert_eq!((&one["sites"][0]["kind"], &one["sites"][0]["note"]), (&json!("within"), &Value::Null));
+        let doc = doc_of_calls(&of(40));
+        let s = &doc["sites"][0];
+        assert_eq!((&s["kind"], &s["epochs"], &s["selection"]["verdict"]), (&json!("within"), &json!([40, 40]), &json!("consume")), "{s}");
+        assert_eq!((&s["order"]["verdict"], &s["shares"]["verdict"], &s["size"]["verdict"]), (&json!("permuted"), &json!("one_lane"), &json!("constant")), "{s}");
+        let facts = |s: &Value| s["facts"].as_array().unwrap().iter().map(|f| (f["name"].as_str().unwrap().to_string(), f["least"].as_i64())).collect::<Vec<_>>();
+        assert_eq!(facts(s).iter().map(|f| f.0.as_str()).collect::<Vec<_>>(), ["size", "requests", "candidates", "passes"]);
+        assert_eq!(facts(s)[2..], [("candidates".to_string(), Some(40)), ("passes".to_string(), Some(2))]);
+        assert!(s["note"].as_str().unwrap().starts_with("40 files, each opened 2 time(s), asked both as a search"), "{s}");
+        let text = render(&doc);
+        for line in ["; 80 opens of 40 files, passes [40, 40]", "    selection: consume", "    order: permuted", "    skew: ", "    note: 40 files, each opened 2 time(s)"] {
+            assert!(text.contains(line), "{line}: {text}");
+        }
+        let truth = [given("fact", "candidates", json!(4000), None), given("fact", "passes", json!(10), None), given("question", "selection", json!("consume"), None), given("question", "dependency", json!("independent"), None)];
+        let doc = doc_answered(&of(40), &truth);
+        assert_eq!(doc["rejected"], json!([]));
+        let p = &doc["sites"][0]["projection"];
+        assert_eq!((&p["candidates"], &p["passes"], &p["size"]), (&json!(4000), &json!(10), &Value::Null), "{p}");
+        let wrong = [given("fact", "candidates", json!(39), None), given("fact", "passes", json!(1), None), given("question", "selection", json!("choose"), None)];
+        assert_eq!(doc_answered(&of(40), &wrong)["rejected"].as_array().unwrap().len(), 3);
+        let one = doc_of_calls(&of(1));
+        let s = &one["sites"][0];
+        assert_eq!((&s["kind"], s.get("note"), s.get("selection"), s.get("epochs")), (&json!("within"), None, None, None), "{s}");
+        assert_eq!(facts(s), [("size".to_string(), Some(47 * 4096)), ("requests".to_string(), None)]);
+        assert_eq!(s["facts"][1]["ask"], WITHIN_REQUESTS);
+    }
+
+    /// Opens that read the same places in another order each time, as Arrow's threads make them, read
+    /// the same parts: files drawn with replacement are a draw. Passes so read have no least number,
+    /// since a search run twice reads so too (RC12); read in the file's order, they have one.
+    #[test]
+    fn the_places_an_open_reads_are_the_same_in_any_order() {
+        let r = &mut numbers(5);
+        let some = |r: &mut dyn FnMut(usize) -> usize| {
+            let mut at: Vec<(usize, i64)> = (0..24).map(|k| (r(1000), k * 9)).collect();
+            at.sort_unstable();
+            at.into_iter().map(|x| x.1).collect::<Vec<i64>>()
+        };
+        let files: Vec<usize> = (0..2).flat_map(|_| shuffled((0..40).collect(), r)).collect();
+        for forward in [false, true] {
+            let passes: Vec<_> = files.iter().map(|&i| (i, if forward { (0..24).map(|k| k * 9).collect() } else { some(r) })).collect();
+            let s = doc_of_calls(&opens_at(&passes))["sites"][0].clone();
+            let least = if forward { json!(2) } else { json!(null) };
+            assert_eq!((&s["kind"], &s["selection"]["verdict"], &s["facts"][3]["least"]), (&json!("within"), &json!("consume"), &least), "{s}");
+        }
+        let drawn: Vec<_> = (0..300).map(|_| (r(40), some(r))).collect();
+        let doc = doc_answered(&opens_at(&drawn), &[given("fact", "passes", json!(8), None)]);
+        assert_eq!(doc["rejected"], json!([]), "300 draws of 40 files are 7.5 passes, and make more greedy ones");
+        let s = doc["sites"][0].clone();
+        assert_eq!((&s["kind"], &s["selection"]["verdict"]), (&json!("within"), &json!("choose")), "{s}");
+    }
+
+    /// Files of one to six row groups, of which three columns are read, lie on both sides of eight
+    /// reads (RC12): each site's passes are its files', no true answer is refused, and the note says
+    /// that the other files are beside it.
+    #[test]
+    fn a_data_set_parted_by_its_files_reads_says_so() {
+        let r = &mut numbers(11);
+        let opens: Vec<_> = (0..2).flat_map(|_| shuffled((0..42).collect(), r)).map(|i| (i, (0..3 * (1 + i as i64 % 6)).map(|k| k * 20 + 7).collect())).collect();
+        let truth = [None, Some("within")].map(|k| [given("fact", "candidates", json!(42), k), given("fact", "passes", json!(2), k), given("question", "selection", json!("consume"), k)]).concat();
+        let doc = doc_answered(&opens_at(&opens), &truth);
+        assert_eq!(doc["rejected"], json!([]));
+        let sites: Vec<(&Value, &Value)> = doc["sites"].as_array().unwrap().iter().map(|s| (&s["kind"], &s["epochs"])).collect();
+        assert!(sites.contains(&(&json!("set"), &json!([14, 14]))) && sites.contains(&(&json!("within"), &json!([28, 28]))), "{sites:?}");
+        let w = doc["sites"].as_array().unwrap().iter().find(|s| s["kind"] == "within").unwrap();
+        assert!(w["note"].as_str().unwrap().contains("; 14 other file(s) of the template are the set beside it"), "{w}");
+    }
+
+    /// The same queries run twice over three shards, by two processes (a DiskANN index in parts): each
+    /// shard is read alike at both, and that is a search again, not a pass (RC12).
+    #[test]
+    fn the_same_search_run_twice_shows_no_least_number_of_passes() {
+        let r = &mut numbers(3);
+        let walks: Vec<Vec<i64>> = (0..3).map(|_| (0..200).map(|_| r(4000) as i64).collect()).collect();
+        let opens: Vec<_> = [0, 1, 2, 2, 0, 1].iter().map(|&i| (i, walks[i].clone())).collect();
+        let doc = doc_answered(&opens_at(&opens), &[given("fact", "passes", json!(1), None)]);
+        assert_eq!((&doc["sites"][0]["kind"], &doc["rejected"]), (&json!("within"), &json!([])), "{}", doc["sites"][0]);
+    }
+
+    /// A search over several shards keeps its answers, and none of a set's that is true of it is
+    /// refused (RC12): one that goes through every shard at each query shows passes, and its
+    /// benchmark may run fewer queries than the trace; one that takes a shard at random is no pass.
+    #[test]
+    fn a_search_over_several_shards_is_refused_no_true_answer() {
+        let mut passes = 0;
+        for shards in [2, 4, 8] {
+            for seed in 0..20 {
+                let r = &mut numbers(seed);
+                let query = |i: usize, r: &mut dyn FnMut(usize) -> usize| (i, (0..12).map(|_| r(5000) as i64).collect::<Vec<i64>>());
+                let every: Vec<_> = (0..30 * shards).map(|k| query(k % shards, r)).collect();
+                let doc = doc_answered(&opens_at(&every), &[given("fact", "passes", json!(3), None), given("fact", "requests", json!(3), None), given("question", "selection", json!("consume"), None)]);
+                assert_eq!((&doc["sites"][0]["kind"], &doc["rejected"]), (&json!("within"), &json!([])), "{shards}");
+                let random: Vec<_> = (0..60).map(|_| { let i = r(shards); query(i, r) }).collect();
+                let doc = doc_answered(&opens_at(&random), &[given("fact", "passes", json!(1), None), given("fact", "candidates", json!(shards), None)]);
+                assert_eq!(doc["rejected"], json!([]), "{shards}");
+                // one trace in twenty may refute a draw that was one, of whatever it is a draw
+                let s = doc["sites"][0]["selection"].clone();
+                assert!(s["verdict"] != "choose", "the shards' parts are not drawn again: {s}");
+                passes += u32::from(s["verdict"] == "consume");
+            }
+        }
+        assert!(passes <= 6, "{passes} of 60 draws called passes");
+    }
+
+    /// One phase may hold a set and a `within` site that have one question (RC12): an open item, an
+    /// assertion, and an answer say which by `kind`, and an answer that names none is the set's, as
+    /// it was before.
+    #[test]
+    fn an_answer_of_a_phase_of_two_sites_names_its_kind() {
+        let calls = set_and_within();
+        let give = |v: Value, kind: Option<&str>| {
+            let mut a = v;
+            a["template"] = json!("e/f.{a}");
+            if let Some(k) = kind {
+                a["kind"] = json!(k);
+            }
+            a
+        };
+        let doc = doc_of_calls(&calls);
+        let items = |doc: &Value, q: &str| doc["open"].as_array().unwrap().iter().filter(|it| it["question"] == q).map(|it| it.get("kind").cloned()).collect::<Vec<_>>();
+        assert_eq!(items(&doc, "selection"), [Some(json!("set")), Some(json!("within"))]);
+        assert_eq!(items(&doc, "dependency"), [None]);
+        assert!(render(&doc).contains("site 0/read (within) selection: "), "{}", render(&doc));
+        let (select, pass) = (json!({"question": "selection", "answer": "consume"}), json!({"fact": "passes", "value": 5}));
+        for (kind, told) in [(None, "set"), (Some("set"), "set"), (Some("within"), "within")] {
+            let doc = doc_answered(&calls, &[give(select.clone(), kind), give(pass.clone(), kind)]);
+            assert_eq!(doc["rejected"], json!([]), "{kind:?}");
+            for s in doc["sites"].as_array().unwrap().iter().filter(|s| s["phase"] == "read") {
+                let mine = s["kind"] == told;
+                assert_eq!((s["selection"].get("asserted").is_some(), s["projection"]["passes"] == 5), (mine, mine), "{kind:?}: {s}");
+            }
+            // `passes` is the bulk write's too where no phase is named, as before
+            let kinds: Vec<&Value> = doc["asserted"].as_array().unwrap().iter().filter(|a| a["phase"] == "read").map(|a| &a["kind"]).collect();
+            assert_eq!(kinds, [told, told], "{}", doc["asserted"]);
+            assert_eq!(items(&doc, "selection").len(), 1);
+        }
+        let both = doc_answered(&calls, &[give(select.clone(), Some("set")), give(select.clone(), Some("within"))]);
+        assert_eq!((both["asserted"].as_array().unwrap().len(), items(&both, "selection").len()), (2, 0));
+        let bad = doc_answered(&calls, &[give(json!({"question": "selection", "answer": "consume", "phase": "read"}), Some("keyed")), give(json!({"question": "order", "answer": "permuted"}), Some("no"))]);
+        let why: Vec<&Value> = bad["rejected"].as_array().unwrap().iter().map(|r| &r["why"]).collect();
+        assert_eq!(why, ["no such kind here: set, within", "no such kind here: bulk_write, set, within"]);
+    }
+
+    /// An answer that names neither phase nor kind is what it was where a template's reads are a
+    /// `within` site of several files: its bulk write's (RC12).
+    #[test]
+    fn an_answer_of_before_is_the_bulk_writes_alone() {
+        let calls: Vec<_> = set_and_within().into_iter().enumerate().filter(|(i, _)| !(12..24).contains(i)).map(|(_, c)| c).collect();
+        let doc = doc_answered(&calls, &[json!({"template": "e/f.{a}", "fact": "passes", "value": 7})]);
+        let sites: Vec<(&str, &Value)> = doc["sites"].as_array().unwrap().iter().map(|s| (s["kind"].as_str().unwrap(), &s["projection"]["passes"])).collect();
+        assert_eq!(sites, [("bulk_write", &json!(7)), ("within", &json!(1))], "{}", doc["sites"]);
+        assert_eq!(doc["asserted"].as_array().unwrap().len(), 1);
     }
 
     /// Files of which a few opens alone read all they span are a search's still: one population is

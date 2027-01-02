@@ -232,7 +232,8 @@ shape (the same fields with the same kinds and widths, and the same kinds of sit
 template of each side has it. A template of *A* that nothing pairs is a difference; one of *B*
 is listed. Per pair, each aspect is `same`, `DIFFERENT`, `not compared`, or `shown`: the fields
 (kind and width); per site, by phase, its kind and each verdict (a phase holding a set and a
-`within` site on either side compared as two, the second's aspects named `(PHASE, within)`), a side's undecided verdict
+`within` site on either side compared as two, the second's aspects named `(PHASE, within)`), a set on one side and a `within` site on the other `DIFFERENT`, and
+the verdicts both have compared; a side's undecided verdict
 not compared and its owner's asserted answer compared in its place (labelled `assertion`);
 the set of op kinds; the set of motifs (a motif that depends on file size is structure, so the
 run takes the trace's sizes); where either side's template has a `space`, the kinds of what
@@ -363,9 +364,12 @@ file, few reads coming back to an offset, in three in four or more of the files 
 where half or more of those opens went over their file five times at most, or forward at two
 jumps in three, as reads in no order do not. Files read whole in more parts and in less order
 (Parquet of many column chunks on Arrow's threads, an HDF5 file of many datasets), a few columns
-of each, or a mapped TIFF's directory read again and again, are a *within* site still; one over
-several files says in its `note` how many, how often each was opened, and that it is not asked
-which file is opened next, so a training set read so is to be described by hand. Of a *within* site it gives
+of each, or a mapped TIFF's directory read again and again, are a *within* site still. One over
+two files or more may be an index of several files or a data set read in passes, so it has a
+set's passes, *selection*, *order*, *shares*, and *size* too (below), and a set's facts; its `note` says
+how many files, how often each was opened, and to answer what applies and "don't know" to the rest; and,
+where files of one template lie on both sides of eight reads (Parquet files of one to six row groups), how
+many others are the set beside it, where the two share no file, each site's passes and files then its own. Of a *within* site it gives
 the reads, the distinct offsets (each open's own) and the share that revisit one, the span read, the sequential runs, *skew* (the top
 tenth of the offsets' share of the reads against a uniform spread's; undecided under fifty
 reads, and where a uniform spread would show such a share, or one whose hottest tenth takes half
@@ -440,7 +444,8 @@ application runs and how many passes the benchmark will make; a keyed site: the 
 holds at scale and the requests the benchmark serves; a bulk write: every field's count of
 values at scale (ranks or steps) unless two saves showed it constant, how many times the
 benchmark writes this kind of file, how many saves the application keeps, and, for one
-writing lane, how many processes write each save at scale; a within site: the file's size at scale and the queries the benchmark runs;
+writing lane, how many processes write each save at scale; a within site: the file's size at scale and the queries the benchmark runs, and, over two files or
+more, a set's two as well, its `note` shown first;
 Enter for don't know; a fact decides what it can, so a corpus small enough refutes a draw
 and no behavioral question follows), then each open item
 on one screen, the evidence, the question in the application's terms, numbered choices with
@@ -1240,7 +1245,9 @@ of each node's trace and offset. A set's requests are not read as one: read a no
   answers (`{"template", "question", "answer", "note"}`, the question one of `selection`,
   `size`, `order`, `origin`, `reuse`, `skew`, `memory`, `dependency`, `label`, the answer one
   of its candidates or `unknown`), either with `phase` (`write` or `read`) when its template is
-  two sites; without one it answers every site of the template that has the fact or question. Written by an interactive
+  two sites, and with `kind` (`set` or `within`) when one phase holds a set and a `within` site over
+several files that both have it; without a phase it answers every site of the template that has the fact or question,
+and without a kind the set, not the `within` site beside it. An open item and an `asserted` entry carry `kind` in the same case. Written by an interactive
   `digest`, replayed by `--answers`; a hand-off, not a thing to edit.
 - `*.tolerances.json`
 

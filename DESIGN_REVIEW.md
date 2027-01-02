@@ -19776,3 +19776,27 @@ timeline with a `window`. The user: report it, for KV workloads too; not a limit
 - **Where:** beside `late_share`, not in it: the cases' `late_p99_s <= 0.2` makes a run invalid, and
   a number that began to count more would fail runs the user has not decided to fail. It has no
   `result.` name, so no constraint can read it, and the contract does not change.
+
+**A `within` site over several files is asked a set's questions too (decided by the user 2027-01-01, built the
+same day; RC12).** A site whose opens each read eight places or more of their file was asked only where in
+the files the reads fall (skew, memory, dependency). A training set is read so too: some columns of Parquet
+files, whole Parquet on Arrow's threads, `.h5` of many datasets, zip members in shuffled order, LZW TIFFs,
+`torch.load(mmap=True)`. Its true answers were refused and its epochs not shown.
+- **Why both:** which file is opened next and where in it the reads fall are two questions, and the trace
+  answers each from the same opens. Nothing in a trace tells an index of several files from a data set read in
+  part, so the site has both kinds of verdict and its owner answers what applies.
+- **What was rejected:** a rule that tells the two apart. Reads in the order of the file, the part of it read, and
+  how often the reader goes over it all overlap between the two (Arrow's threads make the order random), and
+  "the files come round in passes" is true also of a search that goes through every shard at each query.
+- **How:** one function makes a set's verdicts for both kinds of site. Over one file nothing changes. The
+  document stays `aeiou_digest: 2`, with fields only added.
+- **`passes` has a least number only for reads that come back to the same places of a file.** A search of every
+  shard at each query shows as many passes as queries, and its benchmark may run fewer. Files drawn at random
+  have none either, nor do opens that go back and forth over their file: the same queries run twice over an index
+  in three parts read each part alike (a real DiskANN trace so split), and one search at scale was refused. The cost
+  is that files read by Arrow's threads, out of order, have no least number either; their passes are still shown.
+- **Left:** a data set whose files lie on both sides of eight reads (Parquet files of one to six row groups) is a
+  set and a `within` site, each with its own files and passes. Both are right of their files, and the note says
+  the others are beside it. Joining them needs a rule for which questions the joined site has.
+- **`kind`:** a phase may hold a set and such a site. An answer then names which, and one that does not is the
+  set's, so no answers file made before changes its effect.

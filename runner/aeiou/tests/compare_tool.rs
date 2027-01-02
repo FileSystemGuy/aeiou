@@ -614,3 +614,38 @@ fn a_phase_of_two_sites_is_compared_site_by_site() {
     assert_eq!(aspect(&doc, 0, "site (read)")["verdict"], "same");
     assert!(doc["structure"]["differences"].as_u64().unwrap() >= 1, "{}", doc["structure"]);
 }
+
+/// A digest from before RC12, whose `within` site over several files had no set's verdicts, differs
+/// in nothing from one of today of the same trace; and where one side reads the files as a set and the
+/// other as a search, the site differs and the verdicts both have are compared.
+#[test]
+fn a_within_site_with_a_sets_verdicts_is_compared_with_one_without_and_with_a_set() {
+    let d = crate::common::tmpdir("compare-tool", "within-set");
+    let now = set_within_digest(&d, "now", true);
+    let mut doc: Value = serde_json::from_str(&std::fs::read_to_string(&now).unwrap()).unwrap();
+    let sites = doc["sites"].as_array_mut().unwrap();
+    let w = sites.iter_mut().find(|s| s["kind"] == "within").unwrap().as_object_mut().unwrap();
+    for k in ["epochs", "selection", "order", "shares", "size"] {
+        assert!(w.remove(k).is_some(), "{k}");
+    }
+    w.insert("note".into(), json!("another"));
+    let before = d.join("before.json");
+    std::fs::write(&before, doc.to_string()).unwrap();
+    for (a, b) in [(s(&before), now.as_str()), (now.as_str(), s(&before))] {
+        let (code, doc) = json_of(a, b, &[]);
+        assert_eq!((code, &doc["structure"]["differences"]), (0, &json!(0)), "{doc}");
+    }
+    // the set alone against the `within` alone
+    let only = |name: &str, kind: &str| {
+        let mut doc: Value = serde_json::from_str(&std::fs::read_to_string(&now).unwrap()).unwrap();
+        doc["sites"].as_array_mut().unwrap().retain(|s| s["phase"] == "write" || s["kind"] == kind);
+        let p = d.join(name);
+        std::fs::write(&p, doc.to_string()).unwrap();
+        s(&p).to_string()
+    };
+    let (_, doc) = json_of(&only("set.json", "set"), &only("within.json", "within"), &[]);
+    assert_eq!(aspect(&doc, 0, "site (read)")["verdict"], "different");
+    assert_eq!((aspect(&doc, 0, "size (read)")["verdict"].as_str(), aspect(&doc, 0, "shares (read)")["verdict"].as_str()), (Some("same"), Some("same")));
+    assert_eq!(doc["structure"]["differences"], 1, "{doc}");
+    assert!(!doc.to_string().contains("skew (read)"), "{doc}");
+}

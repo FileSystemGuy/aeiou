@@ -562,10 +562,16 @@ fn compare_sites(sa: &[&Value], sb: &[&Value], out: &mut Vec<Aspect>) {
         let kind = |s: Option<&&Value>| s.map_or("none".to_string(), |s| py(&s["kind"]));
         out.push(Aspect { name: format!("site{suffix}"), a: kind(a), b: kind(b), verdict: same(kind(a) == kind(b)), note: String::new() });
         let (Some(a), Some(b)) = (a, b) else { continue };
+        let (mut va, mut vb) = (verdicts_of(a), verdicts_of(b));
         if a["kind"] != b["kind"] {
-            continue;
+            // a set read as a search on one side alone: what both have is held side by side, so that a
+            // person sees whether more than the reading differs (RC12)
+            if ![a, b].iter().all(|s| s["kind"] == "set" || s["kind"] == "within") {
+                continue;
+            }
+            va.retain(|(k, _)| vb.iter().any(|(o, _)| o == k));
+            vb.retain(|(k, _)| va.iter().any(|(o, _)| o == k));
         }
-        let (va, vb) = (verdicts_of(a), verdicts_of(b));
         let mut names: Vec<&String> = va.iter().map(|(k, _)| k).collect();
         for (k, _) in &vb {
             if !names.contains(&k) {
