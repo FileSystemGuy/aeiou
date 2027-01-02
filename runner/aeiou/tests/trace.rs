@@ -478,6 +478,19 @@ fn a_trace_that_changes_what_was_there_says_so() {
     }
 }
 
+/// The warning says that a replay does not keep what the program kept of such a file by a hard link, which it does
+/// not make (`ln f f.bak; mv n f`: the person's bytes were then in no file, RC12), or in a copy, whose bytes are its own.
+#[test]
+fn a_file_kept_by_a_link_or_a_copy_is_said_not_to_be_kept() {
+    let d = tmpdir("kept-by-link");
+    for (notes, want) in [(r#"{"not_counted:link":1,"not_counted:linkat":2}"#, "by a copy or a hard link (it made 3, and a replay makes none)"), (r#"{"not_counted:linkat refused":1}"#, "by a copy or a hard link, is not kept")] {
+        let p = abstract_with(&d, &format!("{{\"aeiou_trace\":1,\"lanes\":1,\"notes\":{notes}}}\n{{\"lane\":0,\"op\":\"rename\",\"path\":\"n\",\"to\":\"f\"}}\n{{\"lane\":0,\"op\":\"truncate\",\"path\":\"g\",\"len\":1}}\n"), Some(1));
+        let (loaded, _) = leaked(&p, 1);
+        let w = aeiou::trace::changes(loaded.traces.get("t.jsonl").unwrap()).unwrap();
+        assert!(w.contains(want) && w.contains("writes bytes of its own") && !w.contains("as the program did"), "{w}");
+    }
+}
+
 /// A write, a cut, or a hole in a file that was there before the trace is a change of it too
 /// (RC8), one the trace's `CREAT` open found there included; what it made, or only read, or was
 /// refused, is none.

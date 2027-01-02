@@ -247,7 +247,10 @@ pub fn incomplete(t: &TraceFile) -> Option<String> {
 /// where it does not.
 pub fn changes(t: &TraceFile) -> Option<String> {
     let (n, first) = t.loses.as_ref()?;
-    Some(format!("WARNING: trace `{}` writes to, cuts, removes, renames, or renames over {n} path(s) it did not make, `{first}` the first: each replay changes them as the program did, so replay on a copy, or put the tree back before the next\n", t.name))
+    // a file linked to a second name and then replaced is in no file of the replay (RC12)
+    let links: u64 = ["not_counted:link", "not_counted:linkat"].iter().filter_map(|k| t.header.notes.get(*k)?.as_u64()).sum();
+    let made = if links > 0 { format!(" (it made {links}, and a replay makes none)") } else { String::new() };
+    Some(format!("WARNING: trace `{}` writes to, cuts, removes, renames, or renames over {n} path(s) it did not make, `{first}` the first: each replay does so too, and writes bytes of its own, so what the program first kept of them, by a copy or a hard link{made}, is not kept: replay on a copy, or put the tree back before the next\n", t.name))
 }
 
 /// What the file says about one open id.

@@ -3573,7 +3573,8 @@ to it as the program did, and never removes it. One a replay left is longer, and
 before has both in `creates` (a log appended to was deleted by the option). A trace that removes, renames, or renames
 over what it did not make, or writes to it, cuts it, or punches a hole in it (since 2026-12-31, RC8; a
 file the header does not list that a `CREAT` open found is one), is run, and `aeiou run` and `aeiou dry-run` say so on standard error, with
-how many such paths and the first: a second replay on the same tree does it to what the first left (`rm -rf out.old;
+how many such paths and the first, and that what the program kept of them first is not kept by a replay, which writes bytes of its own and makes no hard link
+(2027-01-01, RC12: after `ln f f.bak; mv n f` the person's bytes were in no file of the replay's tree, and the warning said all went as the program did): a second replay on the same tree does it to what the first left (`rm -rf out.old;
 mv out out.old`: the person's own output), as running the program twice would. A file of v0.10.3 or before that left out
 `mv`'s renames (`not_exported:renameat2:RENAME_NOREPLACE`) is to be exported again, and the refusal says so in place of
 offering the option. **V16:** a

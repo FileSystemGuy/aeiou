@@ -188,3 +188,15 @@ each mending. A fix that moves a published number is not here until the user has
   three at a time, and botocore's way over HTTP and TLS with the export. boto3 1.43.123 on
   MinIO: 404 of 415 requests unanswered before, none after, and the replay made all 405 keys. A
   64-byte read on a socket costs the same within the noise.
+
+## 10. A file the program kept by a hard link was lost in the replay under a warning that all went as the program did
+
+- **Level:** S1, rare
+- **Where:** runner/aeiou/src/trace.rs (changes)
+- **Found by:** Round 11, findings/delete.md 3
+- **Defect:** After `ln f f.bak; mv n f` a replay makes no link, so the person's bytes are in no
+  file, exit 0. The warning said that each replay changes the files as the program did.
+- **Fix:** The warning says that a replay writes bytes of its own, and that what the program
+  first kept by a copy or a hard link (with how many it made) is not kept.
+- **Evidence:** trace::a_file_kept_by_a_link_or_a_copy_is_said_not_to_be_kept failed before and
+  passes; d.py hardbak prints it.
