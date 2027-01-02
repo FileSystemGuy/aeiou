@@ -653,7 +653,8 @@ for tls in (False, True):
         if b' 100 ' in line:
             while raw.readline() != b'\r\n': pass
             s.sendall(body)
-        raw.close(); f = s.makefile('rb')
+        # a byte a read: several that came together on a busy host would be a head cut in two
+        raw.close(); f = s.makefile('rb', 0 if 'slow' in name else -1)
         if b' 100 ' in line: f.readline()
         n = 0
         while (h := f.readline()) != b'\r\n':
