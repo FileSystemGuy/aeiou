@@ -202,6 +202,7 @@ def test_the_main_prefix_is_a_length_that_stands_out(tmp_path, kit, sessions, pr
     assert r.returncode == 0, r.stderr
     assert json.loads((tmp_path / "f.json").read_text())["main_prefix"] == prefix == ho.Corpus(t).mb == kit("agentx").main_blocks(tmp_path / "traces.jsonl")
     assert said in r.stdout, r.stdout
+    assert ("a document or a profile of one size in each session looks the same" in r.stdout) == bool(prefix)
     assert "--main-prefix" in r.stdout and ("--main-prefix N, 0 for none" in r.stdout) == bool(prefix) and ("--main-prefix 52 if" in r.stdout) == ("kept 52" in said)
 
 

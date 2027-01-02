@@ -244,7 +244,7 @@ def prefix_said(kept, given=None, longest=None):
             return "main prefix %d blocks, given, is longer than every prompt (the longest %d): no session has it, each one's first prompt is its own" % (blocks, longest)
         return "main prefix %d blocks, given: %s" % (blocks, "shared by every session with a prompt that long" if blocks else "each session's first prompt is its own")
     if blocks:
-        return "main prefix %d blocks, taken as shared by every session (%s); if it is not, give --main-prefix N, 0 for none" % (blocks, of % (*n[:2], n[-1]))
+        return "main prefix %d blocks, taken as shared by every session (%s); if your system prompt is not that long (a document or a profile of one size in each session looks the same), give --main-prefix N, 0 for none" % (blocks, of % (*n[:2], n[-1]))
     if not kept:
         return "main prefix 0 blocks: no main agent cut its prompt, so nothing shows one; each session's first prompt is planned as its own. If they share one, give --main-prefix BLOCKS"
     return ("main prefix 0 blocks: no length stands out (at most %s); each session's first prompt is planned as its own. "

@@ -45,3 +45,29 @@ each mending. A fix that moves a published number is not here until the user has
 - **Evidence:** Test files_read_several_times_a_pass_raise_no_least_number_of_passes, failing
   before. Real traces of validation (Parquet, npz) and of 4 padded ranks now take the truth and
   refuse one less. Of 797 kept traces 25 changed, each only in this number; no verdict moved.
+
+## 3. A system prompt that every cutting session went back to was planned as each session's own
+
+- **Level:** S1, common
+- **Where:** workloads/kvcache/lmcache-local-disk/kit/agentx.py, cuts, most_cut, most_kept
+- **Found by:** The round's finder, on a made RAG chat whose documents are not kept in its
+  history
+- **Defect:** A length counted only with 3 times the sessions of the next. The third prompt of
+  such a chat keeps the system prompt and one turn, and with short turns that is one of few
+  lengths: 46 blocks in 191 of 191 cutting sessions, 48 in 98, gave 0. The line named
+  --main-prefix 46, but the fit, the plan, and heldout.py took 0, 29 to 40 % more judged writes.
+  v0.10.7 had it right.
+- **Fix:** Where no length stands out among all the sessions, the same bounds are asked of the
+  sessions whose first prompt begins with the blocks kept, before the way by cuts. A prompt's
+  own history is not in the first prompt, so 48 no longer counts against 46. The line for a
+  length taken, and REFERENCE.md, now say that a document or a profile of one size in each
+  session looks the same, and to check the number against the system prompt.
+- **Evidence:** test_the_main_prefix_of_every_shape_known: 25 shapes of the reviews with the
+  truth of each; 7 fail without the fix, 5 of them a lost prompt. On the finder's trace 1,567,
+  1,457, and 1,640 judged g3_stores at seeds 1 to 3, as with the prefix stated (2,194, 1,919,
+  2,113 before). The AgentX corpus whole: the same line, 511 blocks, before and after. A false
+  length is still possible, and in one case is new: where sessions each pin a document of their
+  own, cut at one size, and each prompt ends in text the next drops, v0.10.8 gave 0 and this
+  takes system prompt and document as shared. On the attacker's trace the judged stores are then
+  about half the truth (961, 642, 659 for 1,803, 1,229, 1,445), where v0.10.8 was about 35 %
+  over. Ids that are each session's own cannot tell the two apart.
