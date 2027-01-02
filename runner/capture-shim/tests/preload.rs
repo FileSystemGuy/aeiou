@@ -116,6 +116,43 @@ fn every_hooked_socket_call_records_its_head_and_each_process_its_start() {
     assert!(heads.iter().all(|h| !h.4.contains("secret") && !h.4.contains("Authorization")), "{heads:?}");
 }
 
+/// TLS that no hooked SSL call wrote is told once a connection, by its `ClientHello` and by its first
+/// data, however the calls cut it, and not by a handshake's end alone; HTTP/2 by its beginning; what is
+/// neither (another protocol, an object's bytes that begin as a record does) by nothing.
+#[test]
+fn what_a_connection_sends_that_is_not_read_is_told_once() {
+    let client = r#"
+import os, socket, ssl
+l = socket.create_server(("127.0.0.1", 0))
+o = ssl.MemoryBIO()
+try: ssl._create_unverified_context().wrap_bio(ssl.MemoryBIO(), o, server_hostname="store.example").do_handshake()
+except ssl.SSLWantReadError: pass
+hello = o.read(); rec = lambda n, kind=23: bytes([kind, 3, 3, n >> 8, n & 255]) + b"x" * n
+def conn(*sent, by=lambda s, b: s.sendall(b)):
+    s = socket.create_connection(l.getsockname())
+    for b in sent: by(s, b)
+    keep.append(s); return s
+keep = []
+conn(hello, rec(1, 20) + rec(69), rec(300), rec(300))
+conn(hello, rec(69) + rec(52), by=lambda s, b: os.writev(s.fileno(), [b[:3], b[3:]]))
+conn(hello, rec(69), rec(19)); conn(hello); conn(b"\x16\x03\x01\xff\xff object", rec(300)); conn(b"PING\r\n", rec(300))
+conn(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n" + b"x" * 40)
+"#;
+    let (_dir, log) = place("notread");
+    let o = Command::new("python3").args(["-c", client]).env("LD_PRELOAD", library()).env("AEIOU_CAPTURE_LOG", &log).output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let (mut n, mut told) = (0, Vec::new());
+    aeiou_interpose::log::read(&std::fs::read(&log).unwrap(), |k, p| match decode(k, p) {
+        Record::Connect { .. } => n += 1,
+        Record::Tls { what, name, .. } => told.push((n, what, name)),
+        _ => (),
+    })
+    .unwrap();
+    let hello = |n| (n, rec::HELLO, "store.example".to_string());
+    let data = |n| (n, rec::DATA, String::new());
+    assert_eq!(told, [hello(1), data(1), hello(2), data(2), hello(3), hello(4), data(7)]);
+}
+
 /// `src` compiled into `dir/out` by the C compiler Rust links with.
 fn cc(dir: &Path, out: &str, src: &str, args: &[&str]) -> PathBuf {
     let (c, out) = (dir.join(format!("{out}.c")), dir.join(out));

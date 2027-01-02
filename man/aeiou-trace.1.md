@@ -699,8 +699,12 @@ beginning or where a message of a stated length ended (pipelined requests in one
 2027-01-01, the line of a `100 Continue` and the blank line after it both whole or both in pieces; botocore reads it a byte at a time, the answer to an empty `put_object` or to a
 refused one); any other in smaller pieces is not, and is counted by the bytes that went
 (`requests.answers_not_seen`, its request kept as unanswered, and `requests_not_seen`; a
-warning), the answers after it still their own requests'. A process that connected and showed no head is
-noted. A log that fills drops what does not fit and counts it (a warning; capture again with a
+warning), the answers after it still their own requests'. A connection that carried data in TLS of the program's own, or HTTP/2, is
+counted beside those seen (`requests.connections_not_seen`, since 2027-01-01), by the server its handshake names, else
+its address. One to the store leaves the requests incomplete, with a warning: a server an `--endpoint` names (or
+one of Amazon S3's names, where an endpoint is `s3://BUCKET` or Amazon's), or one that was sent a request the library saw. One to another
+server (a logging service) is noted, and so is a process that connected and showed no head; a connection opened and
+never used is not counted. A proxy that runs inside the capture is counted for the requests it passes on. A log that fills drops what does not fit and counts it (a warning; capture again with a
 larger `--requests-buffer`). Requests lost to it, or not seen as above, leave
 `requests.complete` false with `requests.incomplete_because` saying why (since 2026-12-30), and
 so says the first line of `requests.jsonl`; `complete` is the trace's alone. `metrics` and
@@ -1347,7 +1351,8 @@ and without a kind the set, not the `within` site beside it. An open item and an
   `requests` (`source`, `shim` or `none`, and `why` when none; with the library: `library`,
   its `path` and `sha256`; `file`; `requests`, `answered`, `unanswered`,
   `responses_unpaired`, `heads_cut`, `heads_in_bodies`,
-  `answers_not_seen`, `requests_not_seen`; `complete`, and `incomplete_because` when false; `log`, `requests.bin`'s `capacity`, `used`, `records`,
+  `answers_not_seen`, `requests_not_seen`; `connections_not_seen`, where there are any (each `pid`, `exe`, `peer`, `connections`, and
+  `store`, whether it is the object store's); `complete`, and `incomplete_because` when false; `log`, `requests.bin`'s `capacity`, `used`, `records`,
   `dropped`, `dropped_bytes`, `torn`, `unreadable_bytes`; `processes`, `reached`, `forked`,
   `not_reached` (each `pid` and `exe`; null when the log filled, `not_reached_unknown` saying
   why), `connected_without_heads`; and `visible_calls`); and `anchors` (each `url`, `name`,

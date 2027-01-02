@@ -18,7 +18,7 @@
 //! connection, as HTTP/1.1 answers them, a descriptor connected again or an `SSL` given up
 //! another connection after it (`Connections`); an informational one (`100 Continue`) is no request's
 //! answer and is passed over (`informational`).
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -34,7 +34,7 @@ pub const FILE: &str = "requests.jsonl";
 pub const DEFAULT_BUFFER: u64 = 256 << 20;
 
 /// What a capture under the library still cannot see of object requests.
-pub const NOT_SEEN: &str = "object-store requests of clients the library does not reach: TLS inside the program (python-build-standalone's Python, the AWS CRT's s2n, rustls, the JVM), Go's clients (no libc), HTTP/2, a static or setuid binary, and a process whose environment drops LD_PRELOAD (processes.not_reached names those it saw start); and, in a process it reaches, requests on a socket connected before an exec or received from another process, or connected by a call other than libc's connect, those of a thread after it left an SSL call by siglongjmp, those sent or answered through OpenSSL's BIO functions, stdio, sendmmsg, or io_uring, and a head whose first line does not come whole in one call (but the answer to a request sent with Expect), or neither begins one nor follows a message of a stated length (requests.answers_not_seen, requests_not_seen, and responses_unpaired count what shows of these)";
+pub const NOT_SEEN: &str = "object-store requests of clients the library does not reach: TLS inside the program (python-build-standalone's Python, the AWS CRT's s2n, rustls, the JVM), Go's clients (no libc), HTTP/2, a static or setuid binary, and a process whose environment drops LD_PRELOAD (processes.not_reached names those it saw start); and, in a process it reaches, requests on a socket connected before an exec or received from another process, or connected by a call other than libc's connect, those of a thread after it left an SSL call by siglongjmp, those sent or answered through OpenSSL's BIO functions, stdio, sendmmsg, or io_uring, and a head whose first line does not come whole in one call (but the answer to a request sent with Expect), or neither begins one nor follows a message of a stated length (requests.answers_not_seen, requests_not_seen, responses_unpaired, and connections_not_seen count what shows of these)";
 
 /// The calls of the library's own that the trace shows, outside every `--root`.
 pub const VISIBLE: &str = "each process's start opens, maps, and closes requests.bin (openat, fstat, mmap, close), and the dynamic loader opens and maps libaeiou_capture.so: both outside every --root, so no reader counts them";
@@ -128,6 +128,30 @@ pub fn not_followed(r: &Value) -> Option<String> {
     (!parts.is_empty()).then(|| format!("{}: a head is seen where one call carries its first line whole (aeiou-trace(1), Object requests)", parts.join("; ")))
 }
 
+/// Of the connections whose requests the library could not read (`connections_not_seen`), those to
+/// the store, or those to others: a line for the person, or none.
+pub fn connections_not_seen(r: &Value, store: bool) -> Option<String> {
+    let of: Vec<&Value> = r["connections_not_seen"].as_array()?.iter().filter(|c| c["store"] == json!(store)).collect();
+    let n: u64 = of.iter().filter_map(|c| c["connections"].as_u64()).sum();
+    if n == 0 {
+        return None;
+    }
+    let mut by: BTreeMap<(&str, &str), (u64, usize, &Value)> = BTreeMap::new();
+    for c in &of {
+        let e = by.entry((c["peer"].as_str().unwrap_or("?"), c["exe"].as_str().unwrap_or("?"))).or_insert((0, 0, &c["pid"]));
+        (e.0, e.1) = (e.0 + c["connections"].as_u64().unwrap_or(0), e.1 + 1);
+    }
+    let mut who: Vec<String> = by.iter().take(8).map(|((peer, exe), (n, pids, pid))| format!("{n} to {peer} of {exe} ({})", if *pids > 1 { format!("{pids} processes") } else { format!("pid {pid}") })).collect();
+    if by.len() > who.len() {
+        who.push(format!("{} more, in capture.json", by.len() - who.len()));
+    }
+    Some(if store {
+        format!("the requests on {n} connection(s) to the store were not seen, their TLS inside the program or HTTP/2: {} (only the store's own log has them)", who.join(", "))
+    } else {
+        format!("what was sent on {n} connection(s) to others than the store was not seen, TLS inside the program or HTTP/2: {}", who.join(", "))
+    })
+}
+
 /// Why the requests a capture recorded are not all there, by the conversion's account of them
 /// (`capture.json`'s `requests`, whose keys an older capture has too); none when they are.
 pub fn incomplete_because(r: &Value) -> Vec<String> {
@@ -143,6 +167,7 @@ pub fn incomplete_because(r: &Value) -> Vec<String> {
         why.push(format!("{b} byte(s) at the end of the request log not read"));
     }
     why.extend(not_followed(r));
+    why.extend(connections_not_seen(r, true));
     why
 }
 
@@ -190,6 +215,79 @@ fn peer_of(family: u16, port: u16, addr: &[u8; 16]) -> Option<String> {
         libc::AF_INET6 => Some(format!("[{}]:{port}", std::net::Ipv6Addr::from(*addr))),
         libc::AF_UNIX => Some("unix".into()),
         _ => None,
+    }
+}
+
+/// A connection of the command's, by its `connect`.
+#[derive(Default)]
+struct Socket {
+    /// The process that connected it, and the address.
+    who: Process,
+    peer: String,
+    /// The server its `ClientHello` names, and the one a proxy was asked for (`CONNECT`).
+    name: Option<String>,
+    tunnel: Option<String>,
+    /// Whether data went over it in TLS no hooked SSL call wrote, and whether a hooked one was seen to.
+    own_tls: bool,
+    ssl: bool,
+}
+
+impl Socket {
+    /// The servers it is to, `HOST:PORT`, the one to say first.
+    fn to(&self) -> Vec<String> {
+        if let Some(t) = &self.tunnel {
+            return vec![t.to_ascii_lowercase()];
+        }
+        let port = self.peer.rsplit_once(':').map_or("", |(_, p)| p);
+        self.name.iter().map(|n| format!("{}:{port}", n.to_ascii_lowercase())).chain([self.peer.clone()]).collect()
+    }
+}
+
+/// `HOST[:PORT]` with its port, `tls`'s own where it has none, in lower case.
+fn server(host: &str, tls: bool) -> String {
+    let has = host.rsplit_once(':').is_some_and(|(h, p)| !p.is_empty() && p.bytes().all(|c| c.is_ascii_digit()) && (!h.contains(':') || h.ends_with(']')));
+    if has { host.to_ascii_lowercase() } else { format!("{}:{}", host.to_ascii_lowercase(), if tls { 443 } else { 80 }) }
+}
+
+/// Whether a server is Amazon S3's by its name, `s3.` or `s3-` at a label's start as `objectlog.rs` reads it.
+fn is_s3(server: &str) -> bool {
+    server.contains(".amazonaws.com") && server.split('.').any(|l| l == "s3" || l.starts_with("s3-") || l.starts_with("s3express"))
+}
+
+/// The servers that are the object store: each `--endpoint`'s, and each that was sent a request
+/// seen, but Amazon's that is not S3 (STS, which gives a client its credentials).
+struct Store {
+    endpoints: Vec<String>,
+    /// By the names requests asked for, and by address.
+    hosts: BTreeSet<String>,
+    peers: BTreeSet<String>,
+    /// An endpoint names no host (`s3://BUCKET`), or Amazon's: any name of S3's is the store's.
+    amazon: bool,
+}
+
+impl Store {
+    fn new(endpoints: &[String], reqs: &[Value]) -> Store {
+        let host = |u: &String| http_parts(u).map(|(_, h, p, _)| format!("{}:{p}", h.to_ascii_lowercase()));
+        let named: Vec<Option<String>> = endpoints.iter().map(host).collect();
+        let mut s = Store { amazon: named.iter().any(|h| h.as_deref().is_none_or(is_s3)), endpoints: named.into_iter().flatten().collect(), hosts: BTreeSet::new(), peers: BTreeSet::new() };
+        for q in reqs {
+            let host = q["request"]["host"].as_str().map(|h| server(h, q["via"] == "ssl")).unwrap_or_default();
+            if host.contains(".amazonaws.com") && !is_s3(&host) {
+                continue;
+            }
+            s.amazon |= is_s3(&host);
+            s.hosts.insert(host);
+            s.peers.extend(q["peer"].as_str().map(str::to_string));
+        }
+        s
+    }
+
+    fn has(&self, s: &Socket) -> bool {
+        // a bucket's own name below its store's, either way
+        let below = |a: &str, b: &str| a.strip_suffix(b).is_some_and(|p| p.ends_with('.'));
+        let to = |t: &String| self.hosts.contains(t) || self.amazon && is_s3(t) || self.endpoints.iter().any(|e| t == e || below(t, e) || below(e, t));
+        // many names may share an address: it alone tells only where no name was asked for
+        s.to().iter().any(to) || s.name.is_none() && s.tunnel.is_none() && self.peers.contains(&s.peer)
     }
 }
 
@@ -380,13 +478,14 @@ impl Connections {
 /// Read the log at `log`, keep it cut to what was recorded, write `requests.jsonl` at `out`, and
 /// return the record's account: the requests, the log's counts, and the processes the library
 /// reached against those the trace saw begin (`execs`).
-pub fn convert(log: &Path, out: &Path, execs: &[(u32, String)]) -> Result<Value> {
-    converted(log, out, execs, true)
+/// `endpoints`, the capture's `--endpoint` URLs, say which server is the store.
+pub fn convert(log: &Path, out: &Path, execs: &[(u32, String)], endpoints: &[String]) -> Result<Value> {
+    converted(log, out, execs, endpoints, true)
 }
 
 /// `convert`, the log left as it is unless `cut`: a killed capture's command may run on, and
 /// would record into the file replaced.
-pub fn converted(log: &Path, out: &Path, execs: &[(u32, String)], cut: bool) -> Result<Value> {
+pub fn converted(log: &Path, out: &Path, execs: &[(u32, String)], endpoints: &[String], cut: bool) -> Result<Value> {
     let mut f = std::fs::File::open(log).with_context(|| log.display().to_string())?;
     let mut header = [0u8; aeiou_interpose::log::HEADER as usize];
     f.read_exact(&mut header).with_context(|| log.display().to_string())?;
@@ -419,12 +518,19 @@ pub fn converted(log: &Path, out: &Path, execs: &[(u32, String)], cut: bool) -> 
     }
     let mut procs: BTreeMap<Process, Proc> = BTreeMap::new();
     let mut last_of: HashMap<u32, Process> = HashMap::new();
-    let mut peers: HashMap<(Process, i32), String> = HashMap::new();
-    // a socket inherited over a fork was connected by the parent
-    fn peer_on<'a>(procs: &BTreeMap<Process, Proc>, peers: &'a HashMap<(Process, i32), String>, who: Process, fd: i32) -> Option<&'a String> {
-        // a process, itself before an exec, and its parent
-        std::iter::successors(Some(who), |w| procs.get(w)?.from).take(3).find_map(|w| peers.get(&(w, fd)))
+    // the command's connections, and the one each process's descriptor was last
+    let mut socks: Vec<Socket> = Vec::new();
+    let mut on: HashMap<(Process, i32), usize> = HashMap::new();
+    // a process, itself before an exec, and its parent
+    fn line_of(procs: &BTreeMap<Process, Proc>, who: Process) -> impl Iterator<Item = Process> + '_ {
+        std::iter::successors(Some(who), |w| procs.get(w)?.from).take(3)
     }
+    // a socket inherited over a fork was connected by the parent
+    fn sock_on(procs: &BTreeMap<Process, Proc>, on: &HashMap<(Process, i32), usize>, who: Process, fd: i32) -> Option<usize> {
+        line_of(procs, who).find_map(|w| on.get(&(w, fd)).copied())
+    }
+    // the SSL connections with no descriptor that sent a request: whose, and the server's name
+    let mut in_memory: BTreeMap<usize, (Process, String)> = BTreeMap::new();
     let mut conns = Connections::default();
     // every program begun with the library, by its process's id
     let mut loaded: Vec<(u32, String)> = Vec::new();
@@ -453,10 +559,19 @@ pub fn converted(log: &Path, out: &Path, execs: &[(u32, String)], cut: bool) -> 
             Record::Duplicated { at, fd, new } => {
                 let who = (at.pid, at.process);
                 conns.duplicated(who, fd, new);
-                match peer_on(&procs, &peers, who, fd).cloned() {
-                    Some(p) => peers.insert((who, new), p),
-                    None => peers.remove(&(who, new)),
+                match sock_on(&procs, &on, who, fd) {
+                    Some(s) => on.insert((who, new), s),
+                    None => on.remove(&(who, new)),
                 };
+            }
+            Record::Tls { at, fd, what, name } => {
+                if let Some(s) = sock_on(&procs, &on, (at.pid, at.process), fd) {
+                    if what == rec::HELLO {
+                        socks[s].name = Some(name).filter(|n| !n.is_empty());
+                    } else {
+                        socks[s].own_tls = true;
+                    }
+                }
             }
             Record::Connect { at, fd, family, port, addr, .. } => {
                 let who = (at.pid, at.process);
@@ -469,7 +584,8 @@ pub fn converted(log: &Path, out: &Path, execs: &[(u32, String)], cut: bool) -> 
                             p.peers.push(peer.clone());
                         }
                     }
-                    peers.insert((who, fd), peer);
+                    on.insert((who, fd), socks.len());
+                    socks.push(Socket { who, peer, ..Default::default() });
                 }
             }
             Record::Head { at, fd, via, dir, truncated, conn, place, text } => {
@@ -494,17 +610,28 @@ pub fn converted(log: &Path, out: &Path, execs: &[(u32, String)], cut: bool) -> 
                 cut += truncated as u64;
                 if via == rec::VIA_SSL && fd >= 0 {
                     conns.ssl_on.insert((who, fd), conn);
+                    if let Some(s) = sock_on(&procs, &on, who, fd) {
+                        socks[s].ssl = true;
+                    }
                 }
                 if dir == rec::SENT {
                     let (method, target, version) = request_line(&first);
                     let line = conns.of(who, via, conn);
                     unseen += line.unseen(&place) as u64;
                     if method == "CONNECT" {
+                        if let Some(s) = sock_on(&procs, &on, who, fd) {
+                            socks[s].tunnel = Some(target.to_string());
+                        }
                         line.last = None;
                         line.wait(Asked::Tunnel, &place);
                         continue;
                     }
-                    let peer = peer_on(&procs, &peers, who, fd);
+                    let peer = sock_on(&procs, &on, who, fd).map(|s| &socks[s].peer);
+                    if via == rec::VIA_SSL && fd < 0 {
+                        let i = conns.at(who, via, conn);
+                        in_memory.entry(i).or_insert_with(|| (who, server(headers.get("host").and_then(Value::as_str).unwrap_or(""), true)));
+                    }
+                    let line = conns.of(who, via, conn);
                     let body = if truncated { None } else { body_length(&headers) };
                     let sent = Sent { no: reqs.len(), ends: ends(&place, body), body: body.map_or(!["GET", "HEAD", "DELETE"].contains(&method), |n| n > 0) };
                     reqs.push(json!({
@@ -595,6 +722,23 @@ pub fn converted(log: &Path, out: &Path, execs: &[(u32, String)], cut: bool) -> 
             "unreadable_bytes": reading.unreadable_bytes,
         },
     });
+    // the connections whose requests only the program saw. One of TLS in memory (Python's asyncio)
+    // is a socket that carries TLS and an SSL connection with no descriptor: each such explains
+    // one, its own server's where that is told, else any of its process
+    let mut unseen: Vec<&Socket> = socks.iter().filter(|s| s.own_tls && !s.ssl).collect();
+    for by_name in [true, false] {
+        in_memory.retain(|_, (who, host)| {
+            let is = |s: &Socket| !by_name || s.to().contains(host);
+            let i = line_of(&procs, *who).find_map(|w| unseen.iter().position(|s| s.who == w && is(s)));
+            i.map(|i| unseen.remove(i)).is_none()
+        });
+    }
+    if !unseen.is_empty() {
+        let store = Store::new(endpoints, &reqs);
+        let mut by: BTreeMap<(Process, String, bool), u64> = BTreeMap::new();
+        unseen.iter().for_each(|s| *by.entry((s.who, s.to().swap_remove(0), store.has(s))).or_default() += 1);
+        counts["connections_not_seen"] = by.iter().map(|((who, peer, store), n)| json!({"pid": who.0, "exe": procs.get(who).map(|p| &p.exe), "peer": peer, "connections": n, "store": store})).collect();
+    }
     let because = incomplete_because(&counts);
     let tmp = out.with_extension("jsonl.tmp");
     let write = || -> Result<()> {
@@ -662,6 +806,7 @@ fn http_parts(url: &str) -> Option<(bool, String, u16, String)> {
         return None;
     };
     let (hostport, path) = rest.split_once('/').map_or((rest, ""), |(h, p)| (h, p));
+    let hostport = hostport.rsplit('@').next().unwrap_or(hostport); // a user and a password before it
     if hostport.is_empty() {
         return None;
     }
@@ -820,7 +965,7 @@ mod tests {
         let f = std::fs::OpenOptions::new().read(true).write(true).open(&log).unwrap();
         let l = unsafe { aeiou_interpose::log::Log::map(std::os::fd::AsRawFd::as_raw_fd(&f)) }.unwrap();
         l.append(99, &[b"during"]);
-        convert(&log, &d.join(FILE), &[]).unwrap();
+        convert(&log, &d.join(FILE), &[], &[]).unwrap();
         assert_eq!(std::fs::metadata(&log).unwrap().len(), aeiou_interpose::log::HEADER + 16);
         // a page past the end of the log as it was cut, still this process's to write
         assert!(l.append(99, &[&[1; 8192]]));
@@ -854,7 +999,7 @@ mod tests {
     }
 
     fn converted_as(log: &Path, d: &Path) -> Value {
-        super::converted(log, &d.join(FILE), &[], false).unwrap()
+        super::converted(log, &d.join(FILE), &[], &[], false).unwrap()
     }
 
     #[test]
@@ -874,7 +1019,7 @@ mod tests {
         l.append(rec::HEAD, &[&at(4).bytes(), &rec::head(3, rec::VIA_SOCKET, rec::SENT, false, 3), b"GET /b/k HTTP/1.1\n"]);
         l.append(rec::HEAD, &[&at(5).bytes(), &rec::head(3, rec::VIA_SOCKET, rec::RECEIVED, true, 3), b"HTTP/1.1 200 OK\nContent-Le"]);
         l.append(99, &[b"later"]);
-        let r = convert(&log, &d.join(FILE), &[(5, "/bin/c".into()), (8, "/static".into())]).unwrap();
+        let r = convert(&log, &d.join(FILE), &[(5, "/bin/c".into()), (8, "/static".into())], &[]).unwrap();
         assert_eq!((r["requests"].as_u64(), r["answered"].as_u64(), r["responses_unpaired"].as_u64(), r["heads_cut"].as_u64()), (Some(1), Some(1), Some(1), Some(1)), "{r}");
         assert_eq!(r["processes"]["not_reached"], json!([{"pid": 8, "exe": "/static"}]));
         // a Unix socket is no store's peer: no process connected without heads
@@ -898,7 +1043,7 @@ mod tests {
         for (kind, s, payload) in records {
             assert!(l.append(*kind, &[&rec::Stamp { time_ns: s * 1_000_000_000, pid: 5, tid: 6, process: 0 }.bytes(), payload]));
         }
-        let r = convert(&log, &d.join(FILE), &[]).unwrap();
+        let r = convert(&log, &d.join(FILE), &[], &[]).unwrap();
         let text = std::fs::read_to_string(d.join(FILE)).unwrap();
         std::fs::remove_dir_all(&d).unwrap();
         (r, text.lines().skip(1).map(|l| serde_json::from_str(l).unwrap()).collect())
@@ -997,6 +1142,91 @@ mod tests {
         assert_eq!((counts(&acc), not_followed(&acc)), ([0, 0, 0], None), "{acc}");
     }
 
+    /// The log of connections that `of` describes, a descriptor each: what was sent on each, and the
+    /// account's `connections_not_seen` as (peer, connections, the store's), with why.
+    fn unseen(tag: &str, endpoints: &[&str], of: &[(u8, &[&str])]) -> (Vec<(String, u64, bool)>, Vec<String>) {
+        let d = std::env::temp_dir().join(format!("aeiou-requests-unseen-{tag}-{}", std::process::id()));
+        let _gone = crate::testing::Gone::at(&d);
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir(&d).unwrap();
+        let log = d.join(LOG);
+        create_log(&log, 1 << 16).unwrap();
+        let f = std::fs::OpenOptions::new().read(true).write(true).open(&log).unwrap();
+        let l = unsafe { aeiou_interpose::log::Log::map(std::os::fd::AsRawFd::as_raw_fd(&f)) }.unwrap();
+        let at = rec::Stamp { time_ns: 1, pid: 5, tid: 6, process: 1 }.bytes();
+        l.append(rec::PROCESS, &[&at, &rec::process(1, rec::LOADED, 0), b"/bin/c"]);
+        for (i, (last, sent)) in of.iter().enumerate() {
+            let (fd, mut addr) = (i as i32 + 3, [0u8; 16]);
+            addr[..4].copy_from_slice(&[10, 0, 0, *last]);
+            l.append(rec::CONNECT, &[&at, &rec::connect(fd, libc::EINPROGRESS, libc::AF_INET as u16, 443, &addr)]);
+            for s in *sent {
+                let head = |via: u8, fd: i32, text: String| l.append(rec::HEAD, &[&at, &rec::head(fd, via, rec::SENT, false, 1000 + i as u64), text.as_bytes()]);
+                let tls = |what: u32, name: &str| l.append(rec::TLS, &[&at, &fd.to_ne_bytes(), &what.to_ne_bytes(), name.as_bytes()]);
+                match s.split_once(' ').unwrap_or((s, "")) {
+                    ("hello", name) => tls(rec::HELLO, name),
+                    ("data", _) => tls(rec::DATA, ""),
+                    ("ssl", host) => head(rec::VIA_SSL, fd, format!("GET /b/k HTTP/1.1\nHost: {host}\n")),
+                    ("memory", host) => head(rec::VIA_SSL, -1, format!("GET /b/k HTTP/1.1\nHost: {host}\n")),
+                    ("tunnel", to) => l.append(rec::HEAD, &[&at, &rec::head(fd, rec::VIA_SOCKET, rec::SENT, false, fd as u64), format!("CONNECT {to} HTTP/1.1\n").as_bytes()]),
+                    _ => unreachable!("{s}"),
+                };
+            }
+        }
+        let urls: Vec<String> = endpoints.iter().map(|u| u.to_string()).collect();
+        let r = convert(&log, &d.join(FILE), &[], &urls).unwrap();
+        let text = std::fs::read_to_string(d.join(FILE)).unwrap();
+        let first: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+        assert_eq!(r["incomplete_because"], first["incomplete_because"]);
+        std::fs::remove_dir_all(&d).unwrap();
+        let c = r["connections_not_seen"].as_array().into_iter().flatten().map(|c| (c["peer"].as_str().unwrap().into(), c["connections"].as_u64().unwrap(), c["store"].as_bool().unwrap())).collect();
+        (c, r["incomplete_because"].as_array().into_iter().flatten().map(|w| w.as_str().unwrap().into()).collect())
+    }
+
+    /// A connection whose requests only its program saw is counted, one to the store makes the
+    /// requests incomplete, and no other does (RC13).
+    #[test]
+    fn a_connection_whose_requests_were_not_seen_is_named_and_the_store_s_makes_them_incomplete() {
+        let none: Vec<(String, u64, bool)> = vec![];
+        let own: &[&str] = &["hello store", "data"];
+        let seen: &[&str] = &["hello store", "ssl store"];
+        // beside a request seen, and with none at all; a worker's second connection is counted
+        let (c, why) = unseen("beside", &[], &[(1, seen), (1, own), (2, own)]);
+        assert_eq!(c, [("store:443".into(), 2, true)]);
+        assert!(why.len() == 1 && why[0].starts_with("the requests on 2 connection(s) to the store were not seen") && why[0].contains("2 to store:443 of /bin/c (pid 5)"), "{why:?}");
+        assert_eq!(unseen("alone", &["https://u:pw@store/train"], &[(1, own)]).0, [("store:443".into(), 1, true)]);
+        // opened and never used, connected and no more, a shared libssl's, the same one's twice
+        for (tag, what) in [("unused", &["hello store"][..]), ("failed", &[]), ("libssl", seen), ("two", &["hello store", "ssl store", "ssl store"])] {
+            assert_eq!(unseen(tag, &["https://store"], &[(1, seen), (1, what)]), (none.clone(), vec![]), "{tag}");
+        }
+        // other servers are named, and the capture is whole: by another name at the store's address
+        // (one ingress), by address, and the service a client's credentials come from
+        for (tag, seen, other, peer) in [
+            ("ingress", seen, &["hello logs", "data"][..], "logs:443"),
+            ("database", seen, &["hello", "data"], "10.0.0.7:443"),
+            ("sts", &["hello x", "ssl sts.us-east-1.amazonaws.com"], &["hello sts.us-east-1.amazonaws.com", "data"], "sts.us-east-1.amazonaws.com:443"),
+        ] {
+            let at = if tag == "ingress" { 1 } else { 7 };
+            assert_eq!(unseen(tag, &["https://store:443/train"], &[(1, seen), (at, other)]), (vec![(peer.to_string(), 1, false)], vec![]), "{tag}");
+        }
+        // the store by its address, by a bucket's name below its own, and Amazon's by any of its names
+        for (tag, endpoint, one, other) in [
+            ("address", "s3://train", seen, &["hello", "data"][..]),
+            ("bucket", "https://store", &[][..], &["hello train.store", "data"]),
+            ("virtual", "https://train.s3.amazonaws.com", &[], &["hello s3.amazonaws.com", "data"]),
+            ("amazon", "s3://train", &[], &["hello train.s3.us-east-1.amazonaws.com", "data"]),
+        ] {
+            let (c, why) = unseen(tag, &[endpoint], &[(1, one), (1, other)]);
+            assert!(c.len() == 1 && c[0].2 && why.len() == 1, "{tag}: {c:?}");
+        }
+        // through a proxy the server is the one asked for, whoever showed the proxy a request
+        let via = |to: &'static str| unseen("proxy", &["https://store"], &[(9, &["tunnel store:443", "hello store", "ssl store"]), (9, if to == "store" { &["tunnel store:443", "hello store", "data"] } else { &["tunnel logs:443", "hello logs", "data"] })]).0;
+        assert_eq!((via("store"), via("logs")), (vec![("store:443".into(), 1, true)], vec![("logs:443".into(), 1, false)]));
+        // Python's asyncio, its TLS in memory: seen, whatever host it names; one more is not
+        let mem: &[&str] = &["hello store", "memory store", "data"];
+        assert_eq!(unseen("memory", &["https://store"], &[(1, mem), (1, mem), (1, &["hello store", "memory other", "data"])]), (none, vec![]));
+        assert_eq!(unseen("mixed", &["https://store"], &[(1, mem), (2, &["hello logs", "memory logs", "data"]), (1, own)]).0, [("store:443".into(), 1, true)]);
+    }
+
     /// Two containers' processes have one id each in its own namespace: neither takes the other's
     /// answers, and a program the trace knows by another id was reached.
     #[test]
@@ -1028,7 +1258,7 @@ mod tests {
         put(3, rec::PROCESS, &rec::process(1, rec::FORKED, 1), "/bin/a");
         head(3, rec::SENT, "GET /c HTTP/1.1\n");
         let execs = [(700, "/bin/a".to_string()), (701, "/bin/b".into()), (702, "/static".into())];
-        let r = convert(&log, &d.join(FILE), &execs).unwrap();
+        let r = convert(&log, &d.join(FILE), &execs, &[]).unwrap();
         let text = std::fs::read_to_string(d.join(FILE)).unwrap();
         let q: Vec<Value> = text.lines().skip(1).map(|l| serde_json::from_str(l).unwrap()).collect();
         assert_eq!(pairs(&q), [("/a", Some("/a")), ("/b", Some("/b")), ("/c", None)]);
@@ -1082,7 +1312,7 @@ mod tests {
         // the client gave up waiting: no answer was seen
         head(6_000_000_000, rec::SENT, false, b"PUT /b/j HTTP/1.1\n");
         head(7_000_000_000, rec::RECEIVED, false, b"HTTP/1.1 100 Continue\n");
-        let r = convert(&log, &d.join(FILE), &[]).unwrap();
+        let r = convert(&log, &d.join(FILE), &[], &[]).unwrap();
         assert_eq!((r["requests"].as_u64(), r["answered"].as_u64(), r["responses_unpaired"].as_u64()), (Some(3), Some(2), Some(0)), "{r}");
         let text = std::fs::read_to_string(d.join(FILE)).unwrap();
         let q: Vec<Value> = text.lines().skip(1).map(|l| serde_json::from_str(l).unwrap()).collect();

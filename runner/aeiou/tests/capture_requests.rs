@@ -683,6 +683,69 @@ for tls in (False, True):
     assert!(head["creates"].as_array().unwrap().iter().any(|c| c == "_SUCCESS0"), "{head}");
 }
 
+/// A program with two clients, one whose requests the library reads and one with TLS of its own
+/// to the same server (RC13: a Python job that lists with boto3 and reads with pyarrow was called
+/// whole, without its reads): the capture says what it did not see, and every reader repeats it.
+/// Without the second the same program's capture is whole, whatever else it connects to: a pool's
+/// connection never used, one refused, another server over TLS of its own, a store of `torchrun`'s
+/// that is no HTTP, and asyncio, whose TLS is in memory.
+#[test]
+fn a_client_with_tls_of_its_own_beside_one_that_is_seen_makes_the_requests_incomplete() {
+    let script = r#"import asyncio, ssl, subprocess
+crt, key = [os.path.join(os.path.dirname(os.path.abspath(__file__)), n) for n in ('c.pem', 'k.pem')]
+subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-subj', '/CN=localhost', '-days', '1', '-keyout', key, '-out', crt], check=True, capture_output=True)
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(crt, key)
+def quiet(c):
+    try: answer(ctx.wrap_socket(c, server_side=True) if c.recv(1, socket.MSG_PEEK) == b'\x16' else c)
+    except (OSError, ValueError, AttributeError): pass
+def serve(l):
+    while True: threading.Thread(target=quiet, args=(l.accept()[0],), daemon=True).start()
+logs = socket.create_server(('127.0.0.1', 0))
+for l in (srv, logs): threading.Thread(target=serve, args=(l,), daemon=True).start()
+data = b'\x17\x03\x03\x01\x2c' + b'x' * 300
+def hello():
+    i, o = ssl.MemoryBIO(), ssl.MemoryBIO()
+    try: ssl._create_unverified_context().wrap_bio(i, o, server_hostname='localhost').do_handshake()
+    except ssl.SSLWantReadError: return o.read()
+def own(to, *sent):
+    s = socket.create_connection(to)
+    for b in sent: s.sendall(b)
+    return s
+store, other = srv.getsockname(), logs.getsockname()
+c = http.client.HTTPSConnection(*store, context=ssl._create_unverified_context())
+c.request('GET', '/b/seen-10'); c.getresponse().read()
+c = http.client.HTTPConnection(*store); c.request('GET', '/b/plain-10'); c.getresponse().read()
+done = b'\x14\x03\x03\x00\x01\x01\x17\x03\x03\x00\x45' + b'f' * 69
+keep = [own(store), own(store, hello()), own(store, hello(), done), own(other, hello(), done, data), own(other, b'\x00\x05store')]
+try: socket.create_connection(('127.0.0.1', 1))
+except OSError: pass
+async def read():
+    for i in range(2):
+        r, w = await asyncio.open_connection(*store, ssl=ssl._create_unverified_context())
+        w.write(f'GET /b/async{i}-10 HTTP/1.1\r\nHost: {store[0]}:{store[1]}\r\n\r\n'.encode()); await w.drain()
+        await r.readuntil(b'\r\n\r\n'); await r.readexactly(10); w.close()
+asyncio.run(read())
+"#;
+    let want: Vec<(&str, Option<&str>)> = ["/b/seen-10", "/b/plain-10", "/b/async0-10", "/b/async1-10"].map(|t| (t, Some(t))).to_vec();
+    let (_d, rec, q, said) = python("whole", script, &[]);
+    let r = &rec["requests"];
+    assert_eq!((answers(&q), r["complete"].as_bool()), (want.clone(), Some(true)), "{r}");
+    let c = r["connections_not_seen"].as_array().unwrap();
+    assert!(c.len() == 1 && c[0]["connections"] == 1 && c[0]["store"] == false, "{r}");
+    assert!(said.contains("note: what was sent on 1 connection(s) to others than the store was not seen") && !said.contains("WARNING: requests.jsonl"), "{said}");
+
+    let more = format!("{script}keep += [own(store, hello(), done + data), own(store, hello(), done, data)]\n");
+    let (d, rec, q, said) = python("own", &more, &[]);
+    let r = &rec["requests"];
+    assert_eq!((answers(&q), r["complete"].as_bool()), (want, Some(false)), "{r}");
+    assert!(r["connections_not_seen"].as_array().unwrap().iter().any(|c| c["connections"] == 2 && c["store"] == true), "{r}");
+    assert!(said.contains("WARNING: requests.jsonl: the requests on 2 connection(s) to the store were not seen"), "{said}");
+    for (cmd, more) in [("metrics", &[][..]), ("digest", &["--no-questions"][..])] {
+        let o = Command::new(bin()).args([cmd, s(&d.join("cap")), "--root", "b"]).args(more).args(["-o", s(&d.join("out.json"))]).output().unwrap();
+        assert!(o.status.success() && err(&o).contains("its requests are incomplete: the requests on 2 connection(s) to the store"), "{cmd}: {}", err(&o));
+    }
+}
+
 /// A capture killed outright keeps its request log, which `--convert` makes `requests.jsonl` of;
 /// until then a reader says so, and a capture still running is not converted under its command.
 #[test]

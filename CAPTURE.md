@@ -197,7 +197,10 @@ credentials, the request's signature, a session token, an encryption key, a cook
 objects' metadata. It sees requests made through a shared libssl or plain HTTP: the system's
 Python and boto3, curl, and most C and C++ clients. It cannot see TLS built into the program
 (a standalone Python build, the AWS CRT, Rust's rustls, Java), Go clients, or HTTP/2; the
-record names every process it missed, and `--requests none` leaves it out.
+record names every process it missed, and `--requests none` leaves it out. A job often has
+both kinds: boto3, which is seen, lists, and pyarrow or obstore, which over `https` is not,
+reads. The capture then warns that requests to the store were not seen and how many
+connections carried them, and so does every tool that reads it: take the store's own log for those.
 
 For an `http://` or `https://` endpoint the tool also sends two requests of its own, at the
 start and the end: an unsigned `HEAD` of `aeiou-anchor-...`, which your store refuses (a 403

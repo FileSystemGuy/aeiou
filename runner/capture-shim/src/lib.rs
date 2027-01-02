@@ -211,6 +211,63 @@ pub fn may_go_on(data: &[u8]) -> bool {
     data[..n] == b"HTTP/1."[..n]
 }
 
+/// The lengths of a TLS 1.3 handshake's last record from the client, which looks like data and comes
+/// before any: a `Finished` of 32 or 48 bytes, and one with an empty certificate before it. An alert, a
+/// key update, and that certificate alone are shorter than `REQUEST`, and any request is longer.
+const FINISHED: [usize; 4] = [53, 69, 61, 77];
+const REQUEST: usize = 32;
+
+/// How a client begins HTTP/2 (RFC 9113, 3.4), whose heads are no text.
+pub const HTTP2: &[u8] = b"PRI * HTTP/2.0\r\n";
+
+/// The server's name that the TLS `ClientHello` `data` begins asks for, empty when it says none
+/// (an address) or not here; `None` when `data` begins no `ClientHello` (RFC 8446, 4.1.2).
+pub fn client_hello(data: &[u8]) -> Option<&[u8]> {
+    let n = |at: usize, len: usize| data.get(at..at + len).map(|b| b.iter().fold(0usize, |n, &c| n << 8 | c as usize));
+    if data.len() < 9 || data[0] != 22 || data[1] != 3 || data[5] != 1 || n(6, 3)? + 4 < n(3, 2)? {
+        return None;
+    }
+    let name = || {
+        // past the versions and the random: the session, the ciphers, the compressions
+        let mut at = 43;
+        for len in [1, 2, 1] {
+            at += len + n(at, len)?;
+        }
+        at += 2;
+        loop {
+            let (kind, len) = (n(at, 2)?, n(at + 2, 2)?);
+            if kind == 0 {
+                // a list of one: its length, the name's kind, the name's length
+                let name = data.get(at + 9..at + 9 + n(at + 7, 2)?)?;
+                return name.iter().all(|c| c.is_ascii_graphic()).then_some(name);
+            }
+            at += 4 + len;
+        }
+    };
+    Some(name().unwrap_or(&[]))
+}
+
+/// What a TLS record a client sent is, by its first five bytes.
+#[derive(Debug, PartialEq)]
+pub enum Sent {
+    /// Of data, a request's.
+    Data,
+    /// Of data too, by its length perhaps a handshake's end: one alone says nothing.
+    Finished,
+    Other,
+}
+
+/// What the record `head` begins is, and its whole length; `None` when it is no record of TLS.
+pub fn tls_record(head: &[u8; 5]) -> Option<(Sent, usize)> {
+    let len = (head[3] as usize) << 8 | head[4] as usize;
+    let what = match head[0] {
+        23 if FINISHED.contains(&len) => Sent::Finished,
+        23 if len >= REQUEST => Sent::Data,
+        _ => Sent::Other,
+    };
+    ((20..=23).contains(&head[0]) && head[1] == 3).then_some((what, 5 + len))
+}
+
 #[cfg(not(test))]
 mod hooks {
     use super::*;
@@ -222,7 +279,7 @@ mod hooks {
     use libc::{c_char, c_int, c_uint, iovec, msghdr, size_t, sockaddr, socklen_t, ssize_t};
     use std::cell::Cell;
     use std::ffi::{c_void, CStr};
-    use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, Ordering};
+    use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, AtomicU8, Ordering};
 
     static LOG: AtomicPtr<Log> = AtomicPtr::new(std::ptr::null_mut());
     static PID: AtomicU32 = AtomicU32::new(0);
@@ -267,6 +324,9 @@ mod hooks {
         /// before its first byte, then what came of its head, less than all: a buffer's number
         /// and 2, and above `HELD_BITS` its bytes. Whoever swaps it out has the buffer.
         answer: AtomicU32,
+        /// Of a socket, the TLS sent on it outside the SSL calls hooked: none (0), a `ClientHello`
+        /// (1), what may be its handshake's end (2), data too (3), which is then recorded.
+        tls: AtomicU8,
     }
     const UNKNOWN: u64 = 1 << 63;
     const DUE: u32 = 1;
@@ -284,7 +344,7 @@ mod hooks {
 
     impl Carried {
         const fn new() -> Carried {
-            Carried { bytes: [const { AtomicU64::new(0) }; 2], next: [const { AtomicU64::new(0) }; 2], answer: AtomicU32::new(0) }
+            Carried { bytes: [const { AtomicU64::new(0) }; 2], next: [const { AtomicU64::new(0) }; 2], answer: AtomicU32::new(0), tls: AtomicU8::new(0) }
         }
 
         /// `answer` put to `to`, the buffer it had given back, or returned with its bytes.
@@ -332,6 +392,7 @@ mod hooks {
             self.bytes.iter().for_each(|c| c.store(n, Ordering::Relaxed));
             self.next.iter().for_each(|c| c.store(0, Ordering::Relaxed));
             drop(self.answer_is(0));
+            self.tls.store(0, Ordering::Relaxed);
         }
 
         /// How far into what is carried now the next head is, if it is known.
@@ -568,6 +629,9 @@ mod hooks {
     /// thread reads covers no head that is not in the log.
     fn seen(c: Call, mut data: Data) {
         let Some(log) = log() else { return };
+        if c.dir == rec::SENT {
+            not_read(log, &c, &mut data);
+        }
         let total = data.total();
         let before = c.carried.and_then(|n| n.is(c.dir));
         let mut due = c.carried.and_then(|n| n.next(c.dir));
@@ -603,6 +667,47 @@ mod hooks {
         }
         if let Some(n) = c.carried {
             n.add(c.dir, total);
+        }
+    }
+
+    /// Record what shows that a connection's requests are not read here: HTTP/2's beginning, and
+    /// the TLS a socket's call sent that no SSL call hooked did, once a connection its
+    /// `ClientHello`, which a shared libssl's own handshake sends so too, and once the first data:
+    /// requests whose heads only the program saw, or a libssl that writes to memory.
+    fn not_read(log: &Log, c: &Call, data: &mut Data) {
+        let tell = |what: u32, name: &[u8]| {
+            log.append(rec::TLS, &[&c.at.unwrap_or_else(stamp).bytes(), &c.fd.to_ne_bytes(), &what.to_ne_bytes(), name]);
+        };
+        let mut first = [0u8; HTTP2.len()];
+        let n = data.copy(0, &mut first);
+        let first = &first[..n];
+        if first == HTTP2 {
+            return tell(rec::DATA, b"");
+        }
+        let Some(n) = c.carried.filter(|_| c.via == rec::VIA_SOCKET) else { return };
+        match n.tls.load(Ordering::Relaxed) {
+            0 => {
+                if first.first() == Some(&22) {
+                    if let Some(name) = client_hello(data.at(0)) {
+                        n.tls.store(1, Ordering::Relaxed);
+                        tell(rec::HELLO, name);
+                    }
+                }
+            }
+            1 | 2 => {
+                let (mut from, mut head) = (0, [0u8; 5]);
+                while from < data.total() && data.copy(from, &mut head) == 5 {
+                    let Some((what, len)) = tls_record(&head) else { break };
+                    if what == Sent::Data || what == Sent::Finished && n.tls.swap(2, Ordering::Relaxed) == 2 {
+                        if n.tls.swap(3, Ordering::Relaxed) != 3 {
+                            tell(rec::DATA, b"");
+                        }
+                        break;
+                    }
+                    from += len;
+                }
+            }
+            _ => (),
         }
     }
 
@@ -825,7 +930,11 @@ mod hooks {
         // a vfork child's are its own, as its closes are
         if new >= 0 && new != fd && (is_socket(fd) || is_socket(new)) && unsafe { libc::getpid() } as u32 == PID.load(Ordering::Relaxed) {
             mark(new, is_socket(fd));
-            [fd, new].into_iter().filter_map(on_fd).for_each(|n| n.set(UNKNOWN));
+            let tls = on_fd(fd).map_or(0, |n| n.tls.load(Ordering::Relaxed));
+            [fd, new].into_iter().filter_map(on_fd).for_each(|n| {
+                n.set(UNKNOWN);
+                n.tls.store(tls, Ordering::Relaxed);
+            });
             if let (true, Some(log), Some(_g)) = (is_socket(fd), log(), Guard::enter()) {
                 let e = errno();
                 log.append(rec::DUPLICATED, &[&stamp().bytes(), &fd.to_ne_bytes(), &new.to_ne_bytes()]);
@@ -1046,7 +1155,7 @@ mod hooks {
             let e = errno();
             let data = bytes(buf, n);
             let fd = match UNDER.with(Cell::get) {
-                -1 if starts_head(dir, data) => ssl_fd(of, ssl),
+                -1 if starts_head(dir, data) || data.starts_with(HTTP2) => ssl_fd(of, ssl),
                 fd => fd,
             };
             seen(Call { via: rec::VIA_SSL, dir, fd, conn: ssl as u64, at: (dir == rec::SENT).then_some(before), got, carried }, Data::One(data));
@@ -1219,6 +1328,37 @@ Range: bytes=0-99\r\n\
             assert_eq!(informational(head.as_bytes()), more, "{head}");
         }
         assert!(may_go_on(b"") && may_go_on(b"H") && may_go_on(b"HTTP/1.1 20") && !may_go_on(b"h") && !may_go_on(b"HTTP/2"));
+    }
+
+    /// A `ClientHello` as the record layer sends it, `name` its server's, none when empty.
+    fn hello(name: &str) -> Vec<u8> {
+        let two = |n: usize| [(n >> 8) as u8, n as u8];
+        let mut ext = vec![0, 10, 0, 2, 0, 29];
+        if !name.is_empty() {
+            let n = name.len();
+            ext = [&ext[..], &[0, 0], &two(n + 5), &two(n + 3), &[0], &two(n), name.as_bytes()].concat();
+        }
+        let body = [&[3, 3][..], &[7; 32], &[2, 1, 1], &[0, 2, 19, 1], &[1, 0], &two(ext.len()), &ext].concat();
+        [&[22, 3, 1][..], &two(body.len() + 4), &[1, 0], &two(body.len()), &body].concat()
+    }
+
+    #[test]
+    fn a_client_hello_names_its_server_and_a_request_is_told_from_a_handshake_s_end() {
+        let h = hello("store.example");
+        assert_eq!(client_hello(&h), Some(&b"store.example"[..]));
+        assert_eq!(client_hello(&hello("")), Some(&b""[..]));
+        // cut anywhere, it reads nothing past its end and makes up no name
+        for n in 0..h.len() {
+            assert_eq!(client_hello(&h[..n]).unwrap_or(b""), b"", "{n}");
+        }
+        for no in [&b"\x16\x03\x01\xff\xff\x01\x00\x00\x10"[..], b"\x16\x03\x03\x00\x4a\x02\x00\x00\x46", b"GET / HTTP/1.1\r\n", b""] {
+            assert_eq!(client_hello(no), None);
+        }
+        assert_eq!(tls_record(&[23, 3, 3, 0, 69]), Some((Sent::Finished, 74)));
+        assert_eq!([19, 25, 53, 72].map(|n| tls_record(&[23, 3, 3, 0, n]).unwrap().0), [Sent::Other, Sent::Other, Sent::Finished, Sent::Data]);
+        assert_eq!(tls_record(&[20, 3, 3, 0, 1]), Some((Sent::Other, 6)));
+        assert_eq!(tls_record(&[23, 3, 3, 1, 0]), Some((Sent::Data, 261)));
+        assert_eq!(tls_record(b"GET /"), None);
     }
 
     #[test]

@@ -1856,6 +1856,7 @@ fn capture(o: Opts, ended: &mut End) -> Result<()> {
             "rank": (o.ranks > 1).then_some(o.rank),
             "ranks": (o.ranks > 1).then_some(o.ranks),
             "roots": roots,
+            "endpoints": o.endpoints.iter().map(|(u, s)| json!({"url": scrub_url(u), "scheme": s})).collect::<Vec<_>>(),
             "checks": checks.iter().map(Check::json).collect::<Vec<_>>(),
             "waivers": waivers,
             "trace": {"file": "trace.txt"},
@@ -2210,7 +2211,7 @@ fn capture(o: Opts, ended: &mut End) -> Result<()> {
         Some(lib) => {
             // the requests' own trouble (a disk full by now) loses no more than them: the log is
             // kept, and the record written
-            let r = crate::requests::execs(&trace).and_then(|e| crate::requests::convert(&log, &out.join(crate::requests::FILE), &e));
+            let r = crate::requests::execs(&trace).and_then(|e| crate::requests::convert(&log, &out.join(crate::requests::FILE), &e, &o.endpoints.iter().map(|(u, _)| u.clone()).collect::<Vec<_>>()));
             let mut r = r.unwrap_or_else(|e| requests_failed(&e));
             let (_, sha) = sha256_file(lib)?;
             r["source"] = json!("shim");
@@ -2391,7 +2392,14 @@ fn say_requests(r: &Value) {
         let names: Vec<String> = missed.iter().map(|p| format!("{} (pid {})", p["exe"].as_str().unwrap_or("?"), p["pid"])).collect();
         say(&format!("WARNING: {} process(es) began without the library (LD_PRELOAD dropped from its environment, or a static or setuid binary); their requests are not in {}: {}", missed.len(), crate::requests::FILE, names.join(", ")));
     }
-    for p in r["processes"]["connected_without_heads"].as_array().cloned().unwrap_or_default() {
+    if let Some(w) = crate::requests::connections_not_seen(r, true) {
+        say(&format!("WARNING: {}: {w}", crate::requests::FILE));
+    }
+    if let Some(w) = crate::requests::connections_not_seen(r, false) {
+        say(&format!("note: {w}"));
+    }
+    let told: Vec<&Value> = r["connections_not_seen"].as_array().into_iter().flatten().map(|c| &c["pid"]).collect();
+    for p in r["processes"]["connected_without_heads"].as_array().cloned().unwrap_or_default().iter().filter(|p| !told.contains(&&p["pid"])) {
         say(&format!("note: {} (pid {}) connected to {} and the library saw no HTTP head: TLS inside the program, HTTP/2, or not HTTP", p["exe"].as_str().unwrap_or("?"), p["pid"], p["peers"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")).unwrap_or_default()));
     }
 }
@@ -2419,7 +2427,8 @@ pub fn convert_again(dir: &Path) -> Result<()> {
     if log.is_file() {
         // a trace is asked only which processes began
         let execs = if trace.is_file() { crate::requests::execs(&trace)? } else { Vec::new() };
-        let mut r = crate::requests::converted(&log, &dir.join(crate::requests::FILE), &execs, false)?;
+        let endpoints: Vec<String> = rec["endpoints"].as_array().into_iter().flatten().filter_map(|e| e["url"].as_str().map(str::to_string)).collect();
+        let mut r = crate::requests::converted(&log, &dir.join(crate::requests::FILE), &execs, &endpoints, false)?;
         for k in ["library", "visible_calls"] {
             r[k] = rec["requests"][k].clone();
         }

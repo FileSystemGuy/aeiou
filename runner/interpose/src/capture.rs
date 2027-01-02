@@ -16,6 +16,15 @@ pub const DUPLICATED: u16 = 5;
 /// A head, as `HEAD`, and where it stood on its connection (`Place`), between the fixed part
 /// and the text (since 2026-12-30).
 pub const PLACED: u16 = 6;
+/// What a connection was sent that the library reads no request of (since 2027-01-01): TLS that
+/// no hooked SSL call wrote, or HTTP/2. Its payload after the stamp is the descriptor and what was
+/// sent, 4 bytes each, and, of a `HELLO`, the server's name.
+pub const TLS: u16 = 7;
+
+/// What a `TLS` record tells of: the handshake's first message, or the first record of data that
+/// is no handshake's end, a request then, or HTTP/2's beginning.
+pub const HELLO: u32 = 0;
+pub const DATA: u32 = 1;
 
 /// How a process came to have the library: loaded at its start (an `exec`), or a `fork`'s
 /// child, which has its parent's mapping.
@@ -139,6 +148,7 @@ pub enum Record {
     Head { at: Stamp, fd: i32, via: u8, dir: u8, truncated: bool, conn: u64, place: Place, text: String },
     Ended { at: Stamp, conn: u64 },
     Duplicated { at: Stamp, fd: i32, new: i32 },
+    Tls { at: Stamp, fd: i32, what: u32, name: String },
     Other { kind: u16 },
 }
 
@@ -162,6 +172,7 @@ pub fn decode(kind: u16, p: &[u8]) -> Record {
         PLACED if p.len() >= 56 => Record::Head { at: Stamp::of(p), fd: u32_of(p, 16) as i32, via: p[20], dir: p[21], truncated: p[22] != 0, conn: u64_of(p, 24), place: Place::of(p, 32), text: text(&p[56..]) },
         ENDED if p.len() >= 24 => Record::Ended { at: Stamp::of(p), conn: u64_of(p, 16) },
         DUPLICATED if p.len() >= 24 => Record::Duplicated { at: Stamp::of(p), fd: u32_of(p, 16) as i32, new: u32_of(p, 20) as i32 },
+        TLS if p.len() >= 24 => Record::Tls { at: Stamp::of(p), fd: u32_of(p, 16) as i32, what: u32_of(p, 20), name: text(&p[24..]) },
         k => Record::Other { kind: k },
     }
 }
@@ -195,6 +206,7 @@ mod tests {
 
         assert_eq!(decode(ENDED, &[&at.bytes()[..], &7u64.to_ne_bytes()].concat()), Record::Ended { at, conn: 7 });
         assert_eq!(decode(DUPLICATED, &[&at.bytes()[..], &3i32.to_ne_bytes(), &9i32.to_ne_bytes()].concat()), Record::Duplicated { at, fd: 3, new: 9 });
+        assert_eq!(decode(TLS, &[&at.bytes()[..], &3i32.to_ne_bytes(), &HELLO.to_ne_bytes(), b"store\0\0\0"].concat()), Record::Tls { at, fd: 3, what: HELLO, name: "store".into() });
         assert_eq!(decode(HEAD, &p[..10]), Record::Other { kind: HEAD });
         assert_eq!(decode(77, &p), Record::Other { kind: 77 });
     }
