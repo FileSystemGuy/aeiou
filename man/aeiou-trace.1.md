@@ -705,8 +705,10 @@ refused one); any other in smaller pieces is not, and is counted by the bytes th
 (`requests.answers_not_seen`, its request kept as unanswered, and `requests_not_seen`; a
 warning), the answers after it still their own requests'. A connection that carried data in TLS of the program's own, or HTTP/2, is
 counted beside those seen (`requests.connections_not_seen`, since 2027-01-01), by the server its handshake names, else
-its address. One to the store leaves the requests incomplete, with a warning: a server an `--endpoint` names (or
-one of Amazon S3's names, where an endpoint is `s3://BUCKET` or Amazon's), or one that was sent a request the library saw. One to another
+its address. One to the store leaves the requests incomplete, with a warning. The store is the servers the `--endpoint`s name,
+by name, by the addresses the name had (`addresses`, recorded with the anchors), and by any other name a request seen asked for at one of these (and
+every name of Amazon S3's, where an endpoint is Amazon's); only where there is no endpoint, or one is `s3://BUCKET`, which names no host, is it
+any server that was sent a request the library saw. One to another
 server (a logging service) is noted, and so is a process that connected and showed no head; a connection opened and
 never used is not counted. A proxy that runs inside the capture is counted for the requests it passes on. A log that fills drops what does not fit and counts it (a warning; capture again with a
 larger `--requests-buffer`). Requests lost to it, or not seen as above, leave
@@ -1365,7 +1367,7 @@ and without a kind the set, not the `within` site beside it. An open item and an
   `dropped`, `dropped_bytes`, `torn`, `unreadable_bytes`; `processes`, `reached`, `forked`,
   `not_reached` (each `pid` and `exe`; null when the log filled, `not_reached_unknown` saying
   why), `connected_without_heads`; and `visible_calls`); and `anchors` (each `url`, `name`,
-  `target`, `sent`, `received`, `status`, or `error`, or `not_sent`).
+  `target`, `sent`, `addresses`, those of its host, `received`, `status`, or `error`, or `not_sent`).
 - `DIR/syscalls.bin`
 
   The eBPF source's records, as the reader copied them: `AEIOUSC1`, a JSON line (`arch`,

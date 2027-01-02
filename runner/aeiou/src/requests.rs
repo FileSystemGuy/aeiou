@@ -219,10 +219,16 @@ fn request_line(line: &str) -> (&str, &str, &str) {
     (method, target, version)
 }
 
+/// An address and port as a peer is written: an IPv4 one that an IPv6 socket has mapped
+/// (`::ffff:10.0.0.1`, as Java's do) is the IPv4 one.
+fn address(ip: std::net::IpAddr, port: u16) -> String {
+    std::net::SocketAddr::new(ip.to_canonical(), port).to_string()
+}
+
 fn peer_of(family: u16, port: u16, addr: &[u8; 16]) -> Option<String> {
     match family as i32 {
-        libc::AF_INET => Some(format!("{}:{port}", std::net::Ipv4Addr::from(<[u8; 4]>::try_from(&addr[..4]).unwrap()))),
-        libc::AF_INET6 => Some(format!("[{}]:{port}", std::net::Ipv6Addr::from(*addr))),
+        libc::AF_INET => Some(address(<[u8; 4]>::try_from(&addr[..4]).unwrap().into(), port)),
+        libc::AF_INET6 => Some(address((*addr).into(), port)),
         libc::AF_UNIX => Some("unix".into()),
         _ => None,
     }
@@ -253,10 +259,13 @@ impl Socket {
     }
 }
 
-/// `HOST[:PORT]` with its port, `tls`'s own where it has none, in lower case.
+/// `HOST[:PORT]` with its port, `tls`'s own where it has none, in lower case, an address as a peer's.
 fn server(host: &str, tls: bool) -> String {
-    let has = host.rsplit_once(':').is_some_and(|(h, p)| !p.is_empty() && p.bytes().all(|c| c.is_ascii_digit()) && (!h.contains(':') || h.ends_with(']')));
-    if has { host.to_ascii_lowercase() } else { format!("{}:{}", host.to_ascii_lowercase(), if tls { 443 } else { 80 }) }
+    let (h, p) = host.rsplit_once(':').filter(|(h, p)| !p.is_empty() && p.bytes().all(|c| c.is_ascii_digit()) && (!h.contains(':') || h.ends_with(']'))).unwrap_or((host, if tls { "443" } else { "80" }));
+    match (h.trim_start_matches('[').trim_end_matches(']').parse(), p.parse()) {
+        (Ok(ip), Ok(port)) => address(ip, port),
+        _ => format!("{}:{p}", h.to_ascii_lowercase()),
+    }
 }
 
 /// Whether a server is Amazon S3's by its name, `s3.` or `s3-` at a label's start as `objectlog.rs` reads it.
@@ -264,8 +273,10 @@ fn is_s3(server: &str) -> bool {
     server.contains(".amazonaws.com") && server.split('.').any(|l| l == "s3" || l.starts_with("s3-") || l.starts_with("s3express"))
 }
 
-/// The servers that are the object store: each `--endpoint`'s, and each that was sent a request
-/// seen, but Amazon's that is not S3 (STS, which gives a client its credentials).
+/// The servers that are the object store. Where every `--endpoint` names a host, those: by their
+/// names, their addresses, and each name a request seen asked for at one of these. Else each that
+/// was sent a request seen too, but Amazon's that is not S3 (STS, which gives a client its
+/// credentials).
 struct Store {
     endpoints: Vec<String>,
     /// By the names requests asked for, and by address.
@@ -276,26 +287,46 @@ struct Store {
 }
 
 impl Store {
-    fn new(endpoints: &[String], reqs: &[Value]) -> Store {
-        let host = |u: &String| http_parts(u).map(|(_, h, p, _)| format!("{}:{p}", h.to_ascii_lowercase()));
-        let named: Vec<Option<String>> = endpoints.iter().map(host).collect();
-        let mut s = Store { amazon: named.iter().any(|h| h.as_deref().is_none_or(is_s3)), endpoints: named.into_iter().flatten().collect(), hosts: BTreeSet::new(), peers: BTreeSet::new() };
+    /// `addresses`: those the endpoints' names had when the capture sent its anchors; `proxies`, the
+    /// peers that were asked for a tunnel, whose address is no server's.
+    fn new(endpoints: &[String], addresses: &[String], proxies: &BTreeSet<&str>, reqs: &[Value]) -> Store {
+        let named: Vec<Option<String>> = endpoints.iter().map(|u| http_parts(u).map(|(tls, h, p, _)| server(&format!("{h}:{p}"), tls))).collect();
+        let decide = !named.is_empty() && named.iter().all(Option::is_some);
+        let mut s = Store { amazon: named.iter().any(|h| h.as_deref().is_none_or(is_s3)), endpoints: named.into_iter().flatten().collect(), hosts: BTreeSet::new(), peers: addresses.iter().cloned().collect() };
+        // each pair of a name asked for and the address it was asked at
+        let mut asked: BTreeSet<(String, Option<&str>)> = BTreeSet::new();
         for q in reqs {
             let host = q["request"]["host"].as_str().map(|h| server(h, q["via"] == "ssl")).unwrap_or_default();
             if host.contains(".amazonaws.com") && !is_s3(&host) {
                 continue;
             }
-            s.amazon |= is_s3(&host);
-            s.hosts.insert(host);
-            s.peers.extend(q["peer"].as_str().map(str::to_string));
+            let direct = q["target"].as_str().is_none_or(|t| !t.contains("://") || t.starts_with('/'));
+            asked.insert((host, q["peer"].as_str().filter(|p| direct && !proxies.contains(p))));
+        }
+        // first the addresses of the endpoints' names, then the other names at these
+        for named in [true, false] {
+            for (host, peer) in &asked {
+                let store = !decide || if named { s.named(host) } else { s.endpoints.iter().chain(&s.peers).any(|e| Some(e.as_str()) == *peer) };
+                if store {
+                    s.amazon |= is_s3(host);
+                    s.hosts.insert(host.clone());
+                    if named {
+                        s.peers.extend(peer.map(str::to_string));
+                    }
+                }
+            }
         }
         s
     }
 
-    fn has(&self, s: &Socket) -> bool {
-        // a bucket's own name below its store's, either way
+    /// Whether `t` is an endpoint's name, or a bucket's own below its store's, either way.
+    fn named(&self, t: &str) -> bool {
         let below = |a: &str, b: &str| a.strip_suffix(b).is_some_and(|p| p.ends_with('.'));
-        let to = |t: &String| self.hosts.contains(t) || self.amazon && is_s3(t) || self.endpoints.iter().any(|e| t == e || below(t, e) || below(e, t));
+        self.amazon && is_s3(t) || self.endpoints.iter().any(|e| t == e || below(t, e) || below(e, t))
+    }
+
+    fn has(&self, s: &Socket) -> bool {
+        let to = |t: &String| self.hosts.contains(t) || self.named(t);
         // many names may share an address: it alone tells only where no name was asked for
         s.to().iter().any(to) || s.name.is_none() && s.tunnel.is_none() && self.peers.contains(&s.peer)
     }
@@ -505,14 +536,15 @@ impl Connections {
 /// Read the log at `log`, keep it cut to what was recorded, write `requests.jsonl` at `out`, and
 /// return the record's account: the requests, the log's counts, and the processes the library
 /// reached against those the trace saw begin (`execs`).
-/// `endpoints`, the capture's `--endpoint` URLs, say which server is the store.
-pub fn convert(log: &Path, out: &Path, execs: &[(u32, String)], endpoints: &[String]) -> Result<Value> {
-    converted(log, out, execs, endpoints, true)
+/// `endpoints`, the capture's `--endpoint` URLs, and `anchors`, its record of those sent to them,
+/// say which server is the store.
+pub fn convert(log: &Path, out: &Path, execs: &[(u32, String)], endpoints: &[String], anchors: &[Value]) -> Result<Value> {
+    converted(log, out, execs, endpoints, anchors, true)
 }
 
 /// `convert`, the log left as it is unless `cut`: a killed capture's command may run on, and
 /// would record into the file replaced.
-pub fn converted(log: &Path, out: &Path, execs: &[(u32, String)], endpoints: &[String], cut: bool) -> Result<Value> {
+pub fn converted(log: &Path, out: &Path, execs: &[(u32, String)], endpoints: &[String], anchors: &[Value], cut: bool) -> Result<Value> {
     let mut f = std::fs::File::open(log).with_context(|| log.display().to_string())?;
     let mut header = [0u8; aeiou_interpose::log::HEADER as usize];
     f.read_exact(&mut header).with_context(|| log.display().to_string())?;
@@ -768,7 +800,9 @@ pub fn converted(log: &Path, out: &Path, execs: &[(u32, String)], endpoints: &[S
         });
     }
     if !unseen.is_empty() {
-        let store = Store::new(endpoints, &reqs);
+        let addresses: Vec<String> = anchors.iter().filter_map(|a| a["addresses"].as_array()).flatten().filter_map(|a| a.as_str().map(str::to_string)).collect();
+        let proxies = socks.iter().filter(|s| s.tunnel.is_some()).map(|s| s.peer.as_str()).collect();
+        let store = Store::new(endpoints, &addresses, &proxies, &reqs);
         let mut by: BTreeMap<(Process, String, bool), u64> = BTreeMap::new();
         unseen.iter().for_each(|s| *by.entry((s.who, s.to().swap_remove(0), store.has(s))).or_default() += 1);
         counts["connections_not_seen"] = by.iter().map(|((who, peer, store), n)| json!({"pid": who.0, "exe": procs.get(who).map(|p| &p.exe), "peer": peer, "connections": n, "store": store})).collect();
@@ -859,6 +893,13 @@ fn http_parts(url: &str) -> Option<(bool, String, u16, String)> {
     Some((tls, host, port, path.trim_matches('/').to_string()))
 }
 
+/// The addresses `host` has, with `port`, as peers are written.
+fn addresses(host: &str, port: u16) -> Vec<String> {
+    use std::net::ToSocketAddrs;
+    let of = (host.trim_start_matches('[').trim_end_matches(']'), port).to_socket_addrs();
+    of.map(|a| a.map(|a| address(a.ip(), port)).collect::<BTreeSet<_>>().into_iter().collect()).unwrap_or_default()
+}
+
 /// A socket to `host:port`, five seconds to connect and to each read.
 fn connect(host: &str, port: u16) -> std::result::Result<std::net::TcpStream, String> {
     use std::net::ToSocketAddrs;
@@ -934,8 +975,8 @@ fn https_head(_: &str, _: u16, _: &str) -> std::result::Result<u16, String> {
 }
 
 /// Send the anchor `name` to the endpoint `url`: an unsigned `HEAD` of `name` under the URL's
-/// path, the times it was sent and answered on the wall clock, and the status (a store refuses
-/// it, 403, and logs it with its time).
+/// path, the times it was sent and answered on the wall clock, the status (a store refuses
+/// it, 403, and logs it with its time), and the addresses its host's name had.
 pub fn anchor(url: &str, name: &str) -> Value {
     let Some((tls, host, port, path)) = http_parts(url) else {
         return json!({"url": crate::capture::scrub_url(url), "name": name, "not_sent": "the URL names no HTTP host (s3://BUCKET does not): give the store's http:// or https:// URL to anchor its log"});
@@ -944,10 +985,12 @@ pub fn anchor(url: &str, name: &str) -> Value {
     let sent = crate::run::unix_now();
     let r = if tls { https_head(&host, port, &target) } else { connect(&host, port).and_then(|s| head(s, &host, port, 80, &target)) };
     let received = crate::run::unix_now();
+    let mut a = json!({"url": crate::capture::scrub_url(url), "name": name, "target": crate::capture::scrub_url(&target), "sent": sent, "addresses": addresses(&host, port)});
     match r {
-        Ok(status) => json!({"url": crate::capture::scrub_url(url), "name": name, "target": crate::capture::scrub_url(&target), "sent": sent, "received": received, "status": status}),
-        Err(e) => json!({"url": crate::capture::scrub_url(url), "name": name, "target": crate::capture::scrub_url(&target), "sent": sent, "error": e}),
+        Ok(status) => (a["received"], a["status"]) = (json!(received), json!(status)),
+        Err(e) => a["error"] = json!(e),
     }
+    a
 }
 
 #[cfg(test)]
@@ -978,7 +1021,8 @@ mod tests {
         // the record keeps no password a URL carries (brief item 62)
         assert_eq!(anchor("s3://u:pw@bucket", "n")["url"], "s3://u:<redacted>@bucket");
         // nothing listens on port 1
-        assert!(anchor("http://127.0.0.1:1", "n")["error"].is_string());
+        let a = anchor("http://[::ffff:127.0.0.1]:1", "n");
+        assert!(a["error"].is_string() && a["addresses"] == json!(["127.0.0.1:1"]), "{a}");
     }
 
     #[test]
@@ -989,6 +1033,8 @@ mod tests {
         assert_eq!(request_line("GET /b/my file?a=b HTTP/1.1"), ("GET", "/b/my file?a=b", "HTTP/1.1"));
         assert_eq!(request_line("PUT /b/k"), ("PUT", "/b/k", ""));
         assert_eq!(peer_of(libc::AF_INET6 as u16, 80, &[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]).unwrap(), "[::1]:80");
+        assert_eq!(server("[::FFFF:127.0.0.1]:9000", true), "127.0.0.1:9000");
+        assert_eq!([server("Store", true), server("[::1]", false), server("h:81", true)], ["store:443", "[::1]:80", "h:81"]);
         assert_eq!(peer_of(99, 80, &[0; 16]), None);
     }
 
@@ -1003,7 +1049,7 @@ mod tests {
         let f = std::fs::OpenOptions::new().read(true).write(true).open(&log).unwrap();
         let l = unsafe { aeiou_interpose::log::Log::map(std::os::fd::AsRawFd::as_raw_fd(&f)) }.unwrap();
         l.append(99, &[b"during"]);
-        convert(&log, &d.join(FILE), &[], &[]).unwrap();
+        convert(&log, &d.join(FILE), &[], &[], &[]).unwrap();
         assert_eq!(std::fs::metadata(&log).unwrap().len(), aeiou_interpose::log::HEADER + 16);
         // a page past the end of the log as it was cut, still this process's to write
         assert!(l.append(99, &[&[1; 8192]]));
@@ -1037,7 +1083,7 @@ mod tests {
     }
 
     fn converted_as(log: &Path, d: &Path) -> Value {
-        super::converted(log, &d.join(FILE), &[], &[], false).unwrap()
+        super::converted(log, &d.join(FILE), &[], &[], &[], false).unwrap()
     }
 
     #[test]
@@ -1057,7 +1103,7 @@ mod tests {
         l.append(rec::HEAD, &[&at(4).bytes(), &rec::head(3, rec::VIA_SOCKET, rec::SENT, false, 3), b"GET /b/k HTTP/1.1\n"]);
         l.append(rec::HEAD, &[&at(5).bytes(), &rec::head(3, rec::VIA_SOCKET, rec::RECEIVED, true, 3), b"HTTP/1.1 200 OK\nContent-Le"]);
         l.append(99, &[b"later"]);
-        let r = convert(&log, &d.join(FILE), &[(5, "/bin/c".into()), (8, "/static".into())], &[]).unwrap();
+        let r = convert(&log, &d.join(FILE), &[(5, "/bin/c".into()), (8, "/static".into())], &[], &[]).unwrap();
         assert_eq!((r["requests"].as_u64(), r["answered"].as_u64(), r["responses_unpaired"].as_u64(), r["heads_cut"].as_u64()), (Some(1), Some(1), Some(1), Some(1)), "{r}");
         assert_eq!(r["processes"]["not_reached"], json!([{"pid": 8, "exe": "/static"}]));
         // a Unix socket is no store's peer: no process connected without heads
@@ -1084,7 +1130,7 @@ mod tests {
         for (kind, s, payload) in records {
             assert!(l.append(*kind, &[&rec::Stamp { time_ns: s * 1_000_000_000, pid: 5, tid: 6, process: 0 }.bytes(), payload]));
         }
-        let r = convert(&log, &d.join(FILE), &[], &[]).unwrap();
+        let r = convert(&log, &d.join(FILE), &[], &[], &[]).unwrap();
         let text = std::fs::read_to_string(d.join(FILE)).unwrap();
         std::fs::remove_dir_all(&d).unwrap();
         (r, text.lines().skip(1).map(|l| serde_json::from_str(l).unwrap()).collect())
@@ -1184,7 +1230,8 @@ mod tests {
     }
 
     /// The log of connections that `of` describes, a descriptor each: what was sent on each, and the
-    /// account's `connections_not_seen` as (peer, connections, the store's), with why.
+    /// account's `connections_not_seen` as (peer, connections, the store's), with why. An address of
+    /// `10.0.0.N`, from 100 on `N - 100`'s as an IPv6 socket has it (`::ffff:10.0.0.N`).
     fn unseen(tag: &str, endpoints: &[&str], of: &[(u8, &[&str])]) -> (Vec<(String, u64, bool)>, Vec<String>) {
         let d = std::env::temp_dir().join(format!("aeiou-requests-unseen-{tag}-{}", std::process::id()));
         let _gone = crate::testing::Gone::at(&d);
@@ -1198,8 +1245,14 @@ mod tests {
         l.append(rec::PROCESS, &[&at, &rec::process(1, rec::LOADED, 0), b"/bin/c"]);
         for (i, (last, sent)) in of.iter().enumerate() {
             let (fd, mut addr) = (i as i32 + 3, [0u8; 16]);
-            addr[..4].copy_from_slice(&[10, 0, 0, *last]);
-            l.append(rec::CONNECT, &[&at, &rec::connect(fd, libc::EINPROGRESS, libc::AF_INET as u16, 443, &addr)]);
+            let family = if *last < 100 {
+                addr[..4].copy_from_slice(&[10, 0, 0, *last]);
+                libc::AF_INET
+            } else {
+                addr[10..].copy_from_slice(&[255, 255, 10, 0, 0, *last - 100]);
+                libc::AF_INET6
+            };
+            l.append(rec::CONNECT, &[&at, &rec::connect(fd, libc::EINPROGRESS, family as u16, 443, &addr)]);
             for s in *sent {
                 let head = |via: u8, fd: i32, text: String| l.append(rec::HEAD, &[&at, &rec::head(fd, via, rec::SENT, false, 1000 + i as u64), text.as_bytes()]);
                 let tls = |what: u32, name: &str| l.append(rec::TLS, &[&at, &fd.to_ne_bytes(), &what.to_ne_bytes(), name.as_bytes()]);
@@ -1213,8 +1266,10 @@ mod tests {
                 };
             }
         }
-        let urls: Vec<String> = endpoints.iter().map(|u| u.to_string()).collect();
-        let r = convert(&log, &d.join(FILE), &[], &urls).unwrap();
+        // `URL=ADDRESS`: an endpoint whose name had that address at its anchor
+        let urls: Vec<String> = endpoints.iter().map(|u| u.split('=').next().unwrap().to_string()).collect();
+        let anchors: Vec<Value> = endpoints.iter().map(|u| json!({"addresses": u.split('=').skip(1).collect::<Vec<_>>()})).collect();
+        let r = convert(&log, &d.join(FILE), &[], &urls, &anchors).unwrap();
         let text = std::fs::read_to_string(d.join(FILE)).unwrap();
         let first: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
         assert_eq!(r["incomplete_because"], first["incomplete_because"]);
@@ -1266,6 +1321,31 @@ mod tests {
         let mem: &[&str] = &["hello store", "memory store", "data"];
         assert_eq!(unseen("memory", &["https://store"], &[(1, mem), (1, mem), (1, &["hello store", "memory other", "data"])]), (none, vec![]));
         assert_eq!(unseen("mixed", &["https://store"], &[(1, mem), (2, &["hello logs", "memory logs", "data"]), (1, own)]).0, [("store:443".into(), 1, true)]);
+    }
+
+    /// The attack on RC13's fix: where the endpoints name hosts, no other server is the store, whoever
+    /// showed it a request (a model hub); and the store is one under its name, a second name, its
+    /// address, and that as an IPv6 socket has it (Java's, which sends no name of an address, nor of
+    /// a host without a dot).
+    #[test]
+    fn the_store_is_the_endpoints_by_any_name_and_address() {
+        let (seen, hub): (&[&str], &[&str]) = (&["hello store", "ssl store"], &["hello hub", "ssl hub"]);
+        let bare: &[&str] = &["hello", "data"];
+        let is = |tag: &str, endpoint: &str, of: &[(u8, &[&str])], peer: &str, store: bool| {
+            let (c, why) = unseen(tag, &[endpoint], of);
+            assert_eq!((c, why.len()), (vec![(peer.to_string(), 1, store)], store as usize), "{tag}");
+        };
+        is("mapped", "https://10.0.0.1/train", &[(101, bare)], "10.0.0.1:443", true);
+        is("mapped-endpoint", "https://[::ffff:10.0.0.1]/train", &[(1, bare)], "10.0.0.1:443", true);
+        is("java-by-name", "https://store", &[(1, seen), (101, bare)], "10.0.0.1:443", true);
+        is("java-alone", "https://store=10.0.0.1:443", &[(101, bare)], "10.0.0.1:443", true);
+        is("one-ingress", "https://store=10.0.0.1:443", &[(1, &["hello logs", "data"])], "logs:443", false);
+        is("hub", "https://store", &[(1, seen), (7, hub), (7, &["hello hub", "data"])], "hub:443", false);
+        is("hub-bare", "https://store", &[(1, seen), (7, hub), (107, bare)], "10.0.0.7:443", false);
+        is("hub-s3", "s3://train", &[(1, seen), (7, hub), (7, &["hello hub", "data"])], "hub:443", true);
+        is("alias", "https://store", &[(1, seen), (1, &["hello alias", "ssl alias"]), (1, &["hello alias", "data"])], "alias:443", true);
+        is("by-address-first", "https://10.0.0.1", &[(1, &["hello alias", "ssl alias"]), (2, &["hello alias", "data"])], "alias:443", true);
+        is("proxied-hub", "https://store", &[(9, &["tunnel store:443", "hello store", "ssl store"]), (9, &["tunnel hub:443", "hello hub", "ssl hub"]), (9, &["tunnel hub:443", "hello hub", "data"])], "hub:443", false);
     }
 
     /// A client that reads the beginning of an object and closes the connection took no more than that
@@ -1320,7 +1400,7 @@ mod tests {
         put(3, rec::PROCESS, &rec::process(1, rec::FORKED, 1), "/bin/a");
         head(3, rec::SENT, "GET /c HTTP/1.1\n");
         let execs = [(700, "/bin/a".to_string()), (701, "/bin/b".into()), (702, "/static".into())];
-        let r = convert(&log, &d.join(FILE), &execs, &[]).unwrap();
+        let r = convert(&log, &d.join(FILE), &execs, &[], &[]).unwrap();
         let text = std::fs::read_to_string(d.join(FILE)).unwrap();
         let q: Vec<Value> = text.lines().skip(1).map(|l| serde_json::from_str(l).unwrap()).collect();
         assert_eq!(pairs(&q), [("/a", Some("/a")), ("/b", Some("/b")), ("/c", None)]);
@@ -1374,7 +1454,7 @@ mod tests {
         // the client gave up waiting: no answer was seen
         head(6_000_000_000, rec::SENT, false, b"PUT /b/j HTTP/1.1\n");
         head(7_000_000_000, rec::RECEIVED, false, b"HTTP/1.1 100 Continue\n");
-        let r = convert(&log, &d.join(FILE), &[], &[]).unwrap();
+        let r = convert(&log, &d.join(FILE), &[], &[], &[]).unwrap();
         assert_eq!((r["requests"].as_u64(), r["answered"].as_u64(), r["responses_unpaired"].as_u64()), (Some(3), Some(2), Some(0)), "{r}");
         let text = std::fs::read_to_string(d.join(FILE)).unwrap();
         let q: Vec<Value> = text.lines().skip(1).map(|l| serde_json::from_str(l).unwrap()).collect();

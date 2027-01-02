@@ -2222,7 +2222,7 @@ fn capture(o: Opts, ended: &mut End) -> Result<()> {
         Some(lib) => {
             // the requests' own trouble (a disk full by now) loses no more than them: the log is
             // kept, and the record written
-            let r = crate::requests::execs(&trace).and_then(|e| crate::requests::convert(&log, &out.join(crate::requests::FILE), &e, &o.endpoints.iter().map(|(u, _)| u.clone()).collect::<Vec<_>>()));
+            let r = crate::requests::execs(&trace).and_then(|e| crate::requests::convert(&log, &out.join(crate::requests::FILE), &e, &o.endpoints.iter().map(|(u, _)| u.clone()).collect::<Vec<_>>(), &anchors));
             let mut r = r.unwrap_or_else(|e| requests_failed(&e));
             let (_, sha) = sha256_file(lib)?;
             r["source"] = json!("shim");
@@ -2437,7 +2437,7 @@ pub fn convert_again(dir: &Path) -> Result<()> {
         // a trace is asked only which processes began
         let execs = if trace.is_file() { crate::requests::execs(&trace)? } else { Vec::new() };
         let endpoints: Vec<String> = rec["endpoints"].as_array().into_iter().flatten().filter_map(|e| e["url"].as_str().map(str::to_string)).collect();
-        let mut r = crate::requests::converted(&log, &dir.join(crate::requests::FILE), &execs, &endpoints, false)?;
+        let mut r = crate::requests::converted(&log, &dir.join(crate::requests::FILE), &execs, &endpoints, rec["anchors"].as_array().map_or(&[], Vec::as_slice), false)?;
         for k in ["library", "visible_calls"] {
             r[k] = rec["requests"][k].clone();
         }
