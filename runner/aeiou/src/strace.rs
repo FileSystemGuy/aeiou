@@ -4227,6 +4227,12 @@ mod tests {
             ("f?key=AIzaSyA1b2C3d4E5f6G7h8", "f?key=R"),
             ("f?password=correcthorsebatterystaple&client%5Fsecret=9f86d081884c7d659a2feaa0c55ad015", "f?password=R&client%5Fsecret=R"),
             ("f?token=QwErTyUiOpAsDfGhJkLz", "f?token=R"),
+            ("s?a=1;token=9f86d081884c7d659a2feaa0c55ad015;b=2", "s?a=1;token=R;b=2"),
+            ("h?a=1#access_token=9f86d081884c7d659a2feaa0c55ad015", "h?a=1#access_token=R"),
+            ("n?url=https%3A%2F%2Fh%2Fk%3FX-Amz-Date%3D1%26X-Amz-Signature%3D9f86d081884c7d659a2feaa0c55ad015&w=80", "n?url=R&w=80"),
+            ("n?url=https%253A%252F%252Fh%252Fk%253Ftoken%253D9f86d081884c7d659a2feaa0c55ad015", "n?url=R"),
+            ("f?jwt=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.a1B2c3D4", "f?jwt=R"),
+            ("f?id_token=9f86d081884c7d659a2feaa0c55ad015&refresh_token=9f86d081884c7d659a2feaa0c55ad015&session_token=9f86d081884c7d659a2feaa0c55ad015&sessionToken=9f86d081884c7d659a2feaa0c55ad015", "f?id_token=R&refresh_token=R&session_token=R&sessionToken=R"),
             ("k?a=1?X-Amz-Signature=ab", "k?a=1?X-Amz-Signature=R"),
         ] {
             assert_eq!(redacted(name, &mut HashMap::new()), want.replace("=R", "=REDACTED-1"));
@@ -4234,6 +4240,7 @@ mod tests {
         for name in [
             "index.php?author=3", "doc?key=17", "img?monkey=1", "p?keyword=cat", "q?code=7", "a?b%20c=1", "tokenizer?authorized=1", "r?session=4", "what?", "part?versionId=3", "f?token=ab&b=1",
             "f?secret=1&password=2", "doc?sig=3", "paper?signature=none", "f?Expires=9", "f?AWSAccessKeyId=A", "f?X-Amz-Date=2&X-Amz-Expires=3", "f?x-amz-meta-key=1", "f?max-keys=1", "s3?next=Signature", "X-Amz-Signature=ab",
+            "s?a=1;token=5", "h?a=1#token=5", "r?session=20240102T101112Z", "n?url=https%3A%2F%2Fh%2Ftokens%3Fpage%3D2&w=80", "q?filter=token=5",
             "t?token=5", "w?sp=1&sig=2", "doc?key=1234567890123456789", "doc?key=2026-12-31T00:00:00", "s?key=train-images-0001-of-1024", "s?key=train.part0001.Images.tar", "p?key=international-business-machines", "p?monkey=capuchin",
             "f?versionId=3sL4kqtJlcpXroDTDmJ.rmSpXd3dIbrHY.MTRCxf3vjVBH40Nr8X8gdRQBpUMLUo", "f?etag=9f86d081884c7d659a2feaa0c55ad015",
         ] {

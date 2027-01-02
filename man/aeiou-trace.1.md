@@ -117,7 +117,7 @@ needs it under the name as written. A name that holds a secret of a URL's (since
 presigned URL, `x.tar?...&Signature=...`, or one with a token, `install.sh?token=...`) is read with `REDACTED-N` for each, `N` the name's own, so two
 names stay two; they are counted (`names_redacted`), and `export` warns. What is taken is the value of a parameter that signs a URL
 (AWS's, CloudFront's, Google's), and of one whose name ends as a credential's does (`token`, `key`, `signature`, `sig`, `authorization`,
-`password`, `secret`, ...) where it is 16 characters or more and not words and numbers alone: `doc?key=17` stays. A replay that reads such a
+`password`, `secret`, ...) or that is a URL with one of these in it, where it is 16 characters or more and not words and numbers alone: `doc?key=17` stays. A replay that reads such a
 file needs it under the name as written, and is refused without it: give it a hard link to the file, or a copy, so named. The position of a sequential `read` or `write` is tracked per open file
 description from `open`, `lseek`, and the bytes each call moved, shared by `dup`ed
 descriptors, by threads, and across `fork`, and kept whatever the file's name does while it is

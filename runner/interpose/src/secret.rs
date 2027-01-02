@@ -46,7 +46,12 @@ fn secret_param(name: &[u8], value: &[u8]) -> bool {
     name.contains(&b'%')
         || secret_word(name)
         || EXACT.iter().any(|e| is(last, e))
-        || ((value.contains(&b'=') || holds(value, "%3d") || holds(value, "%253d")) && NESTED.iter().any(|w| holds(value, w)))
+        || nested(value)
+}
+
+/// Whether `value` is a URL of its own with a secret in it, escaped or not.
+fn nested(value: &[u8]) -> bool {
+    (value.contains(&b'=') || holds(value, "%3d") || holds(value, "%253d")) && NESTED.iter().any(|w| holds(value, w))
 }
 
 /// `u` into `put`, the password of every `scheme://user:password@host` in it as `with`: a password
@@ -101,7 +106,7 @@ const SIGNS: [&str; 6] = ["x-amz-signature", "x-amz-credential", "x-amz-security
 const SIGNERS_IDS: [&str; 3] = ["awsaccesskeyid", "googleaccessid", "key-pair-id"];
 /// What a parameter that lets its holder in ends with (`private_token`, `x-oss-signature`,
 /// `apiKey`): its value is taken where it is `long`. Tencent's `q-ak` is the signer's id.
-const CREDENTIALS: [&str; 13] = ["token", "signature", "sig", "credential", "credentials", "authorization", "auth", "password", "passwd", "secret", "key", "session", "q-ak"];
+const CREDENTIALS: [&str; 14] = ["token", "jwt", "signature", "sig", "credential", "credentials", "authorization", "auth", "password", "passwd", "secret", "key", "session", "q-ak"];
 /// A value shorter is a name's own: every service's tokens and signatures are longer.
 const LONG: usize = 16;
 
@@ -136,16 +141,19 @@ fn long(value: &[u8]) -> bool {
     }
     let mut left = unescaped(value).peekable();
     while left.peek().is_some() {
-        let (mut n, mut letters, mut upper, mut first, mut mixed) = (0, 0, 0, false, false);
+        let (mut n, mut letters, mut upper, mut zone, mut first, mut mixed) = (0, 0, 0, 0, false, false);
         while let Some(c) = left.next().filter(u8::is_ascii_alphanumeric) {
             if c.is_ascii_alphabetic() {
                 mixed |= letters < n;
                 letters += 1;
                 upper += c.is_ascii_uppercase() as usize;
+                zone += b"TZ".contains(&c) as usize;
                 first |= n == 0 && c.is_ascii_uppercase();
             }
             n += 1;
         }
+        // a time is a number (20240102T101112Z)
+        mixed &= n > 16 || zone < letters;
         let word = letters <= WORD && (upper == 0 || upper == letters || first && upper == 1);
         if n >= RUN && (mixed || !word) {
             return true;
@@ -163,16 +171,18 @@ fn is_named(name: &[u8], want: &str) -> bool {
 /// lets its holder in as `with`: a download is named after its URL, and another file (`doc?key=17`)
 /// after what it holds, so a secret's word is not enough, as it is in `url`.
 pub fn file_name(n: &[u8], with: &[u8], put: &mut impl FnMut(&[u8])) {
+    /// What a parameter ends before.
+    const ENDS: &[u8] = b"?&;#";
     let Some(q) = n.iter().position(|&c| c == b'?') else { return put(n) };
-    let params = || n[q + 1..].split(|c| b"?&".contains(c)).filter_map(|p| p.iter().position(|&c| c == b'=').map(|e| &p[..e]));
+    let params = || n[q + 1..].split(|c| ENDS.contains(c)).filter_map(|p| p.iter().position(|&c| c == b'=').map(|e| &p[..e]));
     let any = |of: &[&str]| params().any(|p| of.iter().any(|w| is_named(p, w)));
     let signed = any(&["signature"]) && (any(&SIGNERS_IDS) || any(&["expires"]));
     put(&n[..=q]);
-    for param in n[q + 1..].split_inclusive(|c| b"?&".contains(c)) {
-        let (body, end) = if param.ends_with(b"&") || param.ends_with(b"?") { param.split_at(param.len() - 1) } else { (param, &[][..]) };
+    for param in n[q + 1..].split_inclusive(|c| ENDS.contains(c)) {
+        let (body, end) = if param.last().is_some_and(|c| ENDS.contains(c)) { param.split_at(param.len() - 1) } else { (param, &[][..]) };
         let secret = body.iter().position(|&c| c == b'=').filter(|&e| {
             let is = |of: &[&str]| of.iter().any(|w| is_named(&body[..e], w));
-            is(&SIGNS) || signed && (is(&["signature"]) || is(&SIGNERS_IDS)) || CREDENTIALS.iter().any(|w| ends_with(&body[..e], w)) && long(&body[e + 1..])
+            is(&SIGNS) || signed && (is(&["signature"]) || is(&SIGNERS_IDS)) || (CREDENTIALS.iter().any(|w| ends_with(&body[..e], w)) || nested(&body[e + 1..])) && long(&body[e + 1..])
         });
         match secret {
             Some(e) => {
